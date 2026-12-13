@@ -81,6 +81,7 @@ final class AppStateBulkActionTests: XCTestCase {
     func testMoveKeepsTheTasksInTheirOrder() async {
         state.sideBySideListsEnabled = true
         await state.selectList("demo-work", in: state.secondaryPane)
+        await state.refreshTasks(in: state.secondaryPane)
         let result = await state.moveTasks(
             tasks(["today-standup", "today-invoice", "today-walk"]),
             toList: "demo-work"
@@ -100,6 +101,7 @@ final class AppStateBulkActionTests: XCTestCase {
 
         state.sideBySideListsEnabled = true
         await state.selectList("demo-work", in: state.secondaryPane)
+        await state.refreshTasks(in: state.secondaryPane)
         let lone = await state.moveTasks(tasks(["work-launch-copy", "work-roadmap"], in: state.secondaryPane), toList: "demo-personal", from: state.secondaryPane)
         XCTAssertEqual(lone, BulkTaskActionResult(succeeded: 1, skipped: 1))
         XCTAssertNotNil(state.secondaryPane.tasks.first { $0.id == "work-launch-copy" })

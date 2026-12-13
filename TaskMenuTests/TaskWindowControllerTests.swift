@@ -228,6 +228,8 @@ final class TaskWindowControllerTests: XCTestCase {
 
         await resize(controller, to: NSSize(width: 400, height: 500))
         XCTAssertEqual(WindowTestSupport.listControllers(in: content).map(\.showsEditorBeside), [false])
+        // The editor must not hold the window open at the wide width.
+        XCTAssertEqual(content.view.frame.width, 400)
     }
 
     /// Side by side needs the two-lists tier now; the wide tier shows the

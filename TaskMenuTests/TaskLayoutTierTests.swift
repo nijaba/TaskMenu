@@ -14,8 +14,10 @@ final class TaskLayoutTierTests: XCTestCase {
         XCTAssertEqual(tier(239, 500), .tiny)
         XCTAssertEqual(tier(240, 500), .compact)
         XCTAssertEqual(tier(320, 480), .compact)
-        XCTAssertEqual(tier(479, 500), .compact)
-        XCTAssertEqual(tier(480, 500), .wide)
+        // Wide starts where the editor (320 pt) and a usable list fit side
+        // by side; it was 480 before the editor came in.
+        XCTAssertEqual(tier(559, 500), .compact)
+        XCTAssertEqual(tier(560, 500), .wide)
         XCTAssertEqual(tier(799, 500), .wide)
         XCTAssertEqual(tier(800, 500), .twoLists)
         XCTAssertEqual(tier(1400, 900), .twoLists)
@@ -42,10 +44,10 @@ final class TaskLayoutTierTests: XCTestCase {
     }
 
     func testHysteresisBetweenTheWiderTiers() {
-        XCTAssertEqual(tier(490, 500, after: .compact), .compact)
-        XCTAssertEqual(tier(496, 500, after: .compact), .wide)
-        XCTAssertEqual(tier(470, 500, after: .wide), .wide)
-        XCTAssertEqual(tier(463, 500, after: .wide), .compact)
+        XCTAssertEqual(tier(570, 500, after: .compact), .compact)
+        XCTAssertEqual(tier(576, 500, after: .compact), .wide)
+        XCTAssertEqual(tier(550, 500, after: .wide), .wide)
+        XCTAssertEqual(tier(543, 500, after: .wide), .compact)
         XCTAssertEqual(tier(810, 500, after: .wide), .wide)
         XCTAssertEqual(tier(816, 500, after: .wide), .twoLists)
         XCTAssertEqual(tier(790, 500, after: .twoLists), .twoLists)
