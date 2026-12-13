@@ -7,6 +7,9 @@
 
 ## Unreleased
 
+### Fixed
+- Subtasks shown in a task's edit screen can now be edited: clicking one opens its own editor, and Back returns to the parent task (#15).
+
 ## v1.7.0 (2026-10-19)
 
 ### Added
