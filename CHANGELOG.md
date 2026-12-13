@@ -9,6 +9,7 @@
 
 ### Changed
 - Sign-in credentials are now stored per Google account in the Keychain, the groundwork for multiple accounts. Existing sign-ins move over automatically on first launch and nothing changes on screen.
+- Going back to a TaskMenu version from before this change asks you to sign in again.
 
 ## v1.7.0 (2026-10-19)
 
