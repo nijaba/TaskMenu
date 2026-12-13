@@ -89,6 +89,11 @@ enum TaskMenuApp {
         fflush(stdout)
     }
 
+    /// `--window-size WxH`: open the resizable window at that content size.
+    static func windowSize(arguments: [String]) -> NSSize? {
+        nil
+    }
+
     static func captureScreen(arguments: [String]) -> CaptureScreen? {
         guard let flagIndex = arguments.firstIndex(of: "--capture"),
               arguments.indices.contains(flagIndex + 1)
