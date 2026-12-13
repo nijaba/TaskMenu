@@ -136,7 +136,9 @@ final class TaskWindowControllerTests: XCTestCase {
         XCTAssertEqual(lists.first?.view.frame.width, 700)
     }
 
-    func testSideBySideSplitsTheWindowEvenlyAndTinyShowsOneList() async throws {
+    /// Two panes need room: the window shows both from the wide tier up
+    /// and one below it, so it can still shrink to tiny.
+    func testSideBySideSplitsAWideWindowEvenlyAndANarrowerOneShowsOneList() async throws {
         let state = await WindowTestSupport.makeSignedInState(userDefaults: isolated.defaults)
         state.sideBySideListsEnabled = true
         await WindowTestSupport.settle()
@@ -148,7 +150,12 @@ final class TaskWindowControllerTests: XCTestCase {
         XCTAssertEqual(lists.count, 2)
         XCTAssertEqual(lists.map(\.view.frame.width), [350, 350])
 
+        await resize(controller, to: NSSize(width: 400, height: 500))
+        XCTAssertEqual(controller.layoutTier, .compact)
+        XCTAssertEqual(WindowTestSupport.listControllers(in: content).count, 1)
+
         await resize(controller, to: NSSize(width: 200, height: 300))
+        XCTAssertEqual(controller.layoutTier, .tiny)
         XCTAssertEqual(WindowTestSupport.listControllers(in: content).count, 1)
     }
 
