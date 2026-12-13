@@ -52,6 +52,8 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
     var selectionMenu: (([TaskItem]) -> NSMenu?)?
     /// Keep the row selected when it opens (the editor beside the list).
     var keepsSelectionWhenOpening = false
+    /// Return on the selected task; `onOpenTask` when nil.
+    var onActivateTask: ((TaskItem) -> Void)?
 
     /// ⌘-click, ⇧-click and ⌘A; on in the resizable window only.
     var allowsMultipleSelection: Bool {
@@ -60,9 +62,26 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
     }
 
     /// Selected tasks in row order.
-    var selectedTasks: [TaskItem] { [] }
+    var selectedTasks: [TaskItem] {
+        outlineView.selectedRowIndexes.compactMap { row in
+            (outlineView.item(atRow: row) as? TaskOutlineNode)?.task
+        }
+    }
 
-    func selectTasks(withIDs taskIDs: [String]) {}
+    /// Selects the visible rows of these tasks (hidden ones are skipped).
+    func selectTasks(withIDs taskIDs: [String]) {
+        let rows = IndexSet(taskIDs.compactMap { id -> Int? in
+            guard let node = nodeByTaskID[id] else { return nil }
+            let row = outlineView.row(forItem: node)
+            return row >= 0 ? row : nil
+        })
+        outlineView.selectRowIndexes(rows, byExtendingSelection: false)
+    }
+
+    /// Re-rendering reloads rows, which drops the selection; it is put back
+    /// by task ID and the change is reported once, only if it differs.
+    private var isRestoringSelection = false
+    private var lastReportedSelectionIDs: [String] = []
 
     private static let taskDragType = NSPasteboard.PasteboardType("dev.crazytan.TaskMenu.task-drag")
 
@@ -144,6 +163,14 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
             && window != nil
             && !emptyStateWillChangeVisibility(appState: appState, pane: pane)
         lastRenderContextKey = contextKey
+
+        let selectedIDsBeforeRender = selectedTasks.map(\.id)
+        isRestoringSelection = true
+        defer {
+            selectTasks(withIDs: selectedIDsBeforeRender)
+            isRestoringSelection = false
+            reportSelectionIfChanged()
+        }
 
         if animated {
             applyAnimatedRender(
@@ -354,7 +381,10 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
         }
         outlineView.onActivateSelectedRow = { [weak self] in
             guard let self else { return }
-            self.openTask(atRow: self.outlineView.selectedRow)
+            self.openTask(atRow: self.outlineView.selectedRow, viaKeyboard: true)
+        }
+        outlineView.onSelectionCommand = { [weak self] command in
+            self?.handleSelectionCommand(command) ?? false
         }
         outlineView.registerForDraggedTypes([Self.taskDragType])
         outlineView.setDraggingSourceOperationMask(.move, forLocal: true)
@@ -382,21 +412,42 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
         } else if let parentID = node.completedSubtasksParentID {
             onToggleCompletedSubtasks?(parentID)
         } else if node.task != nil {
+            let modifiers = NSApp.currentEvent?.modifierFlags ?? []
+            guard TaskSelectionRules.opensOnClick(
+                modifiers: modifiers,
+                selectedCount: outlineView.selectedRowIndexes.count
+            ) else {
+                return
+            }
             openTask(atRow: row)
         }
+    }
+
+    private func reportSelectionIfChanged() {
+        let tasks = selectedTasks
+        let ids = tasks.map(\.id)
+        guard ids != lastReportedSelectionIDs else { return }
+        lastReportedSelectionIDs = ids
+        onSelectionChange?(tasks)
     }
 
     /// Deselects the row before opening so returning from the detail screen
     /// shows no lingering highlight. Arrow keys move the selection without
     /// opening; only clicks and Return-key activation navigate.
-    private func openTask(atRow row: Int) {
+    private func openTask(atRow row: Int, viaKeyboard: Bool = false) {
         guard let node = outlineView.item(atRow: row) as? TaskOutlineNode,
               let task = node.task
         else {
             return
         }
-        outlineView.deselectRow(row)
-        onOpenTask?(task)
+        if !keepsSelectionWhenOpening {
+            outlineView.deselectRow(row)
+        }
+        if viaKeyboard, let onActivateTask {
+            onActivateTask(task)
+        } else {
+            onOpenTask?(task)
+        }
     }
 
     /// Row context menu. "Add Subtask" is offered only where a subtask can
@@ -405,6 +456,11 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
     /// other task lists for top-level rows (open or completed); a subtask has
     /// no such item because it cannot leave its parent on its own.
     func contextMenu(forRow row: Int) -> NSMenu? {
+        if outlineView.selectedRowIndexes.count > 1,
+           outlineView.selectedRowIndexes.contains(row),
+           let menu = selectionMenu?(selectedTasks) {
+            return menu
+        }
         guard let node = outlineView.item(atRow: row) as? TaskOutlineNode,
               let entry = node.taskEntry
         else {
@@ -705,6 +761,35 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
     func outlineView(_ outlineView: NSOutlineView, shouldSelectItem item: Any) -> Bool {
         guard let node = item as? TaskOutlineNode else { return false }
         return node.task != nil
+    }
+
+    func outlineViewSelectionDidChange(_ notification: Notification) {
+        guard !isRestoringSelection else { return }
+        reportSelectionIfChanged()
+    }
+
+    /// Space, Delete and Escape on a multi-selectable list (the window);
+    /// true when handled. The popover keeps its single-selection keys.
+    private func handleSelectionCommand(_ command: TaskListKeyboardCommands.Command) -> Bool {
+        guard outlineView.allowsMultipleSelection else { return false }
+        let tasks = selectedTasks
+        switch command {
+        case .open:
+            // Return opens one task; with several selected it does nothing.
+            return tasks.count > 1
+        case .toggleCompletion:
+            guard !tasks.isEmpty, let onToggleSelection else { return false }
+            onToggleSelection(tasks)
+            return true
+        case .delete:
+            guard !tasks.isEmpty, let onDeleteSelection else { return false }
+            onDeleteSelection(tasks)
+            return true
+        case .clearSelection:
+            guard !tasks.isEmpty else { return false }
+            outlineView.deselectAll(nil)
+            return true
+        }
     }
 
     func outlineViewItemWillExpand(_ notification: Notification) {
@@ -1446,7 +1531,18 @@ enum TaskListKeyboardCommands {
     }
 
     static func command(forKeyCode keyCode: UInt16) -> Command? {
-        nil
+        switch keyCode {
+        case returnKeyCode, keypadEnterKeyCode:
+            .open
+        case 49:
+            .toggleCompletion
+        case 51, 117:
+            .delete
+        case 53:
+            .clearSelection
+        default:
+            nil
+        }
     }
 
     private static let returnKeyCode: UInt16 = 36
@@ -1461,8 +1557,16 @@ enum TaskListKeyboardCommands {
 private final class TaskListOutlineView: NSOutlineView {
     var menuForRow: ((Int) -> NSMenu?)?
     var onActivateSelectedRow: (() -> Void)?
+    /// Selection keys; returns true when the list handled the key.
+    var onSelectionCommand: ((TaskListKeyboardCommands.Command) -> Bool)?
 
     override func keyDown(with event: NSEvent) {
+        let modifiers = event.modifierFlags.intersection([.command, .option, .control])
+        if modifiers.isEmpty,
+           let command = TaskListKeyboardCommands.command(forKeyCode: event.keyCode),
+           onSelectionCommand?(command) == true {
+            return
+        }
         if TaskListKeyboardCommands.isActivationKeyCode(event.keyCode), selectedRow >= 0 {
             onActivateSelectedRow?()
             return

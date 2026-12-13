@@ -108,7 +108,14 @@ enum TaskMenuApp {
 
     /// `--select <n>`: start with the first n open tasks selected.
     static func initialSelectionCount(arguments: [String]) -> Int? {
-        nil
+        guard let flagIndex = arguments.firstIndex(of: "--select"),
+              arguments.indices.contains(flagIndex + 1),
+              let count = Int(arguments[flagIndex + 1]),
+              count > 0
+        else {
+            return nil
+        }
+        return count
     }
 
     static func captureScreen(arguments: [String]) -> CaptureScreen? {

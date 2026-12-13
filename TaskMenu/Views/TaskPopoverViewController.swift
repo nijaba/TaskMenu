@@ -108,6 +108,26 @@ final class TaskPopoverViewController: NSViewController {
     private func applyLayoutTier() {
         renderIfNeeded()
         listControllers.forEach { $0.isTiny = layoutTier.isTiny }
+        applyEditorBeside()
+    }
+
+    /// Wide shows the editor beside the one list; so does two-lists when
+    /// side by side is off.
+    private var showsEditorBeside: Bool {
+        guard host == .window else { return false }
+        switch layoutTier {
+        case .wide:
+            return true
+        case .twoLists:
+            return !appState.sideBySideListsEnabled
+        case .tiny, .compact:
+            return false
+        }
+    }
+
+    private func applyEditorBeside() {
+        let showsEditor = showsEditorBeside
+        listControllers.forEach { $0.showsEditorBeside = showsEditor }
     }
 
     private var listControllers: [TaskListAppKitViewController] {
@@ -134,9 +154,9 @@ final class TaskPopoverViewController: NSViewController {
         } else if !appState.isSignedIn {
             return .signedOut
         } else {
-            // Two panes need about 160 pt each: the window shows both from
-            // the wide tier up, so below it, it can still shrink to tiny.
-            let hasRoomForTwo = host == .popover || layoutTier == .wide || layoutTier == .twoLists
+            // The window shows two lists only from the two-lists tier; below
+            // it, wide shows the editor beside one list instead.
+            let hasRoomForTwo = host == .popover || layoutTier == .twoLists
             let isSideBySide = appState.sideBySideListsEnabled && hasRoomForTwo
             return .signedIn(isDemo: appState.isDemoMode, isSideBySide: isSideBySide)
         }
@@ -205,6 +225,10 @@ final class TaskPopoverViewController: NSViewController {
                 case .window:
                     controller.isInResizableWindow = true
                     controller.isTiny = layoutTier.isTiny
+                    controller.showsEditorBeside = showsEditorBeside
+                    if pane.id == .primary {
+                        controller.initialSelectionCount = TaskMenuApp.initialSelectionCount(arguments: CommandLine.arguments)
+                    }
                 }
                 return controller
             }

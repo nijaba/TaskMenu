@@ -33,22 +33,87 @@ final class TaskListAppKitViewController: NSViewController {
     /// Hosted by the resizable window, whose "…" menu offers Keep on Top.
     var isInResizableWindow = false
     /// Wide tier: the task editor sits beside the list instead of sliding
-    /// over it.
-    var showsEditorBeside = false
+    /// over it, and follows the selection.
+    var showsEditorBeside = false {
+        didSet {
+            guard showsEditorBeside != oldValue, isViewLoaded else { return }
+            applyEditorBesideLayout()
+        }
+    }
     /// `--select <n>`: select the first n open tasks after the first load.
     var initialSelectionCount: Int?
-    /// Asks before deleting `count` tasks; replaced in tests.
-    var confirmDeletion: (_ count: Int, _ completion: @escaping @MainActor (Bool) -> Void) -> Void = { _, completion in
-        completion(false)
+    /// Asks before deleting `count` tasks; the default shows a sheet.
+    /// Replaced in tests.
+    lazy var confirmDeletion: (_ count: Int, _ completion: @escaping @MainActor (Bool) -> Void) -> Void = { [weak self] count, completion in
+        self?.showDeleteConfirmation(count: count, completion: completion)
     }
     /// The editor shown beside the list, if a single task is selected.
-    var embeddedDetail: TaskDetailAppKitViewController? { nil }
-    var selectedTaskIDs: [String] { [] }
+    private(set) var embeddedDetail: TaskDetailAppKitViewController?
+    private let editorColumn = NSView()
+    private let editorPlaceholder = NSStackView()
+    private let editorPlaceholderLabel = TaskMenuAppKit.label(
+        "No task selected",
+        font: .systemFont(ofSize: 13),
+        color: .tertiaryLabelColor
+    )
+    private var listPageWidthConstraint: NSLayoutConstraint?
+    private let selectionActionBar = NSStackView()
+    private let selectionCountLabel = TaskMenuAppKit.label(
+        "",
+        font: .systemFont(ofSize: 12, weight: .medium),
+        color: .secondaryLabelColor
+    )
+    private var selectionActionBarSeparator: NSView?
+    private weak var selectionMoveButton: NSButton?
+    private var hasAppliedInitialSelection = false
 
-    func selectTasks(withIDs taskIDs: [String]) {}
+    var selectedTaskIDs: [String] { contentView.selectedTasks.map(\.id) }
 
-    /// Bulk items for the right-click and "…" menus.
-    func selectionMenuItems() -> [NSMenuItem] { [] }
+    /// Selects these tasks, opening the completed section or a collapsed
+    /// parent when one of them is inside it.
+    func selectTasks(withIDs taskIDs: [String]) {
+        let tasks = taskIDs.compactMap { id in pane.tasks.first { $0.id == id } }
+        var needsRender = false
+        if !showCompleted, tasks.contains(where: \.isCompleted) {
+            showCompleted = true
+            needsRender = true
+        }
+        for parentID in Set(tasks.compactMap(\.parent)) where pane.collapsedTaskIDs.contains(parentID) {
+            pane.expandTask(parentID)
+            needsRender = true
+        }
+        if needsRender {
+            renderListContent()
+        }
+        contentView.selectTasks(withIDs: taskIDs)
+    }
+
+    /// Bulk items for the right-click and "…" menus; empty unless two or
+    /// more tasks are selected.
+    func selectionMenuItems() -> [NSMenuItem] {
+        let tasks = contentView.selectedTasks
+        guard tasks.count > 1 else { return [] }
+        let count = tasks.count
+        var items: [NSMenuItem] = [
+            ClosureMenuItem(title: "Mark \(count) Done", symbolName: "checkmark.circle") { [weak self] in
+                self?.setSelection(tasks, completed: true)
+            },
+            ClosureMenuItem(title: "Mark \(count) Not Done", symbolName: "circle") { [weak self] in
+                self?.setSelection(tasks, completed: false)
+            }
+        ]
+        if let moveMenu = moveMenu(for: tasks) {
+            let moveItem = NSMenuItem(title: "Move \(count) to", action: nil, keyEquivalent: "")
+            moveItem.image = TaskMenuAppKit.symbol("arrow.turn.up.right", pointSize: 13)
+            moveItem.submenu = moveMenu
+            items.append(moveItem)
+        }
+        items.append(ClosureMenuItem(title: "Delete \(count)…", symbolName: "trash") { [weak self] in
+            self?.requestDelete(tasks)
+        })
+        items.forEach { $0.isEnabled = true }
+        return items
+    }
 
     /// The filter and quick-add rows with their separators; tiny hides them.
     private var fullLayoutOnlyViews: [NSView] = []
@@ -147,6 +212,9 @@ final class TaskListAppKitViewController: NSViewController {
         headerView.onToggleKeepOnTop = { [appState] in
             appState.windowKeepsOnTop.toggle()
         }
+        headerView.selectionMenuItems = { [weak self] in
+            self?.selectionMenuItems() ?? []
+        }
         headerView.onToggleSideBySide = { [appState] in
             appState.sideBySideListsEnabled.toggle()
         }
@@ -208,6 +276,7 @@ final class TaskListAppKitViewController: NSViewController {
         listPageView.addArrangedSubview(searchBarView)
         listPageView.addArrangedSubview(searchSeparator)
         listPageView.addArrangedSubview(contentView)
+        buildSelectionActionBar()
         listPageView.addArrangedSubview(quickAddSeparator)
         listPageView.addArrangedSubview(quickAddView)
         fullLayoutOnlyViews = [searchBarView, searchSeparator, quickAddSeparator, quickAddView]
@@ -216,19 +285,279 @@ final class TaskListAppKitViewController: NSViewController {
         containerView.addSubview(listPageView)
         let leading = listPageView.leadingAnchor.constraint(equalTo: containerView.leadingAnchor)
         listLeadingConstraint = leading
+        let width = listPageView.widthAnchor.constraint(equalTo: containerView.widthAnchor)
+        // Below the window's stay-put priority, so the editor beside the
+        // list never sets a minimum window width: shrinking out of the wide
+        // tier must reach the size the user drags to.
+        width.priority = NSLayoutConstraint.Priority(rawValue: NSLayoutConstraint.Priority.windowSizeStayPut.rawValue - 1)
+        listPageWidthConstraint = width
         NSLayoutConstraint.activate([
             leading,
             listPageView.topAnchor.constraint(equalTo: containerView.topAnchor),
             listPageView.bottomAnchor.constraint(equalTo: containerView.bottomAnchor),
-            listPageView.widthAnchor.constraint(equalTo: containerView.widthAnchor),
+            width,
             contentView.heightAnchor.constraint(greaterThanOrEqualToConstant: 1)
         ])
+        applyEditorBesideLayout()
+    }
+
+    // MARK: - Editor Beside The List (wide tier)
+
+    /// A fixed popover-width column on the right with a hairline on its
+    /// leading edge; the list takes the rest.
+    /// Built the first time the pane goes wide, so the popover's view
+    /// hierarchy stays as it was.
+    private func buildEditorColumnIfNeeded() {
+        guard editorColumn.superview == nil else { return }
+        editorColumn.identifier = NSUserInterfaceItemIdentifier("editorColumn")
+        editorColumn.translatesAutoresizingMaskIntoConstraints = false
+        let divider = NSBox()
+        divider.boxType = .separator
+        divider.translatesAutoresizingMaskIntoConstraints = false
+        editorColumn.addSubview(divider)
+
+        editorPlaceholder.identifier = NSUserInterfaceItemIdentifier("editorPlaceholder")
+        editorPlaceholder.orientation = .vertical
+        editorPlaceholder.alignment = .centerX
+        editorPlaceholder.spacing = 6
+        editorPlaceholder.translatesAutoresizingMaskIntoConstraints = false
+        let icon = NSImageView(image: TaskMenuAppKit.symbol("square.and.pencil", pointSize: 22) ?? NSImage())
+        icon.contentTintColor = .tertiaryLabelColor
+        editorPlaceholder.addArrangedSubview(icon)
+        editorPlaceholder.addArrangedSubview(editorPlaceholderLabel)
+        editorColumn.addSubview(editorPlaceholder)
+
+        containerView.addSubview(editorColumn)
+        NSLayoutConstraint.activate([
+            editorColumn.topAnchor.constraint(equalTo: containerView.topAnchor),
+            editorColumn.bottomAnchor.constraint(equalTo: containerView.bottomAnchor),
+            editorColumn.trailingAnchor.constraint(equalTo: containerView.trailingAnchor),
+            editorColumn.widthAnchor.constraint(equalToConstant: TaskMenuMetrics.popoverWidth + TaskMenuMetrics.paneDividerWidth),
+            divider.leadingAnchor.constraint(equalTo: editorColumn.leadingAnchor),
+            divider.topAnchor.constraint(equalTo: editorColumn.topAnchor),
+            divider.bottomAnchor.constraint(equalTo: editorColumn.bottomAnchor),
+            divider.widthAnchor.constraint(equalToConstant: TaskMenuMetrics.paneDividerWidth),
+            editorPlaceholder.centerXAnchor.constraint(equalTo: editorColumn.centerXAnchor, constant: TaskMenuMetrics.paneDividerWidth / 2),
+            editorPlaceholder.centerYAnchor.constraint(equalTo: editorColumn.centerYAnchor)
+        ])
+    }
+
+    private func applyEditorBesideLayout() {
+        if showsEditorBeside {
+            buildEditorColumnIfNeeded()
+        }
+        contentView.keepsSelectionWhenOpening = showsEditorBeside
+        editorColumn.isHidden = !showsEditorBeside
+        listPageWidthConstraint?.constant = showsEditorBeside
+            ? -(TaskMenuMetrics.popoverWidth + TaskMenuMetrics.paneDividerWidth)
+            : 0
+        if showsEditorBeside {
+            // The editor now lives beside the list; a pushed one would cover it.
+            if let detail = detailController {
+                listPageView.isHidden = false
+                listLeadingConstraint?.constant = 0
+                removeDetail(detail)
+                isTransitioningDetail = false
+            }
+            updateEmbeddedEditor(for: contentView.selectedTasks)
+        } else {
+            removeEmbeddedEditor(saving: true)
+        }
+    }
+
+    /// One selected task gets the editor; none or several get the placeholder.
+    private func updateEmbeddedEditor(for tasks: [TaskItem]) {
+        guard showsEditorBeside else { return }
+        if tasks.count == 1, let task = tasks.first {
+            if embeddedDetail?.taskID == task.id { return }
+            removeEmbeddedEditor(saving: true)
+            let detail = TaskDetailAppKitViewController(appState: appState, pane: pane, task: task) { [weak self] in
+                self?.closeEmbeddedEditor()
+            }
+            detail.hidesBackButton = true
+            addChild(detail)
+            let detailView = detail.view
+            detailView.translatesAutoresizingMaskIntoConstraints = false
+            editorColumn.addSubview(detailView)
+            NSLayoutConstraint.activate([
+                detailView.topAnchor.constraint(equalTo: editorColumn.topAnchor),
+                detailView.bottomAnchor.constraint(equalTo: editorColumn.bottomAnchor),
+                detailView.trailingAnchor.constraint(equalTo: editorColumn.trailingAnchor),
+                detailView.widthAnchor.constraint(equalToConstant: TaskMenuMetrics.popoverWidth)
+            ])
+            embeddedDetail = detail
+            editorPlaceholder.isHidden = true
+        } else {
+            removeEmbeddedEditor(saving: true)
+            editorPlaceholderLabel.stringValue = tasks.isEmpty ? "No task selected" : "\(tasks.count) tasks selected"
+            editorPlaceholder.isHidden = false
+        }
+    }
+
+    private func removeEmbeddedEditor(saving: Bool) {
+        guard let detail = embeddedDetail else { return }
+        if saving {
+            detail.saveIfEdited()
+        }
+        detail.view.removeFromSuperview()
+        detail.removeFromParent()
+        embeddedDetail = nil
+    }
+
+    /// Done, Delete or a move in the editor: it has already saved, so it
+    /// goes without saving again, and the selection is cleared.
+    private func closeEmbeddedEditor() {
+        removeEmbeddedEditor(saving: false)
+        contentView.selectTasks(withIDs: [])
+        updateEmbeddedEditor(for: [])
+    }
+
+    // MARK: - Multi-Selection
+
+    private func buildSelectionActionBar() {
+        selectionActionBar.identifier = NSUserInterfaceItemIdentifier("selectionActionBar")
+        selectionActionBar.orientation = .horizontal
+        selectionActionBar.alignment = .centerY
+        selectionActionBar.spacing = 2
+        selectionActionBar.edgeInsets = NSEdgeInsets(top: 4, left: 12, bottom: 4, right: 8)
+        selectionActionBar.addArrangedSubview(selectionCountLabel)
+        selectionActionBar.addArrangedSubview(TaskMenuAppKit.spacer())
+        let buttons: [(String, String, () -> Void)] = [
+            ("checkmark.circle", "Mark selected done", { [weak self] in
+                guard let self else { return }
+                setSelection(contentView.selectedTasks, completed: true)
+            }),
+            ("circle", "Mark selected not done", { [weak self] in
+                guard let self else { return }
+                setSelection(contentView.selectedTasks, completed: false)
+            }),
+            ("arrow.turn.up.right", "Move selected to", { [weak self] in
+                self?.showMoveMenuFromActionBar()
+            }),
+            ("trash", "Delete selected", { [weak self] in
+                guard let self else { return }
+                requestDelete(contentView.selectedTasks)
+            })
+        ]
+        for (symbol, label, action) in buttons {
+            let button = TaskMenuActionButton(symbolName: symbol, pointSize: 14, accessibilityDescription: label, onPress: action)
+            button.setAccessibilityLabel(label)
+            if symbol == "arrow.turn.up.right" {
+                selectionMoveButton = button
+            }
+            button.widthAnchor.constraint(equalToConstant: 28).isActive = true
+            button.heightAnchor.constraint(equalToConstant: 24).isActive = true
+            selectionActionBar.addArrangedSubview(button)
+        }
+        let separator = TaskMenuAppKit.separator()
+        selectionActionBarSeparator = separator
+        listPageView.addArrangedSubview(separator)
+        listPageView.addArrangedSubview(selectionActionBar)
+        updateSelectionActionBar()
+    }
+
+    /// From two selected tasks, outside tiny (which uses "…" instead).
+    private func updateSelectionActionBar() {
+        let count = contentView.selectedTasks.count
+        let isShown = count > 1 && !isTiny
+        selectionCountLabel.stringValue = "\(count) selected"
+        selectionActionBar.isHidden = !isShown
+        selectionActionBarSeparator?.isHidden = !isShown
+    }
+
+    private func selectionDidChange(_ tasks: [TaskItem]) {
+        updateSelectionActionBar()
+        updateEmbeddedEditor(for: tasks)
+    }
+
+    private func setSelection(_ tasks: [TaskItem], completed: Bool) {
+        guard !tasks.isEmpty else { return }
+        Task { [appState, pane] in
+            _ = await appState.setTasksCompleted(completed, tasks, in: pane)
+        }
+    }
+
+    private func moveMenu(for tasks: [TaskItem]) -> NSMenu? {
+        let destinations = appState.taskLists.filter { $0.id != pane.selectedListId }
+        guard !destinations.isEmpty else { return nil }
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        for list in destinations {
+            menu.addItem(ClosureMenuItem(title: list.title) { [weak self] in
+                guard let self else { return }
+                removeEmbeddedEditor(saving: true)
+                contentView.selectTasks(withIDs: [])
+                Task { [appState, pane] in
+                    _ = await appState.moveTasks(tasks, toList: list.id, from: pane)
+                }
+            })
+        }
+        return menu
+    }
+
+    private func showMoveMenuFromActionBar() {
+        guard let menu = moveMenu(for: contentView.selectedTasks),
+              let button = selectionMoveButton
+        else {
+            return
+        }
+        // The bar is at the bottom of the window: open the menu above it.
+        let y = button.isFlipped ? -menu.size.height - 4 : button.bounds.height + menu.size.height + 4
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: y), in: button)
+    }
+
+    /// One confirmation naming the count, then the deletion.
+    private func requestDelete(_ tasks: [TaskItem]) {
+        guard !tasks.isEmpty else { return }
+        confirmDeletion(tasks.count) { [weak self] confirmed in
+            guard let self, confirmed else { return }
+            removeEmbeddedEditor(saving: false)
+            contentView.selectTasks(withIDs: [])
+            Task { [appState, pane] in
+                _ = await appState.deleteTasks(tasks, in: pane)
+            }
+        }
+    }
+
+    private func showDeleteConfirmation(count: Int, completion: @escaping @MainActor (Bool) -> Void) {
+        let alert = NSAlert()
+        alert.messageText = count == 1 ? "Delete this task?" : "Delete \(count) tasks?"
+        alert.informativeText = count == 1
+            ? "The task and its subtasks will be deleted."
+            : "These tasks and their subtasks will be deleted."
+        alert.alertStyle = .warning
+        let deleteButton = alert.addButton(withTitle: "Delete")
+        deleteButton.hasDestructiveAction = true
+        alert.addButton(withTitle: "Cancel")
+        if let window = view.window {
+            alert.beginSheetModal(for: window) { response in
+                MainActor.assumeIsolated {
+                    completion(response == .alertFirstButtonReturn)
+                }
+            }
+        } else {
+            completion(alert.runModal() == .alertFirstButtonReturn)
+        }
+    }
+
+    /// `--select <n>`: once the first tasks arrive.
+    private func applyInitialSelectionIfNeeded() {
+        guard !hasAppliedInitialSelection,
+              let count = initialSelectionCount,
+              !pane.tasks.isEmpty
+        else {
+            return
+        }
+        hasAppliedInitialSelection = true
+        let ids = TaskListPresentation.incompleteRootTasks(from: appState, pane: pane).prefix(count).map(\.id)
+        selectTasks(withIDs: Array(ids))
     }
 
     private func applyTinyLayout() {
         fullLayoutOnlyViews.forEach { $0.isHidden = isTiny }
         headerView.isTiny = isTiny
         contentView.isTiny = isTiny
+        updateSelectionActionBar()
     }
 
     // MARK: - Main Menu Actions
@@ -367,8 +696,42 @@ final class TaskListAppKitViewController: NSViewController {
     }
 
     private func configureContentView(_ contentView: TaskListContentView) {
+        // Multi-select is a window feature; the popover keeps one selection.
+        contentView.allowsMultipleSelection = isInResizableWindow
         contentView.onOpenTask = { [weak self] task in
-            self?.presentTaskDetail(for: task)
+            guard let self else { return }
+            if showsEditorBeside {
+                updateEmbeddedEditor(for: [task])
+            } else {
+                presentTaskDetail(for: task)
+            }
+        }
+        contentView.onActivateTask = { [weak self] task in
+            guard let self else { return }
+            if showsEditorBeside {
+                updateEmbeddedEditor(for: [task])
+                embeddedDetail?.focusTitleField()
+            } else {
+                presentTaskDetail(for: task)
+            }
+        }
+        contentView.onSelectionChange = { [weak self] tasks in
+            self?.selectionDidChange(tasks)
+        }
+        contentView.onToggleSelection = { [weak self] tasks in
+            self?.setSelection(tasks, completed: TaskSelectionRules.completionTarget(for: tasks))
+        }
+        contentView.onDeleteSelection = { [weak self] tasks in
+            self?.requestDelete(tasks)
+        }
+        contentView.selectionMenu = { [weak self] _ in
+            guard let self else { return nil }
+            let items = selectionMenuItems()
+            guard !items.isEmpty else { return nil }
+            let menu = NSMenu()
+            menu.autoenablesItems = false
+            items.forEach(menu.addItem)
+            return menu
         }
         contentView.onToggleTask = { [appState, pane] task in
             Task {
@@ -540,6 +903,7 @@ final class TaskListAppKitViewController: NSViewController {
             expandedCompletedSubtaskParentIDs: expandedCompletedSubtaskParentIDs,
             addingSubtaskParentID: addingSubtaskParentID
         )
+        applyInitialSelectionIfNeeded()
     }
 
     private func selectList(_ listID: String) {

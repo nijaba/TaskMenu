@@ -447,6 +447,12 @@ final class TaskListHeaderView: NSView {
         let menu = NSMenu()
         menu.autoenablesItems = false
 
+        let selectionItems = selectionMenuItems?() ?? []
+        if !selectionItems.isEmpty {
+            selectionItems.forEach(menu.addItem)
+            menu.addItem(.separator())
+        }
+
         switch windowMenuItem {
         case .none:
             break

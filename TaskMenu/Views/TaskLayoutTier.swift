@@ -1,21 +1,22 @@
 import CoreGraphics
 
 /// Layout of the resizable window, chosen from its content size. The
-/// popover is always `.compact`. In this release `.wide` and `.twoLists`
-/// render like `.compact`, stretched; only the tiers and thresholds exist.
+/// popover is always `.compact`.
 enum TaskLayoutTier: Equatable, Sendable, CaseIterable {
     /// Under 240 pt wide or 200 pt tall: list name, count, one-line rows.
     case tiny
-    /// 240–480 pt: the popover's layout.
+    /// 240–560 pt: the popover's layout.
     case compact
-    /// 480–800 pt.
+    /// 560–800 pt: the list with the task editor beside it.
     case wide
-    /// 800 pt and up.
+    /// 800 pt and up: two lists side by side when that setting is on,
+    /// otherwise like `.wide`.
     case twoLists
 
     static let tinyMaximumWidth: CGFloat = 240
     static let tinyMaximumHeight: CGFloat = 200
-    static let wideMinimumWidth: CGFloat = 480
+    /// Room for the 320 pt editor beside a usable list.
+    static let wideMinimumWidth: CGFloat = 560
     static let twoListsMinimumWidth: CGFloat = 800
     /// How far past a boundary the size must go to leave the previous tier,
     /// so a window resting on a boundary does not flicker between two.

@@ -51,11 +51,35 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
 
     var isDueDateCalendarOpen: Bool { dueDateCalendarOverlay != nil }
 
-    /// Saves typed changes without leaving; used when the editor beside the
-    /// list switches to another task.
-    func saveIfEdited() {}
+    /// Beside the list (wide tier) there is nothing to go back to.
+    var hidesBackButton = false
+    var taskID: String { task.id }
 
-    func focusTitleField() {}
+    /// Saves typed changes without leaving; used when the editor beside the
+    /// list switches to another task or goes away. Does nothing when the
+    /// title, notes and due day are unchanged.
+    func saveIfEdited() {
+        guard isViewLoaded else { return }
+        let original = task
+        let edited = editedTaskFromFields()
+        task = original
+        let dueDay: (TaskItem) -> String? = { item in
+            item.dueDate.map { DateFormatting.formatGoogleTaskDueDate($0) }
+        }
+        guard edited.title != original.title
+            || edited.notes != original.notes
+            || dueDay(edited) != dueDay(original)
+        else {
+            return
+        }
+        Task { [appState, pane] in
+            await appState.updateTask(edited, in: pane)
+        }
+    }
+
+    func focusTitleField() {
+        view.window?.makeFirstResponder(titleField)
+    }
 
     init(appState: AppState, pane: TaskListPane? = nil, task: TaskItem, onDismiss: @escaping () -> Void) {
         self.appState = appState
@@ -127,6 +151,7 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         // Keep long list names from colliding with the centered title.
         backButton.cell?.lineBreakMode = .byTruncatingTail
         backButton.widthAnchor.constraint(lessThanOrEqualToConstant: 110).isActive = true
+        backButton.isHidden = hidesBackButton
         stack.addArrangedSubview(backButton)
 
         stack.addArrangedSubview(TaskMenuAppKit.spacer())
