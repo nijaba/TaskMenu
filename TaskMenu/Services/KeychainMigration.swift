@@ -95,6 +95,17 @@ struct KeychainMigration: KeychainMigrationCoordinating {
     // MARK: - Private
 
     private func migrate(key: String, into sharedKeychain: any KeychainServiceProtocol) -> KeychainItemMigrationState {
+        // Once the shared location has an account index, its sign-ins live
+        // under per-account keys (`AccountKeychainMigration`). A legacy item
+        // can then only be stale: copying it to the unqualified shared key
+        // would make it look like a newer sign-in, so just remove it.
+        if Self.read(sharedKeychain, key: GoogleAccountKeychain.indexKey) != nil {
+            if Self.read(legacyKeychain, key: key) != nil {
+                try? legacyKeychain.delete(key: key)
+            }
+            return .alreadyShared
+        }
+
         // Shared copies always win. If one already exists (a previous run
         // finished this key, or the widget refreshed and wrote a new
         // value), never overwrite it with a possibly-stale legacy value —

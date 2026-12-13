@@ -88,6 +88,7 @@ final class WidgetAccountKeychainTests: XCTestCase {
     func testTimelineAuthRejectionRemovesOnlyTheDefaultAccount() async throws {
         let keychain = try twoAccounts()
         let store = TaskWidgetSnapshotStore(directoryURL: tempDirectory)
+        try store.setAuthentication(.signedIn)
         let api = FakeTasksAPI()
         api.listTasksResult = .failure(APIError.unauthorized)
 

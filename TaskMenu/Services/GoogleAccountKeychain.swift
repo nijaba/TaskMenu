@@ -4,10 +4,11 @@ import Foundation
 enum GoogleCredentialLocation: Equatable, Sendable {
     /// The unqualified keys (`refresh_token`, …): a sign-in or an upgraded
     /// install whose Google account ID is not known yet, or nothing at all
-    /// when signed out.
+    /// when signed out. `AccountKeychainMigration` moves these under their
+    /// account as soon as the ID is known.
     case pending
     /// The keys of one account, suffixed with its stable Google account ID
-    /// (the OpenID `sub`, never the email).
+    /// (the OpenID `sub`, never the email, which can change).
     case account(String)
 }
 
@@ -21,12 +22,22 @@ struct GoogleAccountIndex: Codable, Equatable, Sendable {
         self.defaultAccountID = defaultAccountID
     }
 
+    /// The stored default when it is still listed, else the first account.
     var resolvedDefaultAccountID: String? {
-        nil // stub
+        if let defaultAccountID, accountIDs.contains(defaultAccountID) {
+            return defaultAccountID
+        }
+        return accountIDs.first
     }
 }
 
-/// Per-account OAuth items and the account index, in one Keychain location.
+/// Per-account OAuth items and the account index, in one Keychain location
+/// (the shared access group in signed builds). Foundation only: compiled
+/// into both the app and `TaskMenuWidget`.
+///
+/// Every item goes through the given `KeychainServiceProtocol`, so the
+/// location rules of `KeychainService` (explicit access group, never an
+/// unqualified data-protection query) apply unchanged.
 struct GoogleAccountKeychain: Sendable {
     static let indexKey = "account_index"
     static let credentialKeys = [
@@ -42,35 +53,99 @@ struct GoogleAccountKeychain: Sendable {
         self.keychain = keychain
     }
 
+    /// Google's `sub` is a numeric string; accept letters, digits, `_` and
+    /// `-` so a key name can never be ambiguous (no `.`, no spaces).
     static func isValidAccountID(_ accountID: String) -> Bool {
-        false // stub
+        !accountID.isEmpty && accountID.unicodeScalars.allSatisfy { scalar in
+            scalar.isASCII && (CharacterSet.alphanumerics.contains(scalar) || scalar == "_" || scalar == "-")
+        }
     }
 
     static func key(_ baseKey: String, for location: GoogleCredentialLocation) -> String {
-        baseKey // stub
+        switch location {
+        case .pending:
+            return baseKey
+        case .account(let accountID):
+            return "\(baseKey).\(accountID)"
+        }
     }
 
+    // MARK: - Index
+
+    /// `nil` when there is no index, or it cannot be read or decoded.
     func readIndex() -> GoogleAccountIndex? {
-        nil // stub
+        guard let data = (try? keychain.read(key: Self.indexKey)) ?? nil else { return nil }
+        return try? JSONDecoder().decode(GoogleAccountIndex.self, from: data)
     }
 
+    /// Saves the index and reads it back; an empty index deletes the item.
     func writeIndex(_ index: GoogleAccountIndex) throws {
-        // stub
+        guard !index.accountIDs.isEmpty else {
+            try keychain.delete(key: Self.indexKey)
+            return
+        }
+        let data = try JSONEncoder().encode(index)
+        try keychain.save(key: Self.indexKey, data: data)
+        guard readIndex() == index else {
+            throw KeychainError.unexpectedData
+        }
     }
 
+    // MARK: - Locations
+
+    /// Where the current sign-in is read from: an unqualified sign-in that
+    /// is not migrated yet wins (it is always the newest), then the default
+    /// account, else `.pending` (signed out).
     func activeLocation() -> GoogleCredentialLocation {
-        .pending // stub
+        if hasRefreshToken(at: .pending) {
+            return .pending
+        }
+        if let accountID = readIndex()?.resolvedDefaultAccountID {
+            return .account(accountID)
+        }
+        return .pending
     }
 
+    func hasRefreshToken(at location: GoogleCredentialLocation) -> Bool {
+        let key = Self.key(SharedConstants.Keychain.refreshTokenKey, for: location)
+        guard let value = (try? keychain.readString(key: key)) ?? nil else { return false }
+        return !value.isEmpty
+    }
+
+    // MARK: - Removal
+
+    /// Deletes one account's items, then drops it from the index (the
+    /// default moves to the first remaining account). Other accounts are
+    /// never touched. Items go first so a crash never leaves credentials of
+    /// an account the index no longer lists.
     func removeAccount(_ accountID: String) throws {
-        // stub
+        try deleteItems(at: .account(accountID))
+        guard var index = readIndex() else { return }
+        index.accountIDs.removeAll { $0 == accountID }
+        if index.defaultAccountID == accountID {
+            index.defaultAccountID = index.accountIDs.first
+        }
+        try writeIndex(index)
     }
 
+    /// Clears one location: the unqualified items, or one whole account.
     func clear(_ location: GoogleCredentialLocation) throws {
-        // stub
+        switch location {
+        case .pending:
+            try deleteItems(at: .pending)
+        case .account(let accountID):
+            try removeAccount(accountID)
+        }
     }
 
+    /// Clears whatever `activeLocation()` reads from.
     func clearActiveCredentials() throws {
-        // stub
+        try clear(activeLocation())
+    }
+
+    private func deleteItems(at location: GoogleCredentialLocation) throws {
+        for baseKey in Self.credentialKeys {
+            try keychain.delete(key: Self.key(baseKey, for: location))
+        }
     }
 }

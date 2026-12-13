@@ -7,6 +7,9 @@
 
 ## Unreleased
 
+### Changed
+- Sign-in credentials are now stored per Google account in the Keychain, the groundwork for multiple accounts. Existing sign-ins move over automatically on first launch and nothing changes on screen.
+
 ## v1.7.0 (2026-10-19)
 
 ### Added

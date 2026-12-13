@@ -74,7 +74,7 @@ enum TaskWidgetCompletionCoordinator {
         do {
             _ = try await api.setTaskCompleted(listId: listID, taskId: taskID)
         } catch APIError.unauthorized {
-            try? keychain.deleteAll()
+            try? GoogleAccountKeychain(keychain: keychain).clearActiveCredentials()
             let cleared = (try? store.clear()) != nil
             return TaskWidgetCompletionOutcome(result: .authFailure, sharedStateChanged: cleared)
         } catch {

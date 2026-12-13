@@ -28,11 +28,15 @@ actor WidgetGoogleAccessTokenProvider: AccessTokenProviding {
     }
 
     func validAccessToken() async throws -> String {
-        if let cached = cachedAccessTokenIfValid() {
+        // The default account (or a sign-in the app has not moved under its
+        // account yet), resolved on every call: the app may have migrated
+        // or switched accounts since the last one.
+        let location = GoogleAccountKeychain(keychain: keychain).activeLocation()
+        if let cached = cachedAccessTokenIfValid(at: location) {
             return cached
         }
 
-        guard let refreshToken = try keychain.readString(key: SharedConstants.Keychain.refreshTokenKey),
+        guard let refreshToken = try keychain.readString(key: Self.key(SharedConstants.Keychain.refreshTokenKey, location)),
               !refreshToken.isEmpty else {
             throw APIError.unauthorized
         }
@@ -44,7 +48,7 @@ actor WidgetGoogleAccessTokenProvider: AccessTokenProviding {
 
         let task = Task<String, any Error> {
             defer { self.refreshTask = nil }
-            return try await self.performRefresh(refreshToken: refreshToken)
+            return try await self.performRefresh(refreshToken: refreshToken, location: location)
         }
         refreshTask = task
         return try await task.value
@@ -52,15 +56,19 @@ actor WidgetGoogleAccessTokenProvider: AccessTokenProviding {
 
     // MARK: - Private
 
-    private func cachedAccessTokenIfValid() -> String? {
+    private static func key(_ baseKey: String, _ location: GoogleCredentialLocation) -> String {
+        GoogleAccountKeychain.key(baseKey, for: location)
+    }
+
+    private func cachedAccessTokenIfValid(at location: GoogleCredentialLocation) -> String? {
         // `try?` on an already-Optional-returning throw flattens to a single
         // Optional (SE-0230): a thrown error and a stored nil both read as
         // `nil` here, which is the right behavior either way.
-        guard let token = try? keychain.readString(key: SharedConstants.Keychain.accessTokenKey),
+        guard let token = try? keychain.readString(key: Self.key(SharedConstants.Keychain.accessTokenKey, location)),
               !token.isEmpty else {
             return nil
         }
-        guard let expirationString = try? keychain.readString(key: SharedConstants.Keychain.expirationKey),
+        guard let expirationString = try? keychain.readString(key: Self.key(SharedConstants.Keychain.expirationKey, location)),
               let interval = Double(expirationString) else {
             return nil
         }
@@ -69,30 +77,31 @@ actor WidgetGoogleAccessTokenProvider: AccessTokenProviding {
         return token
     }
 
-    private func performRefresh(refreshToken: String) async throws -> String {
+    private func performRefresh(refreshToken: String, location: GoogleCredentialLocation) async throws -> String {
         do {
             let result = try await refresher.refresh(refreshToken: refreshToken)
-            persist(result: result)
+            persist(result: result, at: location)
             return result.accessToken
         } catch GoogleTokenRefresherError.definitiveRejection {
-            try? keychain.deleteAll()
+            // Only this sign-in: other accounts keep their items.
+            try? GoogleAccountKeychain(keychain: keychain).clear(location)
             throw APIError.unauthorized
         } catch GoogleTokenRefresherError.transient(let apiError) {
             throw apiError
         }
     }
 
-    private func persist(result: GoogleTokenRefresherResult) {
+    private func persist(result: GoogleTokenRefresherResult, at location: GoogleCredentialLocation) {
         do {
-            try keychain.save(key: SharedConstants.Keychain.accessTokenKey, string: result.accessToken)
+            try keychain.save(key: Self.key(SharedConstants.Keychain.accessTokenKey, location), string: result.accessToken)
             try keychain.save(
-                key: SharedConstants.Keychain.expirationKey,
+                key: Self.key(SharedConstants.Keychain.expirationKey, location),
                 string: String(result.expiration.timeIntervalSince1970)
             )
             // Google omits the refresh token on most refreshes; when that
             // happens, keep the one already stored rather than clearing it.
             if let newRefreshToken = result.refreshToken {
-                try keychain.save(key: SharedConstants.Keychain.refreshTokenKey, string: newRefreshToken)
+                try keychain.save(key: Self.key(SharedConstants.Keychain.refreshTokenKey, location), string: newRefreshToken)
             }
         } catch {
             // Best-effort persistence: the freshly refreshed access token is
