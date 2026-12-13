@@ -251,10 +251,15 @@ final class GoogleAuthService: Sendable {
             legacyKeychain: legacyKeychain,
             sharedKeychain: SharedConstants.keychainAccessGroup != nil ? keychain : nil
         )
-        migrationCoordinator.migrateIfNeeded()
-        self.accountMigration.migrateIfNeeded()
-
-        credentialLocation = accounts.activeLocation()
+        if let startingLocation {
+            // One account among several, or an account being added: the
+            // app's main sign-in already ran the migrations.
+            credentialLocation = startingLocation
+        } else {
+            migrationCoordinator.migrateIfNeeded()
+            self.accountMigration.migrateIfNeeded()
+            credentialLocation = accounts.activeLocation()
+        }
         loadTokens()
     }
 
@@ -277,7 +282,9 @@ final class GoogleAuthService: Sendable {
             URLQueryItem(name: "code_challenge", value: codeChallenge),
             URLQueryItem(name: "code_challenge_method", value: "S256"),
             URLQueryItem(name: "access_type", value: "offline"),
-            URLQueryItem(name: "prompt", value: "consent"),
+            // `select_account` shows Google's account chooser (Add Account);
+            // `consent` is what returns a refresh token every time.
+            URLQueryItem(name: "prompt", value: selectAccount ? "consent select_account" : "consent"),
             URLQueryItem(name: "state", value: state),
             URLQueryItem(name: "nonce", value: nonce),
         ]
@@ -322,19 +329,44 @@ final class GoogleAuthService: Sendable {
         return revocationSucceeded
     }
 
-    func signOut() {
+    /// Google refused the refresh token. A sign-in not yet tied to an
+    /// account is signed out as before. An account keeps its index entry and
+    /// profile, so it can be listed as needing to sign in again, and loses
+    /// only its tokens.
+    private func expireCredentials() {
+        guard case .account = credentialLocation else {
+            signOut()
+            return
+        }
+        accessToken = nil
+        refreshToken = nil
+        tokenExpiration = nil
+        for baseKey in [
+            Constants.Keychain.accessTokenKey,
+            Constants.Keychain.refreshTokenKey,
+            Constants.Keychain.expirationKey,
+        ] {
+            try? keychain.delete(key: credentialKey(baseKey))
+        }
+    }
+
+    /// Signs this account out. `includingPendingSignIn` also clears the
+    /// unqualified items when this service is on an account: the app's
+    /// global Sign Out does, so a leftover cannot sign it back in. One
+    /// account's removal does not, since a pending sign-in may belong to an
+    /// account being added.
+    func signOut(includingPendingSignIn: Bool = false) {
         accessToken = nil
         refreshToken = nil
         tokenExpiration = nil
         accountProfile = nil
         // Clear this account only (other accounts and the index entries of
-        // other accounts stay), plus any unqualified items, plus the legacy
-        // location, so a copy that a migration has not yet reached cannot
-        // resurrect the session.
-        if case .account = credentialLocation {
-            try? accounts.clear(credentialLocation)
+        // other accounts stay), plus the legacy location, so a copy that a
+        // migration has not yet reached cannot resurrect the session.
+        try? accounts.clear(credentialLocation)
+        if includingPendingSignIn {
+            try? accounts.clear(.pending)
         }
-        try? accounts.clear(.pending)
         try? legacyKeychain.deleteAll()
         credentialLocation = .pending
         nextAccountIDLookup = nil
@@ -482,7 +514,7 @@ final class GoogleAuthService: Sendable {
             tokenExpiration = result.expiration
             saveTokens()
         } catch GoogleTokenRefresherError.definitiveRejection {
-            signOut()
+            expireCredentials()
             throw APIError.unauthorized
         } catch GoogleTokenRefresherError.transient(let apiError) {
             // Transient failures (5xx, 429, undecodable bodies, network) must not destroy the stored refresh token.

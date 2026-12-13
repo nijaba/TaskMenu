@@ -423,8 +423,9 @@ final class TaskListAppKitViewController: NSViewController {
         closeNewListComposer()
         resetPerListUIState()
         quickAddView.focusField()
+        let newListAccountID = headerView.newListAccountID
         Task { [appState, pane] in
-            await appState.createTaskList(title: title, in: pane)
+            await appState.createTaskList(title: title, in: pane, accountID: newListAccountID)
         }
     }
 
@@ -464,7 +465,8 @@ final class TaskListAppKitViewController: NSViewController {
             selectedListID: pane.selectedListId,
             sortOrder: pane.sortOrder,
             isLoading: pane.isLoading,
-            isComposingNewList: isComposingNewList
+            isComposingNewList: isComposingNewList,
+            accounts: appState.accounts
         )
         quickAddView.render(listTitle: listTitle)
         searchBarView.render(

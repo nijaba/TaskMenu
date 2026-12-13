@@ -14,6 +14,28 @@ enum TaskListPicker {
     /// The picker's rows: today's flat list and one "New List…" with a
     /// single account; grouped under each account's email with two or more.
     static func entries(taskLists: [TaskList], accounts: [GoogleAccount]) -> [TaskListPickerEntry] {
-        [] // stub
+        guard accounts.count > 1 else {
+            var entries = taskLists.map { TaskListPickerEntry.list(id: $0.id, title: $0.title) }
+            if !entries.isEmpty { entries.append(.separator) }
+            entries.append(.newList(accountID: nil, title: "New List…"))
+            return entries
+        }
+
+        var entries: [TaskListPickerEntry] = []
+        for account in accounts {
+            let lists = taskLists.filter { ($0.accountID ?? GoogleAccount.pendingID) == account.id }
+            guard !lists.isEmpty else { continue }
+            entries.append(.header(displayName(of: account)))
+            entries += lists.map { .list(id: $0.id, title: $0.title) }
+        }
+        if !entries.isEmpty { entries.append(.separator) }
+        for account in accounts where !account.needsSignIn {
+            entries.append(.newList(accountID: account.id, title: "New List in \(displayName(of: account))…"))
+        }
+        return entries
+    }
+
+    static func displayName(of account: GoogleAccount) -> String {
+        account.email ?? "Google Account"
     }
 }

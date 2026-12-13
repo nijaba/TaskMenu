@@ -42,11 +42,11 @@ final class GoogleAccountSession {
     }
 
     var accountID: String? {
-        nil // stub
+        auth?.accountID ?? fixedAccountID
     }
 
     var email: String? {
-        nil // stub
+        auth?.accountProfile?.displayEmail ?? fixedEmail
     }
 }
 
@@ -70,15 +70,15 @@ protocol GoogleAccountProviding: AnyObject {
 enum GoogleAccountError: LocalizedError, Equatable {
     /// Google did not say which account signed in.
     case accountNotIdentified
-    /// Accounts can only be added to a signed-in, non-demo app.
-    case cannotAddAccount
+    /// The current sign-in has not been tied to its account yet.
+    case accountNotReady
 
     var errorDescription: String? {
         switch self {
         case .accountNotIdentified:
             return "Google didn't say which account signed in. Please try again."
-        case .cannotAddAccount:
-            return "Sign in first, then add another account."
+        case .accountNotReady:
+            return "TaskMenu is still setting up this account. Try again in a moment."
         }
     }
 }

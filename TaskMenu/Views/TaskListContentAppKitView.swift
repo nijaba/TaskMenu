@@ -101,7 +101,8 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
         let newCollapsedTaskIDs = isSearching ? [] : pane.collapsedTaskIDs
         self.expandedCompletedSubtaskParentIDs = expandedCompletedSubtaskParentIDs
         self.addingSubtaskParentID = addingSubtaskParentID
-        moveDestinationLists = appState.taskLists.filter { $0.id != pane.selectedListId }
+        // Same account only: Google Tasks cannot move a task between accounts.
+        moveDestinationLists = appState.moveDestinationLists(in: pane)
 
         let contextKey = "\(pane.selectedListId ?? "")|\(pane.searchText)|\(pane.sortOrder.rawValue)"
         let animated = hasRenderedOnce

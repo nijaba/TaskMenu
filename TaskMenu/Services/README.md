@@ -17,6 +17,7 @@ Services isolate external systems and side effects from views. Keep protocols na
 - `GitHubUpdateChecker.swift` - GitHub Releases latest-version lookup, semantic-version comparison, and the update-check protocol used by Settings and launch alerts. Also holds `DisabledUpdateChecker` for Mac App Store builds and the `--testing-window` fakes. `GitHubUpdateChecker` is wrapped in `#if !APP_STORE_BUILD`.
 - `KeychainService.swift` - Sendable wrapper around Security framework item CRUD. An explicit `accessGroup` targets only that group in the data-protection keychain (device-only accessibility); no group targets only the file-based login keychain used by the released pre-widget app. Never issue an unqualified data-protection query: omitting the access group searches every accessible group, so legacy cleanup could delete shared credentials. Only `KeychainMigration` moves items between these disjoint locations. Shared to `TaskMenuWidget`.
 - `DueDateNotificationService.swift` - UserNotifications abstraction and due-date reminder syncing.
+- `KeychainGoogleAccountProvider.swift` - app-only `GoogleAccountProviding` over `GoogleAccountKeychain`: a `GoogleAuthService` per stored account (`startingLocation: .account(id)`, no migrations), Add Account (`signIn(selectAccount: true)` on the unqualified keys, then `AccountKeychainMigration` moves it under its account), removal through `disconnect()`, and the index order and default.
 - `MetricKitService.swift` - local persistence of delivered and past MetricKit payloads.
 
 ## OAuth And Token Handling
@@ -41,11 +42,16 @@ Services isolate external systems and side effects from views. Keep protocols na
 
 ## Accounts
 
-- Each Google account's access token, refresh token, expiry and profile live under keys suffixed with its stable Google account ID (the OpenID `sub` from userinfo, never the email), e.g. `refresh_token.<sub>`. The `account_index` item lists the account IDs in order and the default one. Today only the default account is used; there is no UI for more yet.
+- Each Google account's access token, refresh token, expiry and profile live under keys suffixed with its stable Google account ID (the OpenID `sub` from userinfo, never the email), e.g. `refresh_token.<sub>`. The `account_index` item lists the account IDs in order and the default one. The app uses every account in the index (see `TaskMenu/Models/README.md`, "Accounts"); the widget still uses only the default one.
 - A sign-in whose account ID is not known yet lives under the unqualified keys (`.pending`) and is the active location until migrated. New sign-ins are saved there, then moved once `refreshAccountProfile()` returns a profile with `sub`.
 - Profiles saved before accounts have no `sub`. `validAccessToken()` then looks it up from userinfo once (the token it returns is unchanged, and a failed lookup never fails the call), and retries a failed lookup no sooner than five minutes later (clock injected as `now`). A sign-in with no stored profile at all stays pending until the next `refreshAccountProfile()`; it works exactly as before meanwhile.
 - `WidgetGoogleAccessTokenProvider` resolves `activeLocation()` on every call and reads, refreshes and, on a definitive rejection, clears only that location. The widget's timeline and completion paths clear only the active account on `APIError.unauthorized`.
 - Downgrading to a release from before accounts finds no unqualified items and shows the sign-in screen.
+- `GoogleAuthService(startingLocation:)` opens one given location without running either migration: how `KeychainGoogleAccountProvider` opens each stored account, and `.pending` for an account being added.
+- `signIn(selectAccount: true)` sends `prompt=consent select_account`, so Google shows its account chooser (Add Account); a normal sign-in keeps `prompt=consent`.
+- `signOut()` clears its own location only. `signOut(includingPendingSignIn: true)`, used by the app's global Sign Out and Disconnect, also clears the unqualified items.
+- A definitive refresh rejection on an account deletes that account's tokens but keeps its profile and index entry, so the app can show it as needing to sign in again. A pending sign-in is signed out as before.
+- The index is encoded with sorted keys, so the same index always gives the same bytes.
 
 ## Google Tasks API
 
@@ -62,7 +68,8 @@ Services isolate external systems and side effects from views. Keep protocols na
 
 ## Notifications And Metrics
 
-- Due-date notifications are list-scoped using `DueDateNotificationService.identifier(forTaskID:listID:)`.
+- Due-date notifications are list-scoped using `DueDateNotificationService.identifier(forTaskID:listID:accountID:)`: `<prefix>.<accountID>.<listID>.<taskID>` for a list with an account, `<prefix>.<listID>.<taskID>` otherwise. A list with an account also owns the identifiers from before accounts: sync replaces such a pending reminder and treats a delivered or recorded one as already fired, and `removeNotifications(forTaskIDs:inListID:)` removes both forms.
+- `syncNotifications(for:in:accountName:)` adds the account in parentheses to the reminder text when given; `AppState` gives it only with two or more accounts. The two-argument form passes nil.
 - Notification sync removes stale pending notifications for the active list; delivered notifications are removed only for tasks that are completed, gone, or no longer dated — never for still-incomplete overdue tasks. Sync work is serialized internally (FIFO), and at most 60 requests are scheduled per sync (soonest fire dates first) to stay under the system's 64-pending cap.
 - Reminder timing is 9 AM local time for future due dates, or an immediate short interval when today's 9 AM has passed.
 - MetricKit payloads are written under Application Support. Leave upload behavior unimplemented unless privacy and consent are explicitly handled.

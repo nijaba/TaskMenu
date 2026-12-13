@@ -9,6 +9,9 @@ final class TaskListHeaderView: NSView {
     var onSelectSortOrder: ((TaskSortOrder) -> Void)?
     /// "New List…" was chosen from the list picker.
     var onBeginNewList: (() -> Void)?
+    /// The account of the "New List…" item last chosen; nil with one
+    /// account.
+    private(set) var newListAccountID: String?
     /// Enter in the inline new-list field with a trimmed, non-empty title.
     var onCommitNewList: ((String) -> Void)?
     /// Escape or an empty Enter in the inline new-list field.
@@ -69,6 +72,8 @@ final class TaskListHeaderView: NSView {
     private let refreshSpinner = NSProgressIndicator()
     private var refreshSpinnerStopTask: Task<Void, Never>?
     private var representedListIDs: [Int: String] = [:]
+    /// Each "New List…" item's account ("" for the single-account item).
+    private var newListAccountIDs: [ObjectIdentifier: String] = [:]
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -86,11 +91,12 @@ final class TaskListHeaderView: NSView {
         selectedListID: String?,
         sortOrder: TaskSortOrder,
         isLoading: Bool,
-        isComposingNewList: Bool = false
+        isComposingNewList: Bool = false,
+        accounts: [GoogleAccount] = []
     ) {
         self.sortOrder = sortOrder
         lastSelectedListID = selectedListID
-        rebuildListMenu(taskLists: taskLists, selectedListID: selectedListID)
+        rebuildListMenu(taskLists: taskLists, accounts: accounts, selectedListID: selectedListID)
         listPopup.attributedTitle = headerTitle(listTitle: listTitle)
         // The menu always ends with "New List…", so the picker stays usable
         // with one list, or none.
@@ -257,36 +263,50 @@ final class TaskListHeaderView: NSView {
         onCommitNewList?(title)
     }
 
+    /// Builds the picker from `TaskListPicker.entries`: today's flat menu
+    /// with one account, lists grouped under each account's email with two
+    /// or more.
     private func rebuildListMenu(
         taskLists: [TaskList],
+        accounts: [GoogleAccount],
         selectedListID: String?
     ) {
         representedListIDs = [:]
+        newListAccountIDs = [:]
+        newListMenuItem = nil
         let menu = NSMenu()
         menu.autoenablesItems = false
 
-        for list in taskLists {
-            let item = NSMenuItem(title: list.title, action: nil, keyEquivalent: "")
-            item.target = self
-            item.action = #selector(listMenuItemSelected(_:))
-            item.state = list.id == selectedListID ? .on : .off
-            item.representedObject = list.id
-            menu.addItem(item)
+        for entry in TaskListPicker.entries(taskLists: taskLists, accounts: accounts) {
+            switch entry {
+            case .header(let title):
+                menu.addItem(.sectionHeader(title: title))
+            case .list(let id, let title):
+                let item = NSMenuItem(title: title, action: #selector(listMenuItemSelected(_:)), keyEquivalent: "")
+                item.target = self
+                item.state = id == selectedListID ? .on : .off
+                item.representedObject = id
+                // Indented under its account's header.
+                item.indentationLevel = accounts.count > 1 ? 1 : 0
+                menu.addItem(item)
+            case .separator:
+                menu.addItem(.separator())
+            case .newList(let accountID, let title):
+                // `representedObject` stays nil so `listSelectionChanged(_:)`
+                // never treats it as a list; it is matched by identity.
+                let item = NSMenuItem(title: title, action: #selector(newListMenuItemSelected(_:)), keyEquivalent: "")
+                item.target = self
+                item.isEnabled = true
+                menu.addItem(item)
+                newListAccountIDs[ObjectIdentifier(item)] = accountID ?? ""
+                if newListMenuItem == nil {
+                    newListMenuItem = item
+                }
+            }
         }
-
-        if !taskLists.isEmpty {
-            menu.addItem(.separator())
-        }
-        // `representedObject` stays nil so `listSelectionChanged(_:)` never
-        // treats it as a list; it is matched by identity instead.
-        let newListItem = NSMenuItem(title: "New List…", action: #selector(newListMenuItemSelected(_:)), keyEquivalent: "")
-        newListItem.target = self
-        newListItem.isEnabled = true
-        menu.addItem(newListItem)
-        newListMenuItem = newListItem
 
         listPopup.menu = menu
-        if let selectedIndex = taskLists.firstIndex(where: { $0.id == selectedListID }) {
+        if let selectedIndex = menu.items.firstIndex(where: { ($0.representedObject as? String) == selectedListID }) {
             listPopup.selectItem(at: selectedIndex)
         }
     }
@@ -400,10 +420,11 @@ final class TaskListHeaderView: NSView {
     @objc private func listSelectionChanged(_ sender: NSPopUpButton) {
         if let listID = sender.selectedItem?.representedObject as? String {
             onSelectList?(listID)
-        } else if let selectedItem = sender.selectedItem, selectedItem === newListMenuItem {
+        } else if let selectedItem = sender.selectedItem,
+                  let accountID = newListAccountIDs[ObjectIdentifier(selectedItem)] {
             // AppKit may dispatch through the item's action, the popup's
             // action, or both; the controller side is idempotent.
-            beginNewList()
+            beginNewList(accountID: accountID.isEmpty ? nil : accountID)
         }
     }
 
@@ -413,10 +434,11 @@ final class TaskListHeaderView: NSView {
     }
 
     @objc private func newListMenuItemSelected(_ sender: NSMenuItem) {
-        beginNewList()
+        let accountID = newListAccountIDs[ObjectIdentifier(sender)] ?? ""
+        beginNewList(accountID: accountID.isEmpty ? nil : accountID)
     }
 
-    private func beginNewList() {
+    private func beginNewList(accountID: String?) {
         // The popup just moved its selection to "New List…"; put it back on
         // the current list so nothing flashes when the picker returns.
         if let lastSelectedListID,
@@ -425,6 +447,7 @@ final class TaskListHeaderView: NSView {
         } else {
             listPopup.select(nil)
         }
+        newListAccountID = accountID
         onBeginNewList?()
     }
 }

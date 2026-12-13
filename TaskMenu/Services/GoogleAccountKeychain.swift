@@ -84,7 +84,10 @@ struct GoogleAccountKeychain: Sendable {
             try keychain.delete(key: Self.indexKey)
             return
         }
-        let data = try JSONEncoder().encode(index)
+        // Sorted keys: the same index always gives the same bytes.
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        let data = try encoder.encode(index)
         try keychain.save(key: Self.indexKey, data: data)
         guard readIndex() == index else {
             throw KeychainError.unexpectedData

@@ -7,6 +7,11 @@
 
 ## Unreleased
 
+### Added
+- Several Google accounts at once. Settings > Accounts lists them; Add Account opens Google's account chooser, and each account can be removed, reordered by dragging, or made the default. Lists from every account appear together, grouped under each account's email in the list picker, and either pane can show a list from any account.
+- The menu bar count adds up every account, and due-date reminders come from every account (naming the account when there are several).
+- When one account's sign-in expires, only that account asks to sign in again; the others keep working.
+
 ### Changed
 - Sign-in credentials are now stored per Google account in the Keychain, the groundwork for multiple accounts. Existing sign-ins move over automatically on first launch and nothing changes on screen.
 - Going back to a TaskMenu version from before this change asks you to sign in again.

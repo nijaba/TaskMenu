@@ -102,7 +102,11 @@ enum TaskMenuApp {
     /// `--accounts <n>` in the testing window: how many fake Google
     /// accounts to seed (1 or 2).
     static func testingAccountCount(arguments: [String]) -> Int {
-        1 // stub
+        guard let flagIndex = arguments.firstIndex(of: "--accounts"),
+              arguments.indices.contains(flagIndex + 1),
+              let count = Int(arguments[flagIndex + 1]), count > 0
+        else { return 1 }
+        return min(count, 2)
     }
 
     static func uiMode(arguments: [String]) -> TaskMenuUIMode {
@@ -135,7 +139,7 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
             return Self.makeTestingWindowAppState()
         }
 
-        return AppState()
+        return AppState(accountProvider: KeychainGoogleAccountProvider())
     }()
 
     /// Builds a fully in-memory `AppState` for `--testing-window` launches:
@@ -170,19 +174,41 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
         let widgetSnapshotDirectory = FileManager.default.temporaryDirectory
             .appendingPathComponent("TaskMenu.TestingWindow.WidgetSnapshot.\(UUID().uuidString)")
         let legacyKeychain = InMemoryKeychainService()
+        let api: any TasksAPIProtocol = isCapture ? DemoTasksAPI() : TestingWindowTasksAPI()
+        // `--accounts 2`: two fake signed-in accounts with lists of their own.
+        let seedsTwoAccounts = TaskMenuApp.testingAccountCount(arguments: CommandLine.arguments) == 2
+            && !isCapture
+            && !CommandLine.arguments.contains("--signed-out")
+            && !CommandLine.arguments.contains("--demo")
+        let accountProvider = seedsTwoAccounts ? TestingWindowAccountProvider() : nil
         let state = AppState(
             authService: GoogleAuthService(
                 keychain: InMemoryKeychainService(),
                 legacyKeychain: legacyKeychain,
                 migration: KeychainMigration(legacyKeychain: legacyKeychain, sharedKeychain: nil)
             ),
-            api: isCapture ? DemoTasksAPI() : TestingWindowTasksAPI(),
+            api: api,
             userDefaults: userDefaults,
             dueDateNotificationService: NoOpDueDateNotificationService(),
             updateChecker: DisabledUpdateChecker(),
             widgetSnapshotPublisher: TaskWidgetSnapshotPublisher(
                 store: TaskWidgetSnapshotStore(directoryURL: widgetSnapshotDirectory)
-            )
+            ),
+            accountProvider: accountProvider,
+            accountSessions: accountProvider.map { _ in
+                [
+                    GoogleAccountSession(
+                        accountID: TestingWindowAccountProvider.firstAccountID,
+                        email: "testing-window@example.com",
+                        api: api
+                    ),
+                    GoogleAccountSession(
+                        accountID: TestingWindowAccountProvider.secondAccountID,
+                        email: "work@example.com",
+                        api: TestingWindowTasksAPI(secondAccount: true)
+                    )
+                ]
+            }
         )
         if CommandLine.arguments.contains("--sort-due-date") {
             state.taskSortOrder = .dueDate
@@ -362,8 +388,15 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
             testingWindowController = TestingWindowController(appState: appState)
             testingWindowController?.showWindow(nil)
             NSApp.activate(ignoringOtherApps: true)
-            if TaskMenuApp.captureScreen == .settings {
+            // `--settings` opens Settings beside the window, so its states
+            // can be screenshotted without clicking.
+            if TaskMenuApp.captureScreen == .settings || CommandLine.arguments.contains("--settings") {
                 showSettingsWindow(nil)
+            }
+            // `--open-list-picker` opens the first pane's list picker once
+            // the lists have loaded (the grouped picker of `--accounts 2`).
+            if CommandLine.arguments.contains("--open-list-picker") {
+                openTestingListPickerAfterLoad()
             }
             if TaskMenuApp.captureScreen != nil {
                 let captureWindow = TaskMenuApp.captureScreen == .settings
@@ -375,6 +408,31 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
                 }
             }
         }
+    }
+
+    private func openTestingListPickerAfterLoad() {
+        Task { @MainActor [weak self] in
+            var remainingPolls = 200
+            while self?.appState.hasCompletedInitialTaskLoad == false, remainingPolls > 0 {
+                remainingPolls -= 1
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+            try? await Task.sleep(for: .milliseconds(300))
+            guard let contentView = self?.testingWindowController?.window?.contentView,
+                  let picker = Self.firstListPicker(in: contentView)
+            else { return }
+            picker.performClick(nil)
+        }
+    }
+
+    private static func firstListPicker(in view: NSView) -> NSPopUpButton? {
+        if let popUp = view as? NSPopUpButton, !popUp.pullsDown, !popUp.isHidden {
+            return popUp
+        }
+        for subview in view.subviews {
+            if let found = firstListPicker(in: subview) { return found }
+        }
+        return nil
     }
 
     // Guideline 2.4.5(vii): no update loop in Mac App Store builds.
@@ -492,6 +550,48 @@ private final class InMemoryKeychainService: KeychainServiceProtocol, @unchecked
     }
 }
 
+/// Accounts for `--testing-window --accounts 2`: order and default in
+/// memory, and Add Account adds a third fake account instead of opening
+/// Google.
+@MainActor
+private final class TestingWindowAccountProvider: GoogleAccountProviding {
+    static let firstAccountID = "testing-account-1"
+    static let secondAccountID = "testing-account-2"
+    static let thirdAccountID = "testing-account-3"
+
+    var accountOrder = [firstAccountID, secondAccountID]
+    var defaultAccountID: String? = firstAccountID
+
+    func storedSessions(excluding accountID: String?) -> [GoogleAccountSession] { [] }
+
+    func signInAccount() async throws -> GoogleAccountSession {
+        if !accountOrder.contains(Self.thirdAccountID) {
+            accountOrder.append(Self.thirdAccountID)
+        }
+        return GoogleAccountSession(
+            accountID: Self.thirdAccountID,
+            email: "personal@example.com",
+            api: TestingWindowTasksAPI(thirdAccount: true)
+        )
+    }
+
+    func removeAccount(_ session: GoogleAccountSession) async -> Bool {
+        accountOrder.removeAll { $0 == session.accountID }
+        if defaultAccountID == session.accountID {
+            defaultAccountID = accountOrder.first
+        }
+        return true
+    }
+
+    func saveOrder(_ accountIDs: [String]) {
+        accountOrder = accountIDs
+    }
+
+    func setDefaultAccount(_ accountID: String) {
+        defaultAccountID = accountID
+    }
+}
+
 private struct NoOpDueDateNotificationService: DueDateNotificationServicing {
     func syncNotifications(for tasks: [TaskItem], in list: TaskList, accountName: String?) async {}
     func removeNotifications(forTaskIDs taskIDs: [String], inListID listID: String) async {}
@@ -507,7 +607,10 @@ private actor TestingWindowTasksAPI: TasksAPIProtocol {
     ]
     private var tasksByListID: [String: [TaskItem]]
 
-    init() {
+    /// `secondAccount` seeds the other fake account of `--accounts 2`
+    /// instead, with list IDs of its own; `thirdAccount` the one Add Account
+    /// adds there.
+    init(secondAccount: Bool = false, thirdAccount: Bool = false) {
         func dueString(daysFromToday offset: Int) -> String? {
             guard let date = Calendar.current.date(byAdding: .day, value: offset, to: Date()) else { return nil }
             return DateFormatting.formatGoogleTaskDueDate(date)
@@ -569,6 +672,33 @@ private actor TestingWindowTasksAPI: TasksAPIProtocol {
             ] + longSubtasks,
             "seeded-empty": []
         ]
+
+        if thirdAccount {
+            lists = [TaskList(id: "personal-home", title: "Home", selfLink: nil, updated: nil)]
+            tasksByListID = [
+                "personal-home": [
+                    task("home-plants", "Water the plants", dueInDays: 1, position: 0),
+                    task("home-library", "Return library books", position: 1)
+                ]
+            ]
+        } else if secondAccount {
+            lists = [
+                TaskList(id: "work-projects", title: "Work Projects", selfLink: nil, updated: nil),
+                TaskList(id: "work-team", title: "Team", selfLink: nil, updated: nil)
+            ]
+            tasksByListID = [
+                "work-projects": [
+                    task("work-launch", "Prepare the launch review", dueInDays: 0, position: 0),
+                    task("work-launch-notes", "Collect notes from design", parent: "work-launch", position: 0),
+                    task("work-budget", "Send the budget draft", dueInDays: 2, position: 1),
+                    task("work-done", "Book the meeting room", status: .completed, position: 2)
+                ],
+                "work-team": [
+                    task("team-lunch", "Plan the team lunch", dueInDays: 5, position: 0),
+                    task("team-onboarding", "Update the onboarding guide", position: 1)
+                ]
+            ]
+        }
     }
 
     func listTaskLists() async throws -> [TaskList] {

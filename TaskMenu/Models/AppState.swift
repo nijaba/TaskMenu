@@ -507,6 +507,12 @@ final class AppState {
     }
 
     private let authService: GoogleAuthService
+    private let accountProvider: (any GoogleAccountProviding)?
+    /// Every signed-in Google account, in the user's order. The first is the
+    /// one `authService` started with unless it was removed. With one
+    /// session the app behaves exactly as before accounts existed.
+    private(set) var accountSessions: [GoogleAccountSession] = []
+    private(set) var defaultAccountID: String?
     /// Held separately so demo mode can swap `api` out and restore it on exit.
     private let liveAPI: any TasksAPIProtocol
     private var api: any TasksAPIProtocol
@@ -603,6 +609,7 @@ final class AppState {
             // Restored, not selected: `loadTaskLists` drops the id if the list
             // is gone by the time the account's lists come back.
             pane.selectedListId = userDefaults.string(forKey: Self.selectedListIdKey(for: pane.id))
+                .map { Self.parsePersistedListSelection($0).listID }
         }
         self.menuBarCounterMode = userDefaults.string(forKey: Constants.UserDefaults.menuBarCounterModeKey)
             .flatMap(MenuBarCounterMode.init(rawValue:)) ?? .off
@@ -610,8 +617,47 @@ final class AppState {
             forKey: Constants.UserDefaults.sideBySideListsEnabledKey
         ) as? Bool ?? false
         self.reduceTransparency = userDefaults.bool(forKey: Constants.UserDefaults.reduceTransparencyKey)
-        self.isSignedIn = authService.isSignedIn
+        self.accountProvider = accountProvider
+        self.defaultAccountID = accountProvider?.defaultAccountID
+        if let accountSessions, !accountSessions.isEmpty {
+            self.accountSessions = Self.ordered(accountSessions, by: accountProvider)
+            self.isSignedIn = accountSessions.contains { !$0.needsSignIn }
+        } else {
+            let sessions = Self.makeSessions(authService: authService, api: liveAPI, provider: accountProvider)
+            self.accountSessions = sessions
+            // The default account may need to sign in again while another
+            // still works; the app then opens on the working one.
+            self.isSignedIn = authService.isSignedIn
+                || (sessions.count > 1 && sessions.contains { !$0.needsSignIn })
+        }
         self.googleAccountProfile = authService.accountProfile
+    }
+
+    /// The session for `authService` followed by every other stored account,
+    /// in the stored order. Only once `authService` knows its account: a
+    /// sign-in still on the unqualified keys may be one of them.
+    private static func makeSessions(
+        authService: GoogleAuthService,
+        api: any TasksAPIProtocol,
+        provider: (any GoogleAccountProviding)?
+    ) -> [GoogleAccountSession] {
+        let base = GoogleAccountSession(auth: authService, api: api)
+        guard let provider, let accountID = authService.accountID else { return [base] }
+        return ordered([base] + provider.storedSessions(excluding: accountID), by: provider)
+    }
+
+    private static func ordered(
+        _ sessions: [GoogleAccountSession],
+        by provider: (any GoogleAccountProviding)?
+    ) -> [GoogleAccountSession] {
+        guard let order = provider?.accountOrder, !order.isEmpty else { return sessions }
+        let rank = { (session: GoogleAccountSession) in
+            session.accountID.flatMap { order.firstIndex(of: $0) } ?? order.count
+        }
+        // Stable: sessions the order does not know keep their place at the end.
+        return sessions.enumerated()
+            .sorted { (rank($0.element), $0.offset) < (rank($1.element), $1.offset) }
+            .map(\.element)
     }
 
     private var signInTask: Task<Void, Never>?
@@ -636,6 +682,10 @@ final class AppState {
             do {
                 try await authService.signIn()
                 guard self.signInGeneration == generation else { return }
+                self.accountSessions = Self.makeSessions(
+                    authService: authService, api: liveAPI, provider: accountProvider
+                )
+                self.defaultAccountID = accountProvider?.defaultAccountID
                 self.isSignedIn = true
                 self.googleAccountProfile = authService.accountProfile
                 await self.loadTaskLists()
@@ -682,8 +732,18 @@ final class AppState {
             return
         }
 
-        authService.signOut()
+        for session in accountSessions where session.auth !== authService {
+            session.auth?.signOut()
+        }
+        authService.signOut(includingPendingSignIn: true)
+        resetAccountSessions()
         clearSignedInState()
+    }
+
+    /// Back to the one session `authService` gives, signed out.
+    private func resetAccountSessions() {
+        accountSessions = [GoogleAccountSession(auth: authService, api: liveAPI)]
+        defaultAccountID = nil
     }
 
     func disconnectGoogleAccount() async {
@@ -692,7 +752,17 @@ final class AppState {
             return
         }
 
-        let revocationSucceeded = await authService.disconnect()
+        var revocationSucceeded = true
+        for session in accountSessions where session.auth !== authService {
+            if let auth = session.auth, !(await auth.disconnect()) {
+                revocationSucceeded = false
+            }
+        }
+        if !(await authService.disconnect()) {
+            revocationSucceeded = false
+        }
+        authService.signOut(includingPendingSignIn: true)
+        resetAccountSessions()
         clearSignedInState()
         if !revocationSucceeded {
             errorMessage = "Signed out, but Google revocation failed. "
@@ -708,39 +778,261 @@ final class AppState {
 
     // MARK: - Accounts
 
-    /// Every account in the user's order (stub).
-    var accounts: [GoogleAccount] { [] }
+    /// Every account in the user's order; empty when signed out or in demo
+    /// mode.
+    var accounts: [GoogleAccount] {
+        guard isSignedIn, !isDemoMode else { return [] }
+        let defaultID = defaultAccountID ?? accountSessions.first?.accountID
+        return accountSessions.map { session in
+            let id = session.accountID ?? GoogleAccount.pendingID
+            return GoogleAccount(
+                id: id,
+                email: session.email,
+                isDefault: id == defaultID,
+                needsSignIn: session.needsSignIn
+            )
+        }
+    }
 
     var hasMultipleAccounts: Bool { accounts.count > 1 }
+
+    /// Two or more accounts: lists are tagged, routed and grouped by account.
+    private var isMultiAccount: Bool { !isDemoMode && accountSessions.count > 1 }
 
     /// True while Google's account chooser is open for Add Account.
     private(set) var isAddingAccount = false
 
-    func addAccount() async {}
-
-    func reauthenticateAccount(_ accountID: String) async {}
-
-    func removeAccount(_ accountID: String) async {}
-
-    func moveAccount(_ accountID: String, to index: Int) {}
-
-    func setDefaultAccount(_ accountID: String) {}
-
-    /// Lists a task in `pane` can move to: the other lists of the same
-    /// account (stub).
-    func moveDestinationLists(in pane: TaskListPane) -> [TaskList] {
-        taskLists.filter { $0.id != pane.selectedListId }
+    /// Opens Google's account chooser and adds the account picked, or, when
+    /// it is already here, replaces its sign-in (how "Sign in again" works).
+    func addAccount() async {
+        guard isSignedIn, !isDemoMode, !isAddingAccount, let accountProvider else { return }
+        // A sign-in still on the unqualified keys would be overwritten by
+        // the new one; it moves under its account within a few seconds.
+        guard accountSessions.allSatisfy({ $0.accountID != nil }) else {
+            errorMessage = GoogleAccountError.accountNotReady.localizedDescription
+            return
+        }
+        isAddingAccount = true
+        defer { isAddingAccount = false }
+        errorMessage = nil
+        do {
+            let session = try await accountProvider.signInAccount()
+            guard isSignedIn, let accountID = session.accountID else { return }
+            if let index = accountSessions.firstIndex(where: { $0.accountID == accountID }) {
+                let replaced = accountSessions[index]
+                accountSessions[index] = session
+                if replaced.auth === authService || index == 0 {
+                    googleAccountProfile = session.auth?.accountProfile ?? googleAccountProfile
+                }
+            } else {
+                accountSessions.append(session)
+            }
+            accountProvider.saveOrder(accountSessions.compactMap(\.accountID))
+            defaultAccountID = accountProvider.defaultAccountID ?? defaultAccountID
+            await loadTaskLists()
+        } catch {
+            guard isSignedIn else { return }
+            errorMessage = "Adding the account failed: \(error.localizedDescription)"
+        }
     }
 
-    func accountEmail(forListID listID: String) -> String? { nil }
+    /// "Sign in again" on an account whose sign-in expired: Google's chooser,
+    /// where the user picks that account.
+    func reauthenticateAccount(_ accountID: String) async {
+        await addAccount()
+    }
+
+    /// Signs one account out and revokes its access; the others keep
+    /// working. Removing the last account is Disconnect.
+    func removeAccount(_ accountID: String) async {
+        guard !isDemoMode,
+              let index = accountSessions.firstIndex(where: { $0.accountID == accountID })
+        else { return }
+        guard accountSessions.count > 1 else {
+            await disconnectGoogleAccount()
+            return
+        }
+
+        let session = accountSessions.remove(at: index)
+        let listIDs = taskLists.filter { $0.accountID == accountID }.map(\.id)
+        let taskIDsByListID = listIDs.map { ($0, taskCacheByListID[$0]?.map(\.id) ?? []) }
+        dropLists(listIDs)
+        if index == 0 {
+            googleAccountProfile = accountSessions.first?.auth?.accountProfile
+        }
+
+        let revoked: Bool
+        if let accountProvider {
+            revoked = await accountProvider.removeAccount(session)
+            defaultAccountID = accountProvider.defaultAccountID
+        } else {
+            revoked = await session.auth?.disconnect() ?? true
+        }
+        if defaultAccountID == accountID {
+            defaultAccountID = accountSessions.first?.accountID
+        }
+
+        let dueDateNotificationService = dueDateNotificationService
+        await enqueueNotificationWork {
+            for (listID, taskIDs) in taskIDsByListID where !taskIDs.isEmpty {
+                await dueDateNotificationService.removeNotifications(forTaskIDs: taskIDs, inListID: listID)
+            }
+        }.value
+        if !revoked {
+            errorMessage = "Removed, but Google revocation failed. "
+                + "Review access at myaccount.google.com/permissions."
+        }
+        await refreshTasks()
+    }
+
+    func moveAccount(_ accountID: String, to index: Int) {
+        guard let from = accountSessions.firstIndex(where: { $0.accountID == accountID }) else { return }
+        let session = accountSessions.remove(at: from)
+        accountSessions.insert(session, at: min(max(index, 0), accountSessions.count))
+        accountProvider?.saveOrder(accountSessions.compactMap(\.accountID))
+        sortTaskListsByAccount()
+    }
+
+    func setDefaultAccount(_ accountID: String) {
+        guard accountSessions.contains(where: { $0.accountID == accountID }) else { return }
+        accountProvider?.setDefaultAccount(accountID)
+        defaultAccountID = accountID
+    }
+
+    /// Lists a task in `pane` can move to: the other lists of the same
+    /// account. Google Tasks cannot move a task between accounts.
+    func moveDestinationLists(in pane: TaskListPane) -> [TaskList] {
+        guard let selectedID = pane.selectedListId else { return [] }
+        let accountID = taskLists.first { $0.id == selectedID }?.accountID
+        return taskLists.filter { $0.id != selectedID && $0.accountID == accountID }
+    }
+
+    func accountEmail(forListID listID: String) -> String? {
+        session(forListID: listID)?.email
+    }
 
     /// The value stored for a pane's selected list: `accountID:listID`, or
-    /// the plain list ID for a list without an account (stub).
-    static func persistedListSelection(listID: String, accountID: String?) -> String { listID }
+    /// the plain list ID for a list without an account.
+    static func persistedListSelection(listID: String, accountID: String?) -> String {
+        guard let accountID, GoogleAccountKeychain.isValidAccountID(accountID) else { return listID }
+        return "\(accountID):\(listID)"
+    }
 
-    /// The list ID and account ID in a stored selection (stub).
+    /// The list ID and account ID in a stored selection. A value stored
+    /// before accounts existed is a plain list ID.
     static func parsePersistedListSelection(_ value: String) -> (listID: String, accountID: String?) {
-        (value, nil)
+        guard let colon = value.firstIndex(of: ":") else { return (value, nil) }
+        let accountID = String(value[..<colon])
+        let listID = String(value[value.index(after: colon)...])
+        guard GoogleAccountKeychain.isValidAccountID(accountID), !listID.isEmpty else { return (value, nil) }
+        return (listID, accountID)
+    }
+
+    private func session(forListID listID: String) -> GoogleAccountSession? {
+        guard let accountID = taskLists.first(where: { $0.id == listID })?.accountID else { return nil }
+        return accountSessions.first { $0.accountID == accountID }
+    }
+
+    /// The Tasks client for `listID`'s account. Demo mode, one account, and
+    /// lists without an account use the client the app started with.
+    private func api(forListID listID: String) -> any TasksAPIProtocol {
+        guard !isDemoMode else { return api }
+        return (session(forListID: listID) ?? accountSessions.first)?.api ?? api
+    }
+
+    /// Lists grouped by account in the accounts' order, each account's lists
+    /// in Google's order.
+    private func sortTaskListsByAccount() {
+        guard isMultiAccount else { return }
+        let order = accountSessions.map(\.accountID)
+        let rank = { (list: TaskList) in order.firstIndex(of: list.accountID) ?? order.count }
+        taskLists = taskLists.enumerated()
+            .sorted { (rank($0.element), $0.offset) < (rank($1.element), $1.offset) }
+            .map(\.element)
+    }
+
+    /// Forgets lists of an account that left or needs to sign in again, and
+    /// moves the panes off them.
+    private func dropLists(_ listIDs: [String]) {
+        guard !listIDs.isEmpty else { return }
+        let dropped = Set(listIDs)
+        taskLists.removeAll { dropped.contains($0.id) }
+        for listID in listIDs {
+            taskCacheByListID[listID] = nil
+            partiallyCachedListIDs.remove(listID)
+        }
+        taskStateGeneration += 1
+        reconcilePaneSelections()
+        publishCatalogToWidget()
+    }
+
+    private func isAuthorizationError(_ error: Error) -> Bool {
+        switch error as? APIError {
+        case .unauthorized, .insufficientScope: true
+        default: false
+        }
+    }
+
+    /// One account's sign-in expired or was revoked: hide its lists and
+    /// show it as needing to sign in again; the others keep working. When
+    /// none is left working, sign out as with a single account.
+    private func expireAccount(_ session: GoogleAccountSession, error: Error) {
+        session.needsSignIn = true
+        if let accountID = session.accountID {
+            dropLists(taskLists.filter { $0.accountID == accountID }.map(\.id))
+        }
+        guard accountSessions.contains(where: { !$0.needsSignIn }) else {
+            handleSignedOutError(error)
+            return
+        }
+        let name = session.email ?? "A Google account"
+        if case .insufficientScope = error as? APIError {
+            errorMessage = "\(name) didn't allow access to Google Tasks. Sign in again in Settings."
+        } else {
+            errorMessage = "\(name) needs to sign in again. Open Settings > Accounts."
+        }
+    }
+
+    /// Fetches every working account's lists, in the accounts' order.
+    /// Accounts whose sign-in expired are marked and skipped; an account
+    /// that fails for another reason keeps the lists it had.
+    private func loadTaskListsFromEveryAccount() async {
+        var lists: [TaskList] = []
+        var expired: [(GoogleAccountSession, Error)] = []
+        var otherError: Error?
+        for session in accountSessions where !session.needsSignIn {
+            do {
+                let fetched = try await session.api.listTaskLists()
+                guard isSignedIn else { return }
+                lists += fetched.map { list in
+                    var list = list
+                    list.accountID = session.accountID
+                    return list
+                }
+            } catch {
+                guard isSignedIn else { return }
+                if isAuthorizationError(error) {
+                    expired.append((session, error))
+                } else {
+                    otherError = error
+                    lists += taskLists.filter { $0.accountID != nil && $0.accountID == session.accountID }
+                }
+            }
+        }
+        // An account removed during the fetch must not come back.
+        let present = Set(accountSessions.compactMap(\.accountID))
+        taskLists = lists.filter { $0.accountID.map(present.contains) ?? true }
+        for (session, error) in expired {
+            expireAccount(session, error: error)
+        }
+        guard isSignedIn else { return }
+        if let otherError {
+            handleError(otherError)
+        }
+        reconcilePaneSelections()
+        publishCatalogToWidget()
+        await refreshTasks()
+        scheduleMenuBarCountRefresh()
     }
 
     func checkForUpdatesManually() async {
@@ -805,11 +1097,21 @@ final class AppState {
                 hasCompletedInitialTaskLoad = true
             }
         }
+        if isMultiAccount {
+            await loadTaskListsFromEveryAccount()
+            return
+        }
         do {
-            let lists = try await api.listTaskLists()
+            let session = isDemoMode ? nil : accountSessions.first
+            var lists = try await (session?.api ?? api).listTaskLists()
             // Discard the response when the user signed out during the fetch
             // so stale lists cannot repopulate signed-out state.
             guard isSignedIn else { return }
+            if let accountID = session?.accountID {
+                for index in lists.indices {
+                    lists[index].accountID = accountID
+                }
+            }
             taskLists = lists
             reconcilePaneSelections()
             publishCatalogToWidget()
@@ -839,6 +1141,19 @@ final class AppState {
             showCachedTasks(of: first.id, in: primaryPane)
         }
         ensureSecondaryPaneSelection()
+        // Selections stored before accounts (a plain list ID) are rewritten
+        // with their account once the lists are known.
+        for pane in [primaryPane, secondaryPane] {
+            guard let listId = pane.selectedListId, knownListIDs.contains(listId) else { continue }
+            let value = Self.persistedListSelection(
+                listID: listId,
+                accountID: taskLists.first { $0.id == listId }?.accountID
+            )
+            let key = Self.selectedListIdKey(for: pane.id)
+            if userDefaults.string(forKey: key) != value {
+                userDefaults.set(value, forKey: key)
+            }
+        }
     }
 
     /// Gives the secondary pane a list when it is shown and has none, or its
@@ -865,7 +1180,11 @@ final class AppState {
     private func setSelectedList(_ listId: String?, in pane: TaskListPane) {
         pane.selectedListId = listId
         if let listId {
-            userDefaults.set(listId, forKey: Self.selectedListIdKey(for: pane.id))
+            let accountID = taskLists.first { $0.id == listId }?.accountID
+            userDefaults.set(
+                Self.persistedListSelection(listID: listId, accountID: accountID),
+                forKey: Self.selectedListIdKey(for: pane.id)
+            )
         } else {
             userDefaults.removeObject(forKey: Self.selectedListIdKey(for: pane.id))
         }
@@ -899,22 +1218,29 @@ final class AppState {
         let pane = pane ?? primaryPane
         let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedTitle.isEmpty, isSignedIn else { return nil }
+        // The account asked for, else the one the pane shows, else the first.
+        let targetSession: GoogleAccountSession? = isDemoMode ? nil
+            : accountID.flatMap { id in accountSessions.first { $0.accountID == id } }
+            ?? pane.selectedListId.flatMap(session(forListID:))
+            ?? accountSessions.first
         do {
-            let list = try await api.createTaskList(title: trimmedTitle)
+            var list = try await (targetSession?.api ?? api).createTaskList(title: trimmedTitle)
             // Sign-out (or leaving the demo) during the request cleared the
             // lists; do not repopulate signed-out state.
             guard isSignedIn else { return nil }
+            list.accountID = targetSession?.accountID
             taskLists.removeAll { $0.id == list.id }
             taskLists.append(list)
             publishCatalogToWidget()
             // A secondary pane that had no list yet (the account had none)
             // now has one to show.
             ensureSecondaryPaneSelection()
+            sortTaskListsByAccount()
             await selectList(list.id, in: pane)
             return list
         } catch {
             guard isSignedIn else { return nil }
-            handleError(error)
+            handleError(error, session: targetSession)
             return nil
         }
     }
@@ -996,7 +1322,7 @@ final class AppState {
             // Captured before the request for the same stale-write reason as
             // `loadTasks(for:into:)`.
             let requestStartedAt = Date()
-            guard let fetched = try? await api.listTasks(listId: listID) else { continue }
+            guard let fetched = try? await api(forListID: listID).listTasks(listId: listID) else { continue }
             guard isSignedIn, menuBarCounterMode != .off,
                   taskStateGeneration == generation,
                   taskLists.contains(where: { $0.id == listID })
@@ -1088,7 +1414,7 @@ final class AppState {
         let tokens = targetPanes.map { beginTaskLoad(for: listId, in: $0) }
         defer { tokens.forEach(finishTaskLoad) }
         do {
-            let allTasks = try await api.listTasks(listId: listId)
+            let allTasks = try await api(forListID: listId).listTasks(listId: listId)
             // A mutation or sign-out during the fetch makes this snapshot
             // stale for the cache as well as the visible list; drop it. Every
             // token shares the generation captured before the request.
@@ -1115,7 +1441,7 @@ final class AppState {
             }
             // Once, not per pane.
             if tokens.contains(where: isCurrentTaskLoad) {
-                handleError(error)
+                handleError(error, listID: listId)
             }
         }
     }
@@ -1132,7 +1458,7 @@ final class AppState {
         let pane = pane ?? primaryPane
         guard let listId = pane.selectedListId else { return nil }
         do {
-            let task = try await api.createTask(listId: listId, title: title)
+            let task = try await api(forListID: listId).createTask(listId: listId, title: title)
             guard isSignedIn else { return nil }
             commitTaskChange(to: listId) { tasks in
                 tasks.insert(task, at: 0)
@@ -1141,7 +1467,7 @@ final class AppState {
             return task
         } catch {
             guard isSignedIn else { return nil }
-            handleError(error)
+            handleError(error, listID: listId)
             return nil
         }
     }
@@ -1160,7 +1486,7 @@ final class AppState {
         let pane = pane ?? primaryPane
         guard let listId = pane.selectedListId else { return nil }
         do {
-            let task = try await api.createTask(listId: listId, title: title, parentId: parentId)
+            let task = try await api(forListID: listId).createTask(listId: listId, title: title, parentId: parentId)
             guard isSignedIn else { return nil }
             commitTaskChange(to: listId) { tasks in
                 // File it under the parent that was asked for; the reorder
@@ -1173,7 +1499,7 @@ final class AppState {
             return task
         } catch {
             guard isSignedIn else { return nil }
-            handleError(error)
+            handleError(error, listID: listId)
             return nil
         }
     }
@@ -1208,7 +1534,7 @@ final class AppState {
         }
 
         do {
-            let result = try await api.updateTask(listId: listId, taskId: original.id, task: updated)
+            let result = try await api(forListID: listId).updateTask(listId: listId, taskId: original.id, task: updated)
             guard isSignedIn else { return }
             // Update with server response
             commitTaskChange(to: listId) { tasks in
@@ -1228,13 +1554,13 @@ final class AppState {
                     revertOptimisticCompletion(from: completedChild, to: child, in: &tasks)
                 }
             }
-            handleError(error)
+            handleError(error, listID: listId)
             return
         }
 
         for completedChild in completedChildren {
             do {
-                let result = try await api.updateTask(listId: listId, taskId: completedChild.id, task: completedChild)
+                let result = try await api(forListID: listId).updateTask(listId: listId, taskId: completedChild.id, task: completedChild)
                 guard isSignedIn else { return }
                 commitTaskChange(to: listId) { tasks in
                     if let index = tasks.firstIndex(where: { $0.id == result.id }) {
@@ -1244,7 +1570,7 @@ final class AppState {
             } catch {
                 guard isSignedIn else { return }
                 // Leave the optimistic completion in place; the next refresh reconciles
-                handleError(error)
+                handleError(error, listID: listId)
             }
         }
         await syncDueDateNotificationsIfNeeded()
@@ -1254,7 +1580,7 @@ final class AppState {
         let pane = pane ?? primaryPane
         guard let listId = pane.selectedListId else { return }
         do {
-            let result = try await api.updateTask(listId: listId, taskId: task.id, task: task)
+            let result = try await api(forListID: listId).updateTask(listId: listId, taskId: task.id, task: task)
             guard isSignedIn else { return }
             commitTaskChange(to: listId) { tasks in
                 if let index = tasks.firstIndex(where: { $0.id == task.id }) {
@@ -1264,7 +1590,7 @@ final class AppState {
             await syncDueDateNotificationsIfNeeded()
         } catch {
             guard isSignedIn else { return }
-            handleError(error)
+            handleError(error, listID: listId)
         }
     }
 
@@ -1272,7 +1598,7 @@ final class AppState {
         let pane = pane ?? primaryPane
         guard let listId = pane.selectedListId else { return }
         do {
-            try await api.deleteTask(listId: listId, taskId: task.id)
+            try await api(forListID: listId).deleteTask(listId: listId, taskId: task.id)
             guard isSignedIn else { return }
             var removedIDs: [String] = []
             commitTaskChange(to: listId) { tasks in
@@ -1289,7 +1615,7 @@ final class AppState {
             }.value
         } catch {
             guard isSignedIn else { return }
-            handleError(error)
+            handleError(error, listID: listId)
         }
     }
 
@@ -1341,7 +1667,7 @@ final class AppState {
         do {
             // The optimistic order already matches the server outcome; exact
             // server positions reconcile on the next refresh.
-            _ = try await api.moveTask(
+            _ = try await api(forListID: listId).moveTask(
                 listId: listId,
                 taskId: task.id,
                 parentId: newParentID,
@@ -1363,7 +1689,7 @@ final class AppState {
                 else { return }
                 tasks = reverted
             }
-            handleError(error)
+            handleError(error, listID: listId)
         }
     }
 
@@ -1381,6 +1707,13 @@ final class AppState {
               let liveTask = tasks.first(where: { $0.id == task.id }),
               liveTask.parent == nil
         else { return }
+        // Google Tasks cannot move a task to another account.
+        guard taskLists.first(where: { $0.id == sourceListID })?.accountID
+                == taskLists.first(where: { $0.id == destinationListID })?.accountID
+        else {
+            errorMessage = "Tasks can only move to lists of the same Google account."
+            return
+        }
 
         // Snapshot the tree (array order preserved) so a failure can put it
         // back exactly where it was; source positions are never rewritten.
@@ -1405,7 +1738,7 @@ final class AppState {
         do {
             // The returned position is not comparable with the cached sibling
             // positions (same reason as `addSubtask`); the next refresh reconciles.
-            _ = try await api.moveTask(
+            _ = try await api(forListID: sourceListID).moveTask(
                 listId: sourceListID,
                 taskId: task.id,
                 parentId: nil,
@@ -1436,7 +1769,7 @@ final class AppState {
                 tasks.removeAll { movedIDSet.contains($0.id) }
                 tasks.insert(contentsOf: movedTasks, at: min(originalIndex, tasks.endIndex))
             }
-            handleError(error)
+            handleError(error, listID: sourceListID)
         }
     }
 
@@ -1486,15 +1819,23 @@ final class AppState {
         return error.localizedDescription
     }
 
-    private func handleError(_ error: Error) {
+    /// `listID` or `session` says which account a request went to: with two
+    /// or more accounts, an expired sign-in only takes that account out.
+    private func handleError(_ error: Error, listID: String? = nil, session: GoogleAccountSession? = nil) {
+        if isMultiAccount, isAuthorizationError(error),
+           let session = session ?? listID.flatMap(session(forListID:)) {
+            expireAccount(session, error: error)
+            Task { [weak self] in await self?.refreshTasks() }
+            return
+        }
+        if isAuthorizationError(error) {
+            handleSignedOutError(error)
+            return
+        }
         if let apiError = error as? APIError {
             switch apiError {
-            case .unauthorized:
-                errorMessage = "Session expired. Please sign in again."
-                signOut()
-            case .insufficientScope:
-                signOut()
-                errorMessage = GoogleAuthError.missingTasksPermission.localizedDescription
+            case .unauthorized, .insufficientScope:
+                break
             case .networkError(let underlying):
                 errorMessage = "Network error: \(underlying.localizedDescription)"
             case .serverError(let code, let message):
@@ -1504,6 +1845,17 @@ final class AppState {
             }
         } else {
             errorMessage = error.localizedDescription
+        }
+    }
+
+    /// Google refused the sign-in: sign out, as with a single account.
+    private func handleSignedOutError(_ error: Error) {
+        if case .insufficientScope = error as? APIError {
+            signOut()
+            errorMessage = GoogleAuthError.missingTasksPermission.localizedDescription
+        } else {
+            errorMessage = "Session expired. Please sign in again."
+            signOut()
         }
     }
 
@@ -1558,7 +1910,13 @@ final class AppState {
                   !partiallyCachedListIDs.contains(targetListID),
                   let list = taskLists.first(where: { $0.id == targetListID })
             else { continue }
-            await dueDateNotificationService.syncNotifications(for: tasks(in: targetListID), in: list, accountName: nil)
+            // The account is named only when there is more than one.
+            let accountName = isMultiAccount ? session(forListID: targetListID)?.email : nil
+            await dueDateNotificationService.syncNotifications(
+                for: tasks(in: targetListID),
+                in: list,
+                accountName: accountName
+            )
         }
     }
 

@@ -98,6 +98,8 @@ private final class SettingsViewController: NSViewController {
             _ = appState.isSignedIn
             _ = appState.isDemoMode
             _ = appState.googleAccountProfile?.displayEmail
+            _ = appState.accounts
+            _ = appState.isAddingAccount
             _ = appState.dueDateNotificationsEnabled
             _ = appState.menuBarCounterMode
             _ = appState.sideBySideListsEnabled
@@ -306,6 +308,46 @@ private final class SettingsViewController: NSViewController {
     private func accountSection() -> NSView {
         // Demo mode holds no credentials, so there is nothing to revoke.
         let isDemoMode = appState.isDemoMode
+        let accounts = appState.accounts
+        guard !isDemoMode, appState.isSignedIn, !accounts.isEmpty else {
+            return singleAccountSection(isDemoMode: isDemoMode)
+        }
+        guard accounts.count > 1 else {
+            return section("Accounts", views: [
+                singleAccountBox(),
+                accountButtons(showsDisconnectAll: false)
+            ])
+        }
+
+        let list = SettingsAccountsListView(
+            accounts: accounts,
+            makeRow: { [weak self] account in
+                self?.accountRow(account, accountCount: accounts.count) ?? NSView()
+            },
+            onMove: { [appState] accountID, index in
+                appState.moveAccount(accountID, to: index)
+            }
+        )
+        let box = groupBox(rows: [list])
+        return section("Accounts", views: [
+            box,
+            label(
+                "Drag to reorder. The default account is the one the widget shows.",
+                font: .callout,
+                color: .secondaryLabelColor,
+                lines: 0
+            ),
+            accountButtons(showsDisconnectAll: true)
+        ])
+    }
+
+    /// Signed out or in demo mode: the one row Settings always had.
+    private func singleAccountSection(isDemoMode: Bool) -> NSView {
+        section("Account", views: [singleAccountBox()])
+    }
+
+    private func singleAccountBox() -> NSView {
+        let isDemoMode = appState.isDemoMode
         let disconnectButton = actionButton(
             title: isDemoMode ? "Exit Demo" : "Disconnect…",
             role: isDemoMode ? .standard : .destructive,
@@ -324,11 +366,123 @@ private final class SettingsViewController: NSViewController {
         let title = label(accountTitle)
         title.lineBreakMode = .byTruncatingMiddle
 
-        return section("Account", views: [
-            groupBox(rows: [
-                settingRow(titleView: title, control: disconnectButton)
-            ])
+        return groupBox(rows: [
+            settingRow(titleView: title, control: disconnectButton)
         ])
+    }
+
+    /// One account among several: its email, whether it is the default or
+    /// needs to sign in again, and its actions.
+    private func accountRow(_ account: GoogleAccount, accountCount: Int) -> NSView {
+        let title = label(account.email ?? "Google Account")
+        title.lineBreakMode = .byTruncatingMiddle
+        let index = appState.accounts.firstIndex(of: account) ?? 0
+
+        var actions: [SettingsActionsMenuButton.Action?] = []
+        if account.needsSignIn {
+            actions.append(.init(title: "Sign In Again…") { [appState] in
+                Task { await appState.reauthenticateAccount(account.id) }
+            })
+        }
+        actions.append(.init(title: "Make Default", isEnabled: !account.isDefault && !account.needsSignIn) {
+            [appState] in appState.setDefaultAccount(account.id)
+        })
+        actions.append(.init(title: "Move Up", isEnabled: index > 0) { [appState] in
+            appState.moveAccount(account.id, to: index - 1)
+        })
+        actions.append(.init(title: "Move Down", isEnabled: index < accountCount - 1) { [appState] in
+            appState.moveAccount(account.id, to: index + 1)
+        })
+        actions.append(nil)
+        actions.append(.init(title: "Remove…", isDestructive: true) { [weak self] in
+            self?.confirmRemove(account)
+        })
+        let menuButton = SettingsActionsMenuButton(
+            accessibilityLabel: "Actions for \(account.email ?? "Google Account")",
+            actions: actions
+        )
+
+        let controls = horizontalStack(spacing: 6)
+        if account.needsSignIn {
+            let signIn = actionButton(title: "Sign In Again", onPress: { [appState] _ in
+                Task { await appState.reauthenticateAccount(account.id) }
+            })
+            signIn.controlSize = .small
+            signIn.isEnabled = !appState.isAddingAccount
+            controls.addArrangedSubview(signIn)
+        }
+        controls.addArrangedSubview(menuButton)
+
+        let subtitle: String?
+        let subtitleColor: NSColor
+        if account.needsSignIn {
+            subtitle = "Needs to sign in again"
+            subtitleColor = .systemRed
+        } else {
+            subtitle = account.isDefault ? "Default" : nil
+            subtitleColor = .secondaryLabelColor
+        }
+
+        let row = horizontalStack(spacing: 8)
+        let handle = NSImageView()
+        handle.image = TaskMenuAppKit.symbol("line.3.horizontal", pointSize: 11)
+        handle.contentTintColor = .tertiaryLabelColor
+        handle.setAccessibilityElement(false)
+        row.addArrangedSubview(handle)
+        let content = settingRow(titleView: title, subtitle: subtitle, subtitleColor: subtitleColor, control: controls)
+        row.addArrangedSubview(content)
+        row.edgeInsets = NSEdgeInsets(top: 0, left: 10, bottom: 0, right: 0)
+        return row
+    }
+
+    private func accountButtons(showsDisconnectAll: Bool) -> NSView {
+        let addButton = actionButton(
+            title: appState.isAddingAccount ? "Waiting for Google…" : "Add Account…",
+            symbolName: "plus",
+            onPress: { [appState] _ in
+                Task { await appState.addAccount() }
+            }
+        )
+        addButton.controlSize = .small
+        addButton.isEnabled = !appState.isAddingAccount
+
+        let row = horizontalStack(spacing: 8)
+        row.addArrangedSubview(addButton)
+        row.addArrangedSubview(TaskMenuAppKit.spacer())
+        if showsDisconnectAll {
+            let disconnectAll = actionButton(
+                title: "Disconnect All…",
+                role: .destructive,
+                onPress: { [weak self] _ in self?.confirmDisconnect() }
+            )
+            disconnectAll.controlSize = .small
+            row.addArrangedSubview(disconnectAll)
+        }
+        constrainToContentWidth(row)
+        return row
+    }
+
+    private func confirmRemove(_ account: GoogleAccount) {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "Remove \(account.email ?? "this Google account")?"
+        alert.informativeText = "TaskMenu will sign this account out and revoke its access. "
+            + "Its lists leave TaskMenu; your other accounts stay."
+        alert.addButton(withTitle: "Remove")
+        alert.addButton(withTitle: "Cancel")
+
+        let remove: () -> Void = { [appState] in
+            Task { await appState.removeAccount(account.id) }
+        }
+        if let window = view.window {
+            alert.beginSheetModal(for: window) { response in
+                if response == .alertFirstButtonReturn {
+                    remove()
+                }
+            }
+        } else if alert.runModal() == .alertFirstButtonReturn {
+            remove()
+        }
     }
 
     // Guideline 3.1.1: donations must use In-App Purchase, so Mac App Store
@@ -396,9 +550,10 @@ private final class SettingsViewController: NSViewController {
     private func confirmDisconnect() {
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = "Disconnect Google Account?"
+        let isMultiple = appState.hasMultipleAccounts
+        alert.messageText = isMultiple ? "Disconnect All Google Accounts?" : "Disconnect Google Account?"
         alert.informativeText = "TaskMenu will clear its stored Google credentials and remove local task data from this Mac."
-        alert.addButton(withTitle: "Disconnect")
+        alert.addButton(withTitle: isMultiple ? "Disconnect All" : "Disconnect")
         alert.addButton(withTitle: "Cancel")
 
         let disconnect: () -> Void = { [appState] in
