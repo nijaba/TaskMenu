@@ -27,7 +27,7 @@
     <p>All data stays on your device:</p>
     <ul>
         <li><strong>OAuth tokens</strong> are stored in the macOS Keychain, protected by your system's security.</li>
-        <li><strong>Task data</strong> is fetched from Google on demand and displayed in the app. A copy of your task lists and tasks is kept in the app's Caches folder on your Mac so TaskMenu can show them when it launches without a connection. It is never stored on TaskMenu-operated servers.</li>
+        <li><strong>Task data</strong> is fetched from Google on demand and displayed in the app. A copy of your task lists and tasks is kept in the app's Caches folder on your Mac so TaskMenu can show them when it launches without a connection. Edits you make without a connection are kept in the app's Application Support folder until they reach Google; signing out deletes them, while an expired session keeps them until you sign back in to the same account. Neither is ever stored on TaskMenu-operated servers.</li>
         <li><strong>Due date notifications</strong> are optional. If you enable them, macOS may temporarily store notification content locally so reminders can be displayed.</li>
         <li><strong>Diagnostic reports</strong> may be saved locally on your Mac using Apple's MetricKit framework. TaskMenu does not upload these reports or send them to the developer.</li>
     </ul>
