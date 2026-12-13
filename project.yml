@@ -94,6 +94,7 @@ targets:
       - path: TaskMenu/Utilities/DateFormatting.swift
       - path: TaskMenu/Utilities/SharedConstants.swift
       - path: TaskMenu/Services/KeychainService.swift
+      - path: TaskMenu/Services/GoogleAccountKeychain.swift
       - path: TaskMenu/Services/TasksAPIProtocol.swift
       - path: TaskMenu/Services/GoogleTasksAPI.swift
       - path: TaskMenu/Services/AccessTokenProviding.swift

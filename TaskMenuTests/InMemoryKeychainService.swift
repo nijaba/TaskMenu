@@ -73,4 +73,55 @@ final class InMemoryKeychainService: KeychainServiceProtocol, @unchecked Sendabl
     func deleteAll() throws {
         storage.removeAll()
     }
+
+    /// Every stored item, for whole-store comparisons in tests.
+    func snapshot() -> [String: Data] {
+        storage
+    }
+}
+
+/// Wraps a keychain and stops every write after a number of successful
+/// ones, as if the app had been killed at that point. Reads keep working,
+/// so the code under test can carry on, but nothing more is stored.
+final class CrashingKeychainService: KeychainServiceProtocol, @unchecked Sendable {
+    private let base: any KeychainServiceProtocol
+    private var mutationsLeft: Int
+    private(set) var mutationCount = 0
+
+    /// - Parameter mutationsBeforeCrash: `nil` never crashes (counts only).
+    init(base: any KeychainServiceProtocol, mutationsBeforeCrash: Int?) {
+        self.base = base
+        self.mutationsLeft = mutationsBeforeCrash ?? .max
+    }
+
+    private func mutate(_ body: () throws -> Void) throws {
+        guard mutationsLeft > 0 else { throw KeychainError.saveFailed(-1) }
+        mutationsLeft -= 1
+        mutationCount += 1
+        try body()
+    }
+
+    func save(key: String, data: Data) throws { try mutate { try base.save(key: key, data: data) } }
+    func save(key: String, string: String) throws { try mutate { try base.save(key: key, string: string) } }
+    func read(key: String) throws -> Data? { try base.read(key: key) }
+    func readString(key: String) throws -> String? { try base.readString(key: key) }
+    func delete(key: String) throws { try mutate { try base.delete(key: key) } }
+    func deleteAll() throws { try mutate { try base.deleteAll() } }
+}
+
+/// Wraps a keychain and stores something other than what was asked for,
+/// so a read-back never matches.
+final class CorruptingKeychainService: KeychainServiceProtocol, @unchecked Sendable {
+    private let base: any KeychainServiceProtocol
+
+    init(base: any KeychainServiceProtocol) {
+        self.base = base
+    }
+
+    func save(key: String, data: Data) throws { try base.save(key: key, data: Data("corrupted".utf8)) }
+    func save(key: String, string: String) throws { try base.save(key: key, string: "corrupted") }
+    func read(key: String) throws -> Data? { try base.read(key: key) }
+    func readString(key: String) throws -> String? { try base.readString(key: key) }
+    func delete(key: String) throws { try base.delete(key: key) }
+    func deleteAll() throws { try base.deleteAll() }
 }

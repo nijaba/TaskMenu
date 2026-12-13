@@ -40,6 +40,9 @@ enum GoogleAuthError: LocalizedError, Sendable {
 
 struct GoogleAccountProfile: Codable, Equatable, Sendable {
     var email: String?
+    /// Google's stable account ID (OpenID `sub`). Profiles saved before
+    /// multiple accounts have none.
+    var sub: String? = nil
 
     var displayEmail: String? {
         return trimmedNonEmpty(email)
@@ -193,6 +196,12 @@ final class GoogleAuthService: Sendable {
         refreshToken != nil
     }
 
+    /// The default account's stable Google ID, or `nil` while the sign-in
+    /// is still stored under the unqualified keys.
+    var accountID: String? {
+        nil // stub
+    }
+
     var isTokenExpired: Bool {
         guard let expiration = tokenExpiration else { return true }
         return Date() >= expiration
@@ -211,8 +220,10 @@ final class GoogleAuthService: Sendable {
         keychain: any KeychainServiceProtocol = KeychainService(accessGroup: SharedConstants.keychainAccessGroup),
         legacyKeychain: any KeychainServiceProtocol = KeychainService(),
         migration: (any KeychainMigrationCoordinating)? = nil,
+        accountMigration: (any AccountKeychainMigrating)? = nil,
         session: URLSession = .shared,
-        webAuthenticator: (any WebAuthenticating)? = nil
+        webAuthenticator: (any WebAuthenticating)? = nil,
+        now: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.keychain = keychain
         self.legacyKeychain = legacyKeychain
