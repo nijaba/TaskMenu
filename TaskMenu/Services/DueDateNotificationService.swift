@@ -2,7 +2,9 @@ import Foundation
 @preconcurrency import UserNotifications
 
 protocol DueDateNotificationServicing: Sendable {
-    func syncNotifications(for tasks: [TaskItem], in list: TaskList) async
+    /// `accountName` is added to each reminder's text when given (two or
+    /// more accounts).
+    func syncNotifications(for tasks: [TaskItem], in list: TaskList, accountName: String?) async
     func removeNotifications(forTaskIDs taskIDs: [String], inListID listID: String) async
     func removeAllNotifications() async
 }
@@ -45,6 +47,12 @@ protocol UserNotificationCenterClientProtocol: Sendable {
     func removeAllDeliveredNotifications() async
 }
 
+extension DueDateNotificationServicing {
+    func syncNotifications(for tasks: [TaskItem], in list: TaskList) async {
+        await syncNotifications(for: tasks, in: list, accountName: nil)
+    }
+}
+
 struct DueDateNotificationService: DueDateNotificationServicing, Sendable {
     // The defaults key predates the record covering calendar triggers; the
     // string is kept for continuity with existing installs.
@@ -73,7 +81,7 @@ struct DueDateNotificationService: DueDateNotificationServicing, Sendable {
         self.defaults = defaults
     }
 
-    func syncNotifications(for tasks: [TaskItem], in list: TaskList) async {
+    func syncNotifications(for tasks: [TaskItem], in list: TaskList, accountName: String?) async {
         await serialQueue.run {
             await self.performSyncNotifications(for: tasks, in: list)
         }
@@ -353,6 +361,10 @@ struct DueDateNotificationService: DueDateNotificationServicing, Sendable {
     // chronological order.
     private func pruneScheduledRecord(_ record: inout [String: String], keepingDaysOnOrAfter day: String) {
         record = record.filter { $0.value >= day }
+    }
+
+    static func identifier(forTaskID taskID: String, listID: String, accountID: String?) -> String {
+        identifier(forTaskID: taskID, listID: listID) // stub
     }
 
     static func identifier(forTaskID taskID: String, listID: String) -> String {

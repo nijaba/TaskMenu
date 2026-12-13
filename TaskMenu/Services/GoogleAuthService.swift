@@ -236,7 +236,8 @@ final class GoogleAuthService: Sendable {
         accountMigration: (any AccountKeychainMigrating)? = nil,
         session: URLSession = .shared,
         webAuthenticator: (any WebAuthenticating)? = nil,
-        now: @escaping @Sendable () -> Date = { Date() }
+        now: @escaping @Sendable () -> Date = { Date() },
+        startingLocation: GoogleCredentialLocation? = nil
     ) {
         self.keychain = keychain
         self.legacyKeychain = legacyKeychain
@@ -259,7 +260,7 @@ final class GoogleAuthService: Sendable {
 
     // MARK: - Sign In
 
-    func signIn() async throws {
+    func signIn(selectAccount: Bool = false) async throws {
         let codeVerifier = try generateCodeVerifier()
         let codeChallenge = generateCodeChallenge(from: codeVerifier)
         let state = try generateState()

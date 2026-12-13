@@ -99,6 +99,12 @@ enum TaskMenuApp {
         return CaptureScreen(rawValue: arguments[flagIndex + 1])
     }
 
+    /// `--accounts <n>` in the testing window: how many fake Google
+    /// accounts to seed (1 or 2).
+    static func testingAccountCount(arguments: [String]) -> Int {
+        1 // stub
+    }
+
     static func uiMode(arguments: [String]) -> TaskMenuUIMode {
         if arguments.contains("--testing-window") {
             return .testingWindow
@@ -487,7 +493,7 @@ private final class InMemoryKeychainService: KeychainServiceProtocol, @unchecked
 }
 
 private struct NoOpDueDateNotificationService: DueDateNotificationServicing {
-    func syncNotifications(for tasks: [TaskItem], in list: TaskList) async {}
+    func syncNotifications(for tasks: [TaskItem], in list: TaskList, accountName: String?) async {}
     func removeNotifications(forTaskIDs taskIDs: [String], inListID listID: String) async {}
     func removeAllNotifications() async {}
 }

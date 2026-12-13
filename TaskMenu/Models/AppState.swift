@@ -568,6 +568,8 @@ final class AppState {
         updateChecker: any UpdateChecking = defaultUpdateChecker(),
         widgetSnapshotPublisher: any TaskWidgetSnapshotPublishing = TaskWidgetSnapshotPublisher(),
         menuBarCountRefreshInterval: Duration = .seconds(5 * 60),
+        accountProvider: (any GoogleAccountProviding)? = nil,
+        accountSessions: [GoogleAccountSession]? = nil,
         currentAppVersion: String = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.0",
         currentBuildCommit: String? = Bundle.main.infoDictionary?["GITCommitHash"] as? String
     ) {
@@ -702,6 +704,43 @@ final class AppState {
         guard isSignedIn, !isDemoMode, googleAccountProfile == nil else { return }
         await authService.refreshAccountProfile()
         googleAccountProfile = authService.accountProfile
+    }
+
+    // MARK: - Accounts
+
+    /// Every account in the user's order (stub).
+    var accounts: [GoogleAccount] { [] }
+
+    var hasMultipleAccounts: Bool { accounts.count > 1 }
+
+    /// True while Google's account chooser is open for Add Account.
+    private(set) var isAddingAccount = false
+
+    func addAccount() async {}
+
+    func reauthenticateAccount(_ accountID: String) async {}
+
+    func removeAccount(_ accountID: String) async {}
+
+    func moveAccount(_ accountID: String, to index: Int) {}
+
+    func setDefaultAccount(_ accountID: String) {}
+
+    /// Lists a task in `pane` can move to: the other lists of the same
+    /// account (stub).
+    func moveDestinationLists(in pane: TaskListPane) -> [TaskList] {
+        taskLists.filter { $0.id != pane.selectedListId }
+    }
+
+    func accountEmail(forListID listID: String) -> String? { nil }
+
+    /// The value stored for a pane's selected list: `accountID:listID`, or
+    /// the plain list ID for a list without an account (stub).
+    static func persistedListSelection(listID: String, accountID: String?) -> String { listID }
+
+    /// The list ID and account ID in a stored selection (stub).
+    static func parsePersistedListSelection(_ value: String) -> (listID: String, accountID: String?) {
+        (value, nil)
     }
 
     func checkForUpdatesManually() async {
@@ -856,7 +895,7 @@ final class AppState {
     /// added optimistically, so there is no rollback. Returns the created
     /// list, or nil when nothing was created.
     @discardableResult
-    func createTaskList(title: String, in pane: TaskListPane? = nil) async -> TaskList? {
+    func createTaskList(title: String, in pane: TaskListPane? = nil, accountID: String? = nil) async -> TaskList? {
         let pane = pane ?? primaryPane
         let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedTitle.isEmpty, isSignedIn else { return nil }
@@ -1519,7 +1558,7 @@ final class AppState {
                   !partiallyCachedListIDs.contains(targetListID),
                   let list = taskLists.first(where: { $0.id == targetListID })
             else { continue }
-            await dueDateNotificationService.syncNotifications(for: tasks(in: targetListID), in: list)
+            await dueDateNotificationService.syncNotifications(for: tasks(in: targetListID), in: list, accountName: nil)
         }
     }
 
