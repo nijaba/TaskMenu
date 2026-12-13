@@ -490,7 +490,10 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
             frameAutosaveName: TaskMenuApp.currentUIMode == .testingWindow
                 ? nil
                 : TaskWindowController.defaultFrameAutosaveName,
-            contentSize: contentSize
+            contentSize: contentSize,
+            // The menu bar app joins the Dock while the window is up;
+            // `--testing-window` is a regular app throughout.
+            activationPolicy: TaskMenuApp.currentUIMode == .menuBar ? NSApp : nil
         )
         taskWindowController = controller
         return controller

@@ -7,9 +7,9 @@
 ## Unreleased
 
 ### Added
-- Resizable task window, opened from the popover's "…" > Open in Window or a global shortcut. It floats above other windows (turn off with "…" > Keep on Top), shows on every Space, and remembers its size and position. The popover is unchanged.
-- Tiny layout for a small window (under 240 pt wide or 200 pt tall): the list name, its open-task count, and one-line rows with a due-date dot. Everything else stays in "…" and the right-click menu.
-- Global show/hide-window shortcut, ⌥⇧⌘T by default, changeable or clearable in Settings › General › Window shortcut. "Shortcut unavailable" appears there if another app already uses the combination. The default is not the ⌘⇧T from the old TODO entry, because browsers use ⌘⇧T to reopen a closed tab and a global shortcut would take it from them.
+- Resizable task window, opened from the popover's "…" > Open in Window or a global shortcut. It floats above other windows (turn off with "…" > Keep on Top), shows on every Space, remembers its size and position, and has a short title bar. With Keep on Top off, TaskMenu appears in the Dock and ⌘Tab while the window is open. The popover is unchanged.
+- Tiny layout for a small window (under 240 pt wide or 200 pt tall): the list name, its open-task count, and one-line rows with a due-date dot. Everything else stays in "…" and the right-click menu, and the header is shorter with a smaller title.
+- Global show/hide-window shortcut, ⌥⇧⌘T by default, changeable or clearable in Settings › General › Window shortcut. A combination macOS uses itself (such as ⌃⌥Space for switching input sources) is refused as "Used by macOS", and one another app holds as "Shortcut unavailable". The default is not the ⌘⇧T from the old TODO entry, because browsers use ⌘⇧T to reopen a closed tab and a global shortcut would take it from them.
 
 ## v1.7.0 (2026-10-19)
 

@@ -17,6 +17,10 @@ final class TaskWindowController: NSWindowController {
     private let appState: AppState
     private let taskViewController: TaskPopoverViewController
     private let appStateObserver = TaskMenuAppStateObserver()
+    /// nil in `--testing-window`, which is a regular app throughout.
+    private let activationPolicy: (any ActivationPolicyControlling)?
+    /// The app launches menu-bar-only.
+    private var appliedPolicy: NSApplication.ActivationPolicy = .accessory
     /// Runs when the window closes; `--window-size` quits with it.
     var onClose: (() -> Void)?
 
@@ -29,6 +33,7 @@ final class TaskWindowController: NSWindowController {
         activationPolicy: (any ActivationPolicyControlling)? = nil
     ) {
         self.appState = appState
+        self.activationPolicy = activationPolicy
         taskViewController = TaskPopoverViewController(
             appState: appState,
             host: .window,
@@ -37,7 +42,8 @@ final class TaskWindowController: NSWindowController {
 
         let panel = NSPanel(
             contentRect: NSRect(origin: .zero, size: contentSize ?? Self.defaultContentSize),
-            styleMask: [.titled, .closable, .resizable, .miniaturizable],
+            // A utility panel's title bar is about half the usual height.
+            styleMask: [.titled, .closable, .resizable, .miniaturizable, .utilityWindow],
             backing: .buffered,
             defer: false
         )
@@ -69,6 +75,7 @@ final class TaskWindowController: NSWindowController {
             _ = appState.windowKeepsOnTop
         } onChange: { [weak self] in
             self?.applyKeepOnTop()
+            self?.updateActivationPolicy()
         }
     }
 
@@ -81,21 +88,37 @@ final class TaskWindowController: NSWindowController {
 
     /// Brings the window forward and makes TaskMenu active so it takes typing.
     func show() {
-        NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
+        updateActivationPolicy()
+        NSApp.activate(ignoringOtherApps: true)
     }
 
     /// The global shortcut: hides the window when it is in front and
     /// focused, otherwise brings it forward.
-    func hide() {}
+    func hide() {
+        window?.orderOut(nil)
+        updateActivationPolicy()
+    }
 
     func toggleVisibility() {
         guard let window else { return }
         if window.isVisible, window.isKeyWindow, NSApp.isActive {
-            window.orderOut(nil)
+            hide()
         } else {
             show()
         }
+    }
+
+    /// TaskMenu is in the Dock and ⌘Tab only while the window is visible
+    /// and not kept on top: a floating window is always reachable, so it
+    /// stays menu-bar-only.
+    private func updateActivationPolicy(windowIsClosing: Bool = false) {
+        guard let activationPolicy else { return }
+        let isShown = !windowIsClosing && window?.isVisible == true
+        let policy: NSApplication.ActivationPolicy = isShown && !appState.windowKeepsOnTop ? .regular : .accessory
+        guard policy != appliedPolicy else { return }
+        appliedPolicy = policy
+        activationPolicy.setActivationPolicy(policy)
     }
 
     private func applyKeepOnTop() {
@@ -107,6 +130,7 @@ final class TaskWindowController: NSWindowController {
 
 extension TaskWindowController: NSWindowDelegate {
     func windowWillClose(_ notification: Notification) {
+        updateActivationPolicy(windowIsClosing: true)
         onClose?()
     }
 }

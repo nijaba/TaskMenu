@@ -91,6 +91,7 @@ final class TaskListHeaderView: NSView {
         self.sortOrder = sortOrder
         lastSelectedListID = selectedListID
         rebuildListMenu(taskLists: taskLists, selectedListID: selectedListID)
+        lastListTitle = listTitle
         listPopup.attributedTitle = headerTitle(listTitle: listTitle)
         // The menu always ends with "New List…", so the picker stays usable
         // with one list, or none.
@@ -121,11 +122,17 @@ final class TaskListHeaderView: NSView {
         stack.alignment = .centerY
         stack.spacing = 4
         addSubview(stack)
-        TaskMenuAppKit.pin(
-            stack,
-            to: self,
-            insets: NSEdgeInsets(top: 9, left: 10, bottom: 8, right: 10)
-        )
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        let top = stack.topAnchor.constraint(equalTo: topAnchor, constant: Self.fullInsets.top)
+        let bottom = bottomAnchor.constraint(equalTo: stack.bottomAnchor, constant: Self.fullInsets.bottom)
+        stackTopConstraint = top
+        stackBottomConstraint = bottom
+        NSLayoutConstraint.activate([
+            top,
+            bottom,
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
+            trailingAnchor.constraint(equalTo: stack.trailingAnchor, constant: 10)
+        ])
 
         listPopup.isBordered = false
         listPopup.font = .systemFont(ofSize: 14)
@@ -307,7 +314,7 @@ final class TaskListHeaderView: NSView {
         NSAttributedString(
             string: listTitle,
             attributes: [
-                .font: NSFont.systemFont(ofSize: 14),
+                .font: NSFont.systemFont(ofSize: isTiny ? 12 : 14),
                 .foregroundColor: NSColor.labelColor
             ]
         )
@@ -415,9 +422,23 @@ final class TaskListHeaderView: NSView {
     /// Header controls the tiny tier hides.
     private var fullLayoutOnlyViews: [NSView] = []
 
+    private static let fullInsets = (top: CGFloat(9), bottom: CGFloat(8))
+    /// Tiny: about 29 pt tall instead of 41.
+    private static let tinyInsets = (top: CGFloat(3), bottom: CGFloat(2))
+    private var stackTopConstraint: NSLayoutConstraint?
+    private var stackBottomConstraint: NSLayoutConstraint?
+    private var lastListTitle = ""
+
     private func updateTinyLayout() {
         fullLayoutOnlyViews.forEach { $0.isHidden = isTiny }
         openTaskCountLabel.isHidden = !isTiny
+        openTaskCountLabel.font = .monospacedDigitSystemFont(ofSize: isTiny ? 11 : 12, weight: .medium)
+        let insets = isTiny ? Self.tinyInsets : Self.fullInsets
+        stackTopConstraint?.constant = insets.top
+        stackBottomConstraint?.constant = insets.bottom
+        listPopup.controlSize = isTiny ? .small : .regular
+        listPopup.font = .systemFont(ofSize: isTiny ? 12 : 14)
+        listPopup.attributedTitle = headerTitle(listTitle: lastListTitle)
     }
 
     func overflowMenu() -> NSMenu {

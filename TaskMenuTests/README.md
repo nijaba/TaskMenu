@@ -36,13 +36,14 @@ Unit tests cover model behavior, app state, services, pure view helpers, and app
 - `SettingsLaunchAtLoginTests.swift` - the pure launch-at-login status decision (`requiresApproval` notice) behind the Settings toggle.
 - `SettingsVersionRowTests.swift` - the rendered Settings version row, covering the `Version <version> (<commit>)` text and the `dev` fallback for unstamped builds.
 - `TaskLayoutTierTests.swift` - window layout tiers by size and their 16 pt hysteresis.
-- `TaskWindowControllerTests.swift` - the resizable window: panel flags, Keep on Top, frame autosave name, minimum size, close then toggle, content stretching, tier changes, side by side split evenly from the wide tier, and the "…" menu's Open in Window / Keep on Top items.
+- `TaskWindowControllerTests.swift` - the resizable window: panel flags (utility title bar), Keep on Top, frame autosave name, minimum size, close then toggle, content stretching, tier changes, side by side split evenly from the wide tier, and the "…" menu's Open in Window / Keep on Top items, and the Dock/⌘Tab activation policy for each Keep on Top and visibility combination.
 - `TinyTierTests.swift` - the tiny tier's header (name, count, "…"), hidden filter and quick-add rows, and 24 pt rows with a due-date dot.
 - `GlobalShortcutTests.swift` - the shortcut value, display order, required modifiers, the recorder's key interpretation, and the Carbon modifier mapping.
-- `AppStateGlobalShortcutTests.swift` - the shortcut on `AppState`: default, save, clear, re-registration, refusal at launch and on change, and the Keep on Top preference.
+- `AppStateGlobalShortcutTests.swift` - the shortcut on `AppState`: default, save, clear, re-registration, refusal at launch and on change (macOS's own or another app's), and the Keep on Top preference.
 - `SettingsGlobalShortcutRowTests.swift` - Settings' Window shortcut row: shows, records, clears, cancels, rejects, and "Shortcut unavailable".
+- `SystemShortcutTests.swift` - macOS's own shortcuts: the built-in list and injected symbolic hot keys.
 - `TaskMenuAppWindowSizeTests.swift` - the `--window-size WxH` testing flag.
-- `WindowTestSupport.swift` - `FakeGlobalHotKeyService`, isolated defaults, signed-in demo state and view-finding helpers for the window tests.
+- `WindowTestSupport.swift` - `FakeGlobalHotKeyService`, `FakeSystemShortcuts`, `FakeActivationPolicy`, isolated defaults, signed-in demo state and view-finding helpers for the window tests.
 - `SettingsSideBySideRowTests.swift` - the "Show two lists side by side" switch in Settings › General: present, mirrors `AppState.sideBySideListsEnabled`, and writes it back.
 
 ## Test Doubles

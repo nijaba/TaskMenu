@@ -203,11 +203,12 @@ final class AppState {
     /// The global show/hide-window shortcut; nil when the user cleared it.
     /// Persisted; ⌥⇧⌘T until the user picks another.
     private(set) var globalShortcut: GlobalShortcut?
-    /// Set when the system refused the shortcut (another app holds it); the
-    /// previous one stays in effect. Cleared by the next success.
-    private(set) var isGlobalShortcutUnavailable = false
-    /// Why the last change was refused, shown under the Settings row.
+    /// Why the last change (or the launch registration) was refused, shown
+    /// under the Settings row; the previous shortcut stays in effect.
+    /// Cleared by the next success.
     private(set) var globalShortcutRefusal: GlobalShortcutRefusal?
+    /// Another app holds the shortcut.
+    var isGlobalShortcutUnavailable: Bool { globalShortcutRefusal == .unavailable }
     /// Non-nil once the app has asked for the shortcut to be live. Tests and
     /// `--testing-window` never activate it, so they only store the setting.
     private var globalShortcutHandler: (@MainActor () -> Void)?
@@ -217,32 +218,36 @@ final class AppState {
     func activateGlobalShortcut(onPress: @escaping @MainActor () -> Void) {
         globalShortcutHandler = onPress
         guard let globalShortcut else { return }
-        isGlobalShortcutUnavailable = !globalHotKeys.register(globalShortcut, onPress: onPress)
+        globalShortcutRefusal = globalHotKeys.register(globalShortcut, onPress: onPress) ? nil : .unavailable
     }
 
     /// Changes the shortcut from Settings. nil clears it. A combination
-    /// without Command, Option or Control is ignored; one the system refuses
-    /// leaves the previous shortcut in place and sets
-    /// `isGlobalShortcutUnavailable`.
+    /// without Command, Option or Control is ignored; one macOS uses itself,
+    /// or one another app holds, leaves the previous shortcut in place and
+    /// sets `globalShortcutRefusal`.
     func setGlobalShortcut(_ shortcut: GlobalShortcut?) {
         guard let shortcut else {
             if globalShortcutHandler != nil {
                 globalHotKeys.unregister()
             }
             globalShortcut = nil
-            isGlobalShortcutUnavailable = false
+            globalShortcutRefusal = nil
             saveGlobalShortcut()
             return
         }
         guard shortcut.hasRequiredModifier else { return }
+        guard !systemShortcuts.isReservedBySystem(shortcut) else {
+            globalShortcutRefusal = .usedByMacOS
+            return
+        }
         if let handler = globalShortcutHandler {
             guard globalHotKeys.register(shortcut, onPress: handler) else {
-                isGlobalShortcutUnavailable = true
+                globalShortcutRefusal = .unavailable
                 return
             }
         }
         globalShortcut = shortcut
-        isGlobalShortcutUnavailable = false
+        globalShortcutRefusal = nil
         saveGlobalShortcut()
     }
 

@@ -103,7 +103,7 @@ private final class SettingsViewController: NSViewController {
             _ = appState.sideBySideListsEnabled
             _ = appState.reduceTransparency
             _ = appState.globalShortcut
-            _ = appState.isGlobalShortcutUnavailable
+            _ = appState.globalShortcutRefusal
             #if !APP_STORE_BUILD
             _ = appState.automaticUpdateChecksEnabled
             _ = appState.isCheckingForUpdates
@@ -252,7 +252,8 @@ private final class SettingsViewController: NSViewController {
     }
 
     /// Shows and hides the resizable window from any app. A refused
-    /// combination leaves the previous one and says so under the title.
+    /// combination (macOS's own, or another app's) leaves the previous one
+    /// and says why under the title.
     private func windowShortcutRow() -> NSView {
         let recorder = ShortcutRecorderButton(
             shortcut: appState.globalShortcut,
@@ -263,7 +264,7 @@ private final class SettingsViewController: NSViewController {
         }
         return settingRow(
             title: "Window shortcut",
-            subtitle: appState.isGlobalShortcutUnavailable ? "Shortcut unavailable" : nil,
+            subtitle: appState.globalShortcutRefusal?.message,
             subtitleColor: .systemRed,
             control: recorder
         )

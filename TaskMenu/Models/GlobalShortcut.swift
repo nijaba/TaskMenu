@@ -91,5 +91,12 @@ enum GlobalShortcutRefusal: Equatable, Sendable {
     /// A macOS keyboard shortcut, which takes the keys before any app.
     case usedByMacOS
 
-    var message: String { "" }
+    var message: String {
+        switch self {
+        case .unavailable:
+            "Shortcut unavailable"
+        case .usedByMacOS:
+            "Used by macOS"
+        }
+    }
 }
