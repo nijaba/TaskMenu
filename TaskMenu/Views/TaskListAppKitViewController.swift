@@ -115,6 +115,11 @@ final class TaskListAppKitViewController: NSViewController {
         headerView.onToggleSideBySide = { [appState] in
             appState.sideBySideListsEnabled.toggle()
         }
+        #if DEBUG
+        headerView.onToggleForceOffline = { [appState] in
+            appState.forcesOffline.toggle()
+        }
+        #endif
         headerView.onBeginNewList = { [weak self] in
             self?.openNewListComposer()
         }
@@ -463,6 +468,9 @@ final class TaskListAppKitViewController: NSViewController {
         presentTaskDetailForCaptureIfNeeded()
         let listTitle = appState.selectedList(in: pane)?.title ?? "Tasks"
         headerView.isSideBySideEnabled = appState.sideBySideListsEnabled
+        #if DEBUG
+        headerView.isForcingOffline = appState.forcesOffline
+        #endif
         headerView.render(
             listTitle: listTitle,
             taskLists: appState.taskLists,
@@ -514,6 +522,9 @@ final class TaskListAppKitViewController: NSViewController {
             _ = appState.sideBySideListsEnabled
             // Row markers clear as Google confirms each queued edit.
             _ = appState.pendingEdits
+            #if DEBUG
+            _ = appState.forcesOffline
+            #endif
         } onChange: { [weak self] in
             self?.renderListScreen()
         }
