@@ -86,7 +86,8 @@ final class TaskListHeaderView: NSView {
         selectedListID: String?,
         sortOrder: TaskSortOrder,
         isLoading: Bool,
-        isComposingNewList: Bool = false
+        isComposingNewList: Bool = false,
+        pendingListIDs: Set<String> = []
     ) {
         self.sortOrder = sortOrder
         lastSelectedListID = selectedListID
