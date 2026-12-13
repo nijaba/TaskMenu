@@ -149,10 +149,22 @@ final class TaskListHeaderView: NSView {
         setupNewListComposer()
         stack.addArrangedSubview(listSwitcherContainer)
 
+        openTaskCountLabel.identifier = NSUserInterfaceItemIdentifier("openTaskCount")
+        openTaskCountLabel.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
+        openTaskCountLabel.textColor = .secondaryLabelColor
+        openTaskCountLabel.setAccessibilityLabel("Open tasks")
+        openTaskCountLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+        openTaskCountLabel.setContentHuggingPriority(.required, for: .horizontal)
+        openTaskCountLabel.isHidden = true
+        stack.addArrangedSubview(openTaskCountLabel)
+
         stack.addArrangedSubview(TaskMenuAppKit.spacer())
-        stack.addArrangedSubview(refreshControlContainer())
-        stack.addArrangedSubview(headerIconContainer(layoutButton))
-        stack.addArrangedSubview(headerIconContainer(sortButton))
+        fullLayoutOnlyViews = [
+            refreshControlContainer(),
+            headerIconContainer(layoutButton),
+            headerIconContainer(sortButton)
+        ]
+        fullLayoutOnlyViews.forEach(stack.addArrangedSubview)
         stack.addArrangedSubview(headerIconContainer(overflowButton))
 
         refreshButton.onPress = { [weak self] in
@@ -379,20 +391,55 @@ final class TaskListHeaderView: NSView {
     /// The window entry at the top of the "…" menu.
     enum WindowMenuItem: Equatable {
         case none
+        /// In the popover: opens the resizable window.
         case openInWindow
+        /// In the window: the Keep on Top setting, checked when on.
         case keepOnTop(Bool)
     }
 
     var windowMenuItem: WindowMenuItem = .none
     var onOpenInWindow: (() -> Void)?
     var onToggleKeepOnTop: (() -> Void)?
-    /// Tiny tier: list name and count, only the "…" button.
-    var isTiny = false
-    var openTaskCount = 0
+    /// Tiny tier of the window: the list name, the open-task count and "…"
+    /// only. Refresh, sort and the two-list button come back when it grows.
+    var isTiny = false {
+        didSet {
+            guard isTiny != oldValue else { return }
+            updateTinyLayout()
+        }
+    }
+    var openTaskCount = 0 {
+        didSet { openTaskCountLabel.stringValue = "\(openTaskCount)" }
+    }
+    private let openTaskCountLabel = NSTextField(labelWithString: "0")
+    /// Header controls the tiny tier hides.
+    private var fullLayoutOnlyViews: [NSView] = []
+
+    private func updateTinyLayout() {
+        fullLayoutOnlyViews.forEach { $0.isHidden = isTiny }
+        openTaskCountLabel.isHidden = !isTiny
+    }
 
     func overflowMenu() -> NSMenu {
         let menu = NSMenu()
         menu.autoenablesItems = false
+
+        switch windowMenuItem {
+        case .none:
+            break
+        case .openInWindow:
+            menu.addItem(ClosureMenuItem(title: "Open in Window") { [weak self] in
+                self?.onOpenInWindow?()
+            })
+            menu.addItem(.separator())
+        case let .keepOnTop(isOn):
+            let item = ClosureMenuItem(title: "Keep on Top") { [weak self] in
+                self?.onToggleKeepOnTop?()
+            }
+            item.state = isOn ? .on : .off
+            menu.addItem(item)
+            menu.addItem(.separator())
+        }
 
         menu.addItem(ClosureMenuItem(title: "Settings…") { [weak self] in
             self?.onOpenSettings?()

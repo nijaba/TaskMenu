@@ -9,12 +9,23 @@ private enum TaskListRowLayout {
     static let completedGroupRowHeight: CGFloat = 32
     static let completedSubtasksGroupRowHeight: CGFloat = 26
     static let subtaskComposerRowHeight: CGFloat = 32
+    static let taskRowHeight: CGFloat = 34
+    /// Tiny tier of the resizable window.
+    static let tinyTaskRowHeight: CGFloat = 24
+    static let dueDotSize: CGFloat = 7
 }
 
 @MainActor
 final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate {
     /// Tiny tier: shorter rows with a due-date dot instead of the date text.
-    var isTiny = false
+    /// Rebuilds the rows, which the next render's animated diff would reuse.
+    var isTiny = false {
+        didSet {
+            guard isTiny != oldValue, hasRenderedOnce else { return }
+            outlineView.reloadData()
+            restoreExpansionState()
+        }
+    }
 
     var onOpenTask: ((TaskItem) -> Void)?
     var onToggleTask: ((TaskItem) -> Void)?
@@ -657,7 +668,7 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
     }
 
     func outlineView(_ outlineView: NSOutlineView, heightOfRowByItem item: Any) -> CGFloat {
-        guard let node = item as? TaskOutlineNode else { return 34 }
+        guard let node = item as? TaskOutlineNode else { return TaskListRowLayout.taskRowHeight }
         switch node.kind {
         case .completedGroup:
             return TaskListRowLayout.completedGroupRowHeight
@@ -666,7 +677,7 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
         case .subtaskComposer:
             return TaskListRowLayout.subtaskComposerRowHeight
         case .task:
-            return 34
+            return isTiny ? TaskListRowLayout.tinyTaskRowHeight : TaskListRowLayout.taskRowHeight
         }
     }
 
@@ -919,7 +930,8 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
                 entry: entry,
                 isFlashing: entry.section == .active && flashingTaskIDs.contains(entry.task.id),
                 hasChildren: !node.children.isEmpty,
-                isCollapsed: collapsedTaskIDs.contains(entry.task.id)
+                isCollapsed: collapsedTaskIDs.contains(entry.task.id),
+                isTiny: isTiny
             )
             row.onToggle = { [weak self] in
                 self?.onToggleTask?(entry.task)
@@ -1238,12 +1250,14 @@ private final class TaskOutlineTaskCellView: NSTableCellView {
     private let isFlashing: Bool
     private let hasChildren: Bool
     private let isCollapsed: Bool
+    private let isTiny: Bool
 
-    init(entry: TaskListTaskEntry, isFlashing: Bool, hasChildren: Bool, isCollapsed: Bool) {
+    init(entry: TaskListTaskEntry, isFlashing: Bool, hasChildren: Bool, isCollapsed: Bool, isTiny: Bool = false) {
         self.entry = entry
         self.isFlashing = isFlashing
         self.hasChildren = hasChildren
         self.isCollapsed = isCollapsed
+        self.isTiny = isTiny
         super.init(frame: .zero)
         setup()
     }
@@ -1268,10 +1282,10 @@ private final class TaskOutlineTaskCellView: NSTableCellView {
             stack,
             to: self,
             insets: NSEdgeInsets(
-                top: 5,
+                top: isTiny ? 2 : 5,
                 left: TaskListRowLayout.leadingInset + CGFloat(entry.indentLevel) * TaskMenuMetrics.taskIndentWidth,
-                bottom: 5,
-                right: 14
+                bottom: isTiny ? 2 : 5,
+                right: isTiny ? 8 : 14
             )
         )
 
@@ -1281,7 +1295,7 @@ private final class TaskOutlineTaskCellView: NSTableCellView {
 
         let checkButton = TaskMenuActionButton(
             symbolName: entry.task.isCompleted ? "checkmark.circle.fill" : "circle",
-            pointSize: entry.indentLevel > 0 ? 16 : 18,
+            pointSize: isTiny ? 14 : (entry.indentLevel > 0 ? 16 : 18),
             weight: .regular,
             accessibilityDescription: entry.task.isCompleted
                 ? "Mark \(entry.task.title) incomplete"
@@ -1300,7 +1314,7 @@ private final class TaskOutlineTaskCellView: NSTableCellView {
 
         let title = TaskMenuAppKit.label(
             entry.task.title,
-            font: .systemFont(ofSize: entry.indentLevel > 0 ? 12.5 : 13),
+            font: .systemFont(ofSize: isTiny ? 12 : (entry.indentLevel > 0 ? 12.5 : 13)),
             color: entry.task.isCompleted ? .tertiaryLabelColor : .labelColor,
             lines: 1
         )
@@ -1325,12 +1339,37 @@ private final class TaskOutlineTaskCellView: NSTableCellView {
         stack.addArrangedSubview(TaskMenuAppKit.spacer())
 
         if let dueDate = entry.task.dueDate {
-            stack.addArrangedSubview(TaskMenuAppKit.label(
-                DateFormatting.relativeString(from: dueDate),
-                font: .systemFont(ofSize: 11),
-                color: dueDateColor(dueDate)
-            ))
+            if isTiny {
+                stack.addArrangedSubview(makeDueDot(for: dueDate))
+            } else {
+                stack.addArrangedSubview(TaskMenuAppKit.label(
+                    DateFormatting.relativeString(from: dueDate),
+                    font: .systemFont(ofSize: 11),
+                    color: dueDateColor(dueDate)
+                ))
+            }
         }
+    }
+
+    /// The tiny tier's stand-in for the due-date text: a dot in the same
+    /// color, with the date as its tooltip and accessibility label.
+    private func makeDueDot(for dueDate: Date) -> NSView {
+        let relative = DateFormatting.relativeString(from: dueDate)
+        let dot = NSView()
+        dot.identifier = NSUserInterfaceItemIdentifier("dueDateDot")
+        dot.translatesAutoresizingMaskIntoConstraints = false
+        dot.wantsLayer = true
+        dot.layer?.cornerRadius = TaskListRowLayout.dueDotSize / 2
+        dot.layer?.backgroundColor = dueDateColor(dueDate).cgColor
+        dot.toolTip = relative
+        dot.setAccessibilityElement(true)
+        dot.setAccessibilityRole(.image)
+        dot.setAccessibilityLabel("Due \(relative)")
+        NSLayoutConstraint.activate([
+            dot.widthAnchor.constraint(equalToConstant: TaskListRowLayout.dueDotSize),
+            dot.heightAnchor.constraint(equalToConstant: TaskListRowLayout.dueDotSize)
+        ])
+        return dot
     }
 
     private func makeDisclosureSlot() -> NSView {

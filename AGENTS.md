@@ -82,6 +82,7 @@ any issues early (e.g., macOS permission issues).
 - Adding `--signed-out` starts on the sign-in screen instead of a seeded signed-in state, which is how to reach the "Explore the Demo" button and exercise demo mode.
 - Adding `--demo` opens directly in demo mode on the realistic sample lists (Today/Work/Personal). This is the state the App Store preview sources are captured from.
 - Adding `--side-by-side` starts with the two-pane layout on; `--secondary-list <id>` picks the right pane's seeded list.
+- Adding `--window-size WxH` (e.g. `--window-size 200x300`) opens only the resizable window at that content size instead of the popover stand-in, for tier screenshots (under 240 wide or 200 tall is the tiny layout). Closing it quits. "…" > Open in Window in the stand-in opens the same window; neither remembers its frame.
 - Adding `--list <id>` (e.g. `--list seeded-due-dates`) switches to that seeded list after the first load, and `--sort-due-date` starts with the list sorted by due date, so sort screenshots need no clicking.
 - Everything is in memory: no Keychain access, no Google credentials, no network, no notifications, no update checks, no persisted defaults. Task mutations (add, add subtask, edit, complete, delete) and creating a list from the picker's "New List…" item work against the fake API and reset on relaunch.
 - Take screenshots with `screencapture` to inspect rendering, then kill the process when done.

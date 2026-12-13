@@ -19,8 +19,21 @@ final class TaskListAppKitViewController: NSViewController {
     /// Whether the header shows the inline new-list field instead of the picker.
     private var isComposingNewList = false
 
-    /// Tiny tier of the resizable window: no filter, no quick add, one-line rows.
-    var isTiny = false
+    /// Tiny tier of the resizable window: no filter, no quick add, shorter
+    /// rows. The popover never sets it.
+    var isTiny = false {
+        didSet {
+            guard isTiny != oldValue, isViewLoaded else { return }
+            applyTinyLayout()
+            renderListScreen()
+        }
+    }
+    /// In the popover: what "…" > Open in Window does. Set before the view loads.
+    var onOpenInWindow: (() -> Void)?
+    /// Hosted by the resizable window, whose "…" menu offers Keep on Top.
+    var isInResizableWindow = false
+    /// The filter and quick-add rows with their separators; tiny hides them.
+    private var fullLayoutOnlyViews: [NSView] = []
 
     private let containerView = NSView()
     private let listPageView = NSStackView()
@@ -84,7 +97,7 @@ final class TaskListAppKitViewController: NSViewController {
     /// would steal it.
     override func viewDidAppear() {
         super.viewDidAppear()
-        if pane.id == .primary {
+        if pane.id == .primary, !isTiny {
             quickAddView.focusField()
         }
     }
@@ -109,6 +122,12 @@ final class TaskListAppKitViewController: NSViewController {
         headerView.isDemoMode = appState.isDemoMode
         headerView.onSignOut = { [appState] in
             appState.signOut()
+        }
+        headerView.onOpenInWindow = { [weak self] in
+            self?.onOpenInWindow?()
+        }
+        headerView.onToggleKeepOnTop = { [appState] in
+            appState.windowKeepsOnTop.toggle()
         }
         headerView.onToggleSideBySide = { [appState] in
             appState.sideBySideListsEnabled.toggle()
@@ -164,13 +183,17 @@ final class TaskListAppKitViewController: NSViewController {
         listPageView.spacing = 0
         listPageView.translatesAutoresizingMaskIntoConstraints = false
 
+        let searchSeparator = TaskMenuAppKit.separator()
+        let quickAddSeparator = TaskMenuAppKit.separator()
         listPageView.addArrangedSubview(headerView)
         listPageView.addArrangedSubview(TaskMenuAppKit.separator())
         listPageView.addArrangedSubview(searchBarView)
-        listPageView.addArrangedSubview(TaskMenuAppKit.separator())
+        listPageView.addArrangedSubview(searchSeparator)
         listPageView.addArrangedSubview(contentView)
-        listPageView.addArrangedSubview(TaskMenuAppKit.separator())
+        listPageView.addArrangedSubview(quickAddSeparator)
         listPageView.addArrangedSubview(quickAddView)
+        fullLayoutOnlyViews = [searchBarView, searchSeparator, quickAddSeparator, quickAddView]
+        applyTinyLayout()
 
         containerView.addSubview(listPageView)
         let leading = listPageView.leadingAnchor.constraint(equalTo: containerView.leadingAnchor)
@@ -184,18 +207,25 @@ final class TaskListAppKitViewController: NSViewController {
         ])
     }
 
+    private func applyTinyLayout() {
+        fullLayoutOnlyViews.forEach { $0.isHidden = isTiny }
+        headerView.isTiny = isTiny
+        contentView.isTiny = isTiny
+    }
+
     // MARK: - Main Menu Actions
 
     /// ⌘N (File > New Task). Reached from the main menu through the responder
     /// chain, so it works from any field on the list page.
     @objc func focusQuickAdd(_ sender: Any?) {
-        guard isShowingListPage else { return }
+        // The tiny tier has no quick-add row to focus.
+        guard isShowingListPage, !isTiny else { return }
         quickAddView.focusField()
     }
 
     /// ⌘F (Edit > Filter Tasks).
     @objc func focusFilterField(_ sender: Any?) {
-        guard isShowingListPage else { return }
+        guard isShowingListPage, !isTiny else { return }
         searchBarView.focusField()
     }
 
@@ -461,6 +491,12 @@ final class TaskListAppKitViewController: NSViewController {
         presentTaskDetailForCaptureIfNeeded()
         let listTitle = appState.selectedList(in: pane)?.title ?? "Tasks"
         headerView.isSideBySideEnabled = appState.sideBySideListsEnabled
+        if isInResizableWindow {
+            headerView.windowMenuItem = .keepOnTop(appState.windowKeepsOnTop)
+        } else {
+            headerView.windowMenuItem = onOpenInWindow == nil ? .none : .openInWindow
+        }
+        headerView.openTaskCount = pane.tasks.filter { !$0.isCompleted }.count
         headerView.render(
             listTitle: listTitle,
             taskLists: appState.taskLists,
@@ -509,6 +545,7 @@ final class TaskListAppKitViewController: NSViewController {
             _ = pane.searchText
             _ = pane.sortOrder
             _ = appState.sideBySideListsEnabled
+            _ = appState.windowKeepsOnTop
         } onChange: { [weak self] in
             self?.renderListScreen()
         }

@@ -58,7 +58,12 @@ final class TaskPopoverViewController: NSViewController {
         backgroundView.material = .popover
         backgroundView.blendingMode = .behindWindow
         backgroundView.state = .active
-        backgroundView.translatesAutoresizingMaskIntoConstraints = false
+        // The popover sizes itself from the width constraint below; the
+        // window sizes the view, which follows through autoresizing.
+        backgroundView.translatesAutoresizingMaskIntoConstraints = host == .popover
+            ? false
+            : true
+        backgroundView.autoresizingMask = [.width, .height]
         view = backgroundView
 
         // A native color keeps light/dark appearance changes automatic. This
@@ -77,9 +82,36 @@ final class TaskPopoverViewController: NSViewController {
         rootStack.spacing = 0
         backgroundView.addSubview(rootStack)
         TaskMenuAppKit.pin(rootStack, to: backgroundView)
+        guard host == .popover else {
+            // In the window the pane row takes whatever height the strips leave.
+            rootStack.distribution = .fill
+            return
+        }
         let widthConstraint = backgroundView.widthAnchor.constraint(equalToConstant: TaskMenuMetrics.popoverWidth)
         widthConstraint.isActive = true
         self.widthConstraint = widthConstraint
+    }
+
+    override func viewDidLayout() {
+        super.viewDidLayout()
+        guard host == .window else { return }
+        let tier = TaskLayoutTier.tier(for: view.bounds.size, previous: layoutTier)
+        guard tier != layoutTier else { return }
+        layoutTier = tier
+        // Not during this layout pass: the change hides and shows views, and
+        // may rebuild the panes.
+        DispatchQueue.main.async { [weak self] in
+            self?.applyLayoutTier()
+        }
+    }
+
+    private func applyLayoutTier() {
+        renderIfNeeded()
+        listControllers.forEach { $0.isTiny = layoutTier.isTiny }
+    }
+
+    private var listControllers: [TaskListAppKitViewController] {
+        children.compactMap { $0 as? TaskListAppKitViewController }
     }
 
     /// The window's current layout tier; always compact in the popover.
@@ -102,7 +134,11 @@ final class TaskPopoverViewController: NSViewController {
         } else if !appState.isSignedIn {
             return .signedOut
         } else {
-            return .signedIn(isDemo: appState.isDemoMode, isSideBySide: appState.sideBySideListsEnabled)
+            // Two panes need about 160 pt each: the window shows both from
+            // the wide tier up, so below it, it can still shrink to tiny.
+            let hasRoomForTwo = host == .popover || layoutTier == .wide || layoutTier == .twoLists
+            let isSideBySide = appState.sideBySideListsEnabled && hasRoomForTwo
+            return .signedIn(isDemo: appState.isDemoMode, isSideBySide: isSideBySide)
         }
     }
 
@@ -115,6 +151,8 @@ final class TaskPopoverViewController: NSViewController {
             updateSignedOutState()
             updateErrorStrip()
         }
+        // The window's size is the user's; only the popover follows the mode.
+        guard host == .popover else { return }
         let contentSize = contentSize(for: mode)
         // The popover animates to the new preferred size; the testing window
         // follows through `onContentSizeChanged`.
@@ -151,7 +189,7 @@ final class TaskPopoverViewController: NSViewController {
             }
             let panes = isSideBySide ? [appState.primaryPane, appState.secondaryPane] : [appState.primaryPane]
             let controllers = panes.map { pane in
-                TaskListAppKitViewController(
+                let controller = TaskListAppKitViewController(
                     appState: appState,
                     pane: pane,
                     onOpenSettings: { [weak self] in
@@ -161,13 +199,26 @@ final class TaskPopoverViewController: NSViewController {
                         self?.onRequestClose()
                     }
                 )
+                switch host {
+                case .popover:
+                    controller.onOpenInWindow = onOpenInWindow
+                case .window:
+                    controller.isInResizableWindow = true
+                    controller.isTiny = layoutTier.isTiny
+                }
+                return controller
             }
             controllers.forEach(addChild)
             let paneRow = makePaneRow(controllers.map(\.view))
             rootStack.addArrangedSubview(paneRow)
-            let heightConstraint = paneRow.heightAnchor.constraint(equalToConstant: signedInContentHeight())
-            heightConstraint.isActive = true
-            signedInContentHeightConstraint = heightConstraint
+            if host == .popover {
+                let heightConstraint = paneRow.heightAnchor.constraint(equalToConstant: signedInContentHeight())
+                heightConstraint.isActive = true
+                signedInContentHeightConstraint = heightConstraint
+            } else {
+                paneRow.setContentHuggingPriority(.init(1), for: .vertical)
+                paneRow.setContentCompressionResistancePriority(.init(1), for: .vertical)
+            }
             updateErrorStrip()
         }
     }
@@ -196,24 +247,38 @@ final class TaskPopoverViewController: NSViewController {
                 view.bottomAnchor.constraint(equalTo: container.bottomAnchor)
             ])
         }
-        NSLayoutConstraint.activate([
+        // The popover pins each pane to its own width; the window splits
+        // whatever width it has evenly.
+        let paneWidths = host == .popover
+            ? [
+                leading.widthAnchor.constraint(equalToConstant: TaskMenuMetrics.popoverWidth),
+                trailing.widthAnchor.constraint(equalToConstant: TaskMenuMetrics.popoverWidth)
+            ]
+            : [trailing.widthAnchor.constraint(equalTo: leading.widthAnchor)]
+        NSLayoutConstraint.activate(paneWidths + [
             leading.leadingAnchor.constraint(equalTo: container.leadingAnchor),
-            leading.widthAnchor.constraint(equalToConstant: TaskMenuMetrics.popoverWidth),
             divider.leadingAnchor.constraint(equalTo: leading.trailingAnchor),
             divider.widthAnchor.constraint(equalToConstant: TaskMenuMetrics.paneDividerWidth),
             trailing.leadingAnchor.constraint(equalTo: divider.trailingAnchor),
-            trailing.widthAnchor.constraint(equalToConstant: TaskMenuMetrics.popoverWidth),
             trailing.trailingAnchor.constraint(equalTo: container.trailingAnchor)
         ])
         return container
     }
 
+    /// Exact in the popover; only a preference in the window, whose height
+    /// the user sets.
+    private func fixedPopoverHeight(of view: NSView, _ height: CGFloat) -> NSLayoutConstraint {
+        let constraint = view.heightAnchor.constraint(equalToConstant: height)
+        if host == .window {
+            constraint.priority = .defaultLow
+        }
+        return constraint
+    }
+
     private func loadingView() -> NSView {
         let container = NSView()
         container.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            container.heightAnchor.constraint(equalToConstant: TaskMenuMetrics.loadingPopoverHeight)
-        ])
+        NSLayoutConstraint.activate([fixedPopoverHeight(of: container, TaskMenuMetrics.loadingPopoverHeight)])
 
         let stack = NSStackView()
         stack.orientation = .vertical
@@ -242,9 +307,7 @@ final class TaskPopoverViewController: NSViewController {
     private func signInView() -> NSView {
         let container = NSView()
         container.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            container.heightAnchor.constraint(equalToConstant: TaskMenuMetrics.signedOutPopoverHeight)
-        ])
+        NSLayoutConstraint.activate([fixedPopoverHeight(of: container, TaskMenuMetrics.signedOutPopoverHeight)])
 
         let stack = NSStackView()
         stack.orientation = .vertical

@@ -2,7 +2,7 @@ import AppKit
 
 @MainActor
 final class TestingWindowController: NSWindowController {
-    init(appState: AppState) {
+    init(appState: AppState, onOpenInWindow: (() -> Void)? = nil) {
         let window = NSWindow(
             contentRect: NSRect(
                 x: 0,
@@ -27,7 +27,8 @@ final class TestingWindowController: NSWindowController {
             onRequestClose: {},
             onContentSizeChanged: { [weak self] size in
                 self?.resizeWindowContent(to: size)
-            }
+            },
+            onOpenInWindow: onOpenInWindow
         )
     }
 

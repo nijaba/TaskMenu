@@ -56,6 +56,10 @@ enum Constants {
         static let menuBarCounterModeKey = "menuBarCounterMode"
         static let reduceTransparencyKey = "reduceTransparency"
         static let sideBySideListsEnabledKey = "sideBySideListsEnabled"
+        /// Resizable window floats above other windows.
+        static let windowKeepsOnTopKey = "windowKeepsOnTop"
+        /// Global show/hide-window shortcut, JSON; an explicit nil means none.
+        static let globalShortcutKey = "globalShortcut"
         /// Last list each pane showed, restored on launch when it still exists.
         static let primarySelectedListIdKey = "primarySelectedListId"
         static let secondarySelectedListIdKey = "secondarySelectedListId"

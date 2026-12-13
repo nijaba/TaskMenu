@@ -8,12 +8,14 @@ Models hold the app's main state container and Google Tasks data shapes. Keep th
 - `TaskListPane.swift` - per-pane task-list state (`selectedListId`, `tasks`, `searchText`, `collapsedTaskIDs`, `isLoading`, load token) and the default-secondary-list rule (`defaultSecondaryListID(in:after:)`).
 - `TaskItem.swift` - Google Task model, completion helpers, parent/subtask fields, Google due-date conversion, and paged task-list response model.
 - `TaskList.swift` - Google Task List model and collection response model.
+- `GlobalShortcut.swift` - the global show/hide-window shortcut (key code, modifiers, label; default ⌥⇧⌘T, not ⌘⇧T, which browsers use to reopen a tab) and `ShortcutRecorderInput.interpret`, the recorder's reading of a key press.
 - `MenuBarCounter.swift` - `MenuBarCounterMode` (Off / Open tasks / Due today) and the pure `pendingTaskCount(in:mode:now:calendar:)` used for the menu-bar counter.
 - `TaskSortOrder.swift` - root-task sort preference (`myOrder`/`dueDate`) and the pure `tasksSortedByDueDate(_:calendar:)` / `tasksSorted(_:by:calendar:)` sorters.
 - `TaskOrdering.swift` - the free function `tasksSortedByGooglePosition(_:)`. Lives outside `AppState.swift`, depending only on `TaskItem`, so the `TaskMenuWidget` extension target can reuse the exact same Google-position ordering (see `TaskMenu/WidgetSupport/README.md` and its `TaskWidgetProjection`) without pulling in `AppState`.
 
 ## AppState Rules
 
+- `windowKeepsOnTop` (on by default) and `globalShortcut` are persistent window preferences. `globalShortcut` is stored as JSON wrapping an optional, so a cleared shortcut stays cleared instead of falling back to the default. Nothing is registered until the menu bar app calls `activateGlobalShortcut(onPress:)`; after that, `setGlobalShortcut(_:)` re-registers, and a refusal keeps the previous shortcut and sets `isGlobalShortcutUnavailable`. Tests and `--testing-window` never activate it.
 - `reduceTransparency` is a persistent, off-by-default appearance preference for a solid popover background; it applies immediately without rebuilding the task UI.
 
 - Treat `AppState` as the only view-facing mutation surface. Views call methods such as `loadTaskLists()`, `createTaskList(title:)`, `refreshTasks()`, `addTask(title:)`, `addSubtask(title:parentId:)`, `toggleTask(_:)`, `updateTask(_:)`, `deleteTask(_:)`, `moveTask(_:toParent:after:)`, `moveTask(_:toList:)`, `expandTask(_:)`, and update-check helpers. `addTask(title:)` and `addSubtask(title:parentId:)` return the created task so a view can flash the new row.

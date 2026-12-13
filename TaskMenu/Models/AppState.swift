@@ -193,16 +193,75 @@ final class AppState {
 
     /// Uses a solid popover surface for easier reading over other windows.
     /// Whether the resizable window floats above other apps' windows.
-    var windowKeepsOnTop = true
+    /// Persisted; on by default.
+    var windowKeepsOnTop: Bool {
+        didSet {
+            userDefaults.set(windowKeepsOnTop, forKey: Constants.UserDefaults.windowKeepsOnTopKey)
+        }
+    }
 
     /// The global show/hide-window shortcut; nil when the user cleared it.
+    /// Persisted; ⌥⇧⌘T until the user picks another.
     private(set) var globalShortcut: GlobalShortcut?
-    /// Set when registering the shortcut failed (another app holds it).
+    /// Set when the system refused the shortcut (another app holds it); the
+    /// previous one stays in effect. Cleared by the next success.
     private(set) var isGlobalShortcutUnavailable = false
+    /// Non-nil once the app has asked for the shortcut to be live. Tests and
+    /// `--testing-window` never activate it, so they only store the setting.
+    private var globalShortcutHandler: (@MainActor () -> Void)?
 
-    func activateGlobalShortcut(onPress: @escaping @MainActor () -> Void) {}
+    /// Registers the saved shortcut so a press runs `onPress`. Called once at
+    /// launch by the menu bar app.
+    func activateGlobalShortcut(onPress: @escaping @MainActor () -> Void) {
+        globalShortcutHandler = onPress
+        guard let globalShortcut else { return }
+        isGlobalShortcutUnavailable = !globalHotKeys.register(globalShortcut, onPress: onPress)
+    }
 
-    func setGlobalShortcut(_ shortcut: GlobalShortcut?) {}
+    /// Changes the shortcut from Settings. nil clears it. A combination
+    /// without Command, Option or Control is ignored; one the system refuses
+    /// leaves the previous shortcut in place and sets
+    /// `isGlobalShortcutUnavailable`.
+    func setGlobalShortcut(_ shortcut: GlobalShortcut?) {
+        guard let shortcut else {
+            if globalShortcutHandler != nil {
+                globalHotKeys.unregister()
+            }
+            globalShortcut = nil
+            isGlobalShortcutUnavailable = false
+            saveGlobalShortcut()
+            return
+        }
+        guard shortcut.hasRequiredModifier else { return }
+        if let handler = globalShortcutHandler {
+            guard globalHotKeys.register(shortcut, onPress: handler) else {
+                isGlobalShortcutUnavailable = true
+                return
+            }
+        }
+        globalShortcut = shortcut
+        isGlobalShortcutUnavailable = false
+        saveGlobalShortcut()
+    }
+
+    /// Stored wrapped, so "no shortcut" is told apart from "never set".
+    private struct StoredGlobalShortcut: Codable {
+        let shortcut: GlobalShortcut?
+    }
+
+    private func saveGlobalShortcut() {
+        guard let data = try? JSONEncoder().encode(StoredGlobalShortcut(shortcut: globalShortcut)) else { return }
+        userDefaults.set(data, forKey: Constants.UserDefaults.globalShortcutKey)
+    }
+
+    private static func loadGlobalShortcut(from userDefaults: UserDefaults) -> GlobalShortcut? {
+        guard let data = userDefaults.data(forKey: Constants.UserDefaults.globalShortcutKey),
+              let stored = try? JSONDecoder().decode(StoredGlobalShortcut.self, from: data)
+        else {
+            return .defaultShortcut
+        }
+        return stored.shortcut
+    }
 
     var reduceTransparency: Bool {
         didSet {
@@ -623,6 +682,10 @@ final class AppState {
             forKey: Constants.UserDefaults.sideBySideListsEnabledKey
         ) as? Bool ?? false
         self.reduceTransparency = userDefaults.bool(forKey: Constants.UserDefaults.reduceTransparencyKey)
+        self.windowKeepsOnTop = userDefaults.object(
+            forKey: Constants.UserDefaults.windowKeepsOnTopKey
+        ) as? Bool ?? true
+        self.globalShortcut = Self.loadGlobalShortcut(from: userDefaults)
         self.isSignedIn = authService.isSignedIn
         self.googleAccountProfile = authService.accountProfile
     }

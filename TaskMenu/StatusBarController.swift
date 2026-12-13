@@ -12,8 +12,11 @@ final class StatusBarController: NSObject {
     /// removes it would need main-actor access the compiler will not grant.
     private var dayChangeObserver: (any NSObjectProtocol)?
     private var outsideClickMonitors: [Any] = []
+    /// "…" > Open in Window.
+    private let onOpenInWindow: () -> Void
 
-    init(appState: AppState) {
+    init(appState: AppState, onOpenInWindow: @escaping () -> Void = {}) {
+        self.onOpenInWindow = onOpenInWindow
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         popover = NSPopover()
         menuPresentationRefreshTrigger = MenuPresentationRefreshTrigger(appState: appState)
@@ -83,6 +86,12 @@ final class StatusBarController: NSObject {
             onRequestClose: { [weak self] in
                 self?.popover.performClose(nil)
                 self?.stopOutsideClickMonitoring()
+            },
+            onOpenInWindow: { [weak self] in
+                // The popover closes as the window takes over.
+                self?.popover.performClose(nil)
+                self?.stopOutsideClickMonitoring()
+                self?.onOpenInWindow()
             }
         )
     }

@@ -15,6 +15,7 @@ Services isolate external systems and side effects from views. Keep protocols na
 - `GitHubUpdateChecker.swift` - GitHub Releases latest-version lookup, semantic-version comparison, and the update-check protocol used by Settings and launch alerts. Also holds `DisabledUpdateChecker` for Mac App Store builds and the `--testing-window` fakes. `GitHubUpdateChecker` is wrapped in `#if !APP_STORE_BUILD`.
 - `KeychainService.swift` - Sendable wrapper around Security framework item CRUD. An explicit `accessGroup` targets only that group in the data-protection keychain (device-only accessibility); no group targets only the file-based login keychain used by the released pre-widget app. Never issue an unqualified data-protection query: omitting the access group searches every accessible group, so legacy cleanup could delete shared credentials. Only `KeychainMigration` moves items between these disjoint locations. Shared to `TaskMenuWidget`.
 - `DueDateNotificationService.swift` - UserNotifications abstraction and due-date reminder syncing.
+- `GlobalHotKeyService.swift` - `GlobalHotKeyRegistering` (one system-wide hot key at a time; a failed `register` keeps the current one) and `CarbonGlobalHotKeyService`, which uses Carbon `RegisterEventHotKey`: it works in the sandbox without Accessibility permission. Injected into `AppState` (`globalHotKeys:`); tests use `FakeGlobalHotKeyService`.
 - `MetricKitService.swift` - local persistence of delivered and past MetricKit payloads.
 
 ## OAuth And Token Handling
