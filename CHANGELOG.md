@@ -7,6 +7,9 @@
 
 ## Unreleased
 
+### Added
+- **Open with your tasks when offline** — TaskMenu now saves your lists and tasks in its Caches folder and shows them as soon as it launches, before Google answers. With no connection, the saved tasks stay on screen with a note saying when they were saved, and everything refreshes from Google once you are back online. Signing out deletes the saved copy.
+
 ## v1.7.0 (2026-10-19)
 
 ### Added

@@ -129,7 +129,7 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
             return Self.makeTestingWindowAppState()
         }
 
-        return AppState()
+        return AppState(taskCacheStore: FileTaskCacheStore())
     }()
 
     /// Builds a fully in-memory `AppState` for `--testing-window` launches:
