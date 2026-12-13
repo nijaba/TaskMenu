@@ -32,6 +32,24 @@ final class TaskListAppKitViewController: NSViewController {
     var onOpenInWindow: (() -> Void)?
     /// Hosted by the resizable window, whose "…" menu offers Keep on Top.
     var isInResizableWindow = false
+    /// Wide tier: the task editor sits beside the list instead of sliding
+    /// over it.
+    var showsEditorBeside = false
+    /// `--select <n>`: select the first n open tasks after the first load.
+    var initialSelectionCount: Int?
+    /// Asks before deleting `count` tasks; replaced in tests.
+    var confirmDeletion: (_ count: Int, _ completion: @escaping @MainActor (Bool) -> Void) -> Void = { _, completion in
+        completion(false)
+    }
+    /// The editor shown beside the list, if a single task is selected.
+    var embeddedDetail: TaskDetailAppKitViewController? { nil }
+    var selectedTaskIDs: [String] { [] }
+
+    func selectTasks(withIDs taskIDs: [String]) {}
+
+    /// Bulk items for the right-click and "…" menus.
+    func selectionMenuItems() -> [NSMenuItem] { [] }
+
     /// The filter and quick-add rows with their separators; tiny hides them.
     private var fullLayoutOnlyViews: [NSView] = []
 

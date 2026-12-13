@@ -407,6 +407,8 @@ final class TaskListHeaderView: NSView {
     var windowMenuItem: WindowMenuItem = .none
     var onOpenInWindow: (() -> Void)?
     var onToggleKeepOnTop: (() -> Void)?
+    /// Bulk items for the current multi-selection, listed first in "…".
+    var selectionMenuItems: (() -> [NSMenuItem])?
     /// Tiny tier of the window: the list name, the open-task count and "…"
     /// only. Refresh, sort and the two-list button come back when it grows.
     var isTiny = false {

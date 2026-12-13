@@ -106,6 +106,11 @@ enum TaskMenuApp {
         return NSSize(width: width, height: height)
     }
 
+    /// `--select <n>`: start with the first n open tasks selected.
+    static func initialSelectionCount(arguments: [String]) -> Int? {
+        nil
+    }
+
     static func captureScreen(arguments: [String]) -> CaptureScreen? {
         guard let flagIndex = arguments.firstIndex(of: "--capture"),
               arguments.indices.contains(flagIndex + 1)

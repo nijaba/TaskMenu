@@ -51,6 +51,12 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
 
     var isDueDateCalendarOpen: Bool { dueDateCalendarOverlay != nil }
 
+    /// Saves typed changes without leaving; used when the editor beside the
+    /// list switches to another task.
+    func saveIfEdited() {}
+
+    func focusTitleField() {}
+
     init(appState: AppState, pane: TaskListPane? = nil, task: TaskItem, onDismiss: @escaping () -> Void) {
         self.appState = appState
         self.pane = pane ?? appState.primaryPane

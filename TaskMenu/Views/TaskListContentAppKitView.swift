@@ -42,6 +42,27 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
     /// (subtask title, parent task ID) committed from the inline subtask field.
     var onAddSubtask: ((String, String) -> Void)?
     var onCancelAddSubtask: (() -> Void)?
+    /// The selection changed (tasks in row order).
+    var onSelectionChange: (([TaskItem]) -> Void)?
+    /// Space with tasks selected.
+    var onToggleSelection: (([TaskItem]) -> Void)?
+    /// Delete with tasks selected.
+    var onDeleteSelection: (([TaskItem]) -> Void)?
+    /// The right-click menu for a row that is part of a multi-selection.
+    var selectionMenu: (([TaskItem]) -> NSMenu?)?
+    /// Keep the row selected when it opens (the editor beside the list).
+    var keepsSelectionWhenOpening = false
+
+    /// ⌘-click, ⇧-click and ⌘A; on in the resizable window only.
+    var allowsMultipleSelection: Bool {
+        get { outlineView.allowsMultipleSelection }
+        set { outlineView.allowsMultipleSelection = newValue }
+    }
+
+    /// Selected tasks in row order.
+    var selectedTasks: [TaskItem] { [] }
+
+    func selectTasks(withIDs taskIDs: [String]) {}
 
     private static let taskDragType = NSPasteboard.PasteboardType("dev.crazytan.TaskMenu.task-drag")
 
@@ -1411,8 +1432,23 @@ private final class TaskOutlineTaskCellView: NSTableCellView {
     }
 }
 
-/// Keys that activate (open) the selected task row.
+/// Keys the task list handles itself.
 enum TaskListKeyboardCommands {
+    enum Command: Equatable {
+        /// Return: open the task (or focus the editor beside the list).
+        case open
+        /// Space: mark the selection done or not done.
+        case toggleCompletion
+        /// Delete or Forward Delete: delete the selection, after confirming.
+        case delete
+        /// Escape: clear the selection.
+        case clearSelection
+    }
+
+    static func command(forKeyCode keyCode: UInt16) -> Command? {
+        nil
+    }
+
     private static let returnKeyCode: UInt16 = 36
     private static let keypadEnterKeyCode: UInt16 = 76
 

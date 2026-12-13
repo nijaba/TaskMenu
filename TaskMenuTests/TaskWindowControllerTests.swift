@@ -203,7 +203,17 @@ final class TaskWindowControllerTests: XCTestCase {
         XCTAssertEqual(WindowTestSupport.listControllers(in: content).map(\.isTiny), [false])
     }
 
-    func testWideRendersAsAStretchedCompactListForNow() async throws {
+    func testCompactShowsTheListAlone() async throws {
+        let state = await WindowTestSupport.makeSignedInState(userDefaults: isolated.defaults)
+        let controller = makeController(state: state)
+        controller.show()
+        await resize(controller, to: NSSize(width: 400, height: 500))
+        XCTAssertEqual(controller.layoutTier, .compact)
+        let content = try XCTUnwrap(controller.window?.contentViewController)
+        XCTAssertEqual(WindowTestSupport.listControllers(in: content).map(\.showsEditorBeside), [false])
+    }
+
+    func testWideShowsTheEditorBesideTheList() async throws {
         let state = await WindowTestSupport.makeSignedInState(userDefaults: isolated.defaults)
         let controller = makeController(state: state)
         controller.show()
@@ -213,22 +223,32 @@ final class TaskWindowControllerTests: XCTestCase {
         let lists = WindowTestSupport.listControllers(in: content)
         XCTAssertEqual(lists.count, 1)
         XCTAssertEqual(lists.first?.isTiny, false)
+        XCTAssertEqual(lists.first?.showsEditorBeside, true)
         XCTAssertEqual(lists.first?.view.frame.width, 700)
+
+        await resize(controller, to: NSSize(width: 400, height: 500))
+        XCTAssertEqual(WindowTestSupport.listControllers(in: content).map(\.showsEditorBeside), [false])
     }
 
-    /// Two panes need room: the window shows both from the wide tier up
-    /// and one below it, so it can still shrink to tiny.
-    func testSideBySideSplitsAWideWindowEvenlyAndANarrowerOneShowsOneList() async throws {
+    /// Side by side needs the two-lists tier now; the wide tier shows the
+    /// editor instead. (In PR A: two panes from the wide tier up.)
+    func testSideBySideNeedsTheTwoListsTierAndNarrowerShowsOneList() async throws {
         let state = await WindowTestSupport.makeSignedInState(userDefaults: isolated.defaults)
         state.sideBySideListsEnabled = true
         await WindowTestSupport.settle()
         let controller = makeController(state: state)
         controller.show()
-        await resize(controller, to: NSSize(width: 701, height: 500))
+        await resize(controller, to: NSSize(width: 1001, height: 600))
+        XCTAssertEqual(controller.layoutTier, .twoLists)
         let content = try XCTUnwrap(controller.window?.contentViewController)
         let lists = WindowTestSupport.listControllers(in: content)
         XCTAssertEqual(lists.count, 2)
-        XCTAssertEqual(lists.map(\.view.frame.width), [350, 350])
+        XCTAssertEqual(lists.map(\.view.frame.width), [500, 500])
+        XCTAssertEqual(lists.map(\.showsEditorBeside), [false, false])
+
+        await resize(controller, to: NSSize(width: 700, height: 500))
+        XCTAssertEqual(controller.layoutTier, .wide)
+        XCTAssertEqual(WindowTestSupport.listControllers(in: content).map(\.showsEditorBeside), [true])
 
         await resize(controller, to: NSSize(width: 400, height: 500))
         XCTAssertEqual(controller.layoutTier, .compact)
@@ -237,6 +257,16 @@ final class TaskWindowControllerTests: XCTestCase {
         await resize(controller, to: NSSize(width: 200, height: 300))
         XCTAssertEqual(controller.layoutTier, .tiny)
         XCTAssertEqual(WindowTestSupport.listControllers(in: content).count, 1)
+    }
+
+    func testTwoListsTierWithoutSideBySideIsWide() async throws {
+        let state = await WindowTestSupport.makeSignedInState(userDefaults: isolated.defaults)
+        let controller = makeController(state: state)
+        controller.show()
+        await resize(controller, to: NSSize(width: 1000, height: 600))
+        XCTAssertEqual(controller.layoutTier, .twoLists)
+        let content = try XCTUnwrap(controller.window?.contentViewController)
+        XCTAssertEqual(WindowTestSupport.listControllers(in: content).map(\.showsEditorBeside), [true])
     }
 
     // MARK: - "…" menu

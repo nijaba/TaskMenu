@@ -20,4 +20,12 @@ final class TaskMenuAppWindowSizeTests: XCTestCase {
         XCTAssertNil(TaskMenuApp.windowSize(arguments: ["TaskMenu", "--window-size", "0x300"]))
         XCTAssertNil(TaskMenuApp.windowSize(arguments: ["TaskMenu", "--window-size", "200x"]))
     }
+
+    func testParsesTheInitialSelectionCount() {
+        XCTAssertEqual(TaskMenuApp.initialSelectionCount(arguments: ["TaskMenu", "--testing-window", "--select", "3"]), 3)
+        XCTAssertNil(TaskMenuApp.initialSelectionCount(arguments: ["TaskMenu", "--testing-window"]))
+        XCTAssertNil(TaskMenuApp.initialSelectionCount(arguments: ["TaskMenu", "--select"]))
+        XCTAssertNil(TaskMenuApp.initialSelectionCount(arguments: ["TaskMenu", "--select", "0"]))
+        XCTAssertNil(TaskMenuApp.initialSelectionCount(arguments: ["TaskMenu", "--select", "two"]))
+    }
 }
