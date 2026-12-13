@@ -175,6 +175,13 @@ final class AppState {
 
     var taskLists: [TaskList] = []
     var hasCompletedInitialTaskLoad = false
+    /// When the lists and tasks on screen came from the saved task cache
+    /// (`TaskCacheStoring`) at launch: the time that snapshot was saved.
+    /// Cleared once `loadTaskLists()` gets the account's lists from Google,
+    /// so it is non-nil exactly while the app shows saved rather than fetched
+    /// data. While it is set, `bootstrapSignedInState()` and
+    /// `refreshForMenuPresentation()` still load from Google.
+    private(set) var savedTasksDate: Date?
 
     /// The pane the popover always shows. Every single-pane accessor and
     /// mutation on `AppState` (`selectedListId`, `tasks`, `addTask(title:)`,
@@ -520,6 +527,15 @@ final class AppState {
     /// data never reaches a production publisher. See
     /// `TaskMenu/WidgetSupport/TaskWidgetSnapshotPublisher.swift`.
     private let widgetSnapshotPublisher: any TaskWidgetSnapshotPublishing
+    /// Saves the account's lists and fully fetched tasks so the next launch
+    /// can show them before Google answers, or with no connection. Written
+    /// through `scheduleTaskCacheSave()`, cleared by `clearSignedInState()`,
+    /// and never touched in demo mode.
+    private let taskCacheStore: any TaskCacheStoring
+    /// The debounced save waiting to run; replaced by each new change.
+    private var taskCacheSaveTask: Task<Void, Never>?
+    /// Debounce for `scheduleTaskCacheSave()`; tests inject zero.
+    private let taskCacheSaveDelay: Duration
     /// Read by the app delegate's automatic-check loop to pace re-checks.
     let updateCheckInterval: TimeInterval = 24 * 60 * 60
 
@@ -567,6 +583,8 @@ final class AppState {
         dueDateNotificationService: any DueDateNotificationServicing = DueDateNotificationService(),
         updateChecker: any UpdateChecking = defaultUpdateChecker(),
         widgetSnapshotPublisher: any TaskWidgetSnapshotPublishing = TaskWidgetSnapshotPublisher(),
+        taskCacheStore: any TaskCacheStoring = NoOpTaskCacheStore(),
+        taskCacheSaveDelay: Duration = .seconds(1),
         menuBarCountRefreshInterval: Duration = .seconds(5 * 60),
         currentAppVersion: String = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.0",
         currentBuildCommit: String? = Bundle.main.infoDictionary?["GITCommitHash"] as? String
@@ -579,6 +597,8 @@ final class AppState {
         self.dueDateNotificationService = dueDateNotificationService
         self.updateChecker = updateChecker
         self.widgetSnapshotPublisher = widgetSnapshotPublisher
+        self.taskCacheStore = taskCacheStore
+        self.taskCacheSaveDelay = taskCacheSaveDelay
         self.menuBarCountRefreshInterval = menuBarCountRefreshInterval
         self.currentAppVersion = currentAppVersion
         let trimmedBuildCommit = currentBuildCommit?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -610,6 +630,9 @@ final class AppState {
         self.reduceTransparency = userDefaults.bool(forKey: Constants.UserDefaults.reduceTransparencyKey)
         self.isSignedIn = authService.isSignedIn
         self.googleAccountProfile = authService.accountProfile
+        if isSignedIn {
+            restoreSavedTasks()
+        }
     }
 
     private var signInTask: Task<Void, Never>?
@@ -736,6 +759,11 @@ final class AppState {
         taskCacheByListID = [:]
         partiallyCachedListIDs = []
         taskStateGeneration += 1
+        savedTasksDate = nil
+        // A pending save would write the signed-out account's tasks back.
+        taskCacheSaveTask?.cancel()
+        taskCacheSaveTask = nil
+        taskCacheStore.clear()
         // Unconditional: sign-out, disconnect, and demo exit all funnel
         // through this method, and `isDemoMode` is always false by the time
         // this body runs (`exitDemoMode()` clears it before calling this),
@@ -754,7 +782,7 @@ final class AppState {
     func bootstrapSignedInState() async {
         // Not gated on `selectedListId`: a pane restored from defaults already
         // has one before its account's lists have ever been fetched.
-        guard isSignedIn, taskLists.isEmpty, !isLoading else { return }
+        guard isSignedIn, taskLists.isEmpty || savedTasksDate != nil, !isLoading else { return }
         await loadTaskLists()
     }
 
@@ -772,8 +800,10 @@ final class AppState {
             // so stale lists cannot repopulate signed-out state.
             guard isSignedIn else { return }
             taskLists = lists
+            savedTasksDate = nil
             reconcilePaneSelections()
             publishCatalogToWidget()
+            scheduleTaskCacheSave()
             await refreshTasks()
             // Spawned, not awaited: the visible load returns as fast as before
             // while the other lists fill in for the menu-bar count.
@@ -868,6 +898,7 @@ final class AppState {
             taskLists.removeAll { $0.id == list.id }
             taskLists.append(list)
             publishCatalogToWidget()
+            scheduleTaskCacheSave()
             // A secondary pane that had no list yet (the account had none)
             // now has one to show.
             ensureSecondaryPaneSelection()
@@ -986,7 +1017,7 @@ final class AppState {
     func refreshForMenuPresentation() async {
         guard isSignedIn, !isLoading else { return }
 
-        if taskLists.isEmpty || selectedListId == nil {
+        if taskLists.isEmpty || selectedListId == nil || savedTasksDate != nil {
             await loadTaskLists()
         } else {
             ensureSecondaryPaneSelection()
@@ -1457,7 +1488,11 @@ final class AppState {
                 signOut()
                 errorMessage = GoogleAuthError.missingTasksPermission.localizedDescription
             case .networkError(let underlying):
-                errorMessage = "Network error: \(underlying.localizedDescription)"
+                if let savedTasksDate {
+                    errorMessage = Self.offlineMessage(savedAt: savedTasksDate)
+                } else {
+                    errorMessage = "Network error: \(underlying.localizedDescription)"
+                }
             case .serverError(let code, let message):
                 errorMessage = "Server error \(code): \(message ?? "Unknown")"
             case .decodingError:
@@ -1547,6 +1582,7 @@ final class AppState {
         }
         taskCacheByListID[listId] = updatedTasks
         publishListToWidget(listId, tasks: updatedTasks)
+        scheduleTaskCacheSave()
     }
 
     /// Restores the pre-toggle completion status for one task, but only while
@@ -1611,11 +1647,81 @@ final class AppState {
         taskCacheByListID[listId] = fetchedTasks
         partiallyCachedListIDs.remove(listId)
         publishListToWidget(listId, tasks: fetchedTasks, requestStartedAt: requestStartedAt)
+        scheduleTaskCacheSave()
     }
 
     private func applyLoadedTasks(_ loadedTasks: [TaskItem], for token: TaskLoadToken) {
         guard isCurrentTaskLoad(token) else { return }
         token.pane.tasks = loadedTasks
+    }
+
+    // MARK: - Saved task cache
+
+    /// Shows the saved lists and tasks at launch, before any network call.
+    /// Skips a snapshot saved for a different account; restores nothing when
+    /// the store is empty. Leaves `savedTasksDate` set so the launch bootstrap
+    /// and the next popover presentation still load from Google.
+    private func restoreSavedTasks() {
+        guard !isDemoMode, let snapshot = taskCacheStore.load() else { return }
+        if let savedEmail = snapshot.accountEmail,
+           let currentEmail = googleAccountProfile?.email,
+           savedEmail.caseInsensitiveCompare(currentEmail) != .orderedSame {
+            taskCacheStore.clear()
+            return
+        }
+        let knownListIDs = Set(snapshot.taskLists.map(\.id))
+        taskLists = snapshot.taskLists
+        taskCacheByListID = snapshot.tasksByListID.filter { knownListIDs.contains($0.key) }
+        savedTasksDate = snapshot.savedAt
+        reconcilePaneSelections()
+        for pane in visiblePanes {
+            if let listId = pane.selectedListId {
+                showCachedTasks(of: listId, in: pane)
+            }
+        }
+        hasCompletedInitialTaskLoad = true
+    }
+
+    /// Saves the current lists and fully fetched tasks after a short
+    /// debounce, so a burst of commits writes once. The write itself runs on
+    /// the main actor, after re-checking the session, so it can never land
+    /// after a sign-out's `clear()`.
+    private func scheduleTaskCacheSave() {
+        guard isSignedIn, !isDemoMode else { return }
+        taskCacheSaveTask?.cancel()
+        let delay = taskCacheSaveDelay
+        taskCacheSaveTask = Task { [weak self] in
+            if delay > .zero {
+                try? await Task.sleep(for: delay)
+            }
+            guard !Task.isCancelled, let self else { return }
+            self.saveTaskCacheNow()
+        }
+    }
+
+    private func saveTaskCacheNow() {
+        taskCacheSaveTask = nil
+        guard isSignedIn, !isDemoMode, !taskLists.isEmpty else { return }
+        let knownListIDs = Set(taskLists.map(\.id))
+        let fullyFetched = taskCacheByListID.filter { listID, _ in
+            knownListIDs.contains(listID) && !partiallyCachedListIDs.contains(listID)
+        }
+        taskCacheStore.save(TaskCacheSnapshot(
+            accountEmail: googleAccountProfile?.email,
+            savedAt: Date(),
+            taskLists: taskLists,
+            tasksByListID: fullyFetched
+        ))
+    }
+
+    /// The error strip text for a failed request while saved tasks are shown.
+    static func offlineMessage(savedAt: Date, now: Date = Date(), calendar: Calendar = .current) -> String {
+        let time = savedAt.formatted(date: .omitted, time: .shortened)
+        if calendar.isDate(savedAt, inSameDayAs: now) {
+            return "Offline. Showing tasks saved at \(time)."
+        }
+        let day = savedAt.formatted(date: .abbreviated, time: .omitted)
+        return "Offline. Showing tasks saved \(day), \(time)."
     }
 
     // MARK: - Widget snapshot publishing
