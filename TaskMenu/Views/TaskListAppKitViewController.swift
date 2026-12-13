@@ -19,6 +19,9 @@ final class TaskListAppKitViewController: NSViewController {
     /// Whether the header shows the inline new-list field instead of the picker.
     private var isComposingNewList = false
 
+    /// Tiny tier of the resizable window: no filter, no quick add, one-line rows.
+    var isTiny = false
+
     private let containerView = NSView()
     private let listPageView = NSStackView()
     private let headerView = TaskListHeaderView()

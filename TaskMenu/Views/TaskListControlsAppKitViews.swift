@@ -376,6 +376,20 @@ final class TaskListHeaderView: NSView {
 
     /// Builds the "…" menu. Kept separate from `showOverflowMenu()` so tests can
     /// inspect the items without popping a tracking menu.
+    /// The window entry at the top of the "…" menu.
+    enum WindowMenuItem: Equatable {
+        case none
+        case openInWindow
+        case keepOnTop(Bool)
+    }
+
+    var windowMenuItem: WindowMenuItem = .none
+    var onOpenInWindow: (() -> Void)?
+    var onToggleKeepOnTop: (() -> Void)?
+    /// Tiny tier: list name and count, only the "…" button.
+    var isTiny = false
+    var openTaskCount = 0
+
     func overflowMenu() -> NSMenu {
         let menu = NSMenu()
         menu.autoenablesItems = false

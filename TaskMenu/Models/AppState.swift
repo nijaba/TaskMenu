@@ -192,6 +192,18 @@ final class AppState {
     }
 
     /// Uses a solid popover surface for easier reading over other windows.
+    /// Whether the resizable window floats above other apps' windows.
+    var windowKeepsOnTop = true
+
+    /// The global show/hide-window shortcut; nil when the user cleared it.
+    private(set) var globalShortcut: GlobalShortcut?
+    /// Set when registering the shortcut failed (another app holds it).
+    private(set) var isGlobalShortcutUnavailable = false
+
+    func activateGlobalShortcut(onPress: @escaping @MainActor () -> Void) {}
+
+    func setGlobalShortcut(_ shortcut: GlobalShortcut?) {}
+
     var reduceTransparency: Bool {
         didSet {
             userDefaults.set(reduceTransparency, forKey: Constants.UserDefaults.reduceTransparencyKey)
@@ -513,6 +525,7 @@ final class AppState {
     private let userDefaults: UserDefaults
     private let dueDateNotificationService: any DueDateNotificationServicing
     private let updateChecker: any UpdateChecking
+    private let globalHotKeys: any GlobalHotKeyRegistering
     /// Keeps the shared widget snapshot current. Every call site that
     /// touches it goes through `publishCatalogToWidget()`,
     /// `publishListToWidget(_:tasks:requestStartedAt:)`, or
@@ -569,8 +582,10 @@ final class AppState {
         widgetSnapshotPublisher: any TaskWidgetSnapshotPublishing = TaskWidgetSnapshotPublisher(),
         menuBarCountRefreshInterval: Duration = .seconds(5 * 60),
         currentAppVersion: String = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.0",
-        currentBuildCommit: String? = Bundle.main.infoDictionary?["GITCommitHash"] as? String
+        currentBuildCommit: String? = Bundle.main.infoDictionary?["GITCommitHash"] as? String,
+        globalHotKeys: any GlobalHotKeyRegistering = CarbonGlobalHotKeyService()
     ) {
+        self.globalHotKeys = globalHotKeys
         self.authService = authService
         let liveAPI = api ?? GoogleTasksAPI(authService: authService)
         self.liveAPI = liveAPI

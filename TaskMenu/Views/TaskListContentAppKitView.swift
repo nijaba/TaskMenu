@@ -13,6 +13,9 @@ private enum TaskListRowLayout {
 
 @MainActor
 final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate {
+    /// Tiny tier: shorter rows with a due-date dot instead of the date text.
+    var isTiny = false
+
     var onOpenTask: ((TaskItem) -> Void)?
     var onToggleTask: ((TaskItem) -> Void)?
     var onDeleteTask: ((TaskItem) -> Void)?

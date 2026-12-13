@@ -1,0 +1,131 @@
+import AppKit
+import XCTest
+@testable import TaskMenu
+
+/// The tiny tier: the header keeps only the list name, an open-task count
+/// and "…"; the filter and quick-add rows go away; task rows are shorter
+/// and show a due-date dot instead of the date text. Leaving tiny restores
+/// everything.
+@MainActor
+final class TinyTierTests: XCTestCase {
+    private var isolated: IsolatedDefaults!
+
+    override func setUp() async throws {
+        isolated = IsolatedDefaults()
+    }
+
+    override func tearDown() async throws {
+        isolated.tearDown()
+        isolated = nil
+    }
+
+    private func makeHostedList(state: AppState) -> (TaskListAppKitViewController, NSWindow) {
+        let list = TaskListAppKitViewController(
+            appState: state,
+            pane: state.primaryPane,
+            onOpenSettings: {},
+            onRequestClose: {}
+        )
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 220, height: 300),
+            styleMask: [.titled, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        window.contentViewController = list
+        list.loadViewIfNeeded()
+        return (list, window)
+    }
+
+    private func isShown(_ view: NSView?) -> Bool {
+        guard let view else { return false }
+        return !view.isHiddenOrHasHiddenAncestor
+    }
+
+    private func field(_ label: String, in view: NSView) -> NSTextField? {
+        WindowTestSupport.descendants(of: NSTextField.self, in: view).first { $0.accessibilityLabel() == label }
+    }
+
+    func testTinyKeepsOnlyTheListNameCountAndMoreActions() async throws {
+        let state = await WindowTestSupport.makeSignedInState(userDefaults: isolated.defaults)
+        let (list, window) = makeHostedList(state: state)
+        defer { window.orderOut(nil) }
+        list.isTiny = true
+        await WindowTestSupport.settle()
+        let view = list.view
+
+        XCTAssertFalse(isShown(field("Filter tasks", in: view)))
+        XCTAssertFalse(isShown(field("Add a task", in: view)))
+        for label in ["Refresh tasks", "Sort tasks", "Two lists side by side"] {
+            XCTAssertFalse(isShown(WindowTestSupport.button(labeled: label, in: view)), label)
+        }
+        XCTAssertTrue(isShown(WindowTestSupport.button(labeled: "More actions", in: view)))
+
+        let openCount = state.primaryPane.tasks.filter { !$0.isCompleted }.count
+        XCTAssertGreaterThan(openCount, 0)
+        let count = try XCTUnwrap(WindowTestSupport.view(identifier: "openTaskCount", in: view) as? NSTextField)
+        XCTAssertTrue(isShown(count))
+        XCTAssertEqual(count.stringValue, "\(openCount)")
+    }
+
+    func testLeavingTinyRestoresTheFullLayout() async throws {
+        let state = await WindowTestSupport.makeSignedInState(userDefaults: isolated.defaults)
+        let (list, window) = makeHostedList(state: state)
+        defer { window.orderOut(nil) }
+        list.isTiny = true
+        await WindowTestSupport.settle()
+        list.isTiny = false
+        await WindowTestSupport.settle()
+        let view = list.view
+
+        XCTAssertTrue(isShown(field("Filter tasks", in: view)))
+        XCTAssertTrue(isShown(field("Add a task", in: view)))
+        XCTAssertTrue(isShown(WindowTestSupport.button(labeled: "Sort tasks", in: view)))
+        XCTAssertFalse(isShown(WindowTestSupport.view(identifier: "openTaskCount", in: view)))
+    }
+
+    func testTinyRowsAreShorterAndShowADueDot() throws {
+        let state = WindowTestSupport.makeState(userDefaults: isolated.defaults)
+        let today = Calendar.current.startOfDay(for: Date())
+        state.tasks = [
+            TaskItem(
+                id: "due",
+                title: "Due today",
+                notes: nil,
+                status: .needsAction,
+                due: DateFormatting.formatGoogleTaskDueDate(today),
+                selfLink: nil,
+                parent: nil,
+                position: nil,
+                updated: nil
+            )
+        ]
+        let content = TaskListContentView()
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 220, height: 300),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        window.contentView?.addSubview(content)
+        content.frame = NSRect(x: 0, y: 0, width: 220, height: 300)
+
+        content.isTiny = true
+        content.render(appState: state, showCompleted: false, expandedCompletedSubtaskParentIDs: [])
+        let outline = try XCTUnwrap(WindowTestSupport.descendants(of: NSOutlineView.self, in: content).first)
+        XCTAssertEqual(outline.rect(ofRow: 0).height, 24)
+        let row = try XCTUnwrap(outline.view(atColumn: 0, row: 0, makeIfNecessary: true))
+        let relative = DateFormatting.relativeString(from: today)
+        let texts = WindowTestSupport.descendants(of: NSTextField.self, in: row).map(\.stringValue)
+        XCTAssertFalse(texts.contains(relative), "\(texts)")
+        let dot = try XCTUnwrap(WindowTestSupport.view(identifier: "dueDateDot", in: row))
+        XCTAssertEqual(dot.accessibilityLabel(), "Due \(relative)")
+
+        content.isTiny = false
+        content.render(appState: state, showCompleted: false, expandedCompletedSubtaskParentIDs: [])
+        XCTAssertEqual(outline.rect(ofRow: 0).height, 34)
+        let fullRow = try XCTUnwrap(outline.view(atColumn: 0, row: 0, makeIfNecessary: true))
+        XCTAssertTrue(WindowTestSupport.descendants(of: NSTextField.self, in: fullRow).map(\.stringValue).contains(relative))
+        XCTAssertNil(WindowTestSupport.view(identifier: "dueDateDot", in: fullRow))
+    }
+}

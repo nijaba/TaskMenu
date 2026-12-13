@@ -1,5 +1,12 @@
 import AppKit
 
+/// Where the task UI is shown: the fixed-size menu bar popover (and the
+/// `--testing-window` stand-in for it), or the resizable window.
+enum TaskContentHost: Equatable {
+    case popover
+    case window
+}
+
 @MainActor
 final class TaskPopoverViewController: NSViewController {
     private enum Mode: Equatable {
@@ -13,6 +20,8 @@ final class TaskPopoverViewController: NSViewController {
     private let appState: AppState
     private let onRequestClose: () -> Void
     private let onContentSizeChanged: (NSSize) -> Void
+    private let host: TaskContentHost
+    private let onOpenInWindow: (() -> Void)?
     private let backgroundView = NSVisualEffectView()
     private let opaqueBackgroundView = NSBox()
     private let rootStack = NSStackView()
@@ -27,10 +36,14 @@ final class TaskPopoverViewController: NSViewController {
 
     init(
         appState: AppState,
+        host: TaskContentHost = .popover,
         onRequestClose: @escaping () -> Void,
-        onContentSizeChanged: @escaping (NSSize) -> Void = { _ in }
+        onContentSizeChanged: @escaping (NSSize) -> Void = { _ in },
+        onOpenInWindow: (() -> Void)? = nil
     ) {
         self.appState = appState
+        self.host = host
+        self.onOpenInWindow = onOpenInWindow
         self.onRequestClose = onRequestClose
         self.onContentSizeChanged = onContentSizeChanged
         super.init(nibName: nil, bundle: nil)
@@ -68,6 +81,9 @@ final class TaskPopoverViewController: NSViewController {
         widthConstraint.isActive = true
         self.widthConstraint = widthConstraint
     }
+
+    /// The window's current layout tier; always compact in the popover.
+    private(set) var layoutTier: TaskLayoutTier = .compact
 
     override func viewDidLoad() {
         super.viewDidLoad()
