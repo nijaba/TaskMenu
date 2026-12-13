@@ -10,10 +10,12 @@ import XCTest
 final class AppStateGlobalShortcutTests: XCTestCase {
     private var isolated: IsolatedDefaults!
     private var hotKeys: FakeGlobalHotKeyService!
+    private var systemShortcuts: FakeSystemShortcuts!
 
     override func setUp() async throws {
         isolated = IsolatedDefaults()
         hotKeys = FakeGlobalHotKeyService()
+        systemShortcuts = FakeSystemShortcuts()
     }
 
     override func tearDown() async throws {
@@ -23,7 +25,11 @@ final class AppStateGlobalShortcutTests: XCTestCase {
     }
 
     private func makeState() -> AppState {
-        WindowTestSupport.makeState(userDefaults: isolated.defaults, globalHotKeys: hotKeys)
+        WindowTestSupport.makeState(
+            userDefaults: isolated.defaults,
+            globalHotKeys: hotKeys,
+            systemShortcuts: systemShortcuts
+        )
     }
 
     private let controlOptionJ = GlobalShortcut(keyCode: UInt16(kVK_ANSI_J), modifiers: [.control, .option], keyLabel: "J")
@@ -82,6 +88,38 @@ final class AppStateGlobalShortcutTests: XCTestCase {
         state.setGlobalShortcut(controlOptionK)
         XCTAssertFalse(state.isGlobalShortcutUnavailable)
         XCTAssertEqual(state.globalShortcut, controlOptionK)
+    }
+
+    /// macOS takes its own shortcuts (⌃⌥Space switches input source) before
+    /// any app, even when `RegisterEventHotKey` reports success, so they are
+    /// refused up front.
+    func testAMacOSShortcutIsRefusedAndKeepsThePreviousOne() {
+        let controlOptionSpace = GlobalShortcut(keyCode: UInt16(kVK_Space), modifiers: [.control, .option], keyLabel: "Space")
+        systemShortcuts.reserved = [controlOptionSpace]
+        let state = makeState()
+        state.activateGlobalShortcut {}
+        state.setGlobalShortcut(controlOptionSpace)
+        XCTAssertEqual(state.globalShortcutRefusal, .usedByMacOS)
+        XCTAssertEqual(state.globalShortcut, .defaultShortcut)
+        XCTAssertEqual(hotKeys.registerCalls, [.defaultShortcut])
+        XCTAssertEqual(makeState().globalShortcut, .defaultShortcut)
+
+        state.setGlobalShortcut(controlOptionJ)
+        XCTAssertNil(state.globalShortcutRefusal)
+        XCTAssertEqual(state.globalShortcut, controlOptionJ)
+    }
+
+    func testAnotherAppsShortcutIsRefusedAsUnavailable() {
+        let state = makeState()
+        state.activateGlobalShortcut {}
+        hotKeys.failing = [controlOptionJ.displayString]
+        state.setGlobalShortcut(controlOptionJ)
+        XCTAssertEqual(state.globalShortcutRefusal, .unavailable)
+    }
+
+    func testRefusalMessages() {
+        XCTAssertEqual(GlobalShortcutRefusal.unavailable.message, "Shortcut unavailable")
+        XCTAssertEqual(GlobalShortcutRefusal.usedByMacOS.message, "Used by macOS")
     }
 
     func testARefusalAtLaunchSaysUnavailable() {

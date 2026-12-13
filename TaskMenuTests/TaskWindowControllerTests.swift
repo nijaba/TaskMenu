@@ -32,6 +32,16 @@ final class TaskWindowControllerTests: XCTestCase {
         return controller
     }
 
+    private func makeController(state: AppState, policy: FakeActivationPolicy) -> TaskWindowController {
+        let controller = TaskWindowController(
+            appState: state,
+            frameAutosaveName: nil,
+            activationPolicy: policy
+        )
+        controllers.append(controller)
+        return controller
+    }
+
     private func resize(_ controller: TaskWindowController, to size: NSSize) async {
         controller.window?.setContentSize(size)
         controller.window?.layoutIfNeeded()
@@ -53,6 +63,9 @@ final class TaskWindowControllerTests: XCTestCase {
         XCTAssertTrue(panel.styleMask.contains(.resizable))
         XCTAssertTrue(panel.styleMask.contains(.closable))
         XCTAssertFalse(panel.styleMask.contains(.nonactivatingPanel))
+        // A utility panel's title bar is about half as tall, leaving the room to the list.
+        XCTAssertTrue(panel.styleMask.contains(.utilityWindow))
+        XCTAssertFalse(panel.becomesKeyOnlyIfNeeded)
         XCTAssertFalse(panel.hidesOnDeactivate)
         XCTAssertFalse(panel.isReleasedWhenClosed)
         XCTAssertEqual(panel.level, .floating)
@@ -92,6 +105,73 @@ final class TaskWindowControllerTests: XCTestCase {
         XCTAssertEqual(controller.window?.isVisible, false)
         controller.toggleVisibility()
         XCTAssertEqual(controller.window?.isVisible, true)
+    }
+
+    /// TaskMenu shows in the Dock and ⌘Tab only while the window is visible
+    /// and not kept on top; a floating window needs neither. Otherwise it
+    /// stays menu-bar-only.
+    func testWithKeepOnTopOffTheAppIsInTheDockWhileTheWindowIsShown() async throws {
+        let state = WindowTestSupport.makeState(userDefaults: isolated.defaults)
+        state.windowKeepsOnTop = false
+        let policy = FakeActivationPolicy()
+        let controller = makeController(state: state, policy: policy)
+        XCTAssertEqual(policy.policies, [])
+
+        controller.show()
+        XCTAssertEqual(policy.policies, [.regular])
+        controller.window?.performClose(nil)
+        XCTAssertEqual(policy.policies, [.regular, .accessory])
+
+        controller.show()
+        controller.hide()
+        XCTAssertEqual(controller.window?.isVisible, false)
+        XCTAssertEqual(policy.policies, [.regular, .accessory, .regular, .accessory])
+    }
+
+    func testWithKeepOnTopOnTheAppStaysMenuBarOnly() async throws {
+        let state = WindowTestSupport.makeState(userDefaults: isolated.defaults)
+        XCTAssertTrue(state.windowKeepsOnTop)
+        let policy = FakeActivationPolicy()
+        let controller = makeController(state: state, policy: policy)
+
+        controller.show()
+        controller.hide()
+        controller.show()
+        XCTAssertEqual(policy.policies, [])
+    }
+
+    func testTogglingKeepOnTopWhileShownSwitchesAtOnce() async throws {
+        let state = WindowTestSupport.makeState(userDefaults: isolated.defaults)
+        let policy = FakeActivationPolicy()
+        let controller = makeController(state: state, policy: policy)
+        controller.show()
+
+        state.windowKeepsOnTop = false
+        await WindowTestSupport.settle()
+        XCTAssertEqual(policy.policies, [.regular])
+        state.windowKeepsOnTop = true
+        await WindowTestSupport.settle()
+        XCTAssertEqual(policy.policies, [.regular, .accessory])
+    }
+
+    func testTogglingKeepOnTopWhileHiddenChangesNothing() async throws {
+        let state = WindowTestSupport.makeState(userDefaults: isolated.defaults)
+        let policy = FakeActivationPolicy()
+        _ = makeController(state: state, policy: policy)
+
+        state.windowKeepsOnTop = false
+        await WindowTestSupport.settle()
+        state.windowKeepsOnTop = true
+        await WindowTestSupport.settle()
+        XCTAssertEqual(policy.policies, [])
+    }
+
+    func testWithoutAPolicyControllerNothingSwitches() throws {
+        // `--testing-window` is a regular app throughout and passes none.
+        let controller = makeController(state: WindowTestSupport.makeState(userDefaults: isolated.defaults))
+        controller.show()
+        controller.hide()
+        XCTAssertEqual(controller.window?.isVisible, false)
     }
 
     // MARK: - Layout

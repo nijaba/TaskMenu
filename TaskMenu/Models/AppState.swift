@@ -206,6 +206,8 @@ final class AppState {
     /// Set when the system refused the shortcut (another app holds it); the
     /// previous one stays in effect. Cleared by the next success.
     private(set) var isGlobalShortcutUnavailable = false
+    /// Why the last change was refused, shown under the Settings row.
+    private(set) var globalShortcutRefusal: GlobalShortcutRefusal?
     /// Non-nil once the app has asked for the shortcut to be live. Tests and
     /// `--testing-window` never activate it, so they only store the setting.
     private var globalShortcutHandler: (@MainActor () -> Void)?
@@ -585,6 +587,7 @@ final class AppState {
     private let dueDateNotificationService: any DueDateNotificationServicing
     private let updateChecker: any UpdateChecking
     private let globalHotKeys: any GlobalHotKeyRegistering
+    private let systemShortcuts: any SystemShortcutChecking
     /// Keeps the shared widget snapshot current. Every call site that
     /// touches it goes through `publishCatalogToWidget()`,
     /// `publishListToWidget(_:tasks:requestStartedAt:)`, or
@@ -642,9 +645,11 @@ final class AppState {
         menuBarCountRefreshInterval: Duration = .seconds(5 * 60),
         currentAppVersion: String = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.0",
         currentBuildCommit: String? = Bundle.main.infoDictionary?["GITCommitHash"] as? String,
-        globalHotKeys: any GlobalHotKeyRegistering = CarbonGlobalHotKeyService()
+        globalHotKeys: any GlobalHotKeyRegistering = CarbonGlobalHotKeyService(),
+        systemShortcuts: any SystemShortcutChecking = CarbonSystemShortcuts()
     ) {
         self.globalHotKeys = globalHotKeys
+        self.systemShortcuts = systemShortcuts
         self.authService = authService
         let liveAPI = api ?? GoogleTasksAPI(authService: authService)
         self.liveAPI = liveAPI

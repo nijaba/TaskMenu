@@ -84,6 +84,34 @@ final class TinyTierTests: XCTestCase {
         XCTAssertFalse(isShown(WindowTestSupport.view(identifier: "openTaskCount", in: view)))
     }
 
+    /// The tiny header's title is smaller and the bar shorter, so the list
+    /// gets the room; leaving tiny restores both.
+    func testTinyHeaderIsShorterWithASmallerTitle() async throws {
+        let state = await WindowTestSupport.makeSignedInState(userDefaults: isolated.defaults)
+        let (list, window) = makeHostedList(state: state)
+        defer { window.orderOut(nil) }
+        let header = try XCTUnwrap(WindowTestSupport.descendants(of: TaskListHeaderView.self, in: list.view).first)
+        let picker = try XCTUnwrap(WindowTestSupport.descendants(of: NSPopUpButton.self, in: header).first {
+            $0.accessibilityLabel() == "Task list"
+        })
+        func titleSize() -> CGFloat? {
+            (picker.attributedTitle.attribute(.font, at: 0, effectiveRange: nil) as? NSFont)?.pointSize
+        }
+        XCTAssertEqual(titleSize(), 14)
+        let fullHeight = header.fittingSize.height
+
+        list.isTiny = true
+        await WindowTestSupport.settle()
+        XCTAssertEqual(titleSize(), 12)
+        XCTAssertLessThanOrEqual(header.fittingSize.height, 30)
+        XCTAssertLessThan(header.fittingSize.height, fullHeight)
+
+        list.isTiny = false
+        await WindowTestSupport.settle()
+        XCTAssertEqual(titleSize(), 14)
+        XCTAssertEqual(header.fittingSize.height, fullHeight)
+    }
+
     func testTinyRowsAreShorterAndShowADueDot() throws {
         let state = WindowTestSupport.makeState(userDefaults: isolated.defaults)
         let today = Calendar.current.startOfDay(for: Date())

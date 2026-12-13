@@ -25,7 +25,8 @@ final class TaskWindowController: NSWindowController {
     init(
         appState: AppState,
         frameAutosaveName: String? = TaskWindowController.defaultFrameAutosaveName,
-        contentSize: NSSize? = nil
+        contentSize: NSSize? = nil,
+        activationPolicy: (any ActivationPolicyControlling)? = nil
     ) {
         self.appState = appState
         taskViewController = TaskPopoverViewController(
@@ -86,6 +87,8 @@ final class TaskWindowController: NSWindowController {
 
     /// The global shortcut: hides the window when it is in front and
     /// focused, otherwise brings it forward.
+    func hide() {}
+
     func toggleVisibility() {
         guard let window else { return }
         if window.isVisible, window.isKeyWindow, NSApp.isActive {

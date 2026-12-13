@@ -31,6 +31,27 @@ final class FakeGlobalHotKeyService: GlobalHotKeyRegistering {
     }
 }
 
+/// macOS shortcuts for tests, so they never depend on this Mac's settings.
+@MainActor
+final class FakeSystemShortcuts: SystemShortcutChecking {
+    var reserved: [GlobalShortcut] = []
+
+    func isReservedBySystem(_ shortcut: GlobalShortcut) -> Bool {
+        reserved.contains { $0.keyCode == shortcut.keyCode && $0.modifiers == shortcut.modifiers }
+    }
+}
+
+/// Records activation-policy changes instead of applying them.
+@MainActor
+final class FakeActivationPolicy: ActivationPolicyControlling {
+    private(set) var policies: [NSApplication.ActivationPolicy] = []
+
+    func setActivationPolicy(_ activationPolicy: NSApplication.ActivationPolicy) -> Bool {
+        policies.append(activationPolicy)
+        return true
+    }
+}
+
 /// Isolated defaults suite for one test.
 final class IsolatedDefaults {
     let suiteName = "dev.crazytan.TaskMenu.tests.window.\(UUID().uuidString)"
@@ -50,14 +71,16 @@ final class IsolatedDefaults {
 enum WindowTestSupport {
     static func makeState(
         userDefaults: UserDefaults,
-        globalHotKeys: any GlobalHotKeyRegistering = FakeGlobalHotKeyService()
+        globalHotKeys: any GlobalHotKeyRegistering = FakeGlobalHotKeyService(),
+        systemShortcuts: any SystemShortcutChecking = FakeSystemShortcuts()
     ) -> AppState {
         AppState(
             authService: GoogleAuthService(keychain: InMemoryKeychainService()),
             api: DemoTasksAPI(),
             userDefaults: userDefaults,
             dueDateNotificationService: TestDueDateNotificationService(),
-            globalHotKeys: globalHotKeys
+            globalHotKeys: globalHotKeys,
+            systemShortcuts: systemShortcuts
         )
     }
 

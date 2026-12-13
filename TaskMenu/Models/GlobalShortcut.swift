@@ -83,3 +83,13 @@ enum ShortcutRecorderInput: Equatable {
         return .record(shortcut)
     }
 }
+
+/// Why Settings refused a shortcut.
+enum GlobalShortcutRefusal: Equatable, Sendable {
+    /// Another app holds it (`RegisterEventHotKey` failed).
+    case unavailable
+    /// A macOS keyboard shortcut, which takes the keys before any app.
+    case usedByMacOS
+
+    var message: String { "" }
+}

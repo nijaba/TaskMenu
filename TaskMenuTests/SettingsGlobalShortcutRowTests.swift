@@ -10,10 +10,12 @@ import XCTest
 final class SettingsGlobalShortcutRowTests: XCTestCase {
     private var isolated: IsolatedDefaults!
     private var hotKeys: FakeGlobalHotKeyService!
+    private var systemShortcuts: FakeSystemShortcuts!
 
     override func setUp() async throws {
         isolated = IsolatedDefaults()
         hotKeys = FakeGlobalHotKeyService()
+        systemShortcuts = FakeSystemShortcuts()
     }
 
     override func tearDown() async throws {
@@ -25,7 +27,11 @@ final class SettingsGlobalShortcutRowTests: XCTestCase {
     private let controlOptionJ = GlobalShortcut(keyCode: UInt16(kVK_ANSI_J), modifiers: [.control, .option], keyLabel: "J")
 
     private func makeSettings() throws -> (AppState, SettingsWindowController, NSView) {
-        let state = WindowTestSupport.makeState(userDefaults: isolated.defaults, globalHotKeys: hotKeys)
+        let state = WindowTestSupport.makeState(
+            userDefaults: isolated.defaults,
+            globalHotKeys: hotKeys,
+            systemShortcuts: systemShortcuts
+        )
         state.activateGlobalShortcut {}
         let controller = SettingsWindowController(appState: state)
         let content = try XCTUnwrap(controller.window?.contentViewController)
@@ -86,6 +92,22 @@ final class SettingsGlobalShortcutRowTests: XCTestCase {
         recorder.apply(.reject)
         XCTAssertTrue(recorder.isRecording)
         XCTAssertEqual(state.globalShortcut, .defaultShortcut)
+    }
+
+    func testAMacOSShortcutShowsUsedByMacOS() async throws {
+        let controlOptionSpace = GlobalShortcut(keyCode: UInt16(kVK_Space), modifiers: [.control, .option], keyLabel: "Space")
+        systemShortcuts.reserved = [controlOptionSpace]
+        let (state, controller, view) = try makeSettings()
+        defer { controller.window?.close() }
+        try recorder(in: view).apply(.record(controlOptionSpace))
+        await WindowTestSupport.settle()
+
+        XCTAssertEqual(state.globalShortcut, .defaultShortcut)
+        let label = try XCTUnwrap(WindowTestSupport.descendants(of: NSTextField.self, in: view).first {
+            $0.stringValue == "Used by macOS"
+        })
+        XCTAssertFalse(label.isHiddenOrHasHiddenAncestor)
+        XCTAssertEqual(try recorder(in: view).title, "⌥⇧⌘T")
     }
 
     func testARefusedShortcutShowsUnavailableAndKeepsThePreviousOne() async throws {
