@@ -9,6 +9,7 @@
 
 ### Added
 - **Open with your tasks when offline** — TaskMenu now saves your lists and tasks in its Caches folder and shows them as soon as it launches, before Google answers. With no connection, the saved tasks stay on screen with a note saying when they were saved, and everything refreshes from Google once you are back online. Signing out deletes the saved copy.
+- **Edit while offline** — with no connection, completing, editing, deleting, adding, reordering and moving tasks, and creating lists, all work and show at once. The changes wait in a queue that survives quitting, and a strip under the list says how many are waiting. When the Mac is back online they are sent to Google in order, with a progress bar. If a task was changed or deleted on another device in the meantime, your change is not sent over it: the strip offers Review, where you choose Keep Mine or Keep Google's for each. Signing out with unsynced changes asks first.
 
 ## v1.7.0 (2026-10-19)
 
