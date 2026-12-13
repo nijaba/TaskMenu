@@ -469,7 +469,8 @@ final class TaskListAppKitViewController: NSViewController {
             selectedListID: pane.selectedListId,
             sortOrder: pane.sortOrder,
             isLoading: pane.isLoading,
-            isComposingNewList: isComposingNewList
+            isComposingNewList: isComposingNewList,
+            pendingListIDs: Set(appState.taskLists.map(\.id).filter { appState.isPending(listID: $0) })
         )
         quickAddView.render(listTitle: listTitle)
         searchBarView.render(
@@ -511,6 +512,8 @@ final class TaskListAppKitViewController: NSViewController {
             _ = pane.searchText
             _ = pane.sortOrder
             _ = appState.sideBySideListsEnabled
+            // Row markers clear as Google confirms each queued edit.
+            _ = appState.pendingEdits
         } onChange: { [weak self] in
             self?.renderListScreen()
         }
