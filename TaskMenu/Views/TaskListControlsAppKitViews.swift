@@ -24,6 +24,12 @@ final class TaskListHeaderView: NSView {
     }
     /// The two-column layout button was pressed.
     var onToggleSideBySide: (() -> Void)?
+    #if DEBUG
+    /// Checkmark of the debug-only "Force Offline" item.
+    var isForcingOffline = false
+    /// "Force Offline" was chosen from the "…" menu.
+    var onToggleForceOffline: (() -> Void)?
+    #endif
     /// Current sort, reflected as the checkmark in the sort button's menu.
     private var sortOrder: TaskSortOrder = .myOrder
 
@@ -92,11 +98,14 @@ final class TaskListHeaderView: NSView {
         sortOrder: TaskSortOrder,
         isLoading: Bool,
         isComposingNewList: Bool = false,
-        accounts: [GoogleAccount] = []
+        accounts: [GoogleAccount] = [],
+        pendingListIDs: Set<String> = []
     ) {
         self.sortOrder = sortOrder
         lastSelectedListID = selectedListID
-        rebuildListMenu(taskLists: taskLists, accounts: accounts, selectedListID: selectedListID)
+        rebuildListMenu(
+            taskLists: taskLists, accounts: accounts, selectedListID: selectedListID, pendingListIDs: pendingListIDs
+        )
         listPopup.attributedTitle = headerTitle(listTitle: listTitle)
         // The menu always ends with "New List…", so the picker stays usable
         // with one list, or none.
@@ -269,7 +278,8 @@ final class TaskListHeaderView: NSView {
     private func rebuildListMenu(
         taskLists: [TaskList],
         accounts: [GoogleAccount],
-        selectedListID: String?
+        selectedListID: String?,
+        pendingListIDs: Set<String>
     ) {
         representedListIDs = [:]
         newListAccountIDs = [:]
@@ -288,6 +298,14 @@ final class TaskListHeaderView: NSView {
                 item.representedObject = id
                 // Indented under its account's header.
                 item.indentationLevel = accounts.count > 1 ? 1 : 0
+                if pendingListIDs.contains(id) {
+                    // Created offline; Google has not created it yet.
+                    item.image = NSImage(
+                        systemSymbolName: PendingEditPresentation.pendingMarkerSymbol,
+                        accessibilityDescription: PendingEditPresentation.pendingMarkerLabel
+                    )
+                    item.toolTip = PendingEditPresentation.pendingMarkerLabel
+                }
                 menu.addItem(item)
             case .separator:
                 menu.addItem(.separator())
@@ -406,6 +424,15 @@ final class TaskListHeaderView: NSView {
         menu.addItem(ClosureMenuItem(title: isDemoMode ? "Exit demo" : "Sign out") { [weak self] in
             self?.onSignOut?()
         })
+        #if DEBUG
+        if !isDemoMode {
+            let forceOffline = ClosureMenuItem(title: "Force Offline") { [weak self] in
+                self?.onToggleForceOffline?()
+            }
+            forceOffline.state = isForcingOffline ? .on : .off
+            menu.addItem(forceOffline)
+        }
+        #endif
         menu.addItem(ClosureMenuItem(title: "Quit") {
             NSApplication.shared.terminate(nil)
         })

@@ -555,6 +555,11 @@ private final class SettingsViewController: NSViewController {
     #endif
 
     private func confirmDisconnect() {
+        if appState.requiresSignOutConfirmation {
+            // Unsynced edits would be lost: offer to sync them first.
+            UnsyncedSignOutPrompt.run(appState: appState, disconnecting: true)
+            return
+        }
         let alert = NSAlert()
         alert.alertStyle = .warning
         let isMultiple = appState.hasMultipleAccounts

@@ -139,7 +139,12 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
             return Self.makeTestingWindowAppState()
         }
 
-        return AppState(accountProvider: KeychainGoogleAccountProvider())
+        return AppState(
+            taskCacheStore: FileTaskCacheStore(),
+            pendingEditStore: FilePendingEditStore(),
+            networkMonitor: SystemNetworkPathMonitor(),
+            accountProvider: KeychainGoogleAccountProvider()
+        )
     }()
 
     /// Builds a fully in-memory `AppState` for `--testing-window` launches:
@@ -164,6 +169,29 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
         userDefaults.removePersistentDomain(forName: suiteName)
 
         let isCapture = TaskMenuApp.captureScreen != nil
+        // `--offline` opens on the seeded lists as a saved task cache from 25
+        // minutes ago, with every Google call failing as if there were no
+        // connection, so the offline launch can be seen and captured.
+        let isOffline = !isCapture && CommandLine.arguments.contains("--offline")
+        // `--offline-queue` loads the seeded lists, then cuts the fake network
+        // and makes three edits, so the queued-changes strip shows; the
+        // window's Go Online button replays them with a visible delay.
+        // Adding `--conflict` also changes one of them "on another device".
+        let isOfflineQueue = !isCapture && !isOffline && CommandLine.arguments.contains("--offline-queue")
+        let queueAPI = isOfflineQueue ? QueueTestingWindowTasksAPI() : nil
+        let queueNetwork = isOfflineQueue ? TestingWindowNetworkMonitor() : nil
+        let taskCacheStore = FileTaskCacheStore(
+            directoryURL: FileManager.default.temporaryDirectory
+                .appendingPathComponent("TaskMenu.TestingWindow.TaskCache.\(UUID().uuidString)")
+        )
+        if isOffline {
+            taskCacheStore.save(TaskCacheSnapshot(
+                accountEmail: nil,
+                savedAt: Date().addingTimeInterval(-25 * 60),
+                taskLists: TestingWindowTasksAPI.seededLists,
+                tasksByListID: TestingWindowTasksAPI.seededTasksByListID()
+            ))
+        }
         // A fresh temp directory per launch, never the production App Group:
         // `--testing-window` runs fully in memory (seeded fake tasks, no
         // Keychain, no network), and its widget snapshot must stay just as
@@ -174,7 +202,9 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
         let widgetSnapshotDirectory = FileManager.default.temporaryDirectory
             .appendingPathComponent("TaskMenu.TestingWindow.WidgetSnapshot.\(UUID().uuidString)")
         let legacyKeychain = InMemoryKeychainService()
-        let api: any TasksAPIProtocol = isCapture ? DemoTasksAPI() : TestingWindowTasksAPI()
+        let api: any TasksAPIProtocol = isCapture
+            ? DemoTasksAPI()
+            : (queueAPI ?? (isOffline ? OfflineTestingWindowTasksAPI() as any TasksAPIProtocol : TestingWindowTasksAPI()))
         // `--accounts 2`: two fake signed-in accounts with lists of their own.
         let seedsTwoAccounts = TaskMenuApp.testingAccountCount(arguments: CommandLine.arguments) == 2
             && !isCapture
@@ -194,6 +224,12 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
             widgetSnapshotPublisher: TaskWidgetSnapshotPublisher(
                 store: TaskWidgetSnapshotStore(directoryURL: widgetSnapshotDirectory)
             ),
+            taskCacheStore: taskCacheStore,
+            pendingEditStore: FilePendingEditStore(
+                directoryURL: FileManager.default.temporaryDirectory
+                    .appendingPathComponent("TaskMenu.TestingWindow.PendingEdits.\(UUID().uuidString)")
+            ),
+            networkMonitor: queueNetwork,
             accountProvider: accountProvider,
             accountSessions: accountProvider.map { _ in
                 [
@@ -210,6 +246,9 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
                 ]
             }
         )
+        if let queueAPI, let queueNetwork {
+            testingWindowNetworkToggle = TestingWindowNetworkToggle(api: queueAPI, monitor: queueNetwork)
+        }
         if CommandLine.arguments.contains("--sort-due-date") {
             state.taskSortOrder = .dueDate
         }
@@ -255,8 +294,38 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
         state.googleAccountProfile = GoogleAccountProfile(
             email: isCapture ? "you@example.com" : "testing-window@example.com"
         )
+        if isOffline {
+            // `init` restores only for a session that was already signed in.
+            state.restoreSavedTasks()
+        }
+        if let queueAPI, let queueNetwork {
+            let withConflict = CommandLine.arguments.contains("--conflict")
+            Task { @MainActor in
+                var remainingPolls = 200
+                while !state.hasCompletedInitialTaskLoad, remainingPolls > 0 {
+                    remainingPolls -= 1
+                    try? await Task.sleep(for: .milliseconds(50))
+                }
+                await queueAPI.setOffline(true)
+                queueNetwork.send(false)
+                if let target = state.tasks.first(where: { $0.id == "delete-target" }) {
+                    await state.toggleTask(target)
+                }
+                if var edited = state.tasks.first(where: { $0.id == "active-standalone" }) {
+                    edited.title = "Edited while offline"
+                    await state.updateTask(edited)
+                }
+                _ = await state.addTask(title: "Added while offline")
+                if withConflict {
+                    await queueAPI.editElsewhere(taskID: "active-standalone", in: "seeded-list", title: "Edited on another device")
+                }
+            }
+        }
         return state
     }
+
+    /// Set by `--offline-queue`: the fake network the window's button flips.
+    private static var testingWindowNetworkToggle: TestingWindowNetworkToggle?
 
     private var statusBarController: StatusBarController?
     private var testingWindowController: TestingWindowController?
@@ -385,7 +454,10 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
             startObservingWidgetChangeSignal()
         case .testingWindow:
             _ = NSApp.setActivationPolicy(.regular)
-            testingWindowController = TestingWindowController(appState: appState)
+            testingWindowController = TestingWindowController(
+                appState: appState,
+                networkToggle: Self.testingWindowNetworkToggle
+            )
             testingWindowController?.showWindow(nil)
             NSApp.activate(ignoringOtherApps: true)
             // `--settings` opens Settings beside the window, so its states
@@ -599,18 +671,32 @@ private struct NoOpDueDateNotificationService: DueDateNotificationServicing {
 }
 
 private actor TestingWindowTasksAPI: TasksAPIProtocol {
-    private var lists = [
+    static let seededLists = [
         TaskList(id: "seeded-list", title: "Seeded Tasks", selfLink: nil, updated: nil),
         TaskList(id: "seeded-due-dates", title: "Due Dates", selfLink: nil, updated: nil),
         TaskList(id: "seeded-long-subtasks", title: "Long Subtasks", selfLink: nil, updated: nil),
         TaskList(id: "seeded-empty", title: "Empty List", selfLink: nil, updated: nil)
     ]
+    private var lists = TestingWindowTasksAPI.seededLists
     private var tasksByListID: [String: [TaskItem]]
 
     /// `secondAccount` seeds the other fake account of `--accounts 2`
     /// instead, with list IDs of its own; `thirdAccount` the one Add Account
     /// adds there.
     init(secondAccount: Bool = false, thirdAccount: Bool = false) {
+        if thirdAccount {
+            lists = [TaskList(id: "personal-home", title: "Home", selfLink: nil, updated: nil)]
+        } else if secondAccount {
+            lists = [
+                TaskList(id: "work-projects", title: "Work Projects", selfLink: nil, updated: nil),
+                TaskList(id: "work-team", title: "Team", selfLink: nil, updated: nil)
+            ]
+        }
+        tasksByListID = Self.seededTasksByListID(secondAccount: secondAccount, thirdAccount: thirdAccount)
+    }
+
+    /// The seeded tasks, also used by `--offline` to fill the saved task cache.
+    static func seededTasksByListID(secondAccount: Bool = false, thirdAccount: Bool = false) -> [String: [TaskItem]] {
         func dueString(daysFromToday offset: Int) -> String? {
             guard let date = Calendar.current.date(byAdding: .day, value: offset, to: Date()) else { return nil }
             return DateFormatting.formatGoogleTaskDueDate(date)
@@ -647,7 +733,29 @@ private actor TestingWindowTasksAPI: TasksAPIProtocol {
             )
         }
 
-        tasksByListID = [
+        if thirdAccount {
+            return [
+                "personal-home": [
+                    task("home-plants", "Water the plants", dueInDays: 1, position: 0),
+                    task("home-library", "Return library books", position: 1)
+                ]
+            ]
+        } else if secondAccount {
+            return [
+                "work-projects": [
+                    task("work-launch", "Prepare the launch review", dueInDays: 0, position: 0),
+                    task("work-launch-notes", "Collect notes from design", parent: "work-launch", position: 0),
+                    task("work-budget", "Send the budget draft", dueInDays: 2, position: 1),
+                    task("work-done", "Book the meeting room", status: .completed, position: 2)
+                ],
+                "work-team": [
+                    task("team-lunch", "Plan the team lunch", dueInDays: 5, position: 0),
+                    task("team-onboarding", "Update the onboarding guide", position: 1)
+                ]
+            ]
+        }
+
+        return [
             "seeded-list": [
                 task("active-parent", "Active parent with subtasks", position: 0),
                 task("active-child", "Active subtask aligned left", parent: "active-parent", position: 0),
@@ -672,33 +780,6 @@ private actor TestingWindowTasksAPI: TasksAPIProtocol {
             ] + longSubtasks,
             "seeded-empty": []
         ]
-
-        if thirdAccount {
-            lists = [TaskList(id: "personal-home", title: "Home", selfLink: nil, updated: nil)]
-            tasksByListID = [
-                "personal-home": [
-                    task("home-plants", "Water the plants", dueInDays: 1, position: 0),
-                    task("home-library", "Return library books", position: 1)
-                ]
-            ]
-        } else if secondAccount {
-            lists = [
-                TaskList(id: "work-projects", title: "Work Projects", selfLink: nil, updated: nil),
-                TaskList(id: "work-team", title: "Team", selfLink: nil, updated: nil)
-            ]
-            tasksByListID = [
-                "work-projects": [
-                    task("work-launch", "Prepare the launch review", dueInDays: 0, position: 0),
-                    task("work-launch-notes", "Collect notes from design", parent: "work-launch", position: 0),
-                    task("work-budget", "Send the budget draft", dueInDays: 2, position: 1),
-                    task("work-done", "Book the meeting room", status: .completed, position: 2)
-                ],
-                "work-team": [
-                    task("team-lunch", "Plan the team lunch", dueInDays: 5, position: 0),
-                    task("team-onboarding", "Update the onboarding guide", position: 1)
-                ]
-            ]
-        }
     }
 
     func listTaskLists() async throws -> [TaskList] {
@@ -787,5 +868,172 @@ private actor TestingWindowTasksAPI: TasksAPIProtocol {
         }
         tasksByListID[listId] = reordered
         return movedTask
+    }
+}
+
+/// `--testing-window --offline-queue`: the seeded fake behind a network
+/// switch. Writes take a moment so the sync progress bar can be seen, and
+/// every task carries an `updated` stamp so a change "on another device"
+/// is caught as a conflict.
+private actor QueueTestingWindowTasksAPI: TasksAPIProtocol {
+    private let inner = TestingWindowTasksAPI()
+    private var isOffline = false
+    private var stamps: [String: String] = [:]
+    private var writeCount = 0
+    private static let seededStamp = "2026-01-01T00:00:00.000Z"
+
+    func setOffline(_ offline: Bool) {
+        isOffline = offline
+    }
+
+    func editElsewhere(taskID: String, in listID: String, title: String) async {
+        guard var task = try? await inner.listTasks(listId: listID, showCompleted: true, showHidden: true)
+            .first(where: { $0.id == taskID })
+        else { return }
+        task.title = title
+        _ = try? await inner.updateTask(listId: listID, taskId: taskID, task: task)
+        stamps[taskID] = "2026-01-02T00:00:00.000Z"
+    }
+
+    private func checkOnline() throws {
+        if isOffline { throw APIError.networkError(URLError(.notConnectedToInternet)) }
+    }
+
+    private func write() async throws {
+        try checkOnline()
+        try? await Task.sleep(for: .milliseconds(700))
+        try checkOnline()
+        writeCount += 1
+    }
+
+    private func stamped(_ task: TaskItem) -> TaskItem {
+        task.with(updated: .some(stamps[task.id] ?? Self.seededStamp))
+    }
+
+    private func restamp(_ task: TaskItem) -> TaskItem {
+        stamps[task.id] = String(format: "2026-01-03T00:00:%02d.000Z", writeCount % 60)
+        return stamped(task)
+    }
+
+    func listTaskLists() async throws -> [TaskList] {
+        try checkOnline()
+        return try await inner.listTaskLists()
+    }
+
+    func createTaskList(title: String) async throws -> TaskList {
+        try await write()
+        return try await inner.createTaskList(title: title)
+    }
+
+    func listTasks(listId: String, showCompleted: Bool, showHidden: Bool) async throws -> [TaskItem] {
+        try checkOnline()
+        return try await inner.listTasks(listId: listId, showCompleted: showCompleted, showHidden: showHidden).map(stamped)
+    }
+
+    func createTask(listId: String, title: String, notes: String?, due: String?, parentId: String?) async throws -> TaskItem {
+        try await write()
+        return restamp(try await inner.createTask(listId: listId, title: title, notes: notes, due: due, parentId: parentId))
+    }
+
+    func updateTask(listId: String, taskId: String, task: TaskItem) async throws -> TaskItem {
+        try await write()
+        return restamp(try await inner.updateTask(listId: listId, taskId: taskId, task: task))
+    }
+
+    func deleteTask(listId: String, taskId: String) async throws {
+        try await write()
+        try await inner.deleteTask(listId: listId, taskId: taskId)
+    }
+
+    func moveTask(
+        listId: String,
+        taskId: String,
+        parentId: String?,
+        previousTaskId: String?,
+        destinationListId: String?
+    ) async throws -> TaskItem {
+        try await write()
+        return restamp(try await inner.moveTask(
+            listId: listId,
+            taskId: taskId,
+            parentId: parentId,
+            previousTaskId: previousTaskId,
+            destinationListId: destinationListId
+        ))
+    }
+}
+
+/// `--offline-queue`'s network path, flipped by the testing window's button.
+@MainActor
+final class TestingWindowNetworkMonitor: NetworkPathMonitoring {
+    private var onChange: (@MainActor (Bool) -> Void)?
+    private(set) var isSatisfied = true
+    /// Lets the window's button follow flips it did not make.
+    var onSend: (@MainActor () -> Void)?
+
+    func start(onChange: @escaping @MainActor (Bool) -> Void) {
+        self.onChange = onChange
+        onChange(isSatisfied)
+    }
+
+    func stop() {
+        onChange = nil
+    }
+
+    func send(_ satisfied: Bool) {
+        isSatisfied = satisfied
+        onChange?(satisfied)
+        onSend?()
+    }
+}
+
+/// Connects the testing window's Go Online / Go Offline button to the fake
+/// API and network path of `--offline-queue`.
+@MainActor
+final class TestingWindowNetworkToggle {
+    private let api: QueueTestingWindowTasksAPI
+    private let monitor: TestingWindowNetworkMonitor
+
+    fileprivate init(api: QueueTestingWindowTasksAPI, monitor: TestingWindowNetworkMonitor) {
+        self.api = api
+        self.monitor = monitor
+    }
+
+    var isOnline: Bool { monitor.isSatisfied }
+
+    var onChange: (@MainActor () -> Void)? {
+        get { monitor.onSend }
+        set { monitor.onSend = newValue }
+    }
+
+    func setOnline(_ online: Bool) async {
+        await api.setOffline(!online)
+        monitor.send(online)
+    }
+}
+
+/// `--testing-window --offline`: every call fails the way `GoogleTasksAPI`
+/// does with no connection.
+private actor OfflineTestingWindowTasksAPI: TasksAPIProtocol {
+    private func offline() -> APIError {
+        .networkError(URLError(.notConnectedToInternet))
+    }
+
+    func listTaskLists() async throws -> [TaskList] { throw offline() }
+    func createTaskList(title: String) async throws -> TaskList { throw offline() }
+    func listTasks(listId: String, showCompleted: Bool, showHidden: Bool) async throws -> [TaskItem] { throw offline() }
+    func createTask(listId: String, title: String, notes: String?, due: String?, parentId: String?) async throws -> TaskItem {
+        throw offline()
+    }
+    func updateTask(listId: String, taskId: String, task: TaskItem) async throws -> TaskItem { throw offline() }
+    func deleteTask(listId: String, taskId: String) async throws { throw offline() }
+    func moveTask(
+        listId: String,
+        taskId: String,
+        parentId: String?,
+        previousTaskId: String?,
+        destinationListId: String?
+    ) async throws -> TaskItem {
+        throw offline()
     }
 }
