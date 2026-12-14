@@ -32,6 +32,7 @@
 - Settings export and import also carry each list's Reverse order, Keep on Top, the window shortcut, the wide window's editor width and the notes preview switch.
 - With two or more accounts, the desktop widget's header shows the list's account icon in its color.
 - Task rows show a one-line preview of the task's notes under the title, with a Settings switch to turn it off.
+- In the resizable window the notes preview grows with the window: none in the tiny layout, one line in compact, up to two in wide and up to three with two lists. Rows are only as tall as their notes need.
 
 ### Fixed
 - Settings keeps its scroll position when you change a setting instead of jumping back to the top.

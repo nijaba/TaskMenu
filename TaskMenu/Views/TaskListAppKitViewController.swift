@@ -28,6 +28,16 @@ final class TaskListAppKitViewController: NSViewController {
             renderListScreen()
         }
     }
+    /// Most notes preview lines under a task title: 1 in the popover, per
+    /// tier in the resizable window.
+    var notesPreviewLineLimit = 1 {
+        didSet {
+            guard notesPreviewLineLimit != oldValue else { return }
+            contentView.notesPreviewLineLimit = notesPreviewLineLimit
+            guard isViewLoaded else { return }
+            renderListScreen()
+        }
+    }
     /// In the popover: what "…" > Open in Window does. Set before the view loads.
     var onOpenInWindow: (() -> Void)?
     /// Hosted by the resizable window, whose "…" menu offers Keep on Top.

@@ -110,7 +110,10 @@ final class TaskPopoverViewController: NSViewController {
 
     private func applyLayoutTier() {
         renderIfNeeded()
-        listControllers.forEach { $0.isTiny = layoutTier.isTiny }
+        listControllers.forEach {
+            $0.isTiny = layoutTier.isTiny
+            $0.notesPreviewLineLimit = layoutTier.notesPreviewLines
+        }
         applyEditorBeside()
     }
 
@@ -235,6 +238,7 @@ final class TaskPopoverViewController: NSViewController {
                 case .window:
                     controller.isInResizableWindow = true
                     controller.isTiny = layoutTier.isTiny
+                    controller.notesPreviewLineLimit = layoutTier.notesPreviewLines
                     controller.showsEditorBeside = showsEditorBeside
                     if pane.id == .primary {
                         controller.initialSelectionCount = TaskMenuApp.initialSelectionCount(arguments: CommandLine.arguments)
