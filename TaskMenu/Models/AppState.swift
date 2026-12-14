@@ -3794,7 +3794,8 @@ extension AppState: SettingsTransferStore {
             primarySortReversed: primaryPane.isSortReversed,
             secondarySortReversed: secondaryPane.isSortReversed,
             windowKeepsOnTop: windowKeepsOnTop,
-            globalShortcut: globalShortcut.map(GlobalShortcutSetting.shortcut) ?? GlobalShortcutSetting.none
+            globalShortcut: globalShortcut.map(GlobalShortcutSetting.shortcut) ?? GlobalShortcutSetting.none,
+            windowEditorFraction: windowEditorFraction
         )
         #if !APP_STORE_BUILD
         settings.automaticUpdateChecks = automaticUpdateChecksEnabled
@@ -3811,6 +3812,7 @@ extension AppState: SettingsTransferStore {
         if let value = settings.primarySortReversed { setSortReversed(value, in: primaryPane) }
         if let value = settings.secondarySortReversed { setSortReversed(value, in: secondaryPane) }
         if let value = settings.windowKeepsOnTop { windowKeepsOnTop = value }
+        if let value = settings.windowEditorFraction { windowEditorFraction = value }
         switch settings.globalShortcut {
         case .none?: setGlobalShortcut(nil)
         case let .shortcut(shortcut)?: setGlobalShortcut(shortcut)

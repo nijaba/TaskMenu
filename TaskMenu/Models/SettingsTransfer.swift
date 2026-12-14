@@ -157,7 +157,8 @@ final class UserDefaultsSettingsStore: SettingsTransferStore {
             secondarySortReversed: userDefaults.bool(forKey: Keys.secondaryTaskSortReversedKey),
             windowKeepsOnTop: userDefaults.object(forKey: Keys.windowKeepsOnTopKey) as? Bool ?? true,
             globalShortcut: GlobalShortcut.load(from: userDefaults).map(GlobalShortcutSetting.shortcut)
-                ?? GlobalShortcutSetting.none
+                ?? GlobalShortcutSetting.none,
+            windowEditorFraction: userDefaults.object(forKey: Keys.windowEditorFractionKey) as? Double ?? 0.5
         )
         #if !APP_STORE_BUILD
         settings.automaticUpdateChecks = userDefaults.object(
@@ -201,6 +202,9 @@ final class UserDefaultsSettingsStore: SettingsTransferStore {
         }
         if let value = settings.windowKeepsOnTop {
             userDefaults.set(value, forKey: Keys.windowKeepsOnTopKey)
+        }
+        if let value = settings.windowEditorFraction {
+            userDefaults.set(value, forKey: Keys.windowEditorFractionKey)
         }
         if let value = settings.globalShortcut {
             let shortcut: GlobalShortcut? = if case let .shortcut(shortcut) = value { shortcut } else { nil }
@@ -320,6 +324,7 @@ enum SettingsTransfer {
         compare(\.primarySortReversed, "Reverse order", onOff)
         compare(\.secondarySortReversed, "Second list reverse order", onOff)
         compare(\.windowKeepsOnTop, "Keep on Top", onOff)
+        compare(\.windowEditorFraction, "Editor width") { "\(Int(($0 * 100).rounded()))%" }
         compare(\.globalShortcut, "Window shortcut") { setting in
             if case let .shortcut(shortcut) = setting { shortcut.displayString } else { "None" }
         }
@@ -382,6 +387,10 @@ enum SettingsTransfer {
             case "windowKeepsOnTop":
                 app.windowKeepsOnTop = boolean(value)
                 isValid = app.windowKeepsOnTop != nil
+            case "windowEditorFraction":
+                // The wide window's divider: the editor's share of the width.
+                app.windowEditorFraction = number(value).flatMap { (0.1...0.9).contains($0) ? $0 : nil }
+                isValid = app.windowEditorFraction != nil
             case "globalShortcut":
                 app.globalShortcut = shortcutSetting(value)
                 isValid = app.globalShortcut != nil
@@ -423,6 +432,13 @@ enum SettingsTransfer {
         else { return nil }
         let shortcut = GlobalShortcut(keyCode: UInt16(keyCode), modifierFlagsRawValue: UInt(flags), keyLabel: label)
         return shortcut.hasRequiredModifier ? .shortcut(shortcut) : nil
+    }
+
+    /// A finite JSON number (not a boolean).
+    private static func number(_ value: Any) -> Double? {
+        guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
+        let double = number.doubleValue
+        return double.isFinite ? double : nil
     }
 
     /// A whole JSON number (not a boolean).
