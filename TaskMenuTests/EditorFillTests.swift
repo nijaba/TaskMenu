@@ -4,7 +4,8 @@ import XCTest
 
 /// In the resizable window the task editor fills its space: fields span the
 /// width, subtasks show every row that fits once notes have about eight
-/// lines, and notes take the rest. The popover keeps its fixed editor. In
+/// lines, and notes take the rest; in the fixed-size popover the notes take
+/// the spare height. In
 /// the wide tier a draggable divider splits list and editor, half by
 /// default, and the split is remembered.
 @MainActor
