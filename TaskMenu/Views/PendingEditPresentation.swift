@@ -37,6 +37,14 @@ enum PendingEditPresentation {
         var laterTitle: String
     }
 
+    /// The alert naming the account (stub).
+    static func conflictAlert(for conflict: PendingEditConflict, accountEmail: String?) -> ConflictAlert {
+        conflictAlert(for: conflict)
+    }
+
+    /// The Remove Account warning (stub).
+    static func removeAccountWarning(unsyncedCount: Int) -> String? { nil }
+
     static func conflictAlert(for conflict: PendingEditConflict) -> ConflictAlert {
         let change = "Your change: \(conflict.changeDescription)."
         switch conflict.reason {

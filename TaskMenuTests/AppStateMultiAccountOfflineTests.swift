@@ -1,0 +1,426 @@
+import XCTest
+@testable import TaskMenu
+
+/// The saved task cache and the offline edit queue with two accounts: each
+/// account has its own files (named by account ID, never by email), the old
+/// single files move to the account they name, an offline launch shows every
+/// account's lists, and queued edits go to their own account.
+@MainActor
+final class AppStateMultiAccountOfflineTests: XCTestCase {
+    private typealias D = AccountTestData
+    private typealias T = OfflineEditTestCase
+
+    private var apiA: ServerTasksAPI!
+    private var apiB: ServerTasksAPI!
+    private var monitor: FakeNetworkMonitor!
+    private var cacheStore: AccountTaskCacheStoreDouble!
+    private var editStore: AccountPendingEditStoreDouble!
+    private var userDefaults: UserDefaults!
+    private var userDefaultsSuiteName: String!
+
+    override func setUp() async throws {
+        userDefaultsSuiteName = "dev.crazytan.TaskMenu.tests.multiaccountoffline.\(UUID().uuidString)"
+        userDefaults = UserDefaults(suiteName: userDefaultsSuiteName)
+        userDefaults.removePersistentDomain(forName: userDefaultsSuiteName)
+        monitor = FakeNetworkMonitor()
+        cacheStore = AccountTaskCacheStoreDouble()
+        editStore = AccountPendingEditStoreDouble()
+        apiA = ServerTasksAPI(
+            taskLists: [T.list("a1", "Inbox")],
+            tasksByListID: ["a1": [T.task("ta1", "Buy milk", position: 0), T.task("ta2", "Call Sam", position: 1)]]
+        )
+        apiB = ServerTasksAPI(
+            taskLists: [T.list("b1", "Work")],
+            tasksByListID: ["b1": [T.task("tb1", "Write report", position: 0)]]
+        )
+    }
+
+    override func tearDown() async throws {
+        if let userDefaultsSuiteName {
+            userDefaults.removePersistentDomain(forName: userDefaultsSuiteName)
+        }
+        apiA = nil
+        apiB = nil
+    }
+
+    // MARK: Helpers
+
+    private func makeState(provider: FakeGoogleAccountProvider? = nil) -> AppState {
+        AppState(
+            authService: GoogleAuthService(keychain: InMemoryKeychainService(), legacyKeychain: InMemoryKeychainService()),
+            api: apiA,
+            userDefaults: userDefaults,
+            dueDateNotificationService: TestDueDateNotificationService(),
+            updateChecker: DisabledUpdateChecker(),
+            widgetSnapshotPublisher: NoOpTaskWidgetSnapshotPublisher(),
+            taskCacheStore: cacheStore,
+            taskCacheSaveDelay: .zero,
+            pendingEditStore: editStore,
+            networkMonitor: monitor,
+            accountProvider: provider ?? FakeGoogleAccountProvider(
+                accountOrder: [D.accountA, D.accountB], defaultAccountID: D.accountA
+            ),
+            accountSessions: [
+                GoogleAccountSession(accountID: D.accountA, email: D.emailA, api: apiA),
+                GoogleAccountSession(accountID: D.accountB, email: D.emailB, api: apiB),
+            ]
+        )
+    }
+
+    /// Both accounts' lists loaded from Google, each list's tasks fetched
+    /// once, and the primary pane back on account A's list.
+    private func makeOnlineState() async -> AppState {
+        let state = makeState()
+        await state.loadTaskLists()
+        await state.selectList("b1", in: state.primaryPane)
+        await state.selectList("a1", in: state.primaryPane)
+        return state
+    }
+
+    private func makeOfflineState() async -> AppState {
+        let state = await makeOnlineState()
+        await apiA.setOffline(true)
+        await apiB.setOffline(true)
+        monitor.send(false)
+        return state
+    }
+
+    private func goOnline(_ state: AppState) async {
+        await apiA.setOffline(false)
+        await apiB.setOffline(false)
+        monitor.send(true)
+        await state.waitForPendingEditSync()
+    }
+
+    /// Renames a task of `listID`, shown in the primary pane.
+    private func rename(_ taskID: String, in listID: String, to title: String, state: AppState) async throws {
+        await state.selectList(listID, in: state.primaryPane)
+        var task = try XCTUnwrap(
+            state.cachedTasks(forListID: listID)?.first { $0.id == taskID },
+            "\(taskID) is shown"
+        )
+        task.title = title
+        await state.updateTask(task, in: state.primaryPane)
+    }
+
+    private func savedCache(_ email: String, lists: [TaskList], tasks: [String: [TaskItem]], minutesAgo: Double) -> TaskCacheSnapshot {
+        TaskCacheSnapshot(
+            accountEmail: email,
+            savedAt: Date().addingTimeInterval(-minutesAgo * 60),
+            taskLists: lists,
+            tasksByListID: tasks
+        )
+    }
+
+    private func queuedRename(_ taskID: String, in listID: String, from old: String, to new: String) -> PendingEditQueue {
+        var queue = PendingEditQueue()
+        let before = T.task(taskID, old)
+        var after = before
+        after.title = new
+        queue.enqueue(.update(listID: listID, before: before, after: after))
+        return queue
+    }
+
+    // MARK: Saved task cache
+
+    func testEachAccountSavesItsOwnTaskCache() async throws {
+        let state = await makeOnlineState()
+        await state.selectList("b1", in: state.primaryPane)
+        await state.waitForTaskCacheSave()
+
+        let savedA = try XCTUnwrap(cacheStore.snapshots[D.accountA], "account A has its own file")
+        let savedB = try XCTUnwrap(cacheStore.snapshots[D.accountB], "account B has its own file")
+        XCTAssertEqual(savedA.taskLists.map(\.id), ["a1"])
+        XCTAssertEqual(savedB.taskLists.map(\.id), ["b1"])
+        XCTAssertEqual(savedA.accountEmail, D.emailA)
+        XCTAssertEqual(savedB.accountEmail, D.emailB)
+        XCTAssertEqual(savedB.tasksByListID["b1"]?.map(\.id), ["tb1"])
+        XCTAssertNil(savedA.tasksByListID["b1"], "another account's tasks never land in this file")
+        XCTAssertNil(cacheStore.snapshots[nil] ?? nil, "nothing is written to the old single file")
+    }
+
+    func testAnOfflineLaunchShowsEveryAccountsSavedLists() async throws {
+        await apiA.setOffline(true)
+        await apiB.setOffline(true)
+        monitor.send(false)
+        cacheStore.snapshots[D.accountA] = savedCache(
+            D.emailA, lists: [T.list("a1", "Inbox")], tasks: ["a1": [T.task("ta1", "Buy milk")]], minutesAgo: 10
+        )
+        cacheStore.snapshots[D.accountB] = savedCache(
+            D.emailB, lists: [T.list("b1", "Work")], tasks: ["b1": [T.task("tb1", "Write report")]], minutesAgo: 30
+        )
+
+        let state = makeState()
+        await state.loadTaskLists()
+
+        XCTAssertEqual(state.taskLists.map(\.id), ["a1", "b1"], "both accounts' lists, in account order")
+        XCTAssertEqual(state.taskLists.map(\.accountID), [D.accountA, D.accountB])
+        XCTAssertEqual(state.cachedTasks(forListID: "b1")?.map(\.id), ["tb1"])
+        let savedAt = try XCTUnwrap(state.savedTasksDate)
+        XCTAssertLessThan(savedAt, Date().addingTimeInterval(-25 * 60), "the oldest account's save time is shown")
+        XCTAssertEqual(state.accountEmail(forListID: "b1"), D.emailB)
+    }
+
+    func testTheOldSingleCacheMovesToTheAccountItNames() throws {
+        cacheStore.snapshots[nil] = savedCache(
+            D.emailB, lists: [T.list("b1", "Work")], tasks: ["b1": [T.task("tb1", "Write report")]], minutesAgo: 5
+        )
+
+        let state = makeState()
+
+        XCTAssertNil(cacheStore.snapshots[nil] ?? nil, "the old file is gone")
+        let moved = try XCTUnwrap(cacheStore.snapshots[D.accountB])
+        XCTAssertEqual(moved.taskLists.map(\.id), ["b1"])
+        XCTAssertNil(cacheStore.snapshots[D.accountA], "the other account gets nothing")
+        XCTAssertEqual(state.taskLists.first { $0.id == "b1" }?.accountID, D.accountB)
+    }
+
+    func testAnOldCacheNamingNoKnownAccountIsDeleted() {
+        cacheStore.snapshots[nil] = savedCache(
+            "someone.else@example.com", lists: [T.list("x1", "Other")], tasks: [:], minutesAgo: 5
+        )
+
+        let state = makeState()
+
+        XCTAssertNil(cacheStore.snapshots[nil] ?? nil)
+        XCTAssertTrue(cacheStore.snapshots.isEmpty)
+        XCTAssertFalse(state.taskLists.contains { $0.id == "x1" })
+    }
+
+    // MARK: Offline edit queue
+
+    func testEachAccountQueuesToItsOwnFile() async throws {
+        let state = await makeOfflineState()
+
+        try await rename("ta1", in: "a1", to: "Buy oat milk", state: state)
+        try await rename("tb1", in: "b1", to: "Write the report", state: state)
+
+        XCTAssertEqual(state.pendingEditCount, 2, "the strip counts every account's changes")
+        XCTAssertEqual(state.pendingEditStatusMessage, "Offline. 2 changes will sync when you're back online.")
+        let queuedA = try XCTUnwrap(editStore.snapshots[D.accountA])
+        let queuedB = try XCTUnwrap(editStore.snapshots[D.accountB])
+        XCTAssertEqual(queuedA.queue.edits.map(\.taskID), ["ta1"])
+        XCTAssertEqual(queuedB.queue.edits.map(\.taskID), ["tb1"])
+        XCTAssertEqual(queuedB.accountEmail, D.emailB)
+        XCTAssertNil(editStore.snapshots[nil] ?? nil)
+    }
+
+    func testQueuedEditsReplayToTheirOwnAccount() async throws {
+        let state = await makeOfflineState()
+        try await rename("tb1", in: "b1", to: "Write the report", state: state)
+        try await rename("ta1", in: "a1", to: "Buy oat milk", state: state)
+
+        await goOnline(state)
+
+        let writesA = await apiA.writes
+        let writesB = await apiB.writes
+        XCTAssertEqual(writesA, ["update ta1 Buy oat milk"])
+        XCTAssertEqual(writesB, ["update tb1 Write the report"])
+        XCTAssertEqual(state.pendingEditCount, 0)
+        XCTAssertTrue(editStore.snapshots.isEmpty, "both queue files are deleted once sent")
+    }
+
+    func testTheOldQueueMovesToTheAccountItNames() async throws {
+        editStore.snapshots[nil] = PendingEditSnapshot(
+            accountEmail: D.emailB,
+            queue: queuedRename("tb1", in: "b1", from: "Write report", to: "Write the report"),
+            conflicts: []
+        )
+        await apiA.setOffline(true)
+        await apiB.setOffline(true)
+        monitor.send(false)
+
+        let state = makeState()
+
+        XCTAssertEqual(state.pendingEditCount, 1)
+        XCTAssertNil(editStore.snapshots[nil] ?? nil, "the old file is gone")
+        let moved = try XCTUnwrap(editStore.snapshots[D.accountB])
+        XCTAssertEqual(moved.queue.edits.map(\.accountID), [D.accountB])
+
+        await goOnline(state)
+        let writesA = await apiA.writes
+        let writesB = await apiB.writes
+        XCTAssertTrue(writesA.isEmpty)
+        XCTAssertEqual(writesB, ["update tb1 Write the report"])
+    }
+
+    func testAConflictIsCheckedAgainstItsOwnAccount() async throws {
+        let state = await makeOfflineState()
+        try await rename("tb1", in: "b1", to: "Write the report", state: state)
+        await apiB.editElsewhere("tb1", in: "b1", title: "Write the summary")
+
+        await goOnline(state)
+
+        XCTAssertEqual(state.pendingEditConflicts.count, 1)
+        let conflict = try XCTUnwrap(state.pendingEditConflicts.first)
+        XCTAssertEqual(conflict.reason, .changedElsewhere)
+        XCTAssertEqual(state.accountEmail(for: conflict), D.emailB, "the Review list names the account")
+        let writesA = await apiA.writes
+        XCTAssertTrue(writesA.isEmpty)
+        XCTAssertEqual(editStore.snapshots[D.accountB]?.conflicts.count, 1)
+        XCTAssertNil(editStore.snapshots[D.accountA])
+    }
+
+    func testKeepMineSendsTheChangeToItsOwnAccount() async throws {
+        let state = await makeOfflineState()
+        try await rename("tb1", in: "b1", to: "Write the report", state: state)
+        await apiB.editElsewhere("tb1", in: "b1", title: "Write the summary")
+        await goOnline(state)
+        let conflict = try XCTUnwrap(state.pendingEditConflicts.first)
+
+        await state.resolveConflict(conflict.id, keepingMine: true)
+
+        let writesA = await apiA.writes
+        let writesB = await apiB.writes
+        XCTAssertTrue(writesA.isEmpty)
+        XCTAssertEqual(writesB, ["update tb1 Write the report"])
+        XCTAssertTrue(state.pendingEditConflicts.isEmpty)
+    }
+
+    func testAnExpiredAccountKeepsItsChangesWhileTheOthersSync() async throws {
+        let state = await makeOfflineState()
+        try await rename("tb1", in: "b1", to: "Write the report", state: state)
+        try await rename("ta1", in: "a1", to: "Buy oat milk", state: state)
+        await apiB.failWrite(startingWith: "update tb1", with: APIError.unauthorized)
+
+        await goOnline(state)
+
+        let writesA = await apiA.writes
+        XCTAssertEqual(writesA, ["update ta1 Buy oat milk"], "account A still syncs")
+        XCTAssertTrue(state.isSignedIn)
+        XCTAssertEqual(state.accounts.first { $0.id == D.accountB }?.needsSignIn, true)
+        XCTAssertEqual(state.pendingEditCount, 1, "B's change waits for B to sign in again")
+        XCTAssertEqual(editStore.snapshots[D.accountB]?.queue.edits.map(\.taskID), ["tb1"])
+        XCTAssertNil(editStore.snapshots[D.accountA])
+    }
+
+    func testRemovingAnAccountDropsOnlyItsUnsyncedChanges() async throws {
+        let state = await makeOfflineState()
+        try await rename("ta1", in: "a1", to: "Buy oat milk", state: state)
+        try await rename("tb1", in: "b1", to: "Write the report", state: state)
+        await state.waitForTaskCacheSave()
+        XCTAssertEqual(state.unsyncedChangeCount(forAccountID: D.accountB), 1)
+        XCTAssertEqual(state.unsyncedChangeCount(forAccountID: D.accountA), 1)
+
+        await state.removeAccount(D.accountB)
+
+        XCTAssertEqual(state.pendingEditCount, 1)
+        XCTAssertNil(editStore.snapshots[D.accountB])
+        XCTAssertNil(cacheStore.snapshots[D.accountB])
+        XCTAssertEqual(editStore.snapshots[D.accountA]?.queue.edits.map(\.taskID), ["ta1"])
+        XCTAssertNotNil(cacheStore.snapshots[D.accountA])
+    }
+
+    func testSyncAndSignOutWaitsForEveryAccount() async throws {
+        let state = await makeOfflineState()
+        try await rename("ta1", in: "a1", to: "Buy oat milk", state: state)
+        try await rename("tb1", in: "b1", to: "Write the report", state: state)
+
+        await state.signOutAfterSync()
+        XCTAssertTrue(state.isSignedIn, "waits for the connection")
+        await goOnline(state)
+
+        let writesA = await apiA.writes
+        let writesB = await apiB.writes
+        XCTAssertEqual(writesA, ["update ta1 Buy oat milk"])
+        XCTAssertEqual(writesB, ["update tb1 Write the report"])
+        XCTAssertFalse(state.isSignedIn)
+    }
+
+    func testSigningOutDeletesEveryAccountsSavedData() async throws {
+        let state = await makeOfflineState()
+        try await rename("ta1", in: "a1", to: "Buy oat milk", state: state)
+        try await rename("tb1", in: "b1", to: "Write the report", state: state)
+        await state.waitForTaskCacheSave()
+
+        state.signOut()
+
+        XCTAssertTrue(cacheStore.snapshots.isEmpty)
+        XCTAssertTrue(editStore.snapshots.isEmpty)
+    }
+
+    #if DEBUG
+    func testForceOfflineQueuesEditsInEveryAccount() async throws {
+        let state = await makeOnlineState()
+        state.forcesOffline = true
+
+        try await rename("ta1", in: "a1", to: "Buy oat milk", state: state)
+        try await rename("tb1", in: "b1", to: "Write the report", state: state)
+
+        XCTAssertEqual(state.pendingEditCount, 2)
+        let writesA = await apiA.writes
+        let writesB = await apiB.writes
+        XCTAssertTrue(writesA.isEmpty)
+        XCTAssertTrue(writesB.isEmpty)
+    }
+    #endif
+}
+
+/// The conflict alert names the account, and removing an account warns about
+/// its own unsynced changes.
+@MainActor
+final class PendingEditAccountPresentationTests: XCTestCase {
+    private func conflict() -> PendingEditConflict {
+        let before = OfflineEditTestCase.task("t1", "Buy milk")
+        var after = before
+        after.title = "Buy oat milk"
+        return PendingEditConflict(
+            edit: PendingEdit(kind: .update(listID: "l1", before: before, after: after)),
+            serverTask: nil,
+            reason: .changedElsewhere
+        )
+    }
+
+    func testTheConflictAlertNamesTheAccountWhenGiven() {
+        let alert = PendingEditPresentation.conflictAlert(for: conflict(), accountEmail: "second@example.com")
+        XCTAssertTrue(alert.informativeText.hasPrefix("Account: second@example.com\n"))
+    }
+
+    func testTheConflictAlertIsUnchangedWithoutAnAccount() {
+        XCTAssertEqual(
+            PendingEditPresentation.conflictAlert(for: conflict(), accountEmail: nil),
+            PendingEditPresentation.conflictAlert(for: conflict())
+        )
+    }
+
+    func testRemovingAnAccountWarnsAboutItsUnsyncedChanges() {
+        XCTAssertNil(PendingEditPresentation.removeAccountWarning(unsyncedCount: 0))
+        XCTAssertEqual(
+            PendingEditPresentation.removeAccountWarning(unsyncedCount: 1),
+            "1 change in this account hasn't reached Google Tasks yet and will be deleted from this Mac."
+        )
+        XCTAssertEqual(
+            PendingEditPresentation.removeAccountWarning(unsyncedCount: 3),
+            "3 changes in this account haven't reached Google Tasks yet and will be deleted from this Mac."
+        )
+    }
+}
+
+/// Per-account task cache files, keyed by account ID; `nil` is the old
+/// single file.
+final class AccountTaskCacheStoreDouble: TaskCacheStoring, @unchecked Sendable {
+    var snapshots: [String?: TaskCacheSnapshot] = [:]
+
+    func load() -> TaskCacheSnapshot? { load(accountID: nil) }
+    func save(_ snapshot: TaskCacheSnapshot) { save(snapshot, accountID: nil) }
+    func clear() { clear(accountID: nil) }
+
+    func load(accountID: String?) -> TaskCacheSnapshot? { snapshots[accountID] ?? nil }
+    func save(_ snapshot: TaskCacheSnapshot, accountID: String?) { snapshots[accountID] = snapshot }
+    func clear(accountID: String?) { snapshots.removeValue(forKey: accountID) }
+    func clearAll() { snapshots = [:] }
+}
+
+/// Per-account queue files, keyed by account ID; `nil` is the old single file.
+final class AccountPendingEditStoreDouble: PendingEditStoring, @unchecked Sendable {
+    var snapshots: [String?: PendingEditSnapshot] = [:]
+
+    func load() -> PendingEditSnapshot? { load(accountID: nil) }
+    func save(_ snapshot: PendingEditSnapshot) { save(snapshot, accountID: nil) }
+    func clear() { clear(accountID: nil) }
+
+    func load(accountID: String?) -> PendingEditSnapshot? { snapshots[accountID] ?? nil }
+    func save(_ snapshot: PendingEditSnapshot, accountID: String?) { snapshots[accountID] = snapshot }
+    func clear(accountID: String?) { snapshots.removeValue(forKey: accountID) }
+    func clearAll() { snapshots = [:] }
+}

@@ -66,6 +66,7 @@
 		6CF07DBE440B854DC104EC9E /* SettingsAccountsListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C707514901EB5029220D6E27 /* SettingsAccountsListView.swift */; };
 		6EACAF1FAA6AC80A98FE4F69 /* WidgetMultiAccountTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 719AB32EB6BF9486C455955E /* WidgetMultiAccountTests.swift */; };
 		7122B10902D22E57F40A39C3 /* SharedConstants.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2EC92EC50CF96DA6C9A71995 /* SharedConstants.swift */; };
+		712EE0656C7009D19DA991DA /* AppStateMultiAccountOfflineTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3872417F9F62658F2B2D86AF /* AppStateMultiAccountOfflineTests.swift */; };
 		71741AC711419FF8D2AD33C4 /* GoogleAccounts.swift in Sources */ = {isa = PBXBuildFile; fileRef = E85CE51CAB52693FA6F4CCDA /* GoogleAccounts.swift */; };
 		769F9F3B097D5D7C678CEE7F /* StatusBarController.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB4F099FA85A0476A96ED002 /* StatusBarController.swift */; };
 		76E308FD16F5E910DE7D81E6 /* GoogleTasksAPI.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4DC959FBC4EF3DD0EF5D14D6 /* GoogleTasksAPI.swift */; };
@@ -153,6 +154,7 @@
 		E89EF94271018DB48D7EA45B /* TaskWidgetDeepLink.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0761B62545FDCF3111F7125 /* TaskWidgetDeepLink.swift */; };
 		E9F151927F17F397115553E7 /* MenuBarWindowGlassSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4041A68FD32907E3B89B8F8B /* MenuBarWindowGlassSupport.swift */; };
 		EABCBC75EA9C7B078B487F50 /* SettingsSideBySideRowTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DADC2AF38E482364302872A6 /* SettingsSideBySideRowTests.swift */; };
+		EC9AF429DCE1F02C8F1B332A /* AccountOfflineStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7431803330F13E6404145EC3 /* AccountOfflineStoreTests.swift */; };
 		ECE14B710570032B029A2B8F /* TaskWidgetChangeSignal.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1CB4065F3608E0DFEEBFDE3 /* TaskWidgetChangeSignal.swift */; };
 		EE436D813BF5EE0AD6057949 /* TaskListAppKitViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2667803C667BBD21DCCCD029 /* TaskListAppKitViewController.swift */; };
 		F2D9124131764B376C3696DF /* TaskMenuWidget.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 66A053549F4CCE3FE7DE7F55 /* TaskMenuWidget.appex */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
@@ -232,6 +234,7 @@
 		313C2855AA139BE69AAD3943 /* TaskListWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskListWidget.swift; sourceTree = "<group>"; };
 		33B8E5D270E820D7C6070D4D /* TaskMenuActionButtonTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskMenuActionButtonTests.swift; sourceTree = "<group>"; };
 		35B896B3A8B8BF69E2B38454 /* TaskMenuWidgetBundle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskMenuWidgetBundle.swift; sourceTree = "<group>"; };
+		3872417F9F62658F2B2D86AF /* AppStateMultiAccountOfflineTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppStateMultiAccountOfflineTests.swift; sourceTree = "<group>"; };
 		3A979C839636E908571F294C /* AppStateReplayTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppStateReplayTests.swift; sourceTree = "<group>"; };
 		3D189F26DD8929B879358953 /* AccessTokenProviding.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccessTokenProviding.swift; sourceTree = "<group>"; };
 		3DC919CDF3A246EF4EB90947 /* TaskCacheStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskCacheStore.swift; sourceTree = "<group>"; };
@@ -272,6 +275,7 @@
 		6E4CD6808B2587AD2F8F9563 /* TaskItemModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskItemModelTests.swift; sourceTree = "<group>"; };
 		6FCD2C3D13519F562291334C /* AppStateSignOutWithQueueTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppStateSignOutWithQueueTests.swift; sourceTree = "<group>"; };
 		719AB32EB6BF9486C455955E /* WidgetMultiAccountTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetMultiAccountTests.swift; sourceTree = "<group>"; };
+		7431803330F13E6404145EC3 /* AccountOfflineStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountOfflineStoreTests.swift; sourceTree = "<group>"; };
 		763632A4A96846D7AEA72C55 /* TaskMenuWidget.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = TaskMenuWidget.entitlements; sourceTree = "<group>"; };
 		77DBAAB7CC102C6006686981 /* MetricKitPayloadStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MetricKitPayloadStoreTests.swift; sourceTree = "<group>"; };
 		7DF81FBE51E0B1CC80B1A5FD /* SettingsLaunchAtLoginTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsLaunchAtLoginTests.swift; sourceTree = "<group>"; };
@@ -499,9 +503,11 @@
 			children = (
 				7E5398BB13954E49B4AED346 /* AccountKeychainFixtures.swift */,
 				F6A9BDB1AC8E1981DE1FF29B /* AccountKeychainMigrationTests.swift */,
+				7431803330F13E6404145EC3 /* AccountOfflineStoreTests.swift */,
 				E0BFBFFA4A062759FEF82022 /* AccountTestDoubles.swift */,
 				EB0061BAEF35114B2CA131BE /* AppStateAccountsTests.swift */,
 				1C0C7E5843F31C5163A17D3D /* AppStateBehaviorTests.swift */,
+				3872417F9F62658F2B2D86AF /* AppStateMultiAccountOfflineTests.swift */,
 				9B592C73BABFFDE27D8405F3 /* AppStateOfflineEditTests.swift */,
 				3A979C839636E908571F294C /* AppStateReplayTests.swift */,
 				6FCD2C3D13519F562291334C /* AppStateSignOutWithQueueTests.swift */,
@@ -756,9 +762,11 @@
 			files = (
 				AC2DACA457A1442A12EA5845 /* AccountKeychainFixtures.swift in Sources */,
 				E55556BB8A9041B746E55EC9 /* AccountKeychainMigrationTests.swift in Sources */,
+				EC9AF429DCE1F02C8F1B332A /* AccountOfflineStoreTests.swift in Sources */,
 				5DA19388FA8FF5A82DAAC30F /* AccountTestDoubles.swift in Sources */,
 				FD1031D1F4278B1D31D1904E /* AppStateAccountsTests.swift in Sources */,
 				DFD21FE92BBBBD402B0B05A1 /* AppStateBehaviorTests.swift in Sources */,
+				712EE0656C7009D19DA991DA /* AppStateMultiAccountOfflineTests.swift in Sources */,
 				E262F5E5B2346CC6326E9249 /* AppStateOfflineEditTests.swift in Sources */,
 				1CC546CF36B7A41450BC8944 /* AppStateReplayTests.swift in Sources */,
 				17C751102234479FE52B21EA /* AppStateSignOutWithQueueTests.swift in Sources */,

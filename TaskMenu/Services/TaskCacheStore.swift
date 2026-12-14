@@ -37,6 +37,18 @@ protocol TaskCacheStoring: Sendable {
     func load() -> TaskCacheSnapshot?
     func save(_ snapshot: TaskCacheSnapshot)
     func clear()
+    /// One account's file (stub).
+    func load(accountID: String?) -> TaskCacheSnapshot?
+    func save(_ snapshot: TaskCacheSnapshot, accountID: String?)
+    func clear(accountID: String?)
+    func clearAll()
+}
+
+extension TaskCacheStoring {
+    func load(accountID: String?) -> TaskCacheSnapshot? { accountID == nil ? load() : nil }
+    func save(_ snapshot: TaskCacheSnapshot, accountID: String?) { if accountID == nil { save(snapshot) } }
+    func clear(accountID: String?) { if accountID == nil { clear() } }
+    func clearAll() { clear() }
 }
 
 /// Default for tests and `--testing-window`: remembers nothing.

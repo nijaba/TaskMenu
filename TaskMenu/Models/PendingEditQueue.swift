@@ -28,10 +28,13 @@ struct PendingEdit: Codable, Sendable, Equatable, Identifiable {
 
     let id: UUID
     var kind: Kind
+    /// The account the edit belongs to (stub).
+    var accountID: String?
 
-    init(id: UUID = UUID(), kind: Kind) {
+    init(id: UUID = UUID(), kind: Kind, accountID: String? = nil) {
         self.id = id
         self.kind = kind
+        self.accountID = accountID
     }
 }
 
@@ -63,7 +66,7 @@ struct PendingEditQueue: Codable, Sendable, Equatable {
     ///   of it, and its offline-created subtasks. Deleting a task Google
     ///   knows replaces its queued updates and moves, and keeps Google's copy
     ///   as the base for the conflict check.
-    mutating func enqueue(_ kind: PendingEdit.Kind, id: UUID = UUID()) {
+    mutating func enqueue(_ kind: PendingEdit.Kind, id: UUID = UUID(), accountID: String? = nil) {
         switch kind {
         case let .update(listID, before, after):
             if let createIndex = edits.lastIndex(where: { $0.createsTask(after.id) }),

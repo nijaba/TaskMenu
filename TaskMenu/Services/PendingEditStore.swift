@@ -27,6 +27,18 @@ protocol PendingEditStoring: Sendable {
     func load() -> PendingEditSnapshot?
     func save(_ snapshot: PendingEditSnapshot)
     func clear()
+    /// One account's file (stub).
+    func load(accountID: String?) -> PendingEditSnapshot?
+    func save(_ snapshot: PendingEditSnapshot, accountID: String?)
+    func clear(accountID: String?)
+    func clearAll()
+}
+
+extension PendingEditStoring {
+    func load(accountID: String?) -> PendingEditSnapshot? { accountID == nil ? load() : nil }
+    func save(_ snapshot: PendingEditSnapshot, accountID: String?) { if accountID == nil { save(snapshot) } }
+    func clear(accountID: String?) { if accountID == nil { clear() } }
+    func clearAll() { clear() }
 }
 
 /// Default for tests and `--testing-window`: remembers nothing.

@@ -247,6 +247,12 @@ final class AppState {
     /// Queued edits plus unresolved conflicts: what a sign-out would lose.
     var unsyncedChangeCount: Int { pendingEdits.count + pendingEditConflicts.count }
 
+    /// One account's unsynced changes (stub).
+    func unsyncedChangeCount(forAccountID accountID: String) -> Int { 0 }
+
+    /// The account a conflict belongs to (stub).
+    func accountEmail(for conflict: PendingEditConflict) -> String? { nil }
+
     /// Whether signing out must ask first, because unsynced changes would be lost.
     var requiresSignOutConfirmation: Bool { !isDemoMode && unsyncedChangeCount > 0 }
 
@@ -2467,6 +2473,11 @@ final class AppState {
             taskLists: taskLists,
             tasksByListID: fullyFetched
         ))
+    }
+
+    /// Awaits a debounced task cache save in flight (tests).
+    func waitForTaskCacheSave() async {
+        await taskCacheSaveTask?.value
     }
 
     /// The error strip text for a failed request while saved tasks are shown.
