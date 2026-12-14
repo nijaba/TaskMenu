@@ -31,6 +31,16 @@ enum TaskLayoutTier: Equatable, Sendable, CaseIterable {
 
     var isTiny: Bool { self == .tiny }
 
+    /// Most lines of notes a task row shows under its title.
+    var notesPreviewLines: Int {
+        switch self {
+        case .tiny: 0
+        case .compact: 1
+        case .wide: 2
+        case .twoLists: 3
+        }
+    }
+
     /// Whether `size` belongs to this tier, with its range widened by `slack`
     /// on every side.
     private func contains(_ size: CGSize, slack: CGFloat) -> Bool {

@@ -5,6 +5,7 @@ private enum TaskListRowLayout {
     static let leadingInset: CGFloat = 4
     static let disclosureSlotSize: CGFloat = 18
     static let disclosureSpacing: CGFloat = 4
+    static let taskTrailingInset: CGFloat = 14
     static let completedSubtasksDisclosureLeadingOffset: CGFloat = 6
     static let completedGroupRowHeight: CGFloat = 32
     static let completedSubtasksGroupRowHeight: CGFloat = 26
@@ -107,9 +108,14 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
     private var flashingTaskIDs: Set<String> = []
     private var suppressExpansionCallbacks = false
     private var hasRenderedOnce = false
-    /// Preview lines under each task title: 1 while the setting is on, 0
-    /// when it is off.
+    /// Most preview lines under a task title at this size: 1 in the popover,
+    /// and per window tier in the resizable window (0 in tiny).
+    var notesPreviewLineLimit = 1
+    /// `notesPreviewLineLimit` while the setting is on, 0 when it is off.
     private var notesPreviewMaxLines = 1
+    /// Width the row heights were measured at; multi-line previews re-measure
+    /// when it changes.
+    private var measuredRowWidth: CGFloat = 0
     /// Identifies the list/search/sort context of the last render; a context
     /// switch (different list, search keystroke, sort change) re-renders
     /// without row animations.
@@ -159,7 +165,8 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
         self.expandedCompletedSubtaskParentIDs = expandedCompletedSubtaskParentIDs
         self.addingSubtaskParentID = addingSubtaskParentID
         moveDestinationLists = appState.taskLists.filter { $0.id != pane.selectedListId }
-        notesPreviewMaxLines = appState.notesPreviewEnabled ? 1 : 0
+        notesPreviewMaxLines = appState.notesPreviewEnabled ? notesPreviewLineLimit : 0
+        measuredRowWidth = outlineView.bounds.width
 
         // The preview line count is in the key so turning previews on or off
         // reloads every row (and its height) instead of diffing.
@@ -757,6 +764,35 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
         return !node.children.isEmpty
     }
 
+    /// Preview lines for a task row: as many as its notes need at the
+    /// list's current width, up to `notesPreviewMaxLines`.
+    private func notesPreviewLines(for entry: TaskListTaskEntry) -> Int {
+        TaskRowNotesPreviewLayout.lineCount(
+            for: entry.task,
+            maxLines: notesPreviewMaxLines,
+            availableWidth: TaskRowNotesPreviewLayout.textWidth(
+                rowWidth: outlineView.bounds.width,
+                leadingInset: TaskListRowLayout.leadingInset
+                    + CGFloat(entry.indentLevel) * TaskMenuMetrics.taskIndentWidth,
+                trailingInset: TaskListRowLayout.taskTrailingInset
+            )
+        )
+    }
+
+    /// A multi-line preview may need more or fewer lines after the list
+    /// changes width, so the rows are re-measured.
+    override func layout() {
+        super.layout()
+        let width = outlineView.bounds.width
+        guard notesPreviewMaxLines > 1, hasRenderedOnce, width != measuredRowWidth else { return }
+        measuredRowWidth = width
+        guard outlineView.numberOfRows > 0 else { return }
+        let rows = IndexSet(integersIn: 0..<outlineView.numberOfRows)
+        outlineView.noteHeightOfRows(withIndexesChanged: rows)
+        // The cells take their line count from the measurement, so rebuild them.
+        outlineView.reloadData(forRowIndexes: rows, columnIndexes: IndexSet(integer: 0))
+    }
+
     func outlineView(_ outlineView: NSOutlineView, heightOfRowByItem item: Any) -> CGFloat {
         guard let node = item as? TaskOutlineNode else { return TaskListRowLayout.taskRowHeight }
         switch node.kind {
@@ -768,9 +804,7 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
             return TaskListRowLayout.subtaskComposerRowHeight
         case .task(let entry):
             if isTiny { return TaskListRowLayout.tinyTaskRowHeight }
-            return TaskRowNotesPreviewLayout.rowHeight(
-                previewLines: TaskRowNotesPreviewLayout.lineCount(for: entry.task, maxLines: notesPreviewMaxLines)
-            )
+            return TaskRowNotesPreviewLayout.rowHeight(previewLines: notesPreviewLines(for: entry))
         }
     }
 
@@ -1054,10 +1088,7 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
                 hasChildren: !node.children.isEmpty,
                 isCollapsed: collapsedTaskIDs.contains(entry.task.id),
                 isTiny: isTiny,
-                notesPreviewLines: isTiny ? 0 : TaskRowNotesPreviewLayout.lineCount(
-                    for: entry.task,
-                    maxLines: notesPreviewMaxLines
-                )
+                notesPreviewLines: isTiny ? 0 : notesPreviewLines(for: entry)
             )
             row.onToggle = { [weak self] in
                 self?.onToggleTask?(entry.task)
@@ -1418,7 +1449,7 @@ private final class TaskOutlineTaskCellView: NSTableCellView {
             top: isTiny ? 2 : 5,
             left: TaskListRowLayout.leadingInset + CGFloat(entry.indentLevel) * TaskMenuMetrics.taskIndentWidth,
             bottom: isTiny ? 2 : 5,
-            right: isTiny ? 8 : 14
+            right: isTiny ? 8 : TaskListRowLayout.taskTrailingInset
         )
         let preview = notesPreviewLines > 0 ? taskNotesPreview(for: entry.task) : nil
         if preview == nil {
@@ -1513,11 +1544,14 @@ private final class TaskOutlineTaskCellView: NSTableCellView {
     ) {
         let label = TaskMenuAppKit.label(
             text,
-            font: .systemFont(ofSize: TaskRowNotesPreviewLayout.fontSize),
+            font: TaskRowNotesPreviewLayout.font,
             color: entry.task.isCompleted ? .tertiaryLabelColor : .secondaryLabelColor,
             lines: notesPreviewLines
         )
+        // Several lines wrap, and the last one ends with "…" when cut.
+        label.cell?.truncatesLastVisibleLine = true
         label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        label.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
         label.toolTip = entry.task.notes?.trimmingCharacters(in: .whitespacesAndNewlines)
         label.setAccessibilityLabel("Notes: \(text)")
         addSubview(label)
@@ -1527,7 +1561,10 @@ private final class TaskOutlineTaskCellView: NSTableCellView {
                 constant: -TaskRowNotesPreviewLayout.titleOverlap
             ),
             label.leadingAnchor.constraint(equalTo: title.leadingAnchor),
-            label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -trailingInset)
+            label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -trailingInset),
+            label.heightAnchor.constraint(
+                equalToConstant: CGFloat(notesPreviewLines) * TaskRowNotesPreviewLayout.lineHeight
+            )
         ])
     }
 

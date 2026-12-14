@@ -14,6 +14,7 @@
 - Two lists in the window from 800 pt wide when side by side is on, each with its own list picker; with it off, the window keeps the wide layout.
 - Multi-select in the window: ⌘-click, ⇧-click and ⌘A. With two or more tasks selected, a bar offers Mark Done, Mark Not Done, Move to and Delete (one confirmation naming the count); in the tiny layout the same actions are in "…" and the right-click menu. Space marks the selection done or not done, Delete deletes it after confirming, and Escape clears it. When some tasks fail, the error says how many. The popover keeps single selection.
 - Task rows show a one-line preview of the task's notes under the title, with a Settings switch to turn it off.
+- In the resizable window the notes preview grows with the window: none in the tiny layout, one line in compact, up to two in wide and up to three with two lists. Rows are only as tall as their notes need.
 
 ## v1.7.0 (2026-10-19)
 

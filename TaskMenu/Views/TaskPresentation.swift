@@ -1,5 +1,4 @@
-import Foundation
-import CoreGraphics
+import AppKit
 
 enum TaskRowSection {
     case active
@@ -66,12 +65,38 @@ enum TaskRowNotesPreviewLayout {
     static let titleOverlap: CGFloat = 3
     static let fontSize: CGFloat = 11.5
 
-    /// Preview lines the row shows: none without notes, otherwise `maxLines`
-    /// (0 when previews are off). Completed tasks keep theirs, dimmed.
-    static func lineCount(for task: TaskItem, maxLines: Int) -> Int {
-        guard maxLines > 0, taskNotesPreview(for: task) != nil else { return 0 }
-        return maxLines
+    static var font: NSFont { .systemFont(ofSize: fontSize) }
+
+    /// Preview lines the row shows: none without notes (or when `maxLines` is
+    /// 0, previews off), otherwise as many as the text needs at
+    /// `availableWidth`, capped at `maxLines`. Without a width it is
+    /// `maxLines`. Completed tasks keep theirs, dimmed.
+    static func lineCount(for task: TaskItem, maxLines: Int, availableWidth: CGFloat? = nil) -> Int {
+        guard maxLines > 0, let preview = taskNotesPreview(for: task) else { return 0 }
+        guard maxLines > 1, let availableWidth, availableWidth > 0 else { return maxLines }
+        let font = font
+        let bounds = (preview as NSString).boundingRect(
+            with: NSSize(width: availableWidth, height: .greatestFiniteMagnitude),
+            options: [.usesLineFragmentOrigin],
+            attributes: [.font: font]
+        )
+        let fontLineHeight = NSLayoutManager().defaultLineHeight(for: font)
+        guard fontLineHeight > 0 else { return maxLines }
+        let needed = Int((bounds.height / fontLineHeight).rounded(.up))
+        return min(max(needed, 1), maxLines)
     }
+
+    /// Width the preview text gets in a row at `indentLevel` of a list
+    /// `rowWidth` wide: everything right of the completion circle.
+    static func textWidth(rowWidth: CGFloat, leadingInset: CGFloat, trailingInset: CGFloat) -> CGFloat {
+        rowWidth - leadingInset - textLeadingOffset - trailingInset - textFieldPadding
+    }
+
+    /// The label's own inset on both sides of its text.
+    static let textFieldPadding: CGFloat = 4
+
+    /// Disclosure slot, its spacing, the completion circle and its spacing.
+    static let textLeadingOffset: CGFloat = 18 + 4 + 26 + 9
 
     static func rowHeight(previewLines: Int) -> CGFloat {
         guard previewLines > 0 else { return baseRowHeight }
