@@ -529,7 +529,10 @@ final class TaskListHeaderView: NSView {
     }
 
     private func restoreSelectionAfterMenuAction() {
-        if let lastSelectedListID,
+        if let lastSelectedViewID,
+           let index = listPopup.itemArray.firstIndex(where: { viewIDsByItem[ObjectIdentifier($0)] == lastSelectedViewID }) {
+            listPopup.selectItem(at: index)
+        } else if let lastSelectedListID,
            let index = listPopup.itemArray.firstIndex(where: { ($0.representedObject as? String) == lastSelectedListID }) {
             listPopup.selectItem(at: index)
         }

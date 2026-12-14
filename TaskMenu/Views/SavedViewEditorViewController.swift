@@ -47,7 +47,7 @@ final class SavedViewEditorViewController: NSViewController {
     }
 
     override func loadView() {
-        let root = NSView()
+        let root = NSStackView()
         root.translatesAutoresizingMaskIntoConstraints = false
         view = root
 
@@ -126,22 +126,23 @@ final class SavedViewEditorViewController: NSViewController {
         scrollView.documentView = documentView
         scrollView.translatesAutoresizingMaskIntoConstraints = false
 
-        let separator = TaskMenuAppKit.separator()
-        root.addSubview(header)
-        root.addSubview(separator)
-        root.addSubview(scrollView)
+        // Laid out like the task editor: a vertical stack of header,
+        // separator and the scrolling form.
+        let headerRow = NSView()
+        headerRow.translatesAutoresizingMaskIntoConstraints = false
+        headerRow.addSubview(header)
+        TaskMenuAppKit.pin(header, to: headerRow, insets: NSEdgeInsets(top: 8, left: 8, bottom: 8, right: 8))
+        root.orientation = .vertical
+        root.alignment = .width
+        root.spacing = 0
+        root.addArrangedSubview(headerRow)
+        root.addArrangedSubview(TaskMenuAppKit.separator())
+        root.addArrangedSubview(scrollView)
         NSLayoutConstraint.activate([
-            header.topAnchor.constraint(equalTo: root.topAnchor, constant: 8),
-            header.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 8),
-            header.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -8),
-            separator.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 8),
-            separator.leadingAnchor.constraint(equalTo: root.leadingAnchor),
-            separator.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            scrollView.topAnchor.constraint(equalTo: separator.bottomAnchor),
-            scrollView.leadingAnchor.constraint(equalTo: root.leadingAnchor),
-            scrollView.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            scrollView.bottomAnchor.constraint(equalTo: root.bottomAnchor),
             documentView.widthAnchor.constraint(equalTo: scrollView.contentView.widthAnchor),
+            scrollView.widthAnchor.constraint(equalTo: root.widthAnchor),
+            documentView.topAnchor.constraint(equalTo: scrollView.contentView.topAnchor),
+            documentView.leadingAnchor.constraint(equalTo: scrollView.contentView.leadingAnchor),
             nameField.widthAnchor.constraint(greaterThanOrEqualToConstant: 200),
         ])
         renderChecklist()
@@ -258,7 +259,7 @@ final class SavedViewEditorViewController: NSViewController {
         field.font = .systemFont(ofSize: 13)
         box.addSubview(field)
         TaskMenuAppKit.pin(field, to: box, insets: NSEdgeInsets(top: 4, left: 8, bottom: 4, right: 8))
-        box.widthAnchor.constraint(equalToConstant: 290).isActive = true
+        box.widthAnchor.constraint(equalToConstant: 260).isActive = true
         return box
     }
 }

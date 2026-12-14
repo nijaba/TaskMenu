@@ -320,6 +320,9 @@ final class TaskListAppKitViewController: NSViewController {
         }, completionHandler: { [weak self] in
             Task { @MainActor in
                 guard let self else { return }
+                // A window that is not on screen can stop the animation
+                // short of its end; land the page exactly.
+                self.detailLeadingConstraint?.constant = 0
                 self.listPageView.isHidden = true
                 self.isTransitioningDetail = false
             }

@@ -1378,7 +1378,10 @@ private final class TaskOutlineTaskCellView: NSTableCellView {
         if let listTag = entry.listTag {
             // In a saved view: the row's list (and account initial).
             let tag = TaskMenuAppKit.label(listTag, font: .systemFont(ofSize: 10), color: .secondaryLabelColor)
-            tag.setContentCompressionResistancePriority(.defaultLow + 1, for: .horizontal)
+            // The title keeps its room; the tag truncates first.
+            tag.setContentCompressionResistancePriority(.defaultLow - 1, for: .horizontal)
+            // ...but never vanishes: a few letters of the list stay.
+            tag.widthAnchor.constraint(greaterThanOrEqualToConstant: min(48, tag.intrinsicContentSize.width)).isActive = true
             tag.lineBreakMode = .byTruncatingTail
             tag.toolTip = listTag
             tag.setAccessibilityLabel("List \(listTag)")
