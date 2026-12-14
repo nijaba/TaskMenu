@@ -57,18 +57,11 @@ final class TaskListAppKitViewController: NSViewController {
         color: .tertiaryLabelColor
     )
     private var listPageWidthConstraint: NSLayoutConstraint?
-    /// Stub: the editor column's width, hairline included.
+    private var editorColumnWidthConstraint: NSLayoutConstraint?
+    /// Drag handle over the hairline between the list and the editor.
+    private let editorDivider = EditorDividerHandle()
+    /// The editor column's width, hairline included, as last applied.
     private(set) var editorColumnWidth = TaskMenuMetrics.popoverWidth + TaskMenuMetrics.paneDividerWidth
-    static let minimumEditorColumnWidth = TaskMenuMetrics.popoverWidth + TaskMenuMetrics.paneDividerWidth
-    static let minimumListWidthBesideEditor: CGFloat = 240
-
-    /// Stub: the editor column's width for a container width and share.
-    static func editorColumnWidth(forContainerWidth containerWidth: CGFloat, fraction: CGFloat) -> CGFloat {
-        minimumEditorColumnWidth
-    }
-
-    /// Stub: gives the editor `fraction` of the width.
-    func setEditorFraction(_ fraction: CGFloat) {}
     private let selectionActionBar = NSStackView()
     private let selectionCountLabel = TaskMenuAppKit.label(
         "",
@@ -187,6 +180,12 @@ final class TaskListAppKitViewController: NSViewController {
         buildListPage()
         renderListScreen()
         observeAppState()
+    }
+
+    /// The editor beside the list keeps its share as the window resizes.
+    override func viewDidLayout() {
+        super.viewDidLayout()
+        applyEditorColumnWidth()
     }
 
     /// Only the primary pane takes focus; otherwise the last pane to appear
@@ -341,11 +340,29 @@ final class TaskListAppKitViewController: NSViewController {
         editorColumn.addSubview(editorPlaceholder)
 
         containerView.addSubview(editorColumn)
+        // Below the window's stay-put priority like the list page's width,
+        // so the editor never sets a minimum window width.
+        let columnWidth = editorColumn.widthAnchor.constraint(equalToConstant: editorColumnWidth)
+        columnWidth.priority = NSLayoutConstraint.Priority(rawValue: NSLayoutConstraint.Priority.windowSizeStayPut.rawValue - 1)
+        editorColumnWidthConstraint = columnWidth
+
+        editorDivider.identifier = NSUserInterfaceItemIdentifier("editorDivider")
+        editorDivider.translatesAutoresizingMaskIntoConstraints = false
+        editorDivider.onDrag = { [weak self] locationInWindow in
+            self?.dragEditorDivider(to: locationInWindow)
+        }
+        containerView.addSubview(editorDivider, positioned: .above, relativeTo: editorColumn)
+        NSLayoutConstraint.activate([
+            editorDivider.centerXAnchor.constraint(equalTo: editorColumn.leadingAnchor, constant: TaskMenuMetrics.paneDividerWidth / 2),
+            editorDivider.topAnchor.constraint(equalTo: containerView.topAnchor),
+            editorDivider.bottomAnchor.constraint(equalTo: containerView.bottomAnchor),
+            editorDivider.widthAnchor.constraint(equalToConstant: EditorDividerHandle.hitWidth)
+        ])
         NSLayoutConstraint.activate([
             editorColumn.topAnchor.constraint(equalTo: containerView.topAnchor),
             editorColumn.bottomAnchor.constraint(equalTo: containerView.bottomAnchor),
             editorColumn.trailingAnchor.constraint(equalTo: containerView.trailingAnchor),
-            editorColumn.widthAnchor.constraint(equalToConstant: TaskMenuMetrics.popoverWidth + TaskMenuMetrics.paneDividerWidth),
+            columnWidth,
             divider.leadingAnchor.constraint(equalTo: editorColumn.leadingAnchor),
             divider.topAnchor.constraint(equalTo: editorColumn.topAnchor),
             divider.bottomAnchor.constraint(equalTo: editorColumn.bottomAnchor),
@@ -361,9 +378,8 @@ final class TaskListAppKitViewController: NSViewController {
         }
         contentView.keepsSelectionWhenOpening = showsEditorBeside
         editorColumn.isHidden = !showsEditorBeside
-        listPageWidthConstraint?.constant = showsEditorBeside
-            ? -(TaskMenuMetrics.popoverWidth + TaskMenuMetrics.paneDividerWidth)
-            : 0
+        editorDivider.isHidden = !showsEditorBeside
+        applyEditorColumnWidth()
         if showsEditorBeside {
             // The editor now lives beside the list; a pushed one would cover it.
             if let detail = detailController {
@@ -388,6 +404,7 @@ final class TaskListAppKitViewController: NSViewController {
                 self?.closeEmbeddedEditor()
             }
             detail.hidesBackButton = true
+            detail.fillsAvailableSpace = true
             addChild(detail)
             let detailView = detail.view
             detailView.translatesAutoresizingMaskIntoConstraints = false
@@ -396,7 +413,7 @@ final class TaskListAppKitViewController: NSViewController {
                 detailView.topAnchor.constraint(equalTo: editorColumn.topAnchor),
                 detailView.bottomAnchor.constraint(equalTo: editorColumn.bottomAnchor),
                 detailView.trailingAnchor.constraint(equalTo: editorColumn.trailingAnchor),
-                detailView.widthAnchor.constraint(equalToConstant: TaskMenuMetrics.popoverWidth)
+                detailView.leadingAnchor.constraint(equalTo: editorColumn.leadingAnchor, constant: TaskMenuMetrics.paneDividerWidth)
             ])
             embeddedDetail = detail
             editorPlaceholder.isHidden = true
@@ -405,6 +422,54 @@ final class TaskListAppKitViewController: NSViewController {
             editorPlaceholderLabel.stringValue = tasks.isEmpty ? "No task selected" : "\(tasks.count) tasks selected"
             editorPlaceholder.isHidden = false
         }
+    }
+
+    /// Splits the window by the saved fraction, clamped so the editor keeps
+    /// the popover's width and the list keeps a usable one.
+    private func applyEditorColumnWidth() {
+        guard showsEditorBeside else {
+            listPageWidthConstraint?.constant = 0
+            return
+        }
+        let width = Self.editorColumnWidth(
+            forContainerWidth: containerView.bounds.width,
+            fraction: CGFloat(appState.windowEditorFraction)
+        )
+        guard abs(width - editorColumnWidth) > 0.5 || listPageWidthConstraint?.constant != -width else { return }
+        editorColumnWidth = width
+        editorColumnWidthConstraint?.constant = width
+        listPageWidthConstraint?.constant = -width
+    }
+
+    static let minimumEditorColumnWidth = TaskMenuMetrics.popoverWidth + TaskMenuMetrics.paneDividerWidth
+    static let minimumListWidthBesideEditor: CGFloat = 240
+
+    /// The editor column's width (hairline included) for a container width
+    /// and the share the user gave it.
+    static func editorColumnWidth(forContainerWidth containerWidth: CGFloat, fraction: CGFloat) -> CGFloat {
+        let maximum = containerWidth - minimumListWidthBesideEditor
+        let wanted = (containerWidth * fraction).rounded()
+        return max(minimumEditorColumnWidth, min(wanted, maximum))
+    }
+
+    /// Moves the divider under the pointer.
+    private func dragEditorDivider(to locationInWindow: NSPoint) {
+        let containerWidth = containerView.bounds.width
+        guard containerWidth > 0 else { return }
+        let x = containerView.convert(locationInWindow, from: nil).x
+        setEditorFraction((containerWidth - x) / containerWidth)
+    }
+
+    /// Gives the editor `fraction` of the width, clamped, and remembers it.
+    /// Internal so tests can stand in for a drag.
+    func setEditorFraction(_ fraction: CGFloat) {
+        let containerWidth = containerView.bounds.width
+        // Store what is shown, so a later drag starts where the divider is.
+        let clamped = containerWidth > 0
+            ? Self.editorColumnWidth(forContainerWidth: containerWidth, fraction: fraction) / containerWidth
+            : fraction
+        appState.windowEditorFraction = Double(min(max(clamped, 0), 1))
+        applyEditorColumnWidth()
     }
 
     private func removeEmbeddedEditor(saving: Bool) {
@@ -613,6 +678,8 @@ final class TaskListAppKitViewController: NSViewController {
         let detail = TaskDetailAppKitViewController(appState: appState, pane: pane, task: task) { [weak self] in
             self?.dismissTaskDetail()
         }
+        // The popover keeps its fixed editor; the window's fills the pane.
+        detail.fillsAvailableSpace = isInResizableWindow
         addChild(detail)
         detailController = detail
 
@@ -962,5 +1029,23 @@ extension TaskListAppKitViewController: NSMenuItemValidation {
         default:
             return true
         }
+    }
+}
+
+/// A few points of drag area over the hairline between the list and the
+/// editor beside it; shows the resize cursor and reports drags.
+@MainActor
+final class EditorDividerHandle: NSView {
+    static let hitWidth: CGFloat = 7
+    var onDrag: ((NSPoint) -> Void)?
+
+    override func resetCursorRects() {
+        addCursorRect(bounds, cursor: .resizeLeftRight)
+    }
+
+    override func mouseDown(with event: NSEvent) {}
+
+    override func mouseDragged(with event: NSEvent) {
+        onDrag?(event.locationInWindow)
     }
 }
