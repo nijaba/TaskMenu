@@ -193,14 +193,14 @@ final class AccountIconButton: NSButton {
         isBordered = false
         bezelStyle = .regularSquare
         imagePosition = .imageOnly
-        image = AccountBadge.icon(iconName, colorHex: colorHex, pointSize: 15)
+        image = AccountBadge.icon(iconName, colorHex: colorHex, pointSize: 13)
         toolTip = "Account icon"
         setAccessibilityLabel("Account icon")
         target = self
         action = #selector(showGrid(_:))
         NSLayoutConstraint.activate([
-            widthAnchor.constraint(equalToConstant: 24),
-            heightAnchor.constraint(equalToConstant: 22)
+            widthAnchor.constraint(equalToConstant: 22),
+            heightAnchor.constraint(equalToConstant: 18)
         ])
     }
 
