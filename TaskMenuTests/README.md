@@ -48,6 +48,7 @@ Unit tests cover model behavior, app state, services, pure view helpers, and app
 - `WideEditorTests.swift` - the editor beside the list: placeholder, following the selection, its width and place, saving typed changes on switch, Done, Return focusing the title, and leaving wide.
 - `WindowTestSupport.swift` - `FakeGlobalHotKeyService`, `FakeSystemShortcuts`, `FakeActivationPolicy`, isolated defaults, signed-in demo state and view-finding helpers for the window tests.
 - `TaskNotesPreviewTests.swift` - the grey notes preview under task titles: whitespace collapsing, lines per row (completed tasks included), row heights, the "Show notes in the task list" setting and its Settings switch, and rendered rows, including a notes edit on the animated render path.
+- `TaskNotesPreviewWindowTests.swift` - notes previews in the resizable window: preview lines per tier (0 tiny, 1 compact, 2 wide, 3 two lists) reaching every list, lines measured against the row's width and capped at the limit, row heights that follow a width change, and no preview in tiny rows.
 - `SettingsSideBySideRowTests.swift` - the "Show two lists side by side" switch in Settings › General: present, mirrors `AppState.sideBySideListsEnabled`, and writes it back.
 
 ## Test Doubles
