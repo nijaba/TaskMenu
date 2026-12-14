@@ -25,8 +25,15 @@ final class TaskListAppKitViewController: NSViewController {
     private let searchBarView = TaskSearchBarView()
     private let quickAddView = TaskQuickAddView()
     private let contentView = TaskListContentView()
+    /// Under the filter while a view has lists or accounts that are gone.
+    private let viewNoteLabel: NSTextField = {
+        let label = TaskMenuAppKit.label("", font: .systemFont(ofSize: 11), color: .secondaryLabelColor, lines: 2)
+        label.isHidden = true
+        return label
+    }()
 
-    private var detailController: TaskDetailAppKitViewController?
+    /// The page pushed over the list: the task editor or the view editor.
+    private var detailController: NSViewController?
     private var detailPageView: NSView?
     private var listLeadingConstraint: NSLayoutConstraint?
     private var detailLeadingConstraint: NSLayoutConstraint?
@@ -130,6 +137,29 @@ final class TaskListAppKitViewController: NSViewController {
             self?.closeNewListComposer()
             self?.quickAddView.focusField()
         }
+        headerView.onSelectView = { [weak self] id in
+            self?.selectView(id)
+        }
+        headerView.onBeginNewView = { [weak self] in
+            self?.presentViewEditor(editing: nil)
+        }
+        headerView.onEditView = { [weak self] in
+            guard let self else { return }
+            presentViewEditor(editing: appState.savedView(in: pane))
+        }
+        headerView.onDeleteView = { [weak self] in
+            self?.confirmDeleteView()
+        }
+        headerView.onSelectViewSort = { [weak self] sort in
+            guard let self else { return }
+            closeAddSubtaskField()
+            appState.setViewSort(sort, in: pane)
+        }
+        headerView.onToggleViewShowsCompleted = { [weak self] in
+            guard let self, let view = appState.savedView(in: pane) else { return }
+            closeAddSubtaskField()
+            appState.setViewShowsCompleted(!view.showsCompleted, in: pane)
+        }
         headerView.onSelectSortOrder = { [weak self] order in
             guard let self, order != pane.sortOrder else { return }
             // Re-sorting rebuilds the rows, which would drop the inline subtask
@@ -143,8 +173,13 @@ final class TaskListAppKitViewController: NSViewController {
             guard let self else { return }
             // Clear any active filter so the new task is visible and can flash.
             pane.searchText = ""
+            // A list picked for this one task in a view, then back to the
+            // view's default.
+            let targetListID = quickAddView.takeTargetListID()
             Task { [weak self] in
-                guard let self, let task = await appState.addTask(title: title, in: pane) else { return }
+                guard let self,
+                      let task = await appState.addTask(title: title, in: pane, toList: targetListID)
+                else { return }
                 contentView.flashTask(taskID: task.id)
             }
         }
@@ -155,8 +190,11 @@ final class TaskListAppKitViewController: NSViewController {
         searchBarView.onSearchTextChange = { [weak self] text in
             // Filtering rebuilds every row, which would discard the inline
             // subtask field along with anything typed into it.
-            self?.closeAddSubtaskField()
-            self?.pane.searchText = text
+            guard let self else { return }
+            closeAddSubtaskField()
+            pane.searchText = text
+            // A view keeps its filter.
+            appState.saveViewSearchText(in: pane)
         }
         searchBarView.onEscapeWithEmptyField = { [weak self] in
             self?.onRequestClose()
@@ -174,6 +212,7 @@ final class TaskListAppKitViewController: NSViewController {
         listPageView.addArrangedSubview(headerView)
         listPageView.addArrangedSubview(TaskMenuAppKit.separator())
         listPageView.addArrangedSubview(searchBarView)
+        listPageView.addArrangedSubview(viewNoteLabel)
         listPageView.addArrangedSubview(TaskMenuAppKit.separator())
         listPageView.addArrangedSubview(contentView)
         listPageView.addArrangedSubview(TaskMenuAppKit.separator())
@@ -230,6 +269,11 @@ final class TaskListAppKitViewController: NSViewController {
         let detail = TaskDetailAppKitViewController(appState: appState, pane: pane, task: task) { [weak self] in
             self?.dismissTaskDetail()
         }
+        pushPage(detail)
+    }
+
+    /// Slides `detail` over the list page.
+    private func pushPage(_ detail: NSViewController) {
         addChild(detail)
         detailController = detail
 
@@ -310,7 +354,7 @@ final class TaskListAppKitViewController: NSViewController {
         })
     }
 
-    private func removeDetail(_ detail: TaskDetailAppKitViewController) {
+    private func removeDetail(_ detail: NSViewController) {
         detail.view.removeFromSuperview()
         detail.removeFromParent()
         detailPageView?.removeFromSuperview()
@@ -467,7 +511,8 @@ final class TaskListAppKitViewController: NSViewController {
 
     private func renderListScreen() {
         presentTaskDetailForCaptureIfNeeded()
-        let listTitle = appState.selectedList(in: pane)?.title ?? "Tasks"
+        let listTitle = appState.paneTitle(pane)
+        let view = appState.savedView(in: pane)
         headerView.isSideBySideEnabled = appState.sideBySideListsEnabled
         #if DEBUG
         headerView.isForcingOffline = appState.forcesOffline
@@ -480,9 +525,24 @@ final class TaskListAppKitViewController: NSViewController {
             isLoading: pane.isLoading,
             isComposingNewList: isComposingNewList,
             accounts: appState.accounts,
-            pendingListIDs: Set(appState.taskLists.map(\.id).filter { appState.isPending(listID: $0) })
+            pendingListIDs: Set(appState.taskLists.map(\.id).filter { appState.isPending(listID: $0) }),
+            viewSort: view?.sort,
+            viewShowsCompleted: view?.showsCompleted ?? true,
+            savedViews: appState.savedViews,
+            selectedViewID: pane.selectedViewID,
+            offersSavedViews: appState.isSignedIn
         )
-        quickAddView.render(listTitle: listTitle)
+        if view != nil {
+            quickAddView.render(
+                listTitle: appState.viewDefaultList(in: pane)?.title ?? listTitle,
+                targetLists: appState.viewResolution(in: pane)?.lists ?? []
+            )
+        } else {
+            quickAddView.render(listTitle: listTitle)
+        }
+        let note = appState.viewResolution(in: pane)?.note
+        viewNoteLabel.stringValue = note ?? ""
+        viewNoteLabel.isHidden = note == nil
         searchBarView.render(
             searchText: pane.searchText,
             isSearching: pane.isSearching,
@@ -501,8 +561,61 @@ final class TaskListAppKitViewController: NSViewController {
         )
     }
 
+    private func selectView(_ id: UUID) {
+        guard id != pane.selectedViewID else { return }
+        closeNewListComposer()
+        resetPerListUIState()
+        Task { [appState, pane] in
+            await appState.selectView(id, in: pane)
+        }
+    }
+
+    // MARK: - Saved View Editor
+
+    /// Pushes the view editor like the task editor. Idempotent: AppKit can
+    /// send "New View…" twice.
+    private func presentViewEditor(editing view: SavedView?) {
+        guard detailController == nil, !isTransitioningDetail else { return }
+        closeNewListComposer()
+        closeAddSubtaskField()
+        let editor = SavedViewEditorViewController(
+            view: view,
+            taskLists: appState.taskLists,
+            accounts: appState.accounts,
+            onSave: { [weak self] saved in
+                guard let self else { return }
+                let isNew = !appState.savedViews.contains { $0.id == saved.id }
+                appState.saveView(saved)
+                if isNew {
+                    resetPerListUIState()
+                    Task { [appState, pane] in
+                        await appState.selectView(saved.id, in: pane)
+                    }
+                }
+                dismissTaskDetail()
+            },
+            onCancel: { [weak self] in
+                self?.dismissTaskDetail()
+            }
+        )
+        pushPage(editor)
+    }
+
+    /// Deleting a view removes only its settings; no task is touched.
+    private func confirmDeleteView() {
+        guard let view = appState.savedView(in: pane) else { return }
+        let alert = NSAlert()
+        alert.messageText = "Delete the view \u{201C}\(view.name)\u{201D}?"
+        alert.informativeText = "Only the view is deleted. Its lists and tasks stay as they are."
+        alert.addButton(withTitle: "Delete View")
+        alert.addButton(withTitle: "Cancel")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        resetPerListUIState()
+        appState.deleteView(view.id)
+    }
+
     private func selectList(_ listID: String) {
-        guard listID != pane.selectedListId else { return }
+        guard listID != pane.selectedListId || pane.selectedViewID != nil else { return }
         closeNewListComposer()
         resetPerListUIState()
         Task { [appState, pane] in
@@ -517,6 +630,8 @@ final class TaskListAppKitViewController: NSViewController {
             _ = pane.isLoading
             _ = appState.taskLists
             _ = pane.selectedListId
+            _ = pane.selectedViewID
+            _ = appState.savedViews
             _ = pane.tasks
             _ = pane.collapsedTaskIDs
             _ = pane.searchText

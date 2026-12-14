@@ -42,6 +42,11 @@ final class TaskListHeaderView: NSView {
     #endif
     /// Current sort, reflected as the checkmark in the sort button's menu.
     private var sortOrder: TaskSortOrder = .myOrder
+    /// The shown view's sort and completed switch; nil while showing a list.
+    private var viewSort: SavedViewSort?
+    private var viewShowsCompleted = true
+    /// Each saved view's menu item, matched by identity.
+    private var viewIDsByItem: [ObjectIdentifier: UUID] = [:]
 
     private let listPopup = NSPopUpButton(frame: .zero, pullsDown: false)
     /// Hosts both the list picker and the inline new-list field so hiding one
@@ -113,12 +118,16 @@ final class TaskListHeaderView: NSView {
         viewSort: SavedViewSort? = nil,
         viewShowsCompleted: Bool = true,
         savedViews: [SavedView] = [],
-        selectedViewID: UUID? = nil
+        selectedViewID: UUID? = nil,
+        offersSavedViews: Bool = false
     ) {
         self.sortOrder = sortOrder
+        self.viewSort = viewSort
+        self.viewShowsCompleted = viewShowsCompleted
         lastSelectedListID = selectedListID
         rebuildListMenu(
-            taskLists: taskLists, accounts: accounts, selectedListID: selectedListID, pendingListIDs: pendingListIDs
+            taskLists: taskLists, accounts: accounts, selectedListID: selectedListID, pendingListIDs: pendingListIDs,
+            savedViews: offersSavedViews ? savedViews : nil, selectedViewID: selectedViewID
         )
         listPopup.attributedTitle = headerTitle(listTitle: listTitle)
         // The menu always ends with "New List…", so the picker stays usable
@@ -293,15 +302,18 @@ final class TaskListHeaderView: NSView {
         taskLists: [TaskList],
         accounts: [GoogleAccount],
         selectedListID: String?,
-        pendingListIDs: Set<String>
+        pendingListIDs: Set<String>,
+        savedViews: [SavedView]?,
+        selectedViewID: UUID?
     ) {
         representedListIDs = [:]
+        viewIDsByItem = [:]
         newListAccountIDs = [:]
         newListMenuItem = nil
         let menu = NSMenu()
         menu.autoenablesItems = false
 
-        for entry in TaskListPicker.entries(taskLists: taskLists, accounts: accounts) {
+        for entry in TaskListPicker.entries(taskLists: taskLists, accounts: accounts, savedViews: savedViews) {
             switch entry {
             case .header(let title):
                 menu.addItem(.sectionHeader(title: title))
@@ -334,13 +346,28 @@ final class TaskListHeaderView: NSView {
                 if newListMenuItem == nil {
                     newListMenuItem = item
                 }
-            case .view, .newView:
-                break
+            case .view(let id, let title):
+                let item = NSMenuItem(title: title, action: #selector(viewMenuItemSelected(_:)), keyEquivalent: "")
+                item.target = self
+                item.state = id == selectedViewID ? .on : .off
+                item.indentationLevel = 1
+                item.image = TaskMenuAppKit.symbol("square.stack", pointSize: 12)
+                viewIDsByItem[ObjectIdentifier(item)] = id
+                menu.addItem(item)
+            case .newView(let title):
+                let item = NSMenuItem(title: title, action: #selector(newViewMenuItemSelected(_:)), keyEquivalent: "")
+                item.target = self
+                item.indentationLevel = 1
+                menu.addItem(item)
+                viewIDsByItem[ObjectIdentifier(item)] = Self.newViewMarker
             }
         }
 
         listPopup.menu = menu
-        if let selectedIndex = menu.items.firstIndex(where: { ($0.representedObject as? String) == selectedListID }) {
+        if let selectedViewID,
+           let selectedIndex = menu.items.firstIndex(where: { viewIDsByItem[ObjectIdentifier($0)] == selectedViewID }) {
+            listPopup.selectItem(at: selectedIndex)
+        } else if let selectedIndex = menu.items.firstIndex(where: { ($0.representedObject as? String) == selectedListID }) {
             listPopup.selectItem(at: selectedIndex)
         }
     }
@@ -413,6 +440,23 @@ final class TaskListHeaderView: NSView {
     func sortMenu() -> NSMenu {
         let menu = NSMenu()
         menu.autoenablesItems = false
+        if let viewSort {
+            // A view's sort and completed switch are saved with the view.
+            for sort in SavedViewSort.allCases {
+                let item = ClosureMenuItem(title: sort.displayName) { [weak self] in
+                    self?.onSelectViewSort?(sort)
+                }
+                item.state = sort == viewSort ? .on : .off
+                menu.addItem(item)
+            }
+            menu.addItem(.separator())
+            let completed = ClosureMenuItem(title: "Show Completed Tasks") { [weak self] in
+                self?.onToggleViewShowsCompleted?()
+            }
+            completed.state = viewShowsCompleted ? .on : .off
+            menu.addItem(completed)
+            return menu
+        }
         for order in TaskSortOrder.allCases {
             let item = ClosureMenuItem(title: order.displayName) { [weak self] in
                 self?.onSelectSortOrder?(order)
@@ -434,6 +478,15 @@ final class TaskListHeaderView: NSView {
         let menu = NSMenu()
         menu.autoenablesItems = false
 
+        if viewSort != nil {
+            menu.addItem(ClosureMenuItem(title: "Edit View…") { [weak self] in
+                self?.onEditView?()
+            })
+            menu.addItem(ClosureMenuItem(title: "Delete View…") { [weak self] in
+                self?.onDeleteView?()
+            })
+            menu.addItem(.separator())
+        }
         menu.addItem(ClosureMenuItem(title: "Settings…") { [weak self] in
             self?.onOpenSettings?()
         })
@@ -460,8 +513,37 @@ final class TaskListHeaderView: NSView {
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: overflowButton.bounds.height + 4), in: overflowButton)
     }
 
+    /// Marks "New View…" among `viewIDsByItem`.
+    private static let newViewMarker = UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0))
+
+    @objc private func viewMenuItemSelected(_ sender: NSMenuItem) {
+        guard let id = viewIDsByItem[ObjectIdentifier(sender)], id != Self.newViewMarker else { return }
+        onSelectView?(id)
+    }
+
+    @objc private func newViewMenuItemSelected(_ sender: NSMenuItem) {
+        restoreSelectionAfterMenuAction()
+        onBeginNewView?()
+    }
+
+    private func restoreSelectionAfterMenuAction() {
+        if let lastSelectedListID,
+           let index = listPopup.itemArray.firstIndex(where: { ($0.representedObject as? String) == lastSelectedListID }) {
+            listPopup.selectItem(at: index)
+        }
+    }
+
     @objc private func listSelectionChanged(_ sender: NSPopUpButton) {
-        if let listID = sender.selectedItem?.representedObject as? String {
+        if let selectedItem = sender.selectedItem, let id = viewIDsByItem[ObjectIdentifier(selectedItem)] {
+            // Views and "New View…" are handled by their own item actions;
+            // AppKit may send both, and both paths are idempotent upstream.
+            if id == Self.newViewMarker {
+                restoreSelectionAfterMenuAction()
+                onBeginNewView?()
+            } else {
+                onSelectView?(id)
+            }
+        } else if let listID = sender.selectedItem?.representedObject as? String {
             onSelectList?(listID)
         } else if let selectedItem = sender.selectedItem,
                   let accountID = newListAccountIDs[ObjectIdentifier(selectedItem)] {
@@ -502,6 +584,17 @@ final class TaskQuickAddView: NSView {
 
     private let container = NSView()
     private let field = TaskMenuTextField(placeholder: "")
+    /// In a view: picks another of its lists for the next task only.
+    private let targetButton = TaskMenuActionButton(
+        symbolName: "list.bullet",
+        pointSize: 12,
+        weight: .medium,
+        accessibilityDescription: "Add to another list"
+    )
+    private var defaultTitle = ""
+    private var targetLists: [TaskList] = []
+    /// The list picked for the next task; nil adds to the default.
+    private(set) var targetListID: String?
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -513,8 +606,46 @@ final class TaskQuickAddView: NSView {
         fatalError("init(coder:) has not been implemented")
     }
 
-    func render(listTitle: String) {
-        field.placeholderString = "Add a task to \(listTitle)"
+    /// `targetLists` (a view's lists) shows the menu that picks another
+    /// list for one task; empty hides it.
+    func render(listTitle: String, targetLists: [TaskList] = []) {
+        defaultTitle = listTitle
+        self.targetLists = targetLists
+        if let targetListID, !targetLists.contains(where: { $0.id == targetListID }) {
+            self.targetListID = nil
+        }
+        targetButton.isHidden = targetLists.count < 2
+        updatePlaceholder()
+    }
+
+    /// The list picked for this task, reset to the default for the next.
+    func takeTargetListID() -> String? {
+        defer {
+            targetListID = nil
+            updatePlaceholder()
+        }
+        return targetListID
+    }
+
+    private func updatePlaceholder() {
+        let title = targetLists.first { $0.id == targetListID }?.title ?? defaultTitle
+        field.placeholderString = "Add a task to \(title)"
+    }
+
+    /// Built separately so tests can read it.
+    func targetMenu() -> NSMenu {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        for list in targetLists {
+            let item = ClosureMenuItem(title: list.title) { [weak self] in
+                self?.targetListID = list.id
+                self?.updatePlaceholder()
+                self?.focusField()
+            }
+            item.state = list.id == targetListID ? .on : .off
+            menu.addItem(item)
+        }
+        return menu
     }
 
     func focusField() {
@@ -578,6 +709,13 @@ final class TaskQuickAddView: NSView {
             self?.handleEscape()
         }
         stack.addArrangedSubview(field)
+        targetButton.isHidden = true
+        targetButton.toolTip = "Add the next task to another list of this view"
+        targetButton.onPress = { [weak self] in
+            guard let self else { return }
+            targetMenu().popUp(positioning: nil, at: NSPoint(x: 0, y: targetButton.bounds.height + 4), in: targetButton)
+        }
+        stack.addArrangedSubview(targetButton)
 
         addSubview(container)
         TaskMenuAppKit.pin(

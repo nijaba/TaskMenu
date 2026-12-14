@@ -113,7 +113,7 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
             insets: NSEdgeInsets(top: 9, left: 10, bottom: 8, right: 10)
         )
 
-        let backButton = TaskMenuActionButton(title: appState.selectedList(in: pane)?.title ?? "Tasks", symbolName: "chevron.left", pointSize: 12, weight: .medium, accessibilityDescription: "Back") { [weak self] in
+        let backButton = TaskMenuActionButton(title: appState.paneTitle(pane), symbolName: "chevron.left", pointSize: 12, weight: .medium, accessibilityDescription: "Back") { [weak self] in
             self?.onDismiss()
         }
         backButton.imagePosition = .imageLeading
@@ -285,15 +285,16 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         menu.autoenablesItems = false
         // The task's own list plus the lists it can move to, which are those
         // of the same Google account.
-        let destinationIDs = Set(appState.moveDestinationLists(in: pane).map(\.id))
-        let lists = appState.taskLists.filter { $0.id == pane.selectedListId || destinationIDs.contains($0.id) }
+        let ownListID = appState.listID(ofTaskID: task.id, in: pane)
+        let destinationIDs = Set(appState.moveDestinationLists(for: task, in: pane).map(\.id))
+        let lists = appState.taskLists.filter { $0.id == ownListID || destinationIDs.contains($0.id) }
         for list in lists {
             let item = NSMenuItem(title: list.title, action: nil, keyEquivalent: "")
             item.representedObject = list.id
             menu.addItem(item)
         }
         listPopup.menu = menu
-        if let index = lists.firstIndex(where: { $0.id == pane.selectedListId }) {
+        if let index = lists.firstIndex(where: { $0.id == ownListID }) {
             listPopup.selectItem(at: index)
         }
         listPopup.controlSize = .small
@@ -308,7 +309,7 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
 
     @objc private func listPopupChanged(_ sender: NSPopUpButton) {
         guard let listID = sender.selectedItem?.representedObject as? String,
-              listID != pane.selectedListId
+              listID != appState.listID(ofTaskID: task.id, in: pane)
         else { return }
         moveTask(toList: listID)
     }

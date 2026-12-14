@@ -1,0 +1,269 @@
+import AppKit
+
+/// The page that creates or edits a saved view, pushed over the list like
+/// the task editor (never a sheet or window, which would close the
+/// transient popover). It edits a `SavedViewDraft`; Save hands the view
+/// back and the pane controller stores and shows it.
+@MainActor
+final class SavedViewEditorViewController: NSViewController {
+    private let editingID: UUID?
+    private var draft: SavedViewDraft
+    private let accountEmails: [String?: String]
+    private let onSave: (SavedView) -> Void
+    private let onCancel: () -> Void
+
+    private let nameField = TaskMenuTextField(placeholder: "View name")
+    private let filterField = TaskMenuTextField(placeholder: "Only tasks containing…")
+    private let checklistStack = NSStackView()
+    private let defaultListPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let sortPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let completedCheckbox = NSButton(checkboxWithTitle: "Show completed tasks", target: nil, action: nil)
+    private var accountByCheckbox: [ObjectIdentifier: String?] = [:]
+    private var listByCheckbox: [ObjectIdentifier: String] = [:]
+
+    /// `view` nil creates a new view.
+    init(
+        view: SavedView?,
+        taskLists: [TaskList],
+        accounts: [GoogleAccount],
+        onSave: @escaping (SavedView) -> Void,
+        onCancel: @escaping () -> Void
+    ) {
+        editingID = view?.id
+        draft = SavedViewDraft(view: view, taskLists: taskLists)
+        var emails: [String?: String] = [:]
+        for account in accounts {
+            emails[account.id] = account.email
+        }
+        accountEmails = emails
+        self.onSave = onSave
+        self.onCancel = onCancel
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func loadView() {
+        let root = NSView()
+        root.translatesAutoresizingMaskIntoConstraints = false
+        view = root
+
+        let header = NSStackView()
+        header.orientation = .horizontal
+        header.alignment = .centerY
+        header.spacing = 6
+        let cancel = NSButton(title: "Cancel", target: self, action: #selector(cancel(_:)))
+        cancel.bezelStyle = .inline
+        cancel.keyEquivalent = "\u{1b}"
+        let title = TaskMenuAppKit.label(
+            editingID == nil ? "New View" : "Edit View",
+            font: .systemFont(ofSize: 13, weight: .semibold),
+            color: .labelColor
+        )
+        let save = NSButton(title: "Save", target: self, action: #selector(save(_:)))
+        save.bezelStyle = .inline
+        save.keyEquivalent = "\r"
+        header.addArrangedSubview(cancel)
+        header.addArrangedSubview(TaskMenuAppKit.spacer())
+        header.addArrangedSubview(title)
+        header.addArrangedSubview(TaskMenuAppKit.spacer())
+        header.addArrangedSubview(save)
+        header.translatesAutoresizingMaskIntoConstraints = false
+
+        let form = NSStackView()
+        form.orientation = .vertical
+        form.alignment = .leading
+        form.spacing = 8
+        form.edgeInsets = NSEdgeInsets(top: 10, left: 12, bottom: 12, right: 12)
+        form.translatesAutoresizingMaskIntoConstraints = false
+
+        nameField.stringValue = draft.name
+        nameField.setAccessibilityLabel("View name")
+        form.addArrangedSubview(fieldBox(nameField))
+
+        form.addArrangedSubview(sectionLabel("Lists"))
+        checklistStack.orientation = .vertical
+        checklistStack.alignment = .leading
+        checklistStack.spacing = 4
+        form.addArrangedSubview(checklistStack)
+
+        form.addArrangedSubview(sectionLabel("Add new tasks to"))
+        defaultListPopup.controlSize = .small
+        defaultListPopup.target = self
+        defaultListPopup.action = #selector(defaultListChanged(_:))
+        defaultListPopup.setAccessibilityLabel("Add new tasks to")
+        form.addArrangedSubview(defaultListPopup)
+
+        form.addArrangedSubview(sectionLabel("Sort by"))
+        sortPopup.controlSize = .small
+        for sort in SavedViewSort.allCases {
+            sortPopup.addItem(withTitle: sort.displayName)
+            sortPopup.lastItem?.representedObject = sort.rawValue
+        }
+        sortPopup.selectItem(at: SavedViewSort.allCases.firstIndex(of: draft.sort) ?? 0)
+        sortPopup.setAccessibilityLabel("Sort by")
+        form.addArrangedSubview(sortPopup)
+
+        completedCheckbox.state = draft.showsCompleted ? .on : .off
+        form.addArrangedSubview(completedCheckbox)
+
+        form.addArrangedSubview(sectionLabel("Filter"))
+        filterField.stringValue = draft.searchText
+        filterField.setAccessibilityLabel("Filter")
+        form.addArrangedSubview(fieldBox(filterField))
+
+        let documentView = FlippedView()
+        documentView.translatesAutoresizingMaskIntoConstraints = false
+        documentView.addSubview(form)
+        TaskMenuAppKit.pin(form, to: documentView)
+        let scrollView = NSScrollView()
+        scrollView.drawsBackground = false
+        scrollView.hasVerticalScroller = true
+        scrollView.autohidesScrollers = true
+        scrollView.documentView = documentView
+        scrollView.translatesAutoresizingMaskIntoConstraints = false
+
+        let separator = TaskMenuAppKit.separator()
+        root.addSubview(header)
+        root.addSubview(separator)
+        root.addSubview(scrollView)
+        NSLayoutConstraint.activate([
+            header.topAnchor.constraint(equalTo: root.topAnchor, constant: 8),
+            header.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 8),
+            header.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -8),
+            separator.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 8),
+            separator.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            separator.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            scrollView.topAnchor.constraint(equalTo: separator.bottomAnchor),
+            scrollView.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            scrollView.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            scrollView.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+            documentView.widthAnchor.constraint(equalTo: scrollView.contentView.widthAnchor),
+            nameField.widthAnchor.constraint(greaterThanOrEqualToConstant: 200),
+        ])
+        renderChecklist()
+    }
+
+    override func viewDidAppear() {
+        super.viewDidAppear()
+        if editingID == nil {
+            view.window?.makeFirstResponder(nameField)
+        }
+    }
+
+    // MARK: Checklist
+
+    private func renderChecklist() {
+        checklistStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        accountByCheckbox = [:]
+        listByCheckbox = [:]
+        let accounts = draft.accountIDs
+        for accountID in accounts {
+            // One account needs no account row: its lists are the choice.
+            if accounts.count > 1 {
+                let title = accountID.flatMap { accountEmails[$0] } ?? "Google Account"
+                let box = NSButton(checkboxWithTitle: title, target: self, action: #selector(accountToggled(_:)))
+                box.allowsMixedState = true
+                switch draft.check(of: accountID) {
+                case .on: box.state = .on
+                case .off: box.state = .off
+                case .mixed: box.state = .mixed
+                }
+                box.font = .systemFont(ofSize: 12, weight: .medium)
+                accountByCheckbox[ObjectIdentifier(box)] = accountID
+                checklistStack.addArrangedSubview(box)
+            }
+            for list in draft.lists(of: accountID) {
+                let box = NSButton(checkboxWithTitle: list.title, target: self, action: #selector(listToggled(_:)))
+                box.state = draft.includes(list.id) ? .on : .off
+                box.font = .systemFont(ofSize: 12)
+                listByCheckbox[ObjectIdentifier(box)] = list.id
+                let row = NSStackView(views: [box])
+                row.edgeInsets = NSEdgeInsets(top: 0, left: accounts.count > 1 ? 18 : 0, bottom: 0, right: 0)
+                checklistStack.addArrangedSubview(row)
+            }
+        }
+        renderDefaultList()
+    }
+
+    private func renderDefaultList() {
+        defaultListPopup.removeAllItems()
+        for list in draft.chosenLists {
+            defaultListPopup.addItem(withTitle: list.title)
+            defaultListPopup.lastItem?.representedObject = list.id
+        }
+        if let index = draft.chosenLists.firstIndex(where: { $0.id == draft.resolvedDefaultListID }) {
+            defaultListPopup.selectItem(at: index)
+        }
+        defaultListPopup.isEnabled = !draft.chosenLists.isEmpty
+    }
+
+    @objc private func accountToggled(_ sender: NSButton) {
+        guard let accountID = accountByCheckbox[ObjectIdentifier(sender)] else { return }
+        // Clicking a mixed or empty account ticks all of it.
+        draft.setAccount(accountID, included: draft.check(of: accountID) != .on)
+        renderChecklist()
+    }
+
+    @objc private func listToggled(_ sender: NSButton) {
+        guard let listID = listByCheckbox[ObjectIdentifier(sender)] else { return }
+        draft.setList(listID, included: sender.state == .on)
+        renderChecklist()
+    }
+
+    @objc private func defaultListChanged(_ sender: NSPopUpButton) {
+        draft.defaultListID = sender.selectedItem?.representedObject as? String
+    }
+
+    // MARK: Save / Cancel
+
+    @objc private func save(_ sender: Any?) {
+        draft.name = nameField.stringValue
+        draft.searchText = filterField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        draft.showsCompleted = completedCheckbox.state == .on
+        if let raw = sortPopup.selectedItem?.representedObject as? String, let sort = SavedViewSort(rawValue: raw) {
+            draft.sort = sort
+        }
+        guard draft.canSave else {
+            NSSound.beep()
+            view.window?.makeFirstResponder(nameField)
+            return
+        }
+        onSave(draft.makeView(id: editingID ?? UUID()))
+    }
+
+    @objc private func cancel(_ sender: Any?) {
+        onCancel()
+    }
+
+    /// Internal so tests can drive the form.
+    var currentDraft: SavedViewDraft { draft }
+
+    // MARK: Layout helpers
+
+    private func sectionLabel(_ text: String) -> NSView {
+        TaskMenuAppKit.label(text, font: .systemFont(ofSize: 11, weight: .semibold), color: .secondaryLabelColor)
+    }
+
+    private func fieldBox(_ field: NSTextField) -> NSView {
+        let box = NSView()
+        box.wantsLayer = true
+        box.layer?.cornerRadius = 6
+        box.layer?.borderWidth = 1
+        box.layer?.borderColor = NSColor.separatorColor.cgColor
+        box.translatesAutoresizingMaskIntoConstraints = false
+        field.font = .systemFont(ofSize: 13)
+        box.addSubview(field)
+        TaskMenuAppKit.pin(field, to: box, insets: NSEdgeInsets(top: 4, left: 8, bottom: 4, right: 8))
+        box.widthAnchor.constraint(equalToConstant: 290).isActive = true
+        return box
+    }
+}
+
+/// Lays the form out from the top inside the scroll view.
+private final class FlippedView: NSView {
+    override var isFlipped: Bool { true }
+}

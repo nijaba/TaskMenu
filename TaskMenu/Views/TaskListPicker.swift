@@ -17,11 +17,22 @@ enum TaskListPickerEntry: Equatable {
 enum TaskListPicker {
     /// The picker's rows: today's flat list and one "New List…" with a
     /// single account; grouped under each account's email with two or more.
+    /// With `savedViews` (nil leaves them out) a "Saved Views" group with
+    /// "New View…" comes first.
     static func entries(
         taskLists: [TaskList],
         accounts: [GoogleAccount],
         savedViews: [SavedView]? = nil
     ) -> [TaskListPickerEntry] {
+        // Saved views come first, as their own group.
+        guard let savedViews else { return listEntries(taskLists: taskLists, accounts: accounts) }
+        var entries: [TaskListPickerEntry] = [.header(SavedViewPresentation.pickerHeader)]
+        entries += savedViews.map { .view(id: $0.id, title: $0.name) }
+        entries += [.newView(title: SavedViewPresentation.newViewTitle), .separator]
+        return entries + listEntries(taskLists: taskLists, accounts: accounts)
+    }
+
+    private static func listEntries(taskLists: [TaskList], accounts: [GoogleAccount]) -> [TaskListPickerEntry] {
         guard accounts.count > 1 else {
             var entries = taskLists.map { TaskListPickerEntry.list(id: $0.id, title: $0.title) }
             if !entries.isEmpty { entries.append(.separator) }

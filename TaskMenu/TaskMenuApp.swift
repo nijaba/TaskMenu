@@ -213,7 +213,10 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
             ? DemoTasksAPI()
             : (queueAPI ?? (isOffline ? OfflineTestingWindowTasksAPI() as any TasksAPIProtocol : TestingWindowTasksAPI()))
         // `--accounts 2`: two fake signed-in accounts with lists of their own.
-        let seedsTwoAccounts = TaskMenuApp.testingAccountCount(arguments: CommandLine.arguments) == 2
+        // `--view` seeds a saved view across both fake accounts, so it
+        // brings the second account with it.
+        let seedsView = CommandLine.arguments.contains("--view")
+        let seedsTwoAccounts = (TaskMenuApp.testingAccountCount(arguments: CommandLine.arguments) == 2 || seedsView)
             && !isCapture
             && !CommandLine.arguments.contains("--signed-out")
             && !CommandLine.arguments.contains("--demo")
@@ -288,6 +291,39 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
                 guard state.hasCompletedInitialTaskLoad else { return }
                 guard state.taskLists.contains(where: { $0.id == listID }) else { return }
                 await state.selectList(listID, in: pane)
+            }
+        }
+        if seedsTwoAccounts && seedsView {
+            // "Due today and work": one list of the first account and the
+            // whole second account, shown in the first pane once loaded.
+            let view = SavedView(
+                id: UUID(),
+                name: "Due Dates and Work",
+                members: [
+                    SavedViewAccountMember(
+                        accountID: TestingWindowAccountProvider.firstAccountID,
+                        includesAllLists: false,
+                        listIDs: ["seeded-due-dates"]
+                    ),
+                    SavedViewAccountMember(
+                        accountID: TestingWindowAccountProvider.secondAccountID,
+                        includesAllLists: true,
+                        listIDs: []
+                    )
+                ],
+                searchText: "",
+                showsCompleted: true,
+                sort: .byList,
+                defaultListID: "seeded-due-dates"
+            )
+            state.saveView(view)
+            Task { @MainActor in
+                var remainingPolls = 200
+                while !state.hasCompletedInitialTaskLoad, remainingPolls > 0 {
+                    remainingPolls -= 1
+                    try? await Task.sleep(for: .milliseconds(50))
+                }
+                await state.selectView(view.id)
             }
         }
         guard !CommandLine.arguments.contains("--signed-out") else { return state }

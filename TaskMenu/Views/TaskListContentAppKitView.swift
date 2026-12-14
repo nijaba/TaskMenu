@@ -46,6 +46,12 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
     /// Lists other than the selected one, snapshotted at render time so the
     /// context menu can be built synchronously.
     private var moveDestinationLists: [TaskList] = []
+    /// In a saved view: Move to offers each task's own account, so the
+    /// destinations are looked up per task.
+    private var moveDestinationsForTask: ((TaskItem) -> [TaskList])?
+    /// In a saved view: each shown task's list, so a drag stays inside its
+    /// own list's group. Nil while showing a list.
+    private var viewListIDByTaskID: [String: String]?
     /// False while this pane's sort order shows something other than Google
     /// positions, since drop indices would not map back to positions.
     private var canReorder = true
@@ -103,8 +109,14 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
         self.addingSubtaskParentID = addingSubtaskParentID
         // Same account only: Google Tasks cannot move a task between accounts.
         moveDestinationLists = appState.moveDestinationLists(in: pane)
+        let savedView = appState.savedView(in: pane)
+        moveDestinationsForTask = savedView == nil ? nil : { [weak appState] task in
+            appState?.moveDestinationLists(for: task, in: pane) ?? []
+        }
+        viewListIDByTaskID = savedView == nil ? nil : pane.viewListIDByTaskID
 
-        let contextKey = "\(pane.selectedListId ?? "")|\(pane.searchText)|\(pane.sortOrder.rawValue)"
+        let viewKey = savedView.map { "\($0.id)|\($0.sort.rawValue)|\($0.showsCompleted)" } ?? ""
+        let contextKey = "\(pane.selectedListId ?? "")|\(viewKey)|\(pane.searchText)|\(pane.sortOrder.rawValue)"
         let animated = hasRenderedOnce
             && contextKey == lastRenderContextKey
             && window != nil
@@ -386,12 +398,13 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
         }
         // `task.parent` rather than the indent level, so an orphaned completed
         // subtask (rendered indented under a missing parent) is excluded too.
-        if task.parent == nil, !moveDestinationLists.isEmpty {
+        let destinations = moveDestinationsForTask?(task) ?? moveDestinationLists
+        if task.parent == nil, !destinations.isEmpty {
             let moveItem = NSMenuItem(title: "Move to", action: nil, keyEquivalent: "")
             moveItem.image = TaskMenuAppKit.symbol("arrow.turn.up.right", pointSize: 13)
             let submenu = NSMenu()
             submenu.autoenablesItems = false
-            for list in moveDestinationLists {
+            for list in destinations {
                 submenu.addItem(ClosureMenuItem(title: list.title) { [weak self] in
                     self?.onMoveTaskToList?(task, list.id)
                 })
@@ -440,7 +453,8 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
                     task: task,
                     indentLevel: task.parent == nil ? 0 : 1,
                     section: .completed,
-                    isPending: appState.isPending(taskID: task.id)
+                    isPending: appState.isPending(taskID: task.id),
+                    listTag: appState.listTag(for: task, in: pane)
                 )),
                 parentKey: nil
             )
@@ -479,7 +493,8 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
             task: task,
             indentLevel: level,
             section: task.isCompleted ? .completed : .active,
-            isPending: appState.isPending(taskID: task.id)
+            isPending: appState.isPending(taskID: task.id),
+            listTag: appState.listTag(for: task, in: pane)
         )
         let nodeKey = TaskOutlineNode.key(forTaskID: task.id)
         // While searching, matching completed subtasks render inline instead of
@@ -521,7 +536,8 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
                             task: child,
                             indentLevel: level + 1,
                             section: .completed,
-                            isPending: appState.isPending(taskID: child.id)
+                            isPending: appState.isPending(taskID: child.id),
+                            listTag: appState.listTag(for: child, in: pane)
                         )),
                         parentKey: nodeKey
                     )
@@ -750,6 +766,7 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
         ) else {
             return []
         }
+        if viewDropTarget(target, draggedNode: draggedNode) == .refuse { return [] }
         outlineView.setDropItem(target.parentNode, dropChildIndex: target.childIndex)
         return .move
     }
@@ -779,10 +796,38 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
             let siblings = activeSiblingNodes(under: target.parentNode)
             previousTaskID = siblings[target.childIndex - 1].task?.id
         }
+        // In a view, only inside the task's own list group.
+        switch viewDropTarget(target, draggedNode: draggedNode) {
+        case .refuse?: return false
+        case .after(let previous)?: previousTaskID = previous
+        case nil: break
+        }
         guard previousTaskID != draggedTask.id else { return false }
 
         onMoveTask?(draggedTask, target.parentNode?.task?.id, previousTaskID)
         return true
+    }
+
+    /// Where a drop lands in a saved view sorted "By list", judged by the
+    /// tasks around the gap other than the dragged one. Nil outside a view.
+    private func viewDropTarget(_ target: TaskDropTarget, draggedNode: TaskOutlineNode) -> SavedViewDropTarget? {
+        guard let viewListIDByTaskID,
+              let draggedID = draggedNode.task?.id,
+              let draggedListID = viewListIDByTaskID[draggedID]
+        else { return nil }
+        func neighbor(_ node: TaskOutlineNode?) -> SavedViewDrop.Neighbor? {
+            guard let id = node?.task?.id, let listID = viewListIDByTaskID[id] else { return nil }
+            return SavedViewDrop.Neighbor(taskID: id, listID: listID)
+        }
+        let siblings = activeSiblingNodes(under: target.parentNode)
+        let before = siblings.prefix(target.childIndex).filter { $0 !== draggedNode }
+        let after = siblings.dropFirst(target.childIndex).filter { $0 !== draggedNode }
+        return SavedViewDrop.target(
+            draggedListID: draggedListID,
+            parentListID: target.parentNode?.task.flatMap { viewListIDByTaskID[$0.id] },
+            previous: neighbor(before.last),
+            next: neighbor(after.first)
+        )
     }
 
     private struct TaskDropTarget {
@@ -866,6 +911,11 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
               parentNode !== draggedNode,
               !isNode(parentNode, inSubtreeOf: draggedNode)
         else {
+            return false
+        }
+        // In a view a task never moves under another list's task.
+        if let viewListIDByTaskID, let draggedID = draggedNode.task?.id,
+           viewListIDByTaskID[draggedID] != viewListIDByTaskID[parentEntry.task.id] {
             return false
         }
         if draggedNode.task?.parent == parentEntry.task.id {
@@ -1014,7 +1064,7 @@ private final class TaskOutlineNode: NSObject {
             return "composer|\(parentID)|\(indentLevel)"
         case .task(let entry):
             let due = entry.task.due ?? ""
-            return "task|\(entry.task.title)|\(entry.task.isCompleted)|\(due)|\(entry.indentLevel)|\(entry.section)|\(children.isEmpty)|\(isCollapsed)|\(entry.isPending)"
+            return "task|\(entry.task.title)|\(entry.task.isCompleted)|\(due)|\(entry.indentLevel)|\(entry.section)|\(children.isEmpty)|\(isCollapsed)|\(entry.isPending)|\(entry.listTag ?? "")"
         }
     }
 
@@ -1324,6 +1374,16 @@ private final class TaskOutlineTaskCellView: NSTableCellView {
         title.toolTip = entry.task.title
         stack.addArrangedSubview(title)
         stack.addArrangedSubview(TaskMenuAppKit.spacer())
+
+        if let listTag = entry.listTag {
+            // In a saved view: the row's list (and account initial).
+            let tag = TaskMenuAppKit.label(listTag, font: .systemFont(ofSize: 10), color: .secondaryLabelColor)
+            tag.setContentCompressionResistancePriority(.defaultLow + 1, for: .horizontal)
+            tag.lineBreakMode = .byTruncatingTail
+            tag.toolTip = listTag
+            tag.setAccessibilityLabel("List \(listTag)")
+            stack.addArrangedSubview(tag)
+        }
 
         if let dueDate = entry.task.dueDate {
             stack.addArrangedSubview(TaskMenuAppKit.label(

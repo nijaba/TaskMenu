@@ -53,12 +53,45 @@ struct SavedViewResolution: Equatable {
 }
 
 extension SavedView {
+    /// The lists the view shows, in `taskLists` (picker) order. A member
+    /// naming an account that is not signed in here counts as a removed
+    /// account; a chosen list that is gone counts as a missing list. Lists
+    /// without an account belong to a member whose `accountID` is nil.
     func resolve(taskLists: [TaskList], knownAccountIDs: Set<String>) -> SavedViewResolution {
-        SavedViewResolution(lists: [], missingListCount: 0, missingAccountCount: 0, spansAccounts: false)
+        var shownIDs: Set<String> = []
+        var missingLists = 0
+        var missingAccounts = 0
+        for member in members {
+            let accountLists = taskLists.filter { $0.accountID == member.accountID }
+            if let accountID = member.accountID, !knownAccountIDs.contains(accountID), accountLists.isEmpty {
+                missingAccounts += 1
+                continue
+            }
+            if member.includesAllLists {
+                shownIDs.formUnion(accountLists.map(\.id))
+            } else {
+                let available = Set(accountLists.map(\.id))
+                for listID in member.listIDs {
+                    if available.contains(listID) {
+                        shownIDs.insert(listID)
+                    } else {
+                        missingLists += 1
+                    }
+                }
+            }
+        }
+        let lists = taskLists.filter { shownIDs.contains($0.id) }
+        return SavedViewResolution(
+            lists: lists,
+            missingListCount: missingLists,
+            missingAccountCount: missingAccounts,
+            spansAccounts: Set(lists.map(\.accountID)).count > 1
+        )
     }
 
+    /// The chosen default list while it is shown, else the first list.
     func defaultList(in resolution: SavedViewResolution) -> TaskList? {
-        nil
+        resolution.lists.first { $0.id == defaultListID } ?? resolution.lists.first
     }
 }
 
@@ -71,7 +104,50 @@ enum SavedViewSorting {
         lists: [TaskList],
         calendar: Calendar = .current
     ) -> [TaskItem] {
-        tasks
+        let listIndex = Dictionary(lists.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let listTitle = Dictionary(lists.map { ($0.id, $0.title) }, uniquingKeysWith: { first, _ in first })
+        // Google's order first, so every comparison can fall back on it.
+        let keyed = tasksSortedByGooglePosition(tasks).enumerated().map { offset, task in
+            let listID = listIDByTaskID[task.id] ?? ""
+            return (
+                offset: offset,
+                task: task,
+                list: listIndex[listID] ?? Int.max,
+                listTitle: listTitle[listID] ?? "",
+                due: task.dueDate(in: calendar)
+            )
+        }
+        typealias Entry = (offset: Int, task: TaskItem, list: Int, listTitle: String, due: Date?)
+        func byDue(_ left: Entry, _ right: Entry) -> Bool? {
+            switch (left.due, right.due) {
+            case let (leftDue?, rightDue?) where leftDue != rightDue: return leftDue < rightDue
+            case (_?, nil): return true
+            case (nil, _?): return false
+            default: return nil
+            }
+        }
+        func byText(_ left: String, _ right: String) -> Bool? {
+            let order = left.localizedStandardCompare(right)
+            return order == .orderedSame ? nil : order == .orderedAscending
+        }
+        func byList(_ left: Entry, _ right: Entry) -> Bool? {
+            left.list == right.list ? nil : left.list < right.list
+        }
+        return keyed.sorted { left, right in
+            let decided: Bool?
+            switch sort {
+            case .dueDate:
+                decided = byDue(left, right) ?? byList(left, right)
+            case .title:
+                decided = byText(left.task.title, right.task.title) ?? byList(left, right)
+            case .list:
+                decided = byText(left.listTitle, right.listTitle) ?? byList(left, right) ?? byDue(left, right)
+            case .byList:
+                decided = byList(left, right)
+            }
+            return decided ?? (left.offset < right.offset)
+        }
+        .map(\.task)
     }
 }
 
@@ -95,7 +171,15 @@ enum SavedViewDrop {
         previous: Neighbor?,
         next: Neighbor?
     ) -> SavedViewDropTarget {
-        .refuse
+        if let parentListID, parentListID != draggedListID { return .refuse }
+        if let previous {
+            if previous.listID == draggedListID { return .after(previous.taskID) }
+            // The gap between the last task of the group above and the
+            // first of the dragged task's own group: first in its list.
+            return next?.listID == draggedListID ? .after(nil) : .refuse
+        }
+        if parentListID != nil { return .after(nil) }
+        return next == nil || next?.listID == draggedListID ? .after(nil) : .refuse
     }
 }
 
@@ -104,21 +188,37 @@ enum SavedViewPresentation {
     static let newViewTitle = "New View…"
 
     static func rowTag(listTitle: String, accountEmail: String?, spansAccounts: Bool) -> String {
-        ""
+        guard spansAccounts, let initial = accountEmail?.first else { return listTitle }
+        return "\(listTitle) · \(String(initial).uppercased())"
     }
 
     static func note(missingListCount: Int, missingAccountCount: Int) -> String? {
-        nil
+        var parts: [String] = []
+        if missingListCount == 1 {
+            parts.append("1 list in this view no longer exists.")
+        } else if missingListCount > 1 {
+            parts.append("\(missingListCount) lists in this view no longer exist.")
+        }
+        if missingAccountCount == 1 {
+            parts.append("1 account in this view was removed.")
+        } else if missingAccountCount > 1 {
+            parts.append("\(missingAccountCount) accounts in this view were removed.")
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " ")
     }
 }
 
 /// Saved views in the app's preferences.
 enum SavedViewStore {
     static func load(from userDefaults: UserDefaults) -> [SavedView] {
-        []
+        guard let data = userDefaults.data(forKey: Constants.UserDefaults.savedViewsKey) else { return [] }
+        return (try? JSONDecoder().decode([SavedView].self, from: data)) ?? []
     }
 
-    static func save(_ views: [SavedView], to userDefaults: UserDefaults) {}
+    static func save(_ views: [SavedView], to userDefaults: UserDefaults) {
+        guard let data = try? JSONEncoder().encode(views) else { return }
+        userDefaults.set(data, forKey: Constants.UserDefaults.savedViewsKey)
+    }
 }
 
 /// The editor's working copy of a view.
@@ -145,29 +245,112 @@ struct SavedViewDraft: Equatable {
         sort = view?.sort ?? .byList
         defaultListID = view?.defaultListID
         self.taskLists = taskLists
+        if let view {
+            let known = Set(taskLists.map(\.id))
+            for member in view.members {
+                if member.includesAllLists {
+                    wholeAccountIDs.insert(member.accountID)
+                } else {
+                    chosenListIDs.formUnion(member.listIDs.filter(known.contains))
+                }
+            }
+        } else {
+            // A new view starts with everything ticked.
+            wholeAccountIDs = Set(taskLists.map(\.accountID))
+        }
     }
 
     /// Accounts in the order their lists come.
-    var accountIDs: [String?] { [] }
+    var accountIDs: [String?] {
+        var seen: [String?] = []
+        for list in taskLists where !seen.contains(list.accountID) {
+            seen.append(list.accountID)
+        }
+        return seen
+    }
 
-    func lists(of accountID: String?) -> [TaskList] { [] }
+    func lists(of accountID: String?) -> [TaskList] {
+        taskLists.filter { $0.accountID == accountID }
+    }
 
-    func includes(_ listID: String) -> Bool { false }
+    func includes(_ listID: String) -> Bool {
+        guard let list = taskLists.first(where: { $0.id == listID }) else { return false }
+        return wholeAccountIDs.contains(list.accountID) || chosenListIDs.contains(listID)
+    }
 
-    func check(of accountID: String?) -> Check { .off }
+    func check(of accountID: String?) -> Check {
+        if wholeAccountIDs.contains(accountID) { return .on }
+        let lists = lists(of: accountID)
+        let chosen = lists.filter { chosenListIDs.contains($0.id) }.count
+        if chosen == 0 { return .off }
+        return chosen == lists.count ? .on : .mixed
+    }
 
-    mutating func setAccount(_ accountID: String?, included: Bool) {}
+    mutating func setAccount(_ accountID: String?, included: Bool) {
+        let listIDs = Set(lists(of: accountID).map(\.id))
+        chosenListIDs.subtract(listIDs)
+        if included {
+            wholeAccountIDs.insert(accountID)
+        } else {
+            wholeAccountIDs.remove(accountID)
+        }
+    }
 
-    mutating func setList(_ listID: String, included: Bool) {}
+    /// Unticking a list of a whole account keeps the rest picked one by
+    /// one, so new lists stop joining; ticking the last one back makes the
+    /// account whole again.
+    mutating func setList(_ listID: String, included: Bool) {
+        guard let list = taskLists.first(where: { $0.id == listID }) else { return }
+        let accountID = list.accountID
+        let accountListIDs = Set(lists(of: accountID).map(\.id))
+        if wholeAccountIDs.contains(accountID) {
+            guard !included else { return }
+            wholeAccountIDs.remove(accountID)
+            chosenListIDs.formUnion(accountListIDs)
+        }
+        if included {
+            chosenListIDs.insert(listID)
+        } else {
+            chosenListIDs.remove(listID)
+        }
+        if accountListIDs.isSubset(of: chosenListIDs) {
+            chosenListIDs.subtract(accountListIDs)
+            wholeAccountIDs.insert(accountID)
+        }
+    }
 
-    var chosenLists: [TaskList] { [] }
+    var chosenLists: [TaskList] {
+        taskLists.filter { includes($0.id) }
+    }
 
     /// The chosen default, else the first chosen list.
-    var resolvedDefaultListID: String? { nil }
+    var resolvedDefaultListID: String? {
+        let chosen = chosenLists
+        return chosen.first { $0.id == defaultListID }?.id ?? chosen.first?.id
+    }
 
-    var canSave: Bool { false }
+    var canSave: Bool {
+        !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !chosenLists.isEmpty
+    }
 
+    /// The view as edited. Accounts and lists that are gone are dropped.
     func makeView(id: UUID) -> SavedView {
-        SavedView(id: id, name: name, members: [], searchText: searchText, showsCompleted: showsCompleted, sort: sort, defaultListID: nil)
+        let members = accountIDs.compactMap { accountID -> SavedViewAccountMember? in
+            if wholeAccountIDs.contains(accountID) {
+                return SavedViewAccountMember(accountID: accountID, includesAllLists: true, listIDs: [])
+            }
+            let listIDs = lists(of: accountID).map(\.id).filter(chosenListIDs.contains)
+            guard !listIDs.isEmpty else { return nil }
+            return SavedViewAccountMember(accountID: accountID, includesAllLists: false, listIDs: listIDs)
+        }
+        return SavedView(
+            id: id,
+            name: name.trimmingCharacters(in: .whitespacesAndNewlines),
+            members: members,
+            searchText: searchText,
+            showsCompleted: showsCompleted,
+            sort: sort,
+            defaultListID: resolvedDefaultListID
+        )
     }
 }

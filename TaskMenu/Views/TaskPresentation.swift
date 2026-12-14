@@ -95,6 +95,9 @@ struct TaskListTaskEntry {
     let section: TaskRowSection
     /// A queued edit of this task has not reached Google yet.
     var isPending = false
+    /// In a saved view: the row's list, and its account's initial when the
+    /// view spans accounts.
+    var listTag: String? = nil
 }
 
 /// Pure read helpers over one pane's tasks and filter (the primary pane when

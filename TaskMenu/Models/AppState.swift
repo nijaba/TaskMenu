@@ -354,6 +354,8 @@ final class AppState {
                 // The pane may have gone stale while hidden (it is not a
                 // commit target then); the cache is current.
                 showCachedTasks(of: listId, in: secondaryPane)
+            } else if secondaryPane.selectedViewID != nil {
+                rebuildView(in: secondaryPane)
             }
             let secondaryPane = secondaryPane
             Task { [weak self] in
@@ -364,45 +366,239 @@ final class AppState {
 
     // MARK: Saved combined views
 
-    /// Saved views, in the order they were made. Settings only.
+    /// Saved views, in the order they were made. Settings only: the tasks
+    /// they show come from each list's cache, and every change goes to the
+    /// task's own list and account.
     private(set) var savedViews: [SavedView] = []
 
-    /// Adds `view`, or replaces the saved view with its ID, and saves.
-    func saveView(_ view: SavedView) {}
+    /// Adds `view`, or replaces the saved view with its ID, and saves. Panes
+    /// showing it update at once.
+    func saveView(_ view: SavedView) {
+        if let index = savedViews.firstIndex(where: { $0.id == view.id }) {
+            savedViews[index] = view
+        } else {
+            savedViews.append(view)
+        }
+        persistSavedViews()
+        for pane in visiblePanes where pane.selectedViewID == view.id {
+            pane.searchText = view.searchText
+            rebuildView(in: pane)
+            // Lists the edit added may never have been fetched.
+            if viewResolution(in: pane)?.lists.contains(where: { taskCacheByListID[$0.id] == nil }) == true {
+                Task { [weak self] in await self?.refreshTasks(in: pane) }
+            }
+        }
+    }
 
     /// Deletes a view; a pane showing it goes back to a list.
-    func deleteView(_ id: UUID) {}
+    func deleteView(_ id: UUID) {
+        savedViews.removeAll { $0.id == id }
+        persistSavedViews()
+        for pane in [primaryPane, secondaryPane] where pane.selectedViewID == id {
+            let listID = pane.id == .primary
+                ? taskLists.first?.id
+                : TaskListPane.defaultSecondaryListID(in: taskLists, after: primaryPane.selectedListId)
+            setSelectedList(listID, in: pane)
+            pane.searchText = ""
+            if let listID {
+                showCachedTasks(of: listID, in: pane)
+                Task { [weak self] in await self?.refreshTasks(in: pane) }
+            } else {
+                pane.tasks = []
+            }
+        }
+    }
 
-    /// Shows `id` in `pane` (the primary when nil) and refreshes its lists.
-    func selectView(_ id: UUID, in pane: TaskListPane? = nil) async {}
+    /// Shows `id` in `pane` (the primary when nil): the saved copies at
+    /// once, then a fresh fetch of each of its lists.
+    func selectView(_ id: UUID, in pane: TaskListPane? = nil) async {
+        let pane = pane ?? primaryPane
+        guard let view = savedViews.first(where: { $0.id == id }) else { return }
+        setSelectedView(id, in: pane)
+        pane.searchText = view.searchText
+        rebuildView(in: pane)
+        await refreshTasks(in: pane)
+    }
 
-    func savedView(in pane: TaskListPane) -> SavedView? { nil }
+    func savedView(in pane: TaskListPane) -> SavedView? {
+        guard let id = pane.selectedViewID else { return nil }
+        return savedViews.first { $0.id == id }
+    }
 
-    func viewResolution(in pane: TaskListPane) -> SavedViewResolution? { nil }
+    /// What `pane`'s view shows now. Nothing counts as gone before any list
+    /// is known.
+    func viewResolution(in pane: TaskListPane) -> SavedViewResolution? {
+        guard let view = savedView(in: pane) else { return nil }
+        var resolution = view.resolve(
+            taskLists: taskLists,
+            knownAccountIDs: Set(accountSessions.compactMap(\.accountID))
+        )
+        if taskLists.isEmpty {
+            resolution.missingListCount = 0
+            resolution.missingAccountCount = 0
+        }
+        return resolution
+    }
 
     /// The list tasks added in `pane`'s view go to.
-    func viewDefaultList(in pane: TaskListPane) -> TaskList? { nil }
+    func viewDefaultList(in pane: TaskListPane) -> TaskList? {
+        guard let view = savedView(in: pane), let resolution = viewResolution(in: pane) else { return nil }
+        return view.defaultList(in: resolution)
+    }
 
-    func setViewSort(_ sort: SavedViewSort, in pane: TaskListPane) {}
+    func setViewSort(_ sort: SavedViewSort, in pane: TaskListPane) {
+        updateView(in: pane) { $0.sort = sort }
+    }
 
-    func setViewShowsCompleted(_ showsCompleted: Bool, in pane: TaskListPane) {}
+    func setViewShowsCompleted(_ showsCompleted: Bool, in pane: TaskListPane) {
+        updateView(in: pane) { $0.showsCompleted = showsCompleted }
+    }
 
     /// Saves `pane.searchText` as its view's filter.
-    func saveViewSearchText(in pane: TaskListPane) {}
+    func saveViewSearchText(in pane: TaskListPane) {
+        guard savedView(in: pane)?.searchText != pane.searchText else { return }
+        let text = pane.searchText
+        updateView(in: pane) { $0.searchText = text }
+    }
 
     /// The list `taskID` belongs to as `pane` shows it.
-    func listID(ofTaskID taskID: String, in pane: TaskListPane) -> String? { nil }
+    func listID(ofTaskID taskID: String, in pane: TaskListPane) -> String? {
+        pane.selectedViewID == nil ? pane.selectedListId : pane.viewListIDByTaskID[taskID]
+    }
 
     /// The small tag a row shows in a view: its list, and its account's
     /// initial when the view spans accounts. Nil outside a view.
-    func listTag(for task: TaskItem, in pane: TaskListPane) -> String? { nil }
+    func listTag(for task: TaskItem, in pane: TaskListPane) -> String? {
+        guard let resolution = viewResolution(in: pane),
+              let listID = pane.viewListIDByTaskID[task.id],
+              let list = taskLists.first(where: { $0.id == listID })
+        else { return nil }
+        return SavedViewPresentation.rowTag(
+            listTitle: list.title,
+            accountEmail: accountEmail(forListID: listID),
+            spansAccounts: resolution.spansAccounts
+        )
+    }
 
     /// Lists `task`, shown in `pane`, can move to: the other lists of its
     /// own account.
-    func moveDestinationLists(for task: TaskItem, in pane: TaskListPane) -> [TaskList] { [] }
+    func moveDestinationLists(for task: TaskItem, in pane: TaskListPane) -> [TaskList] {
+        guard let listID = listID(ofTaskID: task.id, in: pane) else { return [] }
+        let accountID = taskLists.first { $0.id == listID }?.accountID
+        return taskLists.filter { $0.id != listID && $0.accountID == accountID }
+    }
 
-    /// The pane's header title: its list's or its view's.
-    func paneTitle(_ pane: TaskListPane) -> String { "Tasks" }
+    /// The pane's header title: its view's name or its list's title.
+    func paneTitle(_ pane: TaskListPane) -> String {
+        savedView(in: pane)?.name ?? selectedList(in: pane)?.title ?? "Tasks"
+    }
+
+    private static let viewSelectionPrefix = "view:"
+
+    private func setSelectedView(_ id: UUID, in pane: TaskListPane) {
+        pane.selectedListId = nil
+        pane.selectedViewID = id
+        userDefaults.set(Self.viewSelectionPrefix + id.uuidString, forKey: Self.selectedListIdKey(for: pane.id))
+    }
+
+    private func persistSavedViews() {
+        SavedViewStore.save(savedViews, to: userDefaults)
+    }
+
+    private func updateView(in pane: TaskListPane, _ change: (inout SavedView) -> Void) {
+        guard var view = savedView(in: pane) else { return }
+        change(&view)
+        if let index = savedViews.firstIndex(where: { $0.id == view.id }) {
+            savedViews[index] = view
+        }
+        persistSavedViews()
+        for other in visiblePanes where other.selectedViewID == view.id {
+            rebuildView(in: other)
+        }
+    }
+
+    /// Fills a view pane from the caches of the lists it shows.
+    private func rebuildView(in pane: TaskListPane) {
+        guard let view = savedView(in: pane), let resolution = viewResolution(in: pane) else { return }
+        var merged: [TaskItem] = []
+        var listIDByTaskID: [String: String] = [:]
+        for list in resolution.lists {
+            for task in taskCacheByListID[list.id] ?? [] where view.showsCompleted || !task.isCompleted {
+                merged.append(task)
+                listIDByTaskID[task.id] = list.id
+            }
+        }
+        pane.viewListIDByTaskID = listIDByTaskID
+        pane.tasks = merged
+    }
+
+    /// Rebuilds the visible view panes that show `listId`.
+    private func rebuildViews(showing listId: String) {
+        for pane in visiblePanes where pane.selectedViewID != nil {
+            if viewResolution(in: pane)?.lists.contains(where: { $0.id == listId }) == true {
+                rebuildView(in: pane)
+            }
+        }
+    }
+
+    /// Fetches every list of `pane`'s view into the caches, then rebuilds it.
+    private func loadView(in pane: TaskListPane) async {
+        guard let resolution = viewResolution(in: pane) else { return }
+        if !isDemoMode, hasReplayableEdits {
+            startPendingEditSync()
+            return
+        }
+        if isPathForcedDown, !isDemoMode {
+            rebuildView(in: pane)
+            return
+        }
+        pane.taskLoadRequestID += 1
+        let requestID = pane.taskLoadRequestID
+        let viewID = pane.selectedViewID
+        pane.isLoading = true
+        isLoading = true
+        let loads = resolution.lists.map { list in
+            Task { [weak self] in
+                await self?.fetchIntoCache(list.id)
+            }
+        }
+        for load in loads {
+            await load.value
+        }
+        if pane.taskLoadRequestID == requestID {
+            pane.isLoading = false
+        }
+        isLoading = primaryPane.isLoading || secondaryPane.isLoading
+        guard pane.selectedViewID == viewID else { return }
+        rebuildView(in: pane)
+        await syncDueDateNotificationsIfNeeded()
+    }
+
+    /// One list fetched for a view: stored in its cache and shown in any
+    /// pane showing that list.
+    private func fetchIntoCache(_ listId: String) async {
+        let generation = taskStateGeneration
+        let requestStartedAt = Date()
+        do {
+            let fetched = try await api(forListID: listId).listTasks(listId: listId)
+            guard isSignedIn, generation == taskStateGeneration else { return }
+            cacheFetchedTasks(fetched, for: listId, requestStartedAt: requestStartedAt)
+            for pane in visiblePanes where pane.selectedListId == listId {
+                pane.tasks = fetched
+            }
+        } catch {
+            guard isSignedIn else { return }
+            if isMissingListError(error), !isRecoveringFromMissingList {
+                isRecoveringFromMissingList = true
+                taskCacheByListID[listId] = nil
+                partiallyCachedListIDs.remove(listId)
+                await loadTaskLists()
+                isRecoveringFromMissingList = false
+                return
+            }
+            handleError(error, listID: listId)
+        }
+    }
 
     // MARK: Primary-pane forwarders
 
@@ -456,7 +652,9 @@ final class AppState {
     /// Whether `pane` currently shows Google's own order, so its rows can be
     /// dragged into new positions.
     func canReorderTasks(in pane: TaskListPane) -> Bool {
-        pane.sortOrder == .myOrder
+        // In a view, only "By list" keeps Google's order, group by group.
+        if let view = savedView(in: pane) { return view.sort == .byList }
+        return pane.sortOrder == .myOrder
     }
 
     private static func sortOrderKey(for paneID: TaskListPaneID) -> String {
@@ -589,7 +787,17 @@ final class AppState {
 
     /// Root-level tasks of `pane` in the user's chosen sort order.
     func rootTasks(in pane: TaskListPane) -> [TaskItem] {
-        tasksSorted(pane.tasks.filter { $0.parent == nil }, by: pane.sortOrder)
+        sortedRoots(pane.tasks.filter { $0.parent == nil }, in: pane)
+    }
+
+    /// `pane`'s sort, or its view's.
+    private func sortedRoots(_ roots: [TaskItem], in pane: TaskListPane) -> [TaskItem] {
+        guard let view = savedView(in: pane), let resolution = viewResolution(in: pane) else {
+            return tasksSorted(roots, by: pane.sortOrder)
+        }
+        return SavedViewSorting.sorted(
+            roots, by: view.sort, listIDByTaskID: pane.viewListIDByTaskID, lists: resolution.lists
+        )
     }
 
     /// Children of a given task, always ordered by Google's sibling position
@@ -654,7 +862,7 @@ final class AppState {
     }
 
     func searchFilteredRootTasks(in pane: TaskListPane) -> [TaskItem] {
-        tasksSorted(searchFilteredTasks(in: pane).filter { $0.parent == nil }, by: pane.sortOrder)
+        sortedRoots(searchFilteredTasks(in: pane).filter { $0.parent == nil }, in: pane)
     }
 
     /// Subtasks of a given task from the search-filtered set, in Google order.
@@ -820,9 +1028,14 @@ final class AppState {
                 .flatMap(TaskSortOrder.init(rawValue:)) ?? .myOrder
             // Restored, not selected: `loadTaskLists` drops the id if the list
             // is gone by the time the account's lists come back.
-            pane.selectedListId = userDefaults.string(forKey: Self.selectedListIdKey(for: pane.id))
-                .map { Self.parsePersistedListSelection($0).listID }
+            let stored = userDefaults.string(forKey: Self.selectedListIdKey(for: pane.id))
+            if let stored, stored.hasPrefix(Self.viewSelectionPrefix) {
+                pane.selectedViewID = UUID(uuidString: String(stored.dropFirst(Self.viewSelectionPrefix.count)))
+            } else {
+                pane.selectedListId = stored.map { Self.parsePersistedListSelection($0).listID }
+            }
         }
+        self.savedViews = SavedViewStore.load(from: userDefaults)
         self.menuBarCounterMode = userDefaults.string(forKey: Constants.UserDefaults.menuBarCounterModeKey)
             .flatMap(MenuBarCounterMode.init(rawValue:)) ?? .off
         self.sideBySideListsEnabled = userDefaults.object(
@@ -1436,12 +1649,22 @@ final class AppState {
     /// that no longer has it — would otherwise keep asking for it and only
     /// recover on relaunch.
     private func reconcilePaneSelections() {
+        // A pane on a deleted view goes back to a list; one on a view
+        // follows its lists (a whole account picks up new ones).
+        for pane in [primaryPane, secondaryPane] where pane.selectedViewID != nil {
+            if savedView(in: pane) == nil {
+                setSelectedList(nil, in: pane)
+                pane.tasks = []
+            } else {
+                rebuildView(in: pane)
+            }
+        }
         let knownListIDs = Set(taskLists.map(\.id))
         if let id = primaryPane.selectedListId, !knownListIDs.contains(id) {
             setSelectedList(nil, in: primaryPane)
             primaryPane.tasks = []
         }
-        if primaryPane.selectedListId == nil, let first = taskLists.first {
+        if primaryPane.selectedListId == nil, primaryPane.selectedViewID == nil, let first = taskLists.first {
             setSelectedList(first.id, in: primaryPane)
             showCachedTasks(of: first.id, in: primaryPane)
         }
@@ -1467,6 +1690,7 @@ final class AppState {
     /// so it is not blank until the load lands.
     private func ensureSecondaryPaneSelection() {
         guard sideBySideListsEnabled, !taskLists.isEmpty else { return }
+        if secondaryPane.selectedViewID != nil { return }
         if let id = secondaryPane.selectedListId, taskLists.contains(where: { $0.id == id }) { return }
         setSelectedList(
             TaskListPane.defaultSecondaryListID(in: taskLists, after: primaryPane.selectedListId),
@@ -1484,6 +1708,8 @@ final class AppState {
     /// one that reconciliation just rejected.
     private func setSelectedList(_ listId: String?, in pane: TaskListPane) {
         pane.selectedListId = listId
+        pane.selectedViewID = nil
+        pane.viewListIDByTaskID = [:]
         if let listId {
             let accountID = taskLists.first { $0.id == listId }?.accountID
             userDefaults.set(
@@ -1688,7 +1914,7 @@ final class AppState {
             return
         }
 
-        if taskLists.isEmpty || selectedListId == nil || savedTasksDate != nil {
+        if taskLists.isEmpty || (selectedListId == nil && primaryPane.selectedViewID == nil) || savedTasksDate != nil {
             await loadTaskLists()
         } else {
             ensureSecondaryPaneSelection()
@@ -1700,6 +1926,9 @@ final class AppState {
     /// the server for every visible pane, one request per distinct list
     /// (concurrently when the panes show different lists).
     func refreshTasks() async {
+        for pane in visiblePanes where pane.selectedViewID != nil {
+            await loadView(in: pane)
+        }
         var listIDs: [String] = []
         for pane in visiblePanes {
             if let listId = pane.selectedListId, !listIDs.contains(listId) {
@@ -1728,6 +1957,10 @@ final class AppState {
     /// Refreshes the list `pane` shows, applying the response to every visible
     /// pane showing that list as well.
     func refreshTasks(in pane: TaskListPane) async {
+        if pane.selectedViewID != nil {
+            await loadView(in: pane)
+            return
+        }
         guard let listId = pane.selectedListId else { return }
         var targets = visiblePanes.filter { $0.selectedListId == listId }
         if !targets.contains(where: { $0 === pane }) {
@@ -1799,7 +2032,10 @@ final class AppState {
     @discardableResult
     func addTask(title: String, in pane: TaskListPane? = nil, toList overrideListID: String? = nil) async -> TaskItem? {
         let pane = pane ?? primaryPane
-        guard let listId = pane.selectedListId else { return nil }
+        // A view adds to its default list unless another was picked.
+        let target = overrideListID.flatMap { id in taskLists.first { $0.id == id }?.id }
+            ?? (pane.selectedViewID != nil ? viewDefaultList(in: pane)?.id : pane.selectedListId)
+        guard let listId = target else { return nil }
         if shouldQueueEdits {
             return createTaskOffline(title: title, parentId: nil, in: listId)
         }
@@ -1855,7 +2091,7 @@ final class AppState {
     @discardableResult
     func addSubtask(title: String, parentId: String, in pane: TaskListPane? = nil) async -> TaskItem? {
         let pane = pane ?? primaryPane
-        guard let listId = pane.selectedListId else { return nil }
+        guard let listId = listID(ofTaskID: parentId, in: pane) else { return nil }
         if shouldQueueEdits {
             return createTaskOffline(title: title, parentId: parentId, in: listId)
         }
@@ -1884,7 +2120,7 @@ final class AppState {
 
     func toggleTask(_ task: TaskItem, in pane: TaskListPane? = nil) async {
         let pane = pane ?? primaryPane
-        guard let listId = pane.selectedListId else { return }
+        guard let listId = listID(ofTaskID: task.id, in: pane) else { return }
         // Toggle from the live value so a rapid second click on a stale row
         // snapshot reverses the first toggle instead of repeating it.
         let original = pane.tasks.first(where: { $0.id == task.id }) ?? task
@@ -1980,7 +2216,7 @@ final class AppState {
 
     func updateTask(_ task: TaskItem, in pane: TaskListPane? = nil) async {
         let pane = pane ?? primaryPane
-        guard let listId = pane.selectedListId else { return }
+        guard let listId = listID(ofTaskID: task.id, in: pane) else { return }
         if shouldQueueEdits {
             await updateTaskOffline(task, in: listId)
             return
@@ -2019,7 +2255,7 @@ final class AppState {
 
     func deleteTask(_ task: TaskItem, in pane: TaskListPane? = nil) async {
         let pane = pane ?? primaryPane
-        guard let listId = pane.selectedListId else { return }
+        guard let listId = listID(ofTaskID: task.id, in: pane) else { return }
         if shouldQueueEdits {
             await deleteTaskOffline(task, in: listId)
             return
@@ -2078,9 +2314,17 @@ final class AppState {
         in pane: TaskListPane? = nil
     ) async {
         let pane = pane ?? primaryPane
-        let tasks = pane.tasks
+        guard let listId = listID(ofTaskID: task.id, in: pane) else { return }
+        // In a view only the task's own list is reordered, and only among
+        // its own tasks.
+        let tasks = pane.selectedViewID == nil ? pane.tasks : self.tasks(in: listId)
+        if pane.selectedViewID != nil {
+            let listTaskIDs = Set(tasks.map(\.id))
+            guard newParentID.map(listTaskIDs.contains) ?? true,
+                  previousTaskID.map(listTaskIDs.contains) ?? true
+            else { return }
+        }
         guard canReorderTasks(in: pane),
-              let listId = pane.selectedListId,
               let reordered = tasksReorderedAfterMove(
                 tasks,
                 movedTaskID: task.id,
@@ -2166,9 +2410,9 @@ final class AppState {
     /// never moved on their own, since that would leave their parent behind.
     func moveTask(_ task: TaskItem, toList destinationListID: String, from pane: TaskListPane? = nil) async {
         let pane = pane ?? primaryPane
-        let tasks = pane.tasks
-        guard let sourceListID = pane.selectedListId,
-              destinationListID != sourceListID,
+        guard let sourceListID = listID(ofTaskID: task.id, in: pane) else { return }
+        let tasks = pane.selectedViewID == nil ? pane.tasks : self.tasks(in: sourceListID)
+        guard destinationListID != sourceListID,
               let liveTask = tasks.first(where: { $0.id == task.id }),
               liveTask.parent == nil
         else { return }
@@ -2435,6 +2679,7 @@ final class AppState {
             pane.tasks = updatedTasks
         }
         taskCacheByListID[listId] = updatedTasks
+        rebuildViews(showing: listId)
         publishListToWidget(listId, tasks: updatedTasks)
         scheduleTaskCacheSave()
     }
@@ -2500,6 +2745,7 @@ final class AppState {
     private func cacheFetchedTasks(_ fetchedTasks: [TaskItem], for listId: String, requestStartedAt: Date) {
         taskCacheByListID[listId] = fetchedTasks
         partiallyCachedListIDs.remove(listId)
+        rebuildViews(showing: listId)
         publishListToWidget(listId, tasks: fetchedTasks, requestStartedAt: requestStartedAt)
         scheduleTaskCacheSave()
     }
