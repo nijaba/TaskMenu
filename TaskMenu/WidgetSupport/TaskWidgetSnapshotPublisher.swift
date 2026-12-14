@@ -42,11 +42,17 @@ protocol TaskWidgetSnapshotPublishing: Sendable {
     /// Each account's color and icon for the widget header; empty with one
     /// account. Never emails or short names.
     func publishAccountLooks(_ looks: [TaskWidgetAccountLook])
+
+    /// The saved views widgets can show. Never emails or short names.
+    func publishSavedViews(_ views: [TaskWidgetViewSnapshot])
 }
 
 extension TaskWidgetSnapshotPublishing {
     /// Publishers that keep no widget state ignore account looks.
     func publishAccountLooks(_ looks: [TaskWidgetAccountLook]) {}
+
+    /// Publishers that keep no widget state ignore saved views.
+    func publishSavedViews(_ views: [TaskWidgetViewSnapshot]) {}
 }
 
 /// Default publisher for any context that must never write shared widget

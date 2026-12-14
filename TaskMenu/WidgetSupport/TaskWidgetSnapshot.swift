@@ -19,6 +19,8 @@ struct TaskWidgetSnapshot: Codable, Sendable, Equatable {
     var defaultListID: String?
     var lists: [TaskWidgetListSnapshot]
     var accountLooks: [TaskWidgetAccountLook]? = nil
+    /// Saved views a widget can show; nil in snapshots written before them.
+    var views: [TaskWidgetViewSnapshot]? = nil
 
     init(
         schemaVersion: Int = TaskWidgetConstants.currentSchemaVersion,

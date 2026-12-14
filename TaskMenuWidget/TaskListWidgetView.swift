@@ -78,6 +78,8 @@ struct TaskListWidgetView: View {
         switch entry.content.status {
         case .signedOut:
             messageBody(systemImage: "person.crop.circle.badge.exclamationmark", text: "Open TaskMenu to sign in")
+        case .viewDeleted:
+            messageBody(systemImage: "rectangle.stack.badge.minus", text: "This view was deleted")
         case .accountRemoved:
             messageBody(systemImage: "person.crop.circle.badge.xmark", text: "Account removed — edit widget")
         case .listUnavailable:

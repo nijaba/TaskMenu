@@ -36,6 +36,8 @@ struct TaskWidgetProjectedRow: Sendable, Equatable, Identifiable {
     /// `TaskWidgetProjection`'s orphan policy).
     let isSubtask: Bool
     let dueTreatment: TaskWidgetDueTreatment
+    /// The task's account icon and color, in a view that spans accounts.
+    var accountLook: TaskWidgetAccountLook? = nil
 }
 
 /// The rows selected for one widget rendering, plus how many additional

@@ -7,6 +7,7 @@ import Foundation
 /// behavior owned elsewhere, not this file.
 enum TaskWidgetDeepLink: Sendable, Equatable {
     case list(id: String)
+    case view(id: String)
 
     /// Conservative bound on the `id` query value, matching the contract.
     /// Google list ids are short; this only guards against a pathological
@@ -29,6 +30,11 @@ enum TaskWidgetDeepLink: Sendable, Equatable {
         components.path = listPath
         components.queryItems = [URLQueryItem(name: "id", value: listID)]
         return components.url
+    }
+
+    /// `taskmenu://widget/view?id=<saved view id>`.
+    static func url(forViewID viewID: String) -> URL? {
+        nil
     }
 
     /// Parses `url` into a `TaskWidgetDeepLink`. Accepts only:

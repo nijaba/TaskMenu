@@ -105,3 +105,4 @@ xcodebuild test -project TaskMenu.xcodeproj -scheme TaskMenu \
 - Keychain tests must use unique service names or the in-memory XCTest path to avoid cross-test contamination.
 - The default widget publisher isolation test must pass with signed and unsigned hosts; a resolved App Group identifier is valid, but the publisher's store must remain container-less under XCTest.
 - When changing source file membership, regenerate with `xcodegen generate` before running tests.
+- `TaskWidgetSavedViewTests.swift` - saved views in the widget: the shared view definition (no emails, short names or tokens in the shared file), publishing as views change, the Show menu (views first, then each account's lists in account order; an older widget's list as its choice), merging, filtering and sorting a view's tasks as the app does, account icons only across accounts, live-or-saved loading per list, deleted views and missing lists, and the read-only view link.

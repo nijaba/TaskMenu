@@ -15,6 +15,15 @@ protocol DeepLinkAppStateRouting: AnyObject {
 
 extension AppState: DeepLinkAppStateRouting {}
 
+/// What routing a saved-view link needs besides `DeepLinkAppStateRouting`.
+@MainActor
+protocol DeepLinkViewRouting: AnyObject {
+    var savedViews: [SavedView] { get }
+    func selectView(_ id: UUID, in pane: TaskListPane?) async
+}
+
+extension AppState: DeepLinkViewRouting {}
+
 /// Narrow view of `StatusBarController` that widget deep-link routing
 /// depends on. Lets routing be unit-tested without a live `NSStatusItem`.
 @MainActor

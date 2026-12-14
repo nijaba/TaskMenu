@@ -91,6 +91,7 @@ targets:
       - path: TaskMenu/Models/TaskList.swift
       - path: TaskMenu/Models/TaskSortOrder.swift
       - path: TaskMenu/Models/TaskOrdering.swift
+      - path: TaskMenu/Models/SavedView.swift
       - path: TaskMenu/Utilities/DateFormatting.swift
       - path: TaskMenu/Utilities/SharedConstants.swift
       - path: TaskMenu/Services/KeychainService.swift

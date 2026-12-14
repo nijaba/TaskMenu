@@ -181,6 +181,9 @@ struct TaskWidgetSnapshotStore: Sendable {
         }
     }
 
+    /// Replaces the saved views widgets can show.
+    func setViews(_ views: [TaskWidgetViewSnapshot]) throws {}
+
     /// Drops one account's lists; a list saved without an account belongs
     /// to `defaultAccountID`.
     func removeLists(ofAccount accountID: String, defaultAccountID: String?) throws {

@@ -23,6 +23,8 @@ enum TaskWidgetTimelineStatus: Sendable, Equatable {
     case stale(lastUpdated: Date?)
     /// The account the widget was set to has been removed from TaskMenu.
     case accountRemoved
+    /// The widget's saved view no longer exists.
+    case viewDeleted
 }
 
 /// Everything one widget rendering needs, independent of `WidgetFamily`
@@ -43,6 +45,10 @@ struct TaskWidgetEntryContent: Sendable, Equatable {
     var accountID: String? = nil
     /// Its color and icon for the header, with two or more accounts.
     var accountLook: TaskWidgetAccountLook? = nil
+    /// Set when the widget shows a saved view; `listTitle` is then its name.
+    var viewID: String? = nil
+    /// Every task the view shows, the rows past the budget included.
+    var taskCount: Int? = nil
 
     /// Fictional, clearly-sample content for the widget placeholder and the
     /// gallery/preview snapshot when `context.isPreview` is true. Never
