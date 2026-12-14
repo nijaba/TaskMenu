@@ -35,7 +35,8 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
     private let dueDateControls = NSStackView()
     /// Internal so tests can inspect the list picker's items and state.
     let listPopup = NSPopUpButton(frame: .zero, pullsDown: false)
-    private let subtaskScrollView = NSScrollView()
+    /// Internal so tests can measure the editor's layout.
+    let subtaskScrollView = NSScrollView()
     private let subtaskDocumentView = TaskDetailFlippedDocumentView()
     let subtaskListStack = NSStackView()
     private var subtaskScrollHeightConstraint: NSLayoutConstraint?
@@ -50,9 +51,13 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
     private let appStateObserver = TaskMenuAppStateObserver()
 
     var isDueDateCalendarOpen: Bool { dueDateCalendarOverlay != nil }
+    /// The notes box; internal so tests can measure it.
+    var notesScrollView: NSScrollView? { notesTextView.enclosingScrollView }
 
     /// Beside the list (wide tier) there is nothing to go back to.
     var hidesBackButton = false
+    /// Stub: the editor will fill the resizable window.
+    var fillsAvailableSpace = false
     var taskID: String { task.id }
 
     /// Saves typed changes without leaving; used when the editor beside the

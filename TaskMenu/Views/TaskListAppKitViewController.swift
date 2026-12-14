@@ -57,6 +57,18 @@ final class TaskListAppKitViewController: NSViewController {
         color: .tertiaryLabelColor
     )
     private var listPageWidthConstraint: NSLayoutConstraint?
+    /// Stub: the editor column's width, hairline included.
+    private(set) var editorColumnWidth = TaskMenuMetrics.popoverWidth + TaskMenuMetrics.paneDividerWidth
+    static let minimumEditorColumnWidth = TaskMenuMetrics.popoverWidth + TaskMenuMetrics.paneDividerWidth
+    static let minimumListWidthBesideEditor: CGFloat = 240
+
+    /// Stub: the editor column's width for a container width and share.
+    static func editorColumnWidth(forContainerWidth containerWidth: CGFloat, fraction: CGFloat) -> CGFloat {
+        minimumEditorColumnWidth
+    }
+
+    /// Stub: gives the editor `fraction` of the width.
+    func setEditorFraction(_ fraction: CGFloat) {}
     private let selectionActionBar = NSStackView()
     private let selectionCountLabel = TaskMenuAppKit.label(
         "",
@@ -125,7 +137,8 @@ final class TaskListAppKitViewController: NSViewController {
     private let quickAddView = TaskQuickAddView()
     private let contentView = TaskListContentView()
 
-    private var detailController: TaskDetailAppKitViewController?
+    /// The pushed editor; internal so tests can inspect it.
+    private(set) var detailController: TaskDetailAppKitViewController?
     private var detailPageView: NSView?
     private var listLeadingConstraint: NSLayoutConstraint?
     private var detailLeadingConstraint: NSLayoutConstraint?
@@ -584,8 +597,8 @@ final class TaskListAppKitViewController: NSViewController {
 
     /// Pushes the edit screen over the list with a navigation slide; the list
     /// page parallax-slides behind it. Skips motion when the user prefers
-    /// reduced motion.
-    private func presentTaskDetail(for task: TaskItem) {
+    /// reduced motion. Internal so tests can open the editor.
+    func presentTaskDetail(for task: TaskItem) {
         guard detailController == nil, !isTransitioningDetail else { return }
 
         // The detail screen has its own add-subtask field; leaving the list's

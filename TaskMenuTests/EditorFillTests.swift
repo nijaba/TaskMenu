@@ -1,0 +1,244 @@
+import AppKit
+import XCTest
+@testable import TaskMenu
+
+/// In the resizable window the task editor fills its space: fields span the
+/// width, subtasks show every row that fits once notes have about eight
+/// lines, and notes take the rest. The popover keeps its fixed editor. In
+/// the wide tier a draggable divider splits list and editor, half by
+/// default, and the split is remembered.
+@MainActor
+final class EditorFillTests: XCTestCase {
+    private var isolated: IsolatedDefaults!
+    private var window: NSWindow?
+
+    override func setUp() async throws {
+        isolated = IsolatedDefaults()
+    }
+
+    override func tearDown() async throws {
+        window?.orderOut(nil)
+        window = nil
+        isolated.tearDown()
+        isolated = nil
+    }
+
+    private func task(_ id: String, parent: String? = nil, position: Int = 0) -> TaskItem {
+        TaskItem(
+            id: id,
+            title: "Task \(id)",
+            notes: nil,
+            status: .needsAction,
+            due: nil,
+            selfLink: nil,
+            parent: parent,
+            position: parent == nil ? nil : String(format: "%020d", position),
+            updated: nil
+        )
+    }
+
+    /// A parent with `subtaskCount` subtasks, edited in a window of `size`.
+    private func hostEditor(
+        subtaskCount: Int,
+        size: NSSize,
+        fills: Bool
+    ) async -> TaskDetailAppKitViewController {
+        let state = WindowTestSupport.makeState(userDefaults: isolated.defaults)
+        let parent = task("parent")
+        state.tasks = [parent] + (0..<subtaskCount).map { task("child-\($0)", parent: "parent", position: $0) }
+        let controller = TaskDetailAppKitViewController(appState: state, task: parent, onDismiss: {})
+        controller.fillsAvailableSpace = fills
+        let window = NSWindow(
+            contentRect: NSRect(origin: .zero, size: size),
+            styleMask: [.titled, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        window.contentViewController = controller
+        window.setContentSize(size)
+        self.window = window
+        window.layoutIfNeeded()
+        await WindowTestSupport.settle()
+        window.layoutIfNeeded()
+        return controller
+    }
+
+    private let rowHeight: CGFloat = 32
+
+    // MARK: - The editor's own layout
+
+    func testThePopoverEditorKeepsItsFixedSize() async throws {
+        let detail = await hostEditor(subtaskCount: 2, size: NSSize(width: 600, height: 800), fills: false)
+        XCTAssertEqual(detail.titleField.frame.width, TaskMenuMetrics.popoverWidth - 24, accuracy: 0.5)
+        let notes = try XCTUnwrap(detail.notesScrollView)
+        XCTAssertEqual(notes.frame.height, 62, accuracy: 0.5)
+    }
+
+    func testTheWindowEditorSpansTheWidth() async throws {
+        let detail = await hostEditor(subtaskCount: 2, size: NSSize(width: 600, height: 700), fills: true)
+        XCTAssertEqual(detail.view.frame.width, 600, accuracy: 0.5)
+        XCTAssertEqual(detail.titleField.frame.width, 600 - 24, accuracy: 0.5)
+        let notes = try XCTUnwrap(detail.notesScrollView)
+        XCTAssertEqual(notes.frame.width, 600 - 24, accuracy: 0.5)
+        XCTAssertEqual(detail.subtaskScrollView.frame.width, 600 - 24, accuracy: 0.5)
+        let firstRow = try XCTUnwrap(detail.subtaskListStack.arrangedSubviews.first)
+        XCTAssertEqual(firstRow.frame.width, detail.subtaskScrollView.contentSize.width, accuracy: 0.5)
+    }
+
+    func testNotesTakeTheSpareHeight() async throws {
+        let short = await hostEditor(subtaskCount: 2, size: NSSize(width: 500, height: 600), fills: true)
+        let shortNotes = try XCTUnwrap(short.notesScrollView).frame.height
+        window?.orderOut(nil)
+        let tall = await hostEditor(subtaskCount: 2, size: NSSize(width: 500, height: 900), fills: true)
+        let tallNotes = try XCTUnwrap(tall.notesScrollView).frame.height
+        XCTAssertGreaterThan(shortNotes, 140)
+        XCTAssertEqual(tallNotes - shortNotes, 300, accuracy: 1, "every extra point of height goes to the notes")
+        // The add row plus both subtasks, no scrolling.
+        XCTAssertEqual(tall.subtaskScrollView.frame.height, 3 * rowHeight, accuracy: 0.5)
+    }
+
+    func testSubtasksShowEveryRowWhenThereIsRoom() async throws {
+        let detail = await hostEditor(subtaskCount: 10, size: NSSize(width: 500, height: 1000), fills: true)
+        XCTAssertEqual(detail.subtaskScrollView.frame.height, 11 * rowHeight, accuracy: 0.5)
+        XCTAssertGreaterThanOrEqual(try XCTUnwrap(detail.notesScrollView).frame.height, 140 - 0.5)
+    }
+
+    func testNotesKeepEightLinesBeforeSubtasksGrowPastFiveRows() async throws {
+        let detail = await hostEditor(subtaskCount: 10, size: NSSize(width: 500, height: 640), fills: true)
+        let notes = try XCTUnwrap(detail.notesScrollView).frame.height
+        let subtasks = detail.subtaskScrollView.frame.height
+        XCTAssertEqual(notes, 140, accuracy: 1, "notes stop at eight lines while subtasks still want room")
+        XCTAssertGreaterThan(subtasks, 5 * rowHeight)
+        XCTAssertLessThan(subtasks, 11 * rowHeight)
+    }
+
+    // MARK: - Hosted by the window
+
+    private func makeList(
+        state: AppState,
+        size: NSSize,
+        wide: Bool
+    ) async -> TaskListAppKitViewController {
+        let list = TaskListAppKitViewController(
+            appState: state,
+            pane: state.primaryPane,
+            onOpenSettings: {},
+            onRequestClose: {}
+        )
+        list.isInResizableWindow = true
+        list.showsEditorBeside = wide
+        let window = NSWindow(
+            contentRect: NSRect(origin: .zero, size: size),
+            styleMask: [.titled, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        window.contentViewController = list
+        window.setContentSize(size)
+        self.window = window
+        list.loadViewIfNeeded()
+        window.layoutIfNeeded()
+        await WindowTestSupport.settle()
+        window.layoutIfNeeded()
+        return list
+    }
+
+    func testThePushedEditorFillsACompactWindow() async throws {
+        let state = await WindowTestSupport.makeSignedInState(userDefaults: isolated.defaults)
+        let list = await makeList(state: state, size: NSSize(width: 480, height: 600), wide: false)
+        let review = try XCTUnwrap(state.primaryPane.tasks.first { $0.id == "today-review" })
+        list.presentTaskDetail(for: review)
+        await WindowTestSupport.settle()
+        window?.layoutIfNeeded()
+        let detail = try XCTUnwrap(list.detailController)
+        XCTAssertTrue(detail.fillsAvailableSpace)
+        XCTAssertEqual(detail.titleField.frame.width, 480 - 24, accuracy: 0.5)
+        XCTAssertGreaterThan(try XCTUnwrap(detail.notesScrollView).frame.height, 62)
+    }
+
+    func testThePopoverListPushesTheFixedEditor() async throws {
+        let state = await WindowTestSupport.makeSignedInState(userDefaults: isolated.defaults)
+        let list = TaskListAppKitViewController(
+            appState: state,
+            pane: state.primaryPane,
+            onOpenSettings: {},
+            onRequestClose: {}
+        )
+        list.loadViewIfNeeded()
+        let review = try XCTUnwrap(state.primaryPane.tasks.first { $0.id == "today-review" })
+        list.presentTaskDetail(for: review)
+        XCTAssertEqual(list.detailController?.fillsAvailableSpace, false)
+    }
+
+    func testTheWideEditorTakesHalfTheWindowByDefault() async throws {
+        let state = await WindowTestSupport.makeSignedInState(userDefaults: isolated.defaults)
+        let list = await makeList(state: state, size: NSSize(width: 1000, height: 600), wide: true)
+        list.selectTasks(withIDs: ["today-review"])
+        await WindowTestSupport.settle()
+        window?.layoutIfNeeded()
+        let detail = try XCTUnwrap(list.embeddedDetail)
+        let detailFrame = detail.view.convert(detail.view.bounds, to: list.view)
+        XCTAssertEqual(detailFrame.maxX, 1000, accuracy: 0.5)
+        XCTAssertEqual(detailFrame.width, 500 - TaskMenuMetrics.paneDividerWidth, accuracy: 0.5)
+        XCTAssertEqual(detail.titleField.frame.width, detailFrame.width - 24, accuracy: 0.5)
+        let listContent = try XCTUnwrap(WindowTestSupport.descendants(of: TaskListContentView.self, in: list.view).first)
+        XCTAssertEqual(listContent.convert(listContent.bounds, to: list.view).width, 500, accuracy: 0.5)
+    }
+
+    func testTheWideEditorNeverGoesUnderThePopoverWidth() async throws {
+        let state = await WindowTestSupport.makeSignedInState(userDefaults: isolated.defaults)
+        let list = await makeList(state: state, size: NSSize(width: 580, height: 600), wide: true)
+        XCTAssertEqual(list.editorColumnWidth, TaskMenuMetrics.popoverWidth + TaskMenuMetrics.paneDividerWidth, accuracy: 0.5)
+    }
+
+    func testDraggingTheDividerResizesAndIsRemembered() async throws {
+        let state = await WindowTestSupport.makeSignedInState(userDefaults: isolated.defaults)
+        let list = await makeList(state: state, size: NSSize(width: 1000, height: 600), wide: true)
+        list.setEditorFraction(0.7)
+        window?.layoutIfNeeded()
+        XCTAssertEqual(list.editorColumnWidth, 700, accuracy: 0.5)
+        let listContent = try XCTUnwrap(WindowTestSupport.descendants(of: TaskListContentView.self, in: list.view).first)
+        XCTAssertEqual(listContent.frame.width, 300, accuracy: 0.5)
+
+        let relaunched = WindowTestSupport.makeState(userDefaults: isolated.defaults)
+        XCTAssertEqual(relaunched.windowEditorFraction, 0.7, accuracy: 0.001)
+    }
+
+    func testTheDividerLeavesTheListAUsableWidth() async throws {
+        let state = await WindowTestSupport.makeSignedInState(userDefaults: isolated.defaults)
+        let list = await makeList(state: state, size: NSSize(width: 1000, height: 600), wide: true)
+        list.setEditorFraction(0.95)
+        window?.layoutIfNeeded()
+        XCTAssertEqual(list.editorColumnWidth, 1000 - 240, accuracy: 0.5)
+        XCTAssertEqual(state.windowEditorFraction, 0.76, accuracy: 0.001, "the stored split is the one shown")
+    }
+
+    func testTheSplitFollowsTheWindowWidth() async throws {
+        let state = await WindowTestSupport.makeSignedInState(userDefaults: isolated.defaults)
+        let list = await makeList(state: state, size: NSSize(width: 1000, height: 600), wide: true)
+        window?.setContentSize(NSSize(width: 1200, height: 600))
+        window?.layoutIfNeeded()
+        await WindowTestSupport.settle()
+        window?.layoutIfNeeded()
+        XCTAssertEqual(list.editorColumnWidth, 600, accuracy: 0.5)
+    }
+
+    func testEditorColumnWidthClamps() {
+        typealias List = TaskListAppKitViewController
+        XCTAssertEqual(List.editorColumnWidth(forContainerWidth: 1000, fraction: 0.5), 500)
+        XCTAssertEqual(List.editorColumnWidth(forContainerWidth: 600, fraction: 0.5), List.minimumEditorColumnWidth)
+        XCTAssertEqual(List.editorColumnWidth(forContainerWidth: 1000, fraction: 0.1), List.minimumEditorColumnWidth)
+        XCTAssertEqual(List.editorColumnWidth(forContainerWidth: 1000, fraction: 0.9), 760)
+        // Narrower than both minimums: the editor keeps its width.
+        XCTAssertEqual(List.editorColumnWidth(forContainerWidth: 500, fraction: 0.5), List.minimumEditorColumnWidth)
+    }
+
+    func testTheDividerIsOnlyShownBesideTheEditor() async throws {
+        let state = await WindowTestSupport.makeSignedInState(userDefaults: isolated.defaults)
+        let list = await makeList(state: state, size: NSSize(width: 1000, height: 600), wide: true)
+        let divider = try XCTUnwrap(WindowTestSupport.view(identifier: "editorDivider", in: list.view))
+        XCTAssertFalse(divider.isHidden)
+        list.showsEditorBeside = false
+        XCTAssertTrue(divider.isHidden)
+    }
+}

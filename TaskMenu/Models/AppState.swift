@@ -200,6 +200,15 @@ final class AppState {
         }
     }
 
+    /// Share of the window's width the editor beside the list takes in the
+    /// wide tier, set by dragging the divider. Persisted; half by default.
+    /// The view clamps it so neither side gets too narrow.
+    var windowEditorFraction: Double {
+        didSet {
+            userDefaults.set(windowEditorFraction, forKey: Constants.UserDefaults.windowEditorFractionKey)
+        }
+    }
+
     /// The global show/hide-window shortcut; nil when the user cleared it.
     /// Persisted; ⌥⇧⌘T until the user picks another.
     private(set) var globalShortcut: GlobalShortcut?
@@ -695,6 +704,9 @@ final class AppState {
         self.windowKeepsOnTop = userDefaults.object(
             forKey: Constants.UserDefaults.windowKeepsOnTopKey
         ) as? Bool ?? true
+        self.windowEditorFraction = userDefaults.object(
+            forKey: Constants.UserDefaults.windowEditorFractionKey
+        ) as? Double ?? 0.5
         self.globalShortcut = Self.loadGlobalShortcut(from: userDefaults)
         self.isSignedIn = authService.isSignedIn
         self.googleAccountProfile = authService.accountProfile

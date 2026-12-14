@@ -58,6 +58,8 @@ enum Constants {
         static let sideBySideListsEnabledKey = "sideBySideListsEnabled"
         /// Resizable window floats above other windows.
         static let windowKeepsOnTopKey = "windowKeepsOnTop"
+        /// Share of a wide window's width the task editor beside the list takes.
+        static let windowEditorFractionKey = "windowEditorFraction"
         /// Global show/hide-window shortcut, JSON; an explicit nil means none.
         static let globalShortcutKey = "globalShortcut"
         /// Last list each pane showed, restored on launch when it still exists.
