@@ -1009,7 +1009,9 @@ final class AppState {
                 }
             } else {
                 accountSessions.append(session)
-                // Changes kept when this account was signed out before.
+                // Changes kept when this account was signed out before, and
+                // an old single queue naming it.
+                moveSingleQueueFileToItsAccount()
                 restorePendingEdits(of: session, requiringSameAccount: true)
             }
             accountProvider.saveOrder(accountSessions.compactMap(\.accountID))
@@ -2635,7 +2637,10 @@ final class AppState {
         let sameAccount = snapshot.accountEmail.map { saved in
             email.map { saved.caseInsensitiveCompare($0) == .orderedSame }
         }
-        if sameAccount == .some(.some(false)) || (requiringSameAccount && sameAccount != .some(.some(true))) {
+        // A file named by an account ID is that account's, whatever its
+        // email now; only the single file is checked by email.
+        if session.accountID == nil,
+           sameAccount == .some(.some(false)) || (requiringSameAccount && sameAccount != .some(.some(true))) {
             pendingEditStore.clear(accountID: session.accountID)
             return
         }
@@ -2651,30 +2656,31 @@ final class AppState {
     }
 
     /// The single queue file saved before accounts goes to the account it
-    /// names (the first account when it names none); with no such account
-    /// it is deleted. Kept while no account has an ID yet: it is still the
-    /// current file then.
+    /// names (the first account when it names none), after any queue that
+    /// account already has. It holds unsynced edits, so it is never deleted
+    /// unread: with no such account here it stays as it is, and moves when
+    /// that account is added. Kept too while no account has an ID yet: it
+    /// is still the current file then.
     private func moveSingleQueueFileToItsAccount() {
         guard accountSessions.contains(where: { $0.accountID != nil }),
-              let snapshot = pendingEditStore.load(accountID: nil)
-        else { return }
-        pendingEditStore.clear(accountID: nil)
-        guard let session = offlineSession(named: snapshot.accountEmail),
-              let accountID = session.accountID,
-              pendingEditStore.load(accountID: accountID) == nil
+              let snapshot = pendingEditStore.load(accountID: nil),
+              let session = offlineSession(named: snapshot.accountEmail),
+              let accountID = session.accountID
         else { return }
         let tag = { (edit: PendingEdit) -> PendingEdit in
             var edit = edit
             edit.accountID = accountID
             return edit
         }
+        let existing = pendingEditStore.load(accountID: accountID)
         pendingEditStore.save(PendingEditSnapshot(
-            accountEmail: snapshot.accountEmail ?? offlineEmail(of: session),
-            queue: PendingEditQueue(edits: snapshot.queue.edits.map(tag)),
-            conflicts: snapshot.conflicts.map {
+            accountEmail: existing?.accountEmail ?? snapshot.accountEmail ?? offlineEmail(of: session),
+            queue: PendingEditQueue(edits: (existing?.queue.edits ?? []) + snapshot.queue.edits.map(tag)),
+            conflicts: (existing?.conflicts ?? []) + snapshot.conflicts.map {
                 PendingEditConflict(edit: tag($0.edit), serverTask: $0.serverTask, reason: $0.reason)
             }
         ), accountID: accountID)
+        pendingEditStore.clear(accountID: nil)
     }
 
     // MARK: - Offline data per account
