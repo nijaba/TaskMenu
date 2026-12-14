@@ -187,6 +187,10 @@ enum SavedViewPresentation {
     static let pickerHeader = "Saved Views"
     static let newViewTitle = "New View…"
 
+    static func rowTag(listTitle: String, accountName: String?, accountEmail: String?, spansAccounts: Bool) -> String {
+        rowTag(listTitle: listTitle, accountEmail: accountEmail, spansAccounts: spansAccounts)
+    }
+
     static func rowTag(listTitle: String, accountEmail: String?, spansAccounts: Bool) -> String {
         guard spansAccounts, let initial = accountEmail?.first else { return listTitle }
         return "\(listTitle) · \(String(initial).uppercased())"

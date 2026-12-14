@@ -480,6 +480,12 @@ final class AppState {
         )
     }
 
+    /// The account of `task`'s row in a view that mixes accounts; its icon
+    /// goes before the checkbox. Nil in a list or a one-account view.
+    func rowAccount(for task: TaskItem, in pane: TaskListPane) -> GoogleAccount? {
+        nil
+    }
+
     /// Lists `task`, shown in `pane`, can move to: the other lists of its
     /// own account.
     func moveDestinationLists(for task: TaskItem, in pane: TaskListPane) -> [TaskList] {

@@ -1,7 +1,9 @@
 import AppKit
 
 @MainActor
-private enum TaskListRowLayout {
+enum TaskListRowLayout {
+    /// The account icon before the checkbox, in a view that mixes accounts.
+    static let accountIconIdentifier = NSUserInterfaceItemIdentifier("rowAccountIcon")
     static let leadingInset: CGFloat = 4
     static let disclosureSlotSize: CGFloat = 18
     static let disclosureSpacing: CGFloat = 4
