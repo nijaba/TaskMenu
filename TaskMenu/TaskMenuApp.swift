@@ -89,6 +89,35 @@ enum TaskMenuApp {
         fflush(stdout)
     }
 
+    /// `--window-size WxH`: open the resizable window at that content size.
+    static func windowSize(arguments: [String]) -> NSSize? {
+        guard let flagIndex = arguments.firstIndex(of: "--window-size"),
+              arguments.indices.contains(flagIndex + 1)
+        else {
+            return nil
+        }
+        let parts = arguments[flagIndex + 1].split(separator: "x", omittingEmptySubsequences: false)
+        guard parts.count == 2,
+              let width = Double(parts[0]), let height = Double(parts[1]),
+              width > 0, height > 0
+        else {
+            return nil
+        }
+        return NSSize(width: width, height: height)
+    }
+
+    /// `--select <n>`: start with the first n open tasks selected.
+    static func initialSelectionCount(arguments: [String]) -> Int? {
+        guard let flagIndex = arguments.firstIndex(of: "--select"),
+              arguments.indices.contains(flagIndex + 1),
+              let count = Int(arguments[flagIndex + 1]),
+              count > 0
+        else {
+            return nil
+        }
+        return count
+    }
+
     static func captureScreen(arguments: [String]) -> CaptureScreen? {
         guard let flagIndex = arguments.firstIndex(of: "--capture"),
               arguments.indices.contains(flagIndex + 1)
@@ -372,6 +401,8 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
 
     private var statusBarController: StatusBarController?
     private var testingWindowController: TestingWindowController?
+    /// The resizable window, created the first time it is opened.
+    private var taskWindowController: TaskWindowController?
     private var settingsWindowController: SettingsWindowController?
     #if !APP_STORE_BUILD
     private var automaticUpdateCheckTask: Task<Void, Never>?
@@ -489,7 +520,12 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
         switch uiMode {
         case .menuBar:
             metricKitService.start()
-            statusBarController = StatusBarController(appState: appState)
+            statusBarController = StatusBarController(appState: appState) { [weak self] in
+                self?.showTaskWindow()
+            }
+            appState.activateGlobalShortcut { [weak self] in
+                self?.toggleTaskWindow()
+            }
             #if !APP_STORE_BUILD
             startAutomaticUpdateCheck()
             #endif
@@ -497,10 +533,20 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
             startObservingWidgetChangeSignal()
         case .testingWindow:
             _ = NSApp.setActivationPolicy(.regular)
+            if let size = TaskMenuApp.windowSize(arguments: CommandLine.arguments) {
+                // Only the resizable window, at the requested size; closing
+                // it quits, as closing the testing window does.
+                let controller = makeTaskWindowController(contentSize: size)
+                controller.onClose = { NSApplication.shared.terminate(nil) }
+                controller.show()
+                return
+            }
             testingWindowController = TestingWindowController(
                 appState: appState,
                 networkToggle: Self.testingWindowNetworkToggle
-            )
+            ) { [weak self] in
+                self?.showTaskWindow()
+            }
             testingWindowController?.showWindow(nil)
             NSApp.activate(ignoringOtherApps: true)
             // `--settings` opens Settings beside the window, so its states
@@ -616,6 +662,33 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
         }
     }
     #endif
+
+    /// "…" > Open in Window in the popover.
+    func showTaskWindow() {
+        (taskWindowController ?? makeTaskWindowController(contentSize: nil)).show()
+    }
+
+    /// The global shortcut.
+    func toggleTaskWindow() {
+        (taskWindowController ?? makeTaskWindowController(contentSize: nil)).toggleVisibility()
+    }
+
+    /// `--testing-window` keeps the frame out of user defaults, like the
+    /// rest of its state.
+    private func makeTaskWindowController(contentSize: NSSize?) -> TaskWindowController {
+        let controller = TaskWindowController(
+            appState: appState,
+            frameAutosaveName: TaskMenuApp.currentUIMode == .testingWindow
+                ? nil
+                : TaskWindowController.defaultFrameAutosaveName,
+            contentSize: contentSize,
+            // The menu bar app joins the Dock while the window is up;
+            // `--testing-window` is a regular app throughout.
+            activationPolicy: TaskMenuApp.currentUIMode == .menuBar ? NSApp : nil
+        )
+        taskWindowController = controller
+        return controller
+    }
 
     @objc func showSettingsWindow(_ sender: Any?) {
         if settingsWindowController == nil {

@@ -2,7 +2,6 @@
 
 ## TODO
 
-- Global keyboard shortcut (Cmd+Shift+T)
 - Multiple Google accounts
 
 ## Unreleased
@@ -18,6 +17,12 @@
 - **Saved views** — a view shows tasks from lists you choose, across one account or several, in one list. Make one with New View… in the list picker: pick its lists (ticking a whole account also picks up lists you add there later), a filter, whether completed tasks show, a sort (Due date, Title, List, or By list, which keeps each list's own order and lets you drag within a list), and the list new tasks go to; the button by the add field sends one task to another of its lists. Each row is tagged with its list, plus the account's initial when the view spans accounts. Changing the sort, filter or completed switch while in a view saves it to the view; Edit View… and Delete View… are in the "…" menu. Every change goes to the task's own list and account, offline too. Views keep only settings, and a view whose list or account is gone keeps working with a note saying so. Either pane can show a view.
 - **Account colors and short names** — with two or more accounts, each gets a color (new accounts take a distinct one automatically) and can have a short name of up to 12 characters, such as "Work", set in Settings > Accounts. The list picker groups lists under the short name with the account's color (the email shows as a tooltip), the list header shows the account's color dot, and reminders name the account by its short name. With one account nothing changes.
 - **Account icons** — each account can also pick one of 12 icons (person, briefcase, house, building, graduation cap, heart, star, cart, airplane, hammer, leaf, sparkles), tinted with its color, from the icon button in Settings > Accounts. With two or more accounts the icon replaces the color dot in the list picker and the list header. In a saved view that mixes accounts, every row shows its account's icon before the checkbox and its tag names the account by short name ("Projects · Work"); a view of one account shows the icon once in its header.
+- Resizable task window, opened from the popover's "…" > Open in Window or a global shortcut. It floats above other windows (turn off with "…" > Keep on Top), shows on every Space, remembers its size and position, and has a short title bar. With Keep on Top off, TaskMenu appears in the Dock and ⌘Tab while the window is open. The popover is unchanged.
+- Tiny layout for a small window (under 240 pt wide or 200 pt tall): the list name, its open-task count, and one-line rows with a due-date dot. Everything else stays in "…" and the right-click menu, and the header is shorter with a smaller title.
+- Global show/hide-window shortcut, ⌥⇧⌘T by default, changeable or clearable in Settings › General › Window shortcut. A combination macOS uses itself (such as ⌃⌥Space for switching input sources) is refused as "Used by macOS", and one another app holds as "Shortcut unavailable". The default is not the ⌘⇧T from the old TODO entry, because browsers use ⌘⇧T to reopen a closed tab and a global shortcut would take it from them.
+- Wide window layout (560 pt and wider): the task editor sits beside the list and follows the selection; switching tasks keeps what was typed, Return moves into the editor, and Done saves.
+- Two lists in the window from 800 pt wide when side by side is on, each with its own list picker; with it off, the window keeps the wide layout.
+- Multi-select in the window: ⌘-click, ⇧-click and ⌘A. With two or more tasks selected, a bar offers Mark Done, Mark Not Done, Move to and Delete (one confirmation naming the count); in the tiny layout the same actions are in "…" and the right-click menu. Space marks the selection done or not done, Delete deletes it after confirming, and Escape clears it. When some tasks fail, the error says how many. The popover keeps single selection.
 
 ### Fixed
 - When Google rejected an account's sign-in while refreshing the widget, the widget removed the account from TaskMenu altogether. It now only signs that account out, so TaskMenu asks it to sign in again, and the other accounts' lists stay in the widget.

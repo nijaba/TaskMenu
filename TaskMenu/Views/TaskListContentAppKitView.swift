@@ -11,10 +11,24 @@ enum TaskListRowLayout {
     static let completedGroupRowHeight: CGFloat = 32
     static let completedSubtasksGroupRowHeight: CGFloat = 26
     static let subtaskComposerRowHeight: CGFloat = 32
+    static let taskRowHeight: CGFloat = 34
+    /// Tiny tier of the resizable window.
+    static let tinyTaskRowHeight: CGFloat = 24
+    static let dueDotSize: CGFloat = 7
 }
 
 @MainActor
 final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate {
+    /// Tiny tier: shorter rows with a due-date dot instead of the date text.
+    /// Rebuilds the rows, which the next render's animated diff would reuse.
+    var isTiny = false {
+        didSet {
+            guard isTiny != oldValue, hasRenderedOnce else { return }
+            outlineView.reloadData()
+            restoreExpansionState()
+        }
+    }
+
     var onOpenTask: ((TaskItem) -> Void)?
     var onToggleTask: ((TaskItem) -> Void)?
     var onDeleteTask: ((TaskItem) -> Void)?
@@ -30,6 +44,46 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
     /// (subtask title, parent task ID) committed from the inline subtask field.
     var onAddSubtask: ((String, String) -> Void)?
     var onCancelAddSubtask: (() -> Void)?
+    /// The selection changed (tasks in row order).
+    var onSelectionChange: (([TaskItem]) -> Void)?
+    /// Space with tasks selected.
+    var onToggleSelection: (([TaskItem]) -> Void)?
+    /// Delete with tasks selected.
+    var onDeleteSelection: (([TaskItem]) -> Void)?
+    /// The right-click menu for a row that is part of a multi-selection.
+    var selectionMenu: (([TaskItem]) -> NSMenu?)?
+    /// Keep the row selected when it opens (the editor beside the list).
+    var keepsSelectionWhenOpening = false
+    /// Return on the selected task; `onOpenTask` when nil.
+    var onActivateTask: ((TaskItem) -> Void)?
+
+    /// ⌘-click, ⇧-click and ⌘A; on in the resizable window only.
+    var allowsMultipleSelection: Bool {
+        get { outlineView.allowsMultipleSelection }
+        set { outlineView.allowsMultipleSelection = newValue }
+    }
+
+    /// Selected tasks in row order.
+    var selectedTasks: [TaskItem] {
+        outlineView.selectedRowIndexes.compactMap { row in
+            (outlineView.item(atRow: row) as? TaskOutlineNode)?.task
+        }
+    }
+
+    /// Selects the visible rows of these tasks (hidden ones are skipped).
+    func selectTasks(withIDs taskIDs: [String]) {
+        let rows = IndexSet(taskIDs.compactMap { id -> Int? in
+            guard let node = nodeByTaskID[id] else { return nil }
+            let row = outlineView.row(forItem: node)
+            return row >= 0 ? row : nil
+        })
+        outlineView.selectRowIndexes(rows, byExtendingSelection: false)
+    }
+
+    /// Re-rendering reloads rows, which drops the selection; it is put back
+    /// by task ID and the change is reported once, only if it differs.
+    private var isRestoringSelection = false
+    private var lastReportedSelectionIDs: [String] = []
 
     private static let taskDragType = NSPasteboard.PasteboardType("dev.crazytan.TaskMenu.task-drag")
 
@@ -124,6 +178,14 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
             && window != nil
             && !emptyStateWillChangeVisibility(appState: appState, pane: pane)
         lastRenderContextKey = contextKey
+
+        let selectedIDsBeforeRender = selectedTasks.map(\.id)
+        isRestoringSelection = true
+        defer {
+            selectTasks(withIDs: selectedIDsBeforeRender)
+            isRestoringSelection = false
+            reportSelectionIfChanged()
+        }
 
         if animated {
             applyAnimatedRender(
@@ -334,7 +396,10 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
         }
         outlineView.onActivateSelectedRow = { [weak self] in
             guard let self else { return }
-            self.openTask(atRow: self.outlineView.selectedRow)
+            self.openTask(atRow: self.outlineView.selectedRow, viaKeyboard: true)
+        }
+        outlineView.onSelectionCommand = { [weak self] command in
+            self?.handleSelectionCommand(command) ?? false
         }
         outlineView.registerForDraggedTypes([Self.taskDragType])
         outlineView.setDraggingSourceOperationMask(.move, forLocal: true)
@@ -362,21 +427,42 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
         } else if let parentID = node.completedSubtasksParentID {
             onToggleCompletedSubtasks?(parentID)
         } else if node.task != nil {
+            let modifiers = NSApp.currentEvent?.modifierFlags ?? []
+            guard TaskSelectionRules.opensOnClick(
+                modifiers: modifiers,
+                selectedCount: outlineView.selectedRowIndexes.count
+            ) else {
+                return
+            }
             openTask(atRow: row)
         }
+    }
+
+    private func reportSelectionIfChanged() {
+        let tasks = selectedTasks
+        let ids = tasks.map(\.id)
+        guard ids != lastReportedSelectionIDs else { return }
+        lastReportedSelectionIDs = ids
+        onSelectionChange?(tasks)
     }
 
     /// Deselects the row before opening so returning from the detail screen
     /// shows no lingering highlight. Arrow keys move the selection without
     /// opening; only clicks and Return-key activation navigate.
-    private func openTask(atRow row: Int) {
+    private func openTask(atRow row: Int, viaKeyboard: Bool = false) {
         guard let node = outlineView.item(atRow: row) as? TaskOutlineNode,
               let task = node.task
         else {
             return
         }
-        outlineView.deselectRow(row)
-        onOpenTask?(task)
+        if !keepsSelectionWhenOpening {
+            outlineView.deselectRow(row)
+        }
+        if viaKeyboard, let onActivateTask {
+            onActivateTask(task)
+        } else {
+            onOpenTask?(task)
+        }
     }
 
     /// Row context menu. "Add Subtask" is offered only where a subtask can
@@ -385,6 +471,11 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
     /// other task lists for top-level rows (open or completed); a subtask has
     /// no such item because it cannot leave its parent on its own.
     func contextMenu(forRow row: Int) -> NSMenu? {
+        if outlineView.selectedRowIndexes.count > 1,
+           outlineView.selectedRowIndexes.contains(row),
+           let menu = selectionMenu?(selectedTasks) {
+            return menu
+        }
         guard let node = outlineView.item(atRow: row) as? TaskOutlineNode,
               let entry = node.taskEntry
         else {
@@ -679,7 +770,7 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
     }
 
     func outlineView(_ outlineView: NSOutlineView, heightOfRowByItem item: Any) -> CGFloat {
-        guard let node = item as? TaskOutlineNode else { return 34 }
+        guard let node = item as? TaskOutlineNode else { return TaskListRowLayout.taskRowHeight }
         switch node.kind {
         case .completedGroup:
             return TaskListRowLayout.completedGroupRowHeight
@@ -688,13 +779,42 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
         case .subtaskComposer:
             return TaskListRowLayout.subtaskComposerRowHeight
         case .task:
-            return 34
+            return isTiny ? TaskListRowLayout.tinyTaskRowHeight : TaskListRowLayout.taskRowHeight
         }
     }
 
     func outlineView(_ outlineView: NSOutlineView, shouldSelectItem item: Any) -> Bool {
         guard let node = item as? TaskOutlineNode else { return false }
         return node.task != nil
+    }
+
+    func outlineViewSelectionDidChange(_ notification: Notification) {
+        guard !isRestoringSelection else { return }
+        reportSelectionIfChanged()
+    }
+
+    /// Space, Delete and Escape on a multi-selectable list (the window);
+    /// true when handled. The popover keeps its single-selection keys.
+    private func handleSelectionCommand(_ command: TaskListKeyboardCommands.Command) -> Bool {
+        guard outlineView.allowsMultipleSelection else { return false }
+        let tasks = selectedTasks
+        switch command {
+        case .open:
+            // Return opens one task; with several selected it does nothing.
+            return tasks.count > 1
+        case .toggleCompletion:
+            guard !tasks.isEmpty, let onToggleSelection else { return false }
+            onToggleSelection(tasks)
+            return true
+        case .delete:
+            guard !tasks.isEmpty, let onDeleteSelection else { return false }
+            onDeleteSelection(tasks)
+            return true
+        case .clearSelection:
+            guard !tasks.isEmpty else { return false }
+            outlineView.deselectAll(nil)
+            return true
+        }
     }
 
     func outlineViewItemWillExpand(_ notification: Notification) {
@@ -975,7 +1095,8 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
                 entry: entry,
                 isFlashing: entry.section == .active && flashingTaskIDs.contains(entry.task.id),
                 hasChildren: !node.children.isEmpty,
-                isCollapsed: collapsedTaskIDs.contains(entry.task.id)
+                isCollapsed: collapsedTaskIDs.contains(entry.task.id),
+                isTiny: isTiny
             )
             row.onToggle = { [weak self] in
                 self?.onToggleTask?(entry.task)
@@ -1294,12 +1415,14 @@ private final class TaskOutlineTaskCellView: NSTableCellView {
     private let isFlashing: Bool
     private let hasChildren: Bool
     private let isCollapsed: Bool
+    private let isTiny: Bool
 
-    init(entry: TaskListTaskEntry, isFlashing: Bool, hasChildren: Bool, isCollapsed: Bool) {
+    init(entry: TaskListTaskEntry, isFlashing: Bool, hasChildren: Bool, isCollapsed: Bool, isTiny: Bool = false) {
         self.entry = entry
         self.isFlashing = isFlashing
         self.hasChildren = hasChildren
         self.isCollapsed = isCollapsed
+        self.isTiny = isTiny
         super.init(frame: .zero)
         setup()
     }
@@ -1324,10 +1447,10 @@ private final class TaskOutlineTaskCellView: NSTableCellView {
             stack,
             to: self,
             insets: NSEdgeInsets(
-                top: 5,
+                top: isTiny ? 2 : 5,
                 left: TaskListRowLayout.leadingInset + CGFloat(entry.indentLevel) * TaskMenuMetrics.taskIndentWidth,
-                bottom: 5,
-                right: 14
+                bottom: isTiny ? 2 : 5,
+                right: isTiny ? 8 : 14
             )
         )
 
@@ -1337,7 +1460,7 @@ private final class TaskOutlineTaskCellView: NSTableCellView {
 
         let checkButton = TaskMenuActionButton(
             symbolName: entry.task.isCompleted ? "checkmark.circle.fill" : "circle",
-            pointSize: entry.indentLevel > 0 ? 16 : 18,
+            pointSize: isTiny ? 14 : (entry.indentLevel > 0 ? 16 : 18),
             weight: .regular,
             accessibilityDescription: entry.task.isCompleted
                 ? "Mark \(entry.task.title) incomplete"
@@ -1368,7 +1491,7 @@ private final class TaskOutlineTaskCellView: NSTableCellView {
 
         let title = TaskMenuAppKit.label(
             entry.task.title,
-            font: .systemFont(ofSize: entry.indentLevel > 0 ? 12.5 : 13),
+            font: .systemFont(ofSize: isTiny ? 12 : (entry.indentLevel > 0 ? 12.5 : 13)),
             color: entry.task.isCompleted ? .tertiaryLabelColor : .labelColor,
             lines: 1
         )
@@ -1406,11 +1529,15 @@ private final class TaskOutlineTaskCellView: NSTableCellView {
         }
 
         if let dueDate = entry.task.dueDate {
-            stack.addArrangedSubview(TaskMenuAppKit.label(
-                DateFormatting.relativeString(from: dueDate),
-                font: .systemFont(ofSize: 11),
-                color: dueDateColor(dueDate)
-            ))
+            if isTiny {
+                stack.addArrangedSubview(makeDueDot(for: dueDate))
+            } else {
+                stack.addArrangedSubview(TaskMenuAppKit.label(
+                    DateFormatting.relativeString(from: dueDate),
+                    font: .systemFont(ofSize: 11),
+                    color: dueDateColor(dueDate)
+                ))
+            }
         }
 
         if entry.isPending {
@@ -1424,6 +1551,27 @@ private final class TaskOutlineTaskCellView: NSTableCellView {
             marker.setContentCompressionResistancePriority(.required, for: .horizontal)
             stack.addArrangedSubview(marker)
         }
+    }
+
+    /// The tiny tier's stand-in for the due-date text: a dot in the same
+    /// color, with the date as its tooltip and accessibility label.
+    private func makeDueDot(for dueDate: Date) -> NSView {
+        let relative = DateFormatting.relativeString(from: dueDate)
+        let dot = NSView()
+        dot.identifier = NSUserInterfaceItemIdentifier("dueDateDot")
+        dot.translatesAutoresizingMaskIntoConstraints = false
+        dot.wantsLayer = true
+        dot.layer?.cornerRadius = TaskListRowLayout.dueDotSize / 2
+        dot.layer?.backgroundColor = dueDateColor(dueDate).cgColor
+        dot.toolTip = relative
+        dot.setAccessibilityElement(true)
+        dot.setAccessibilityRole(.image)
+        dot.setAccessibilityLabel("Due \(relative)")
+        NSLayoutConstraint.activate([
+            dot.widthAnchor.constraint(equalToConstant: TaskListRowLayout.dueDotSize),
+            dot.heightAnchor.constraint(equalToConstant: TaskListRowLayout.dueDotSize)
+        ])
+        return dot
     }
 
     private func makeDisclosureSlot() -> NSView {
@@ -1465,8 +1613,34 @@ private final class TaskOutlineTaskCellView: NSTableCellView {
     }
 }
 
-/// Keys that activate (open) the selected task row.
+/// Keys the task list handles itself.
 enum TaskListKeyboardCommands {
+    enum Command: Equatable {
+        /// Return: open the task (or focus the editor beside the list).
+        case open
+        /// Space: mark the selection done or not done.
+        case toggleCompletion
+        /// Delete or Forward Delete: delete the selection, after confirming.
+        case delete
+        /// Escape: clear the selection.
+        case clearSelection
+    }
+
+    static func command(forKeyCode keyCode: UInt16) -> Command? {
+        switch keyCode {
+        case returnKeyCode, keypadEnterKeyCode:
+            .open
+        case 49:
+            .toggleCompletion
+        case 51, 117:
+            .delete
+        case 53:
+            .clearSelection
+        default:
+            nil
+        }
+    }
+
     private static let returnKeyCode: UInt16 = 36
     private static let keypadEnterKeyCode: UInt16 = 76
 
@@ -1479,8 +1653,16 @@ enum TaskListKeyboardCommands {
 private final class TaskListOutlineView: NSOutlineView {
     var menuForRow: ((Int) -> NSMenu?)?
     var onActivateSelectedRow: (() -> Void)?
+    /// Selection keys; returns true when the list handled the key.
+    var onSelectionCommand: ((TaskListKeyboardCommands.Command) -> Bool)?
 
     override func keyDown(with event: NSEvent) {
+        let modifiers = event.modifierFlags.intersection([.command, .option, .control])
+        if modifiers.isEmpty,
+           let command = TaskListKeyboardCommands.command(forKeyCode: event.keyCode),
+           onSelectionCommand?(command) == true {
+            return
+        }
         if TaskListKeyboardCommands.isActivationKeyCode(event.keyCode), selectedRow >= 0 {
             onActivateSelectedRow?()
             return

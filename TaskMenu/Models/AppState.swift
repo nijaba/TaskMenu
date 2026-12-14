@@ -336,6 +336,84 @@ final class AppState {
     }
 
     /// Uses a solid popover surface for easier reading over other windows.
+    /// Whether the resizable window floats above other apps' windows.
+    /// Persisted; on by default.
+    var windowKeepsOnTop: Bool {
+        didSet {
+            userDefaults.set(windowKeepsOnTop, forKey: Constants.UserDefaults.windowKeepsOnTopKey)
+        }
+    }
+
+    /// The global show/hide-window shortcut; nil when the user cleared it.
+    /// Persisted; ⌥⇧⌘T until the user picks another.
+    private(set) var globalShortcut: GlobalShortcut?
+    /// Why the last change (or the launch registration) was refused, shown
+    /// under the Settings row; the previous shortcut stays in effect.
+    /// Cleared by the next success.
+    private(set) var globalShortcutRefusal: GlobalShortcutRefusal?
+    /// Another app holds the shortcut.
+    var isGlobalShortcutUnavailable: Bool { globalShortcutRefusal == .unavailable }
+    /// Non-nil once the app has asked for the shortcut to be live. Tests and
+    /// `--testing-window` never activate it, so they only store the setting.
+    private var globalShortcutHandler: (@MainActor () -> Void)?
+
+    /// Registers the saved shortcut so a press runs `onPress`. Called once at
+    /// launch by the menu bar app.
+    func activateGlobalShortcut(onPress: @escaping @MainActor () -> Void) {
+        globalShortcutHandler = onPress
+        guard let globalShortcut else { return }
+        globalShortcutRefusal = globalHotKeys.register(globalShortcut, onPress: onPress) ? nil : .unavailable
+    }
+
+    /// Changes the shortcut from Settings. nil clears it. A combination
+    /// without Command, Option or Control is ignored; one macOS uses itself,
+    /// or one another app holds, leaves the previous shortcut in place and
+    /// sets `globalShortcutRefusal`.
+    func setGlobalShortcut(_ shortcut: GlobalShortcut?) {
+        guard let shortcut else {
+            if globalShortcutHandler != nil {
+                globalHotKeys.unregister()
+            }
+            globalShortcut = nil
+            globalShortcutRefusal = nil
+            saveGlobalShortcut()
+            return
+        }
+        guard shortcut.hasRequiredModifier else { return }
+        guard !systemShortcuts.isReservedBySystem(shortcut) else {
+            globalShortcutRefusal = .usedByMacOS
+            return
+        }
+        if let handler = globalShortcutHandler {
+            guard globalHotKeys.register(shortcut, onPress: handler) else {
+                globalShortcutRefusal = .unavailable
+                return
+            }
+        }
+        globalShortcut = shortcut
+        globalShortcutRefusal = nil
+        saveGlobalShortcut()
+    }
+
+    /// Stored wrapped, so "no shortcut" is told apart from "never set".
+    private struct StoredGlobalShortcut: Codable {
+        let shortcut: GlobalShortcut?
+    }
+
+    private func saveGlobalShortcut() {
+        guard let data = try? JSONEncoder().encode(StoredGlobalShortcut(shortcut: globalShortcut)) else { return }
+        userDefaults.set(data, forKey: Constants.UserDefaults.globalShortcutKey)
+    }
+
+    private static func loadGlobalShortcut(from userDefaults: UserDefaults) -> GlobalShortcut? {
+        guard let data = userDefaults.data(forKey: Constants.UserDefaults.globalShortcutKey),
+              let stored = try? JSONDecoder().decode(StoredGlobalShortcut.self, from: data)
+        else {
+            return .defaultShortcut
+        }
+        return stored.shortcut
+    }
+
     var reduceTransparency: Bool {
         didSet {
             userDefaults.set(reduceTransparency, forKey: Constants.UserDefaults.reduceTransparencyKey)
@@ -926,6 +1004,8 @@ final class AppState {
     private let userDefaults: UserDefaults
     private let dueDateNotificationService: any DueDateNotificationServicing
     private let updateChecker: any UpdateChecking
+    private let globalHotKeys: any GlobalHotKeyRegistering
+    private let systemShortcuts: any SystemShortcutChecking
     /// Keeps the shared widget snapshot current. Every call site that
     /// touches it goes through `publishCatalogToWidget()`,
     /// `publishListToWidget(_:tasks:requestStartedAt:)`, or
@@ -1005,8 +1085,12 @@ final class AppState {
         accountProvider: (any GoogleAccountProviding)? = nil,
         accountSessions: [GoogleAccountSession]? = nil,
         currentAppVersion: String = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.0",
-        currentBuildCommit: String? = Bundle.main.infoDictionary?["GITCommitHash"] as? String
+        currentBuildCommit: String? = Bundle.main.infoDictionary?["GITCommitHash"] as? String,
+        globalHotKeys: any GlobalHotKeyRegistering = CarbonGlobalHotKeyService(),
+        systemShortcuts: any SystemShortcutChecking = CarbonSystemShortcuts()
     ) {
+        self.globalHotKeys = globalHotKeys
+        self.systemShortcuts = systemShortcuts
         self.authService = authService
         let liveAPI = api ?? GoogleTasksAPI(authService: authService)
         self.liveAPI = liveAPI
@@ -1055,7 +1139,11 @@ final class AppState {
             forKey: Constants.UserDefaults.sideBySideListsEnabledKey
         ) as? Bool ?? false
         self.reduceTransparency = userDefaults.bool(forKey: Constants.UserDefaults.reduceTransparencyKey)
-        self.accountProvider = accountProvider
+        self.windowKeepsOnTop = userDefaults.object(
+            forKey: Constants.UserDefaults.windowKeepsOnTopKey
+        ) as? Bool ?? true
+        self.globalShortcut = Self.loadGlobalShortcut(from: userDefaults)
+                self.accountProvider = accountProvider
         self.defaultAccountID = accountProvider?.defaultAccountID
         // Before the sessions: setting them assigns colors to new accounts.
         self.accountAppearances = AccountAppearanceStore.load(from: userDefaults)

@@ -5,7 +5,11 @@ final class TestingWindowController: NSWindowController {
     private let networkToggle: TestingWindowNetworkToggle?
     private var networkButton: NSButton?
 
-    init(appState: AppState, networkToggle: TestingWindowNetworkToggle? = nil) {
+    init(
+        appState: AppState,
+        networkToggle: TestingWindowNetworkToggle? = nil,
+        onOpenInWindow: (() -> Void)? = nil
+    ) {
         self.networkToggle = networkToggle
         let window = NSWindow(
             contentRect: NSRect(
@@ -31,7 +35,8 @@ final class TestingWindowController: NSWindowController {
             onRequestClose: {},
             onContentSizeChanged: { [weak self] size in
                 self?.resizeWindowContent(to: size)
-            }
+            },
+            onOpenInWindow: onOpenInWindow
         )
         if networkToggle != nil {
             addNetworkButton(to: window)

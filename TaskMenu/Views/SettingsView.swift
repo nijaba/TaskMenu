@@ -105,6 +105,8 @@ private final class SettingsViewController: NSViewController {
             _ = appState.menuBarCounterMode
             _ = appState.sideBySideListsEnabled
             _ = appState.reduceTransparency
+            _ = appState.globalShortcut
+            _ = appState.globalShortcutRefusal
             #if !APP_STORE_BUILD
             _ = appState.automaticUpdateChecksEnabled
             _ = appState.isCheckingForUpdates
@@ -232,7 +234,8 @@ private final class SettingsViewController: NSViewController {
                 onChange: { [appState] isOn in
                     appState.sideBySideListsEnabled = isOn
                 }
-            )
+            ),
+            windowShortcutRow()
         ]
 
         // No update loop to toggle in Mac App Store builds.
@@ -249,6 +252,25 @@ private final class SettingsViewController: NSViewController {
         #endif
 
         return section("General", views: [groupBox(rows: rows)])
+    }
+
+    /// Shows and hides the resizable window from any app. A refused
+    /// combination (macOS's own, or another app's) leaves the previous one
+    /// and says why under the title.
+    private func windowShortcutRow() -> NSView {
+        let recorder = ShortcutRecorderButton(
+            shortcut: appState.globalShortcut,
+            accessibilityLabel: "Window shortcut"
+        )
+        recorder.onChange = { [appState] shortcut in
+            appState.setGlobalShortcut(shortcut)
+        }
+        return settingRow(
+            title: "Window shortcut",
+            subtitle: appState.globalShortcutRefusal?.message,
+            subtitleColor: .systemRed,
+            control: recorder
+        )
     }
 
     #if APP_STORE_BUILD

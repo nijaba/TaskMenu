@@ -44,6 +44,8 @@ TaskMenu keeps your Google Tasks a click away while you work. Open a compact pop
 - Optional launch at login
 - Native Settings window with update checks, support links, and account controls
 - Two lists side by side, each with its own picker, filter, quick add, sort order, and editor
+- Optional resizable window that floats on every Space, shrinks to a tiny glanceable list, and toggles with a global shortcut (⌥⇧⌘T by default)
+- In the window: the task editor beside the list when wide, two lists side by side when wider, and multi-select with bulk Mark Done, Move and Delete
 - Create task lists and move tasks with their subtasks between lists
 - Drag-and-drop task reordering and nesting, plus sorting by due date
 - Optional menu bar count of open tasks or tasks due today, including overdue tasks

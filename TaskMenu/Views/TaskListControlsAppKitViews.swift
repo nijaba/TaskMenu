@@ -133,6 +133,7 @@ final class TaskListHeaderView: NSView {
             savedViews: offersSavedViews ? savedViews : nil, selectedViewID: selectedViewID
         )
         self.paneAccount = paneAccount
+        lastListTitle = listTitle
         listPopup.attributedTitle = headerTitle(listTitle: listTitle)
         renderAccountBadge()
         // The menu always ends with "New List…", so the picker stays usable
@@ -164,11 +165,17 @@ final class TaskListHeaderView: NSView {
         stack.alignment = .centerY
         stack.spacing = 4
         addSubview(stack)
-        TaskMenuAppKit.pin(
-            stack,
-            to: self,
-            insets: NSEdgeInsets(top: 9, left: 10, bottom: 8, right: 10)
-        )
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        let top = stack.topAnchor.constraint(equalTo: topAnchor, constant: Self.fullInsets.top)
+        let bottom = bottomAnchor.constraint(equalTo: stack.bottomAnchor, constant: Self.fullInsets.bottom)
+        stackTopConstraint = top
+        stackBottomConstraint = bottom
+        NSLayoutConstraint.activate([
+            top,
+            bottom,
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
+            trailingAnchor.constraint(equalTo: stack.trailingAnchor, constant: 10)
+        ])
 
         listPopup.isBordered = false
         listPopup.font = .systemFont(ofSize: 14)
@@ -197,10 +204,22 @@ final class TaskListHeaderView: NSView {
         stack.addArrangedSubview(accountBadgeView)
         stack.addArrangedSubview(listSwitcherContainer)
 
+        openTaskCountLabel.identifier = NSUserInterfaceItemIdentifier("openTaskCount")
+        openTaskCountLabel.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
+        openTaskCountLabel.textColor = .secondaryLabelColor
+        openTaskCountLabel.setAccessibilityLabel("Open tasks")
+        openTaskCountLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+        openTaskCountLabel.setContentHuggingPriority(.required, for: .horizontal)
+        openTaskCountLabel.isHidden = true
+        stack.addArrangedSubview(openTaskCountLabel)
+
         stack.addArrangedSubview(TaskMenuAppKit.spacer())
-        stack.addArrangedSubview(refreshControlContainer())
-        stack.addArrangedSubview(headerIconContainer(layoutButton))
-        stack.addArrangedSubview(headerIconContainer(sortButton))
+        fullLayoutOnlyViews = [
+            refreshControlContainer(),
+            headerIconContainer(layoutButton),
+            headerIconContainer(sortButton)
+        ]
+        fullLayoutOnlyViews.forEach(stack.addArrangedSubview)
         stack.addArrangedSubview(headerIconContainer(overflowButton))
 
         refreshButton.onPress = { [weak self] in
@@ -410,7 +429,7 @@ final class TaskListHeaderView: NSView {
         NSAttributedString(
             string: listTitle,
             attributes: [
-                .font: NSFont.systemFont(ofSize: 14),
+                .font: NSFont.systemFont(ofSize: isTiny ? 12 : 14),
                 .foregroundColor: NSColor.labelColor
             ]
         )
@@ -508,6 +527,54 @@ final class TaskListHeaderView: NSView {
 
     /// Builds the "…" menu. Kept separate from `showOverflowMenu()` so tests can
     /// inspect the items without popping a tracking menu.
+    /// The window entry at the top of the "…" menu.
+    enum WindowMenuItem: Equatable {
+        case none
+        /// In the popover: opens the resizable window.
+        case openInWindow
+        /// In the window: the Keep on Top setting, checked when on.
+        case keepOnTop(Bool)
+    }
+
+    var windowMenuItem: WindowMenuItem = .none
+    var onOpenInWindow: (() -> Void)?
+    var onToggleKeepOnTop: (() -> Void)?
+    /// Bulk items for the current multi-selection, listed first in "…".
+    var selectionMenuItems: (() -> [NSMenuItem])?
+    /// Tiny tier of the window: the list name, the open-task count and "…"
+    /// only. Refresh, sort and the two-list button come back when it grows.
+    var isTiny = false {
+        didSet {
+            guard isTiny != oldValue else { return }
+            updateTinyLayout()
+        }
+    }
+    var openTaskCount = 0 {
+        didSet { openTaskCountLabel.stringValue = "\(openTaskCount)" }
+    }
+    private let openTaskCountLabel = NSTextField(labelWithString: "0")
+    /// Header controls the tiny tier hides.
+    private var fullLayoutOnlyViews: [NSView] = []
+
+    private static let fullInsets = (top: CGFloat(9), bottom: CGFloat(8))
+    /// Tiny: about 29 pt tall instead of 41.
+    private static let tinyInsets = (top: CGFloat(3), bottom: CGFloat(2))
+    private var stackTopConstraint: NSLayoutConstraint?
+    private var stackBottomConstraint: NSLayoutConstraint?
+    private var lastListTitle = ""
+
+    private func updateTinyLayout() {
+        fullLayoutOnlyViews.forEach { $0.isHidden = isTiny }
+        openTaskCountLabel.isHidden = !isTiny
+        openTaskCountLabel.font = .monospacedDigitSystemFont(ofSize: isTiny ? 11 : 12, weight: .medium)
+        let insets = isTiny ? Self.tinyInsets : Self.fullInsets
+        stackTopConstraint?.constant = insets.top
+        stackBottomConstraint?.constant = insets.bottom
+        listPopup.controlSize = isTiny ? .small : .regular
+        listPopup.font = .systemFont(ofSize: isTiny ? 12 : 14)
+        listPopup.attributedTitle = headerTitle(listTitle: lastListTitle)
+    }
+
     func overflowMenu() -> NSMenu {
         let menu = NSMenu()
         menu.autoenablesItems = false
@@ -521,6 +588,29 @@ final class TaskListHeaderView: NSView {
             })
             menu.addItem(.separator())
         }
+        let selectionItems = selectionMenuItems?() ?? []
+        if !selectionItems.isEmpty {
+            selectionItems.forEach(menu.addItem)
+            menu.addItem(.separator())
+        }
+
+        switch windowMenuItem {
+        case .none:
+            break
+        case .openInWindow:
+            menu.addItem(ClosureMenuItem(title: "Open in Window") { [weak self] in
+                self?.onOpenInWindow?()
+            })
+            menu.addItem(.separator())
+        case let .keepOnTop(isOn):
+            let item = ClosureMenuItem(title: "Keep on Top") { [weak self] in
+                self?.onToggleKeepOnTop?()
+            }
+            item.state = isOn ? .on : .off
+            menu.addItem(item)
+            menu.addItem(.separator())
+        }
+
         menu.addItem(ClosureMenuItem(title: "Settings…") { [weak self] in
             self?.onOpenSettings?()
         })
