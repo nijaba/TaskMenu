@@ -802,6 +802,10 @@ final class AppState {
     /// True while Google's account chooser is open for Add Account.
     private(set) var isAddingAccount = false
 
+    /// Why the last Add Account or Sign In Again failed, for Settings >
+    /// Accounts (stub).
+    var accountErrorMessage: String? { nil }
+
     /// Opens Google's account chooser and adds the account picked, or, when
     /// it is already here, replaces its sign-in (how "Sign in again" works).
     func addAccount() async {
