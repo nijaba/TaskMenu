@@ -246,6 +246,64 @@ final class AppStateMultiAccountOfflineTests: XCTestCase {
         XCTAssertEqual(writesB, ["update tb1 Write the report"])
     }
 
+    func testAnOldQueueNamingNoKnownAccountIsKeptForLater() async {
+        editStore.snapshots[nil] = PendingEditSnapshot(
+            accountEmail: "third@example.com",
+            queue: queuedRename("tc1", in: "c1", from: "Plan trip", to: "Plan the trip"),
+            conflicts: []
+        )
+
+        let state = makeState()
+
+        XCTAssertEqual(state.pendingEditCount, 0, "no account here owns it")
+        XCTAssertNotNil(editStore.snapshots[nil] ?? nil, "unsynced edits are never deleted unread")
+    }
+
+    func testAnOldQueueMovesToItsAccountWhenThatAccountIsAdded() async throws {
+        let accountC = "100000000000000000033"
+        editStore.snapshots[nil] = PendingEditSnapshot(
+            accountEmail: "third@example.com",
+            queue: queuedRename("tc1", in: "c1", from: "Plan trip", to: "Plan the trip"),
+            conflicts: []
+        )
+        let apiC = ServerTasksAPI(taskLists: [T.list("c1", "Home")], tasksByListID: ["c1": [T.task("tc1", "Plan trip")]])
+        await apiA.setOffline(true)
+        await apiB.setOffline(true)
+        await apiC.setOffline(true)
+        monitor.send(false)
+        let provider = FakeGoogleAccountProvider(accountOrder: [D.accountA, D.accountB], defaultAccountID: D.accountA)
+        provider.nextSignIn = GoogleAccountSession(accountID: accountC, email: "third@example.com", api: apiC)
+        let state = makeState(provider: provider)
+
+        await state.addAccount()
+
+        XCTAssertEqual(state.pendingEditCount, 1)
+        XCTAssertNil(editStore.snapshots[nil] ?? nil)
+        XCTAssertEqual(editStore.snapshots[accountC]?.queue.edits.map(\.accountID), [accountC])
+    }
+
+    func testAnOldQueueJoinsItsAccountsQueueInsteadOfReplacingIt() async throws {
+        await apiA.setOffline(true)
+        await apiB.setOffline(true)
+        monitor.send(false)
+        editStore.snapshots[D.accountB] = PendingEditSnapshot(
+            accountEmail: D.emailB,
+            queue: queuedRename("tb1", in: "b1", from: "Write report", to: "Write the report"),
+            conflicts: []
+        )
+        editStore.snapshots[nil] = PendingEditSnapshot(
+            accountEmail: D.emailB,
+            queue: queuedRename("tb2", in: "b1", from: "Send invoice", to: "Send the invoice"),
+            conflicts: []
+        )
+
+        let state = makeState()
+
+        XCTAssertEqual(state.pendingEditCount, 2, "neither queue is lost")
+        XCTAssertNil(editStore.snapshots[nil] ?? nil)
+        XCTAssertEqual(Set(editStore.snapshots[D.accountB]?.queue.edits.compactMap(\.taskID) ?? []), ["tb1", "tb2"])
+    }
+
     func testAConflictIsCheckedAgainstItsOwnAccount() async throws {
         let state = await makeOfflineState()
         try await rename("tb1", in: "b1", to: "Write the report", state: state)
