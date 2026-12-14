@@ -13,6 +13,7 @@
 - Wide window layout (560 pt and wider): the task editor sits beside the list and follows the selection; switching tasks keeps what was typed, Return moves into the editor, and Done saves.
 - Two lists in the window from 800 pt wide when side by side is on, each with its own list picker; with it off, the window keeps the wide layout.
 - Multi-select in the window: ⌘-click, ⇧-click and ⌘A. With two or more tasks selected, a bar offers Mark Done, Mark Not Done, Move to and Delete (one confirmation naming the count); in the tiny layout the same actions are in "…" and the right-click menu. Space marks the selection done or not done, Delete deletes it after confirming, and Escape clears it. When some tasks fail, the error says how many. The popover keeps single selection.
+- Task rows show a one-line preview of the task's notes under the title, with a Settings switch to turn it off.
 
 ## v1.7.0 (2026-10-19)
 

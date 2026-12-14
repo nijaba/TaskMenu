@@ -47,6 +47,7 @@ Unit tests cover model behavior, app state, services, pure view helpers, and app
 - `MultiSelectTests.swift` - multi-select in the window: selection rules and key commands, row-order selection surviving a refresh, ⌘A, `--select`, the action bar and its actions, one delete confirmation with the count, bulk items in tiny's "…" and the right-click menu, and Space, Delete, Escape and Return on a selection.
 - `WideEditorTests.swift` - the editor beside the list: placeholder, following the selection, its width and place, saving typed changes on switch, Done, Return focusing the title, and leaving wide.
 - `WindowTestSupport.swift` - `FakeGlobalHotKeyService`, `FakeSystemShortcuts`, `FakeActivationPolicy`, isolated defaults, signed-in demo state and view-finding helpers for the window tests.
+- `TaskNotesPreviewTests.swift` - the grey notes preview under task titles: whitespace collapsing, lines per row (completed tasks included), row heights, the "Show notes in the task list" setting and its Settings switch, and rendered rows, including a notes edit on the animated render path.
 - `SettingsSideBySideRowTests.swift` - the "Show two lists side by side" switch in Settings › General: present, mirrors `AppState.sideBySideListsEnabled`, and writes it back.
 
 ## Test Doubles

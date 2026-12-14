@@ -928,6 +928,7 @@ final class TaskListAppKitViewController: NSViewController {
             _ = pane.sortOrder
             _ = appState.sideBySideListsEnabled
             _ = appState.windowKeepsOnTop
+            _ = appState.notesPreviewEnabled
         } onChange: { [weak self] in
             self?.renderListScreen()
         }

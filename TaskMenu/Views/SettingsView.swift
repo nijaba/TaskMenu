@@ -101,6 +101,7 @@ private final class SettingsViewController: NSViewController {
             _ = appState.dueDateNotificationsEnabled
             _ = appState.menuBarCounterMode
             _ = appState.sideBySideListsEnabled
+            _ = appState.notesPreviewEnabled
             _ = appState.reduceTransparency
             _ = appState.globalShortcut
             _ = appState.globalShortcutRefusal
@@ -223,6 +224,13 @@ private final class SettingsViewController: NSViewController {
                 isOn: appState.reduceTransparency,
                 onChange: { [appState] isOn in
                     appState.reduceTransparency = isOn
+                }
+            ),
+            switchRow(
+                title: "Show notes in the task list",
+                isOn: appState.notesPreviewEnabled,
+                onChange: { [appState] isOn in
+                    appState.notesPreviewEnabled = isOn
                 }
             ),
             switchRow(

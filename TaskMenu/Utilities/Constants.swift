@@ -60,6 +60,7 @@ enum Constants {
         static let windowKeepsOnTopKey = "windowKeepsOnTop"
         /// Global show/hide-window shortcut, JSON; an explicit nil means none.
         static let globalShortcutKey = "globalShortcut"
+        static let notesPreviewEnabledKey = "notesPreviewEnabled"
         /// Last list each pane showed, restored on launch when it still exists.
         static let primarySelectedListIdKey = "primarySelectedListId"
         static let secondarySelectedListIdKey = "secondarySelectedListId"
