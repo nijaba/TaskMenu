@@ -274,8 +274,13 @@ struct TaskListWidgetConfigurationIntent: WidgetConfigurationIntent {
     var sortReversed: Bool
 
     /// A saved view keeps its own sort, so its widget shows only "Show".
+    /// The "view:" must stay a string literal: Xcode extracts this summary
+    /// into the extension's metadata at build time and drops any other
+    /// expression, which leaves Edit Widget saying "Unable to Load"
+    /// (`TaskWidgetIntentMetadataTests`). It matches
+    /// `TaskWidgetSource.viewIdentifierPrefix`.
     static var parameterSummary: some ParameterSummary {
-        When(\.$show, identifier: .hasPrefix, TaskWidgetSource.viewIdentifierPrefix) {
+        When(\.$show, identifier: .hasPrefix, "view:") {
             Summary("Show \(\.$show)")
         } otherwise: {
             Summary("Show \(\.$show)") {
