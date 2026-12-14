@@ -215,6 +215,8 @@ final class AppState {
             // Nothing was fetched while it was on: fetch now, as a launch
             // with a connection would.
             if !forcesOffline, isNetworkPathSatisfied, isSignedIn, !isDemoMode {
+                // The saved-copy strip it showed; a failed load sets it again.
+                errorMessage = nil
                 Task { [weak self] in
                     await self?.loadTaskLists()
                 }
@@ -1347,8 +1349,14 @@ final class AppState {
                 hasCompletedInitialTaskLoad = true
             }
         }
-        // Debug "Force Offline": Google is not asked; the saved copy stays.
-        if isPathForcedDown, !isDemoMode { return }
+        // Debug "Force Offline": Google is not asked; the saved copy stays,
+        // with the strip a launch with no connection shows.
+        if isPathForcedDown, !isDemoMode {
+            if let savedTasksDate {
+                errorMessage = Self.offlineMessage(savedAt: savedTasksDate, now: currentDate())
+            }
+            return
+        }
         if isMultiAccount {
             await loadTaskListsFromEveryAccount()
             return
