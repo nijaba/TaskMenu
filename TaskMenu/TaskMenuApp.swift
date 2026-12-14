@@ -628,7 +628,7 @@ private actor TestingWindowTasksAPI: TasksAPIProtocol {
                 task("due-child-completed", "Completed subtask due yesterday", status: .completed, dueInDays: -1, parent: "due-parent", position: 2),
                 task("due-overdue", "Standalone overdue by a week", dueInDays: -7, position: 1),
                 task("due-future", "Standalone due in two weeks", dueInDays: 14, position: 2),
-                task("due-today", "Standalone due today", notes: "A long note that runs past the edge of the row so the preview has to end with an ellipsis instead of wrapping.", dueInDays: 0, position: 3),
+                task("due-today", "Standalone due today", notes: "A long note that runs past the edge of the row, so the preview ends with an ellipsis in the popover and wraps onto more lines in a wide window.", dueInDays: 0, position: 3),
                 task("due-none", "Standalone without a due date", position: 4),
                 task("due-completed-root", "Completed root due last week", status: .completed, dueInDays: -7, position: 5)
             ],
