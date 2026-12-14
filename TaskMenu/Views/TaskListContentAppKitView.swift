@@ -120,6 +120,15 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
     private var flashingTaskIDs: Set<String> = []
     private var suppressExpansionCallbacks = false
     private var hasRenderedOnce = false
+    /// Preview lines under each task title: 1 while the setting is on, 0
+    /// when it is off.
+    private var notesPreviewMaxLines = 1
+
+    /// Preview lines under a task's title: none in the tiny tier, whose rows
+    /// are one short line.
+    private func notesPreviewLines(for task: TaskItem) -> Int {
+        isTiny ? 0 : TaskRowNotesPreviewLayout.lineCount(for: task, maxLines: notesPreviewMaxLines)
+    }
     /// Identifies the list/search/sort context of the last render; a context
     /// switch (different list, search keystroke, sort change) re-renders
     /// without row animations.
@@ -177,7 +186,10 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
         viewListIDByTaskID = savedView == nil ? nil : pane.viewListIDByTaskID
 
         let viewKey = savedView.map { "\($0.id)|\($0.sort.rawValue)|\($0.showsCompleted)" } ?? ""
-        let contextKey = "\(pane.selectedListId ?? "")|\(viewKey)|\(pane.searchText)|\(pane.sortOrder.rawValue)"
+        notesPreviewMaxLines = appState.notesPreviewEnabled ? 1 : 0
+        // The preview line count is in the key so turning previews on or off
+        // reloads every row (and its height) instead of diffing.
+        let contextKey = "\(pane.selectedListId ?? "")|\(viewKey)|\(pane.searchText)|\(pane.sortOrder.rawValue)|\(notesPreviewMaxLines)"
         let animated = hasRenderedOnce
             && contextKey == lastRenderContextKey
             && window != nil
@@ -301,12 +313,19 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
             suppressExpansionCallbacks = false
         }
 
-        // Refresh rows whose content changed (titles, counts, chevrons, ...).
+        // Refresh rows whose content changed (titles, notes, counts,
+        // chevrons, ...). A notes edit can add or remove the preview line, so
+        // their heights are re-read too.
+        var changedRows = IndexSet()
         for node in keptNodes where previousSignatures[node.key] != node.signature {
             let row = outlineView.row(forItem: node)
             if row >= 0 {
+                changedRows.insert(row)
                 outlineView.reloadData(forRowIndexes: IndexSet(integer: row), columnIndexes: IndexSet(integer: 0))
             }
+        }
+        if !changedRows.isEmpty {
+            outlineView.noteHeightOfRows(withIndexesChanged: changedRows)
         }
     }
 
@@ -786,8 +805,9 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
             return TaskListRowLayout.completedSubtasksGroupRowHeight
         case .subtaskComposer:
             return TaskListRowLayout.subtaskComposerRowHeight
-        case .task:
-            return isTiny ? TaskListRowLayout.tinyTaskRowHeight : TaskListRowLayout.taskRowHeight
+        case .task(let entry):
+            if isTiny { return TaskListRowLayout.tinyTaskRowHeight }
+            return TaskRowNotesPreviewLayout.rowHeight(previewLines: notesPreviewLines(for: entry.task))
         }
     }
 
@@ -1104,7 +1124,8 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
                 isFlashing: entry.section == .active && flashingTaskIDs.contains(entry.task.id),
                 hasChildren: !node.children.isEmpty,
                 isCollapsed: collapsedTaskIDs.contains(entry.task.id),
-                isTiny: isTiny
+                isTiny: isTiny,
+                notesPreviewLines: notesPreviewLines(for: entry.task)
             )
             row.onToggle = { [weak self] in
                 self?.onToggleTask?(entry.task)
@@ -1201,7 +1222,8 @@ private final class TaskOutlineNode: NSObject {
             return "composer|\(parentID)|\(indentLevel)"
         case .task(let entry):
             let due = entry.task.due ?? ""
-            return "task|\(entry.task.title)|\(entry.task.isCompleted)|\(due)|\(entry.indentLevel)|\(entry.section)|\(children.isEmpty)|\(isCollapsed)|\(entry.isPending)|\(entry.listTag ?? "")|\(entry.account.map { "\($0.iconName ?? "")\($0.colorHex ?? "")" } ?? "")"
+            let notes = taskNotesPreview(for: entry.task) ?? ""
+            return "task|\(entry.task.title)|\(notes)|\(entry.task.isCompleted)|\(due)|\(entry.indentLevel)|\(entry.section)|\(children.isEmpty)|\(isCollapsed)|\(entry.isPending)|\(entry.listTag ?? "")|\(entry.account.map { "\($0.iconName ?? "")\($0.colorHex ?? "")" } ?? "")"
         }
     }
 
@@ -1428,13 +1450,22 @@ private final class TaskOutlineTaskCellView: NSTableCellView {
     private let hasChildren: Bool
     private let isCollapsed: Bool
     private let isTiny: Bool
+    private let notesPreviewLines: Int
 
-    init(entry: TaskListTaskEntry, isFlashing: Bool, hasChildren: Bool, isCollapsed: Bool, isTiny: Bool = false) {
+    init(
+        entry: TaskListTaskEntry,
+        isFlashing: Bool,
+        hasChildren: Bool,
+        isCollapsed: Bool,
+        isTiny: Bool = false,
+        notesPreviewLines: Int = 0
+    ) {
         self.entry = entry
         self.isFlashing = isFlashing
         self.hasChildren = hasChildren
         self.isCollapsed = isCollapsed
         self.isTiny = isTiny
+        self.notesPreviewLines = notesPreviewLines
         super.init(frame: .zero)
         setup()
     }
@@ -1455,16 +1486,28 @@ private final class TaskOutlineTaskCellView: NSTableCellView {
         stack.alignment = .centerY
         stack.spacing = 9
         addSubview(stack)
-        TaskMenuAppKit.pin(
-            stack,
-            to: self,
-            insets: NSEdgeInsets(
-                top: isTiny ? 2 : 5,
-                left: TaskListRowLayout.leadingInset + CGFloat(entry.indentLevel) * TaskMenuMetrics.taskIndentWidth,
-                bottom: isTiny ? 2 : 5,
-                right: isTiny ? 8 : 14
-            )
+        let insets = NSEdgeInsets(
+            top: isTiny ? 2 : 5,
+            left: TaskListRowLayout.leadingInset + CGFloat(entry.indentLevel) * TaskMenuMetrics.taskIndentWidth,
+            bottom: isTiny ? 2 : 5,
+            right: isTiny ? 8 : 14
         )
+        let preview = notesPreviewLines > 0 ? taskNotesPreview(for: entry.task) : nil
+        if preview == nil {
+            TaskMenuAppKit.pin(stack, to: self, insets: insets)
+        } else {
+            // The title line keeps the height it has without a preview; the
+            // preview hangs below it.
+            stack.translatesAutoresizingMaskIntoConstraints = false
+            NSLayoutConstraint.activate([
+                stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: insets.left),
+                stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -insets.right),
+                stack.topAnchor.constraint(equalTo: topAnchor, constant: insets.top),
+                stack.heightAnchor.constraint(
+                    equalToConstant: TaskRowNotesPreviewLayout.baseRowHeight - insets.top - insets.bottom
+                )
+            ])
+        }
 
         let disclosureSlot = makeDisclosureSlot()
         stack.addArrangedSubview(disclosureSlot)
@@ -1568,6 +1611,10 @@ private final class TaskOutlineTaskCellView: NSTableCellView {
             marker.setContentCompressionResistancePriority(.required, for: .horizontal)
             stack.addArrangedSubview(marker)
         }
+
+        if let preview {
+            addNotesPreview(preview, below: stack, alignedWith: title, trailingInset: insets.right)
+        }
     }
 
     /// The tiny tier's stand-in for the due-date text: a dot in the same
@@ -1589,6 +1636,35 @@ private final class TaskOutlineTaskCellView: NSTableCellView {
             dot.heightAnchor.constraint(equalToConstant: TaskListRowLayout.dueDotSize)
         ])
         return dot
+
+    }
+
+    /// Grey notes under the title, dimmed further on completed tasks like
+    /// their struck-through title. Hovering shows the notes in full.
+    private func addNotesPreview(
+        _ text: String,
+        below titleLine: NSView,
+        alignedWith title: NSView,
+        trailingInset: CGFloat
+    ) {
+        let label = TaskMenuAppKit.label(
+            text,
+            font: .systemFont(ofSize: TaskRowNotesPreviewLayout.fontSize),
+            color: entry.task.isCompleted ? .tertiaryLabelColor : .secondaryLabelColor,
+            lines: notesPreviewLines
+        )
+        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        label.toolTip = entry.task.notes?.trimmingCharacters(in: .whitespacesAndNewlines)
+        label.setAccessibilityLabel("Notes: \(text)")
+        addSubview(label)
+        NSLayoutConstraint.activate([
+            label.topAnchor.constraint(
+                equalTo: titleLine.bottomAnchor,
+                constant: -TaskRowNotesPreviewLayout.titleOverlap
+            ),
+            label.leadingAnchor.constraint(equalTo: title.leadingAnchor),
+            label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -trailingInset)
+        ])
     }
 
     private func makeDisclosureSlot() -> NSView {

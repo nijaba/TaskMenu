@@ -836,10 +836,10 @@ private actor TestingWindowTasksAPI: TasksAPIProtocol {
         func task(
             _ id: String,
             _ title: String,
+            notes: String? = nil,
             status: TaskItem.TaskStatus = .needsAction,
             dueInDays: Int? = nil,
             parent: String? = nil,
-            notes: String? = nil,
             position: Int,
             updatedHoursAgo: Int? = nil
         ) -> TaskItem {
@@ -892,8 +892,8 @@ private actor TestingWindowTasksAPI: TasksAPIProtocol {
 
         return [
             "seeded-list": [
-                task("active-parent", "Active parent with subtasks", position: 0),
-                task("active-child", "Active subtask aligned left", parent: "active-parent", position: 0),
+                task("active-parent", "Active parent with subtasks", notes: "Notes preview: line breaks\ncollapse into spaces.", position: 0),
+                task("active-child", "Active subtask aligned left", notes: "Subtask notes line up with the subtask title.", parent: "active-parent", position: 0),
                 task("delete-target", "Right click delete target", position: 1),
                 task("active-standalone", "Another active task", position: 2),
                 task(
@@ -902,7 +902,7 @@ private actor TestingWindowTasksAPI: TasksAPIProtocol {
                     notes: "Reference: https://developers.google.com/tasks/reference/rest\nQuestions to support@example.com",
                     position: 3
                 ),
-                task("completed-root", "Completed root task", status: .completed, position: 4),
+                task("completed-root", "Completed root task", notes: "Completed notes are dimmed.", status: .completed, position: 4),
                 task("completed-child", "Completed subtask aligned left", status: .completed, parent: "active-parent", position: 1)
             ],
             "seeded-due-dates": [
@@ -912,7 +912,7 @@ private actor TestingWindowTasksAPI: TasksAPIProtocol {
                 task("due-child-completed", "Completed subtask due yesterday", status: .completed, dueInDays: -1, parent: "due-parent", position: 2),
                 task("due-overdue", "Standalone overdue by a week", dueInDays: -7, position: 1, updatedHoursAgo: 200),
                 task("due-future", "Standalone due in two weeks", dueInDays: 14, position: 2, updatedHoursAgo: 2),
-                task("due-today", "Standalone due today", dueInDays: 0, position: 3, updatedHoursAgo: 72),
+                task("due-today", "Standalone due today", notes: "A long note that runs past the edge of the row so the preview has to end with an ellipsis instead of wrapping.", dueInDays: 0, position: 3, updatedHoursAgo: 72),
                 task("due-none", "Standalone without a due date", position: 4, updatedHoursAgo: 9),
                 task("due-completed-root", "Completed root due last week", status: .completed, dueInDays: -7, position: 5, updatedHoursAgo: 400)
             ],

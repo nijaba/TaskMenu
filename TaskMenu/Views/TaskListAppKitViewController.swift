@@ -1231,6 +1231,7 @@ final class TaskListAppKitViewController: NSViewController {
             _ = appState.forcesOffline
             #endif
             _ = appState.windowKeepsOnTop
+            _ = appState.notesPreviewEnabled
         } onChange: { [weak self] in
             self?.renderListScreen()
         }

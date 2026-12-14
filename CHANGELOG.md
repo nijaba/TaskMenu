@@ -28,10 +28,11 @@
 - Clickable links in tasks: web addresses (`https://…`, `www.…`) and email addresses in a task's title or notes show as links. Click one in the task list or in the task editor's notes to open it in your browser or mail app; clicking elsewhere on the row still opens the task, and editing shows the plain text.
 - Sort by last modified, newest change first.
 - Reverse order option in the Sort menu, for every sort and per side-by-side pane; the widget's sort settings gain both.
-
 - Saved views can also sort by Last modified and reverse their order; both are saved with the view.
 - Settings export and import also carry each list's Reverse order, Keep on Top, the window shortcut and the wide window's editor width.
 - With two or more accounts, the desktop widget's header shows the list's account icon in its color.
+- Task rows show a one-line preview of the task's notes under the title, with a Settings switch to turn it off.
+
 ### Fixed
 - Settings keeps its scroll position when you change a setting instead of jumping back to the top.
 - Subtasks shown in a task's edit screen can now be edited: clicking one opens its own editor, and Back returns to the parent task (#15).

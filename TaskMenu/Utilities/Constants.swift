@@ -65,6 +65,8 @@ enum Constants {
         static let windowEditorFractionKey = "windowEditorFraction"
         /// Global show/hide-window shortcut, JSON; an explicit nil means none.
         static let globalShortcutKey = "globalShortcut"
+        /// Task rows show a one-line preview of the notes.
+        static let notesPreviewEnabledKey = "notesPreviewEnabled"
         /// Last list each pane showed, restored on launch when it still exists.
         static let primarySelectedListIdKey = "primarySelectedListId"
         static let secondarySelectedListIdKey = "secondarySelectedListId"
