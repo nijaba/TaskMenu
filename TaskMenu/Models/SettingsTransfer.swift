@@ -35,6 +35,7 @@ struct AppSettings: Codable, Sendable, Equatable {
     var windowKeepsOnTop: Bool?
     var globalShortcut: GlobalShortcutSetting?
     var windowEditorFraction: Double?
+    var notesPreviewEnabled: Bool?
 }
 
 /// The window shortcut in a settings file: a shortcut, or none (JSON null)

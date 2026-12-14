@@ -171,4 +171,32 @@ final class SettingsTransferWindowTests: XCTestCase {
         XCTAssertEqual(state.applySettingsImport(preview), 1)
         XCTAssertEqual(state.windowEditorFraction, 0.4, accuracy: 0.0001)
     }
+
+    // MARK: Notes previews
+
+    func testTheNotesPreviewSwitchExportsAndRoundTrips() throws {
+        XCTAssertEqual(store().currentAppSettings.notesPreviewEnabled, true)
+        userDefaults.set(false, forKey: Constants.UserDefaults.notesPreviewEnabledKey)
+        let app = try appSection(SettingsTransfer.exportJSON(store().currentAppSettings, now: fixedNow))
+        XCTAssertEqual(app["notesPreviewEnabled"] as? Bool, false)
+
+        let otherSuite = suiteName + ".notes"
+        let other = try XCTUnwrap(UserDefaults(suiteName: otherSuite))
+        defer { other.removePersistentDomain(forName: otherSuite) }
+        let preview = try SettingsTransfer.preview(SettingsTransfer.exportJSON(store().currentAppSettings, now: fixedNow), against: store(other))
+        XCTAssertTrue(preview.text.contains("Will change: Notes in the task list: On → Off"), preview.text)
+        SettingsTransfer.apply(preview, to: store(other))
+        XCTAssertEqual(other.object(forKey: Constants.UserDefaults.notesPreviewEnabledKey) as? Bool, false)
+    }
+
+    func testApplyingTheNotesPreviewSwitchUpdatesTheRunningApp() throws {
+        let state = AppState(
+            authService: GoogleAuthService(keychain: InMemoryKeychainService()),
+            userDefaults: userDefaults,
+            dueDateNotificationService: TestDueDateNotificationService()
+        )
+        let preview = try state.previewSettingsImport(file(#"{"notesPreviewEnabled": false}"#))
+        XCTAssertEqual(state.applySettingsImport(preview), 1)
+        XCTAssertFalse(state.notesPreviewEnabled)
+    }
 }
