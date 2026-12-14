@@ -53,7 +53,8 @@ enum TaskWidgetCompletionCoordinator {
         taskID: String,
         store: TaskWidgetSnapshotStore,
         keychain: any KeychainServiceProtocol,
-        api: any TasksAPIProtocol
+        api: any TasksAPIProtocol,
+        accountID: String? = nil
     ) async -> TaskWidgetCompletionOutcome {
         let snapshot = store.read()
         guard snapshot.authentication == .signedIn else {

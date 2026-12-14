@@ -158,6 +158,12 @@ struct TaskWidgetSnapshotStore: Sendable {
         return accepted
     }
 
+    /// Records which account each list belongs to (stub).
+    func setAccountIDs(_ accountIDsByListID: [String: String]) throws {}
+
+    /// Drops one account's lists (stub).
+    func removeLists(ofAccount accountID: String, defaultAccountID: String?) throws {}
+
     // MARK: Coordinated I/O primitives
 
     /// Runs `transform` against the current on-disk snapshot (or `.empty()`

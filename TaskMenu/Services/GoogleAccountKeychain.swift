@@ -141,6 +141,9 @@ struct GoogleAccountKeychain: Sendable {
         }
     }
 
+    /// Deletes one account's tokens (stub).
+    func expireTokens(of accountID: String) throws {}
+
     /// Clears whatever `activeLocation()` reads from.
     func clearActiveCredentials() throws {
         try clear(activeLocation())

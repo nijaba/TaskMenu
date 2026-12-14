@@ -2,7 +2,7 @@ import XCTest
 @testable import TaskMenu
 
 /// The widget reads and refreshes the default account's Keychain items, and
-/// a definitive rejection removes only that account.
+/// a definitive rejection expires only that account's tokens.
 final class WidgetAccountKeychainTests: XCTestCase {
     private typealias F = AccountKeychainFixtures
 
@@ -68,7 +68,9 @@ final class WidgetAccountKeychainTests: XCTestCase {
         XCTAssertNil(try keychain.readString(key: F.accessKey))
     }
 
-    func testADefinitiveRejectionRemovesOnlyTheDefaultAccount() async throws {
+    /// The account stays listed, as in the app, so TaskMenu can show it as
+    /// needing to sign in again instead of losing it.
+    func testADefinitiveRejectionExpiresOnlyTheDefaultAccount() async throws {
         let keychain = try twoAccounts(defaultExpired: true)
         MockURLProtocol.requestHandler = { request in
             let response = HTTPURLResponse(url: request.url!, statusCode: 400, httpVersion: nil, headerFields: nil)!
@@ -82,7 +84,8 @@ final class WidgetAccountKeychainTests: XCTestCase {
 
         XCTAssertNil(try keychain.readString(key: F.accountKey(F.refreshKey, F.second)))
         XCTAssertEqual(try keychain.readString(key: F.accountKey(F.refreshKey, F.first)), "refresh-\(F.first)")
-        XCTAssertEqual(F.readIndex(keychain)?.accountIDs, [F.first])
+        XCTAssertEqual(F.readIndex(keychain)?.accountIDs, [F.first, F.second])
+        XCTAssertNotNil(try keychain.read(key: F.accountKey(F.profileKey, F.second)))
     }
 
     func testTimelineAuthRejectionRemovesOnlyTheDefaultAccount() async throws {

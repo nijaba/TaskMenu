@@ -60,6 +60,7 @@ enum TaskWidgetTimelineLoader {
         store: TaskWidgetSnapshotStore,
         keychain: any KeychainServiceProtocol,
         api: any TasksAPIProtocol,
+        accountID: String? = nil,
         now: Date = Date(),
         calendar: Calendar = .current
     ) async -> TaskWidgetEntryContent {

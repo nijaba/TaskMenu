@@ -21,7 +21,8 @@ actor WidgetGoogleAccessTokenProvider: AccessTokenProviding {
     ///   - refresher: The shared refresh-token request/response policy.
     init(
         keychain: any KeychainServiceProtocol = KeychainService(accessGroup: SharedConstants.keychainAccessGroup),
-        refresher: GoogleTokenRefresher = GoogleTokenRefresher()
+        refresher: GoogleTokenRefresher = GoogleTokenRefresher(),
+        accountID: String? = nil
     ) {
         self.keychain = keychain
         self.refresher = refresher

@@ -69,19 +69,25 @@ struct TaskWidgetListSnapshot: Codable, Sendable, Equatable, Identifiable {
     /// that started earlier can be rejected even if it completes later.
     var refreshStartedAt: Date?
     var tasks: [TaskWidgetTaskSnapshot]
+    /// The Google account (stable ID, never the email) the list belongs to.
+    /// `nil` in snapshots written before several accounts, read as the
+    /// default account's.
+    var accountID: String?
 
     init(
         id: String,
         title: String,
         refreshedAt: Date? = nil,
         refreshStartedAt: Date? = nil,
-        tasks: [TaskWidgetTaskSnapshot] = []
+        tasks: [TaskWidgetTaskSnapshot] = [],
+        accountID: String? = nil
     ) {
         self.id = id
         self.title = title
         self.refreshedAt = refreshedAt
         self.refreshStartedAt = refreshStartedAt
         self.tasks = tasks
+        self.accountID = accountID
     }
 }
 

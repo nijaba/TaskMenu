@@ -42,4 +42,14 @@ enum TaskWidgetListCatalog {
         }
         return snapshot.lists.first.map { TaskWidgetListCatalogEntry(id: $0.id, title: $0.title) }
     }
+
+    /// The lists of one account (stub).
+    static func suggestedEntries(in snapshot: TaskWidgetSnapshot, accountID: String?, defaultAccountID: String?) -> [TaskWidgetListCatalogEntry] {
+        suggestedEntries(in: snapshot)
+    }
+
+    /// One account's default list (stub).
+    static func defaultEntry(in snapshot: TaskWidgetSnapshot, accountID: String?, defaultAccountID: String?) -> TaskWidgetListCatalogEntry? {
+        defaultEntry(in: snapshot)
+    }
 }

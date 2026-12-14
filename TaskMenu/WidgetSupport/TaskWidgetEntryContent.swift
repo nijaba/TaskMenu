@@ -21,6 +21,8 @@ enum TaskWidgetTimelineStatus: Sendable, Equatable {
     /// cancellation, decode/server error); `projection` reflects the most
     /// recent cache. `lastUpdated` backs the "Last updated" treatment.
     case stale(lastUpdated: Date?)
+    /// The account the widget was set to has been removed from TaskMenu.
+    case accountRemoved
 }
 
 /// Everything one widget rendering needs, independent of `WidgetFamily`
@@ -37,6 +39,8 @@ struct TaskWidgetEntryContent: Sendable, Equatable {
     /// for `.live`/`.stale` (including an empty list, which projects to zero
     /// rows and a zero remainder).
     let projection: TaskWidgetProjectedList?
+    /// The account the rows belong to, for `CompleteTaskIntent`.
+    var accountID: String? = nil
 
     /// Fictional, clearly-sample content for the widget placeholder and the
     /// gallery/preview snapshot when `context.isPreview` is true. Never

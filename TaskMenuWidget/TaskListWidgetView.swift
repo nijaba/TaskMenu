@@ -63,7 +63,7 @@ struct TaskListWidgetView: View {
     @ViewBuilder
     private func content(visibleCount: Int) -> some View {
         switch entry.content.status {
-        case .signedOut:
+        case .signedOut, .accountRemoved:
             messageBody(systemImage: "person.crop.circle.badge.exclamationmark", text: "Open TaskMenu to sign in")
         case .listUnavailable:
             messageBody(systemImage: "exclamationmark.triangle", text: "List unavailable — open TaskMenu")
