@@ -68,7 +68,7 @@ final class WideEditorTests: XCTestCase {
         XCTAssertEqual(list.selectedTaskIDs, ["today-review"], "the row stays selected")
     }
 
-    func testTheEditorSitsBesideTheListAtItsUsualWidth() async throws {
+    func testTheEditorSitsBesideTheListAndTakesHalfTheWidth() async throws {
         let state = await WindowTestSupport.makeSignedInState(userDefaults: isolated.defaults)
         let list = await makeWideList(state: state)
         list.selectTasks(withIDs: ["today-review"])
@@ -78,11 +78,11 @@ final class WideEditorTests: XCTestCase {
         let listContent = try XCTUnwrap(WindowTestSupport.descendants(of: TaskListContentView.self, in: list.view).first)
         let detailFrame = detailView.convert(detailView.bounds, to: list.view)
         let listFrame = listContent.convert(listContent.bounds, to: list.view)
-        XCTAssertEqual(detailFrame.width, TaskMenuMetrics.popoverWidth, accuracy: 0.5)
+        XCTAssertEqual(detailFrame.width, 350 - TaskMenuMetrics.paneDividerWidth, accuracy: 0.5)
         XCTAssertEqual(detailFrame.maxX, 700, accuracy: 0.5)
         XCTAssertEqual(listFrame.minX, 0, accuracy: 0.5)
         XCTAssertLessThanOrEqual(listFrame.maxX, detailFrame.minX)
-        XCTAssertEqual(listFrame.width, 700 - TaskMenuMetrics.popoverWidth - 1, accuracy: 0.5)
+        XCTAssertEqual(listFrame.width, 350, accuracy: 0.5)
     }
 
     func testSwitchingTasksSavesWhatWasTyped() async throws {
