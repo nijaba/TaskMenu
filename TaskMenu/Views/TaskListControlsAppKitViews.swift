@@ -7,6 +7,16 @@ final class TaskListHeaderView: NSView {
     var onRefresh: (() -> Void)?
     var onSignOut: (() -> Void)?
     var onSelectSortOrder: ((TaskSortOrder) -> Void)?
+    /// A saved view was chosen from the picker.
+    var onSelectView: ((UUID) -> Void)?
+    /// "New View…" was chosen from the picker.
+    var onBeginNewView: (() -> Void)?
+    /// "Edit View…" / "Delete View…" in the "…" menu while showing a view.
+    var onEditView: (() -> Void)?
+    var onDeleteView: (() -> Void)?
+    /// The sort menu while showing a view.
+    var onSelectViewSort: ((SavedViewSort) -> Void)?
+    var onToggleViewShowsCompleted: (() -> Void)?
     /// "New List…" was chosen from the list picker.
     var onBeginNewList: (() -> Void)?
     /// The account of the "New List…" item last chosen; nil with one
@@ -99,7 +109,11 @@ final class TaskListHeaderView: NSView {
         isLoading: Bool,
         isComposingNewList: Bool = false,
         accounts: [GoogleAccount] = [],
-        pendingListIDs: Set<String> = []
+        pendingListIDs: Set<String> = [],
+        viewSort: SavedViewSort? = nil,
+        viewShowsCompleted: Bool = true,
+        savedViews: [SavedView] = [],
+        selectedViewID: UUID? = nil
     ) {
         self.sortOrder = sortOrder
         lastSelectedListID = selectedListID
@@ -320,6 +334,8 @@ final class TaskListHeaderView: NSView {
                 if newListMenuItem == nil {
                     newListMenuItem = item
                 }
+            case .view, .newView:
+                break
             }
         }
 

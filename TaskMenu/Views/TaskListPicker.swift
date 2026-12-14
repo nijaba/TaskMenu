@@ -8,12 +8,20 @@ enum TaskListPickerEntry: Equatable {
     case separator
     /// "New List…"; with two or more accounts, one per account.
     case newList(accountID: String?, title: String)
+    /// A saved combined view.
+    case view(id: UUID, title: String)
+    /// "New View…".
+    case newView(title: String)
 }
 
 enum TaskListPicker {
     /// The picker's rows: today's flat list and one "New List…" with a
     /// single account; grouped under each account's email with two or more.
-    static func entries(taskLists: [TaskList], accounts: [GoogleAccount]) -> [TaskListPickerEntry] {
+    static func entries(
+        taskLists: [TaskList],
+        accounts: [GoogleAccount],
+        savedViews: [SavedView]? = nil
+    ) -> [TaskListPickerEntry] {
         guard accounts.count > 1 else {
             var entries = taskLists.map { TaskListPickerEntry.list(id: $0.id, title: $0.title) }
             if !entries.isEmpty { entries.append(.separator) }

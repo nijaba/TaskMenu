@@ -362,6 +362,48 @@ final class AppState {
         }
     }
 
+    // MARK: Saved combined views
+
+    /// Saved views, in the order they were made. Settings only.
+    private(set) var savedViews: [SavedView] = []
+
+    /// Adds `view`, or replaces the saved view with its ID, and saves.
+    func saveView(_ view: SavedView) {}
+
+    /// Deletes a view; a pane showing it goes back to a list.
+    func deleteView(_ id: UUID) {}
+
+    /// Shows `id` in `pane` (the primary when nil) and refreshes its lists.
+    func selectView(_ id: UUID, in pane: TaskListPane? = nil) async {}
+
+    func savedView(in pane: TaskListPane) -> SavedView? { nil }
+
+    func viewResolution(in pane: TaskListPane) -> SavedViewResolution? { nil }
+
+    /// The list tasks added in `pane`'s view go to.
+    func viewDefaultList(in pane: TaskListPane) -> TaskList? { nil }
+
+    func setViewSort(_ sort: SavedViewSort, in pane: TaskListPane) {}
+
+    func setViewShowsCompleted(_ showsCompleted: Bool, in pane: TaskListPane) {}
+
+    /// Saves `pane.searchText` as its view's filter.
+    func saveViewSearchText(in pane: TaskListPane) {}
+
+    /// The list `taskID` belongs to as `pane` shows it.
+    func listID(ofTaskID taskID: String, in pane: TaskListPane) -> String? { nil }
+
+    /// The small tag a row shows in a view: its list, and its account's
+    /// initial when the view spans accounts. Nil outside a view.
+    func listTag(for task: TaskItem, in pane: TaskListPane) -> String? { nil }
+
+    /// Lists `task`, shown in `pane`, can move to: the other lists of its
+    /// own account.
+    func moveDestinationLists(for task: TaskItem, in pane: TaskListPane) -> [TaskList] { [] }
+
+    /// The pane's header title: its list's or its view's.
+    func paneTitle(_ pane: TaskListPane) -> String { "Tasks" }
+
     // MARK: Primary-pane forwarders
 
     // Kept so single-pane call sites and tests read and write the primary
@@ -1755,7 +1797,7 @@ final class AppState {
     }
 
     @discardableResult
-    func addTask(title: String, in pane: TaskListPane? = nil) async -> TaskItem? {
+    func addTask(title: String, in pane: TaskListPane? = nil, toList overrideListID: String? = nil) async -> TaskItem? {
         let pane = pane ?? primaryPane
         guard let listId = pane.selectedListId else { return nil }
         if shouldQueueEdits {

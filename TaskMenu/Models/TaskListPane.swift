@@ -16,6 +16,11 @@ enum TaskListPaneID: String, Sendable {
 final class TaskListPane: Identifiable {
     let id: TaskListPaneID
     var selectedListId: String?
+    /// The saved view this pane shows instead of a list; `selectedListId`
+    /// is nil then. `AppState` is the only mutation path.
+    var selectedViewID: UUID?
+    /// While showing a view: the list each shown task belongs to.
+    var viewListIDByTaskID: [String: String] = [:]
     var tasks: [TaskItem] = []
     var searchText: String = ""
     var collapsedTaskIDs: Set<String> = []

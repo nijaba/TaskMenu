@@ -59,6 +59,8 @@ enum Constants {
         /// Last list each pane showed, restored on launch when it still exists.
         static let primarySelectedListIdKey = "primarySelectedListId"
         static let secondarySelectedListIdKey = "secondarySelectedListId"
+        /// Saved combined views (settings only), JSON.
+        static let savedViewsKey = "savedViews"
     }
 
     enum Notifications {
