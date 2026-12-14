@@ -67,7 +67,7 @@ final class EditorFillTests: XCTestCase {
 
     // MARK: - The editor's own layout
 
-    func testThePopoverEditorKeepsItsFixedSize() async throws {
+    func testTheFixedEditorKeepsThePopoverLayout() async throws {
         let detail = await hostEditor(subtaskCount: 2, size: NSSize(width: 600, height: 800), fills: false)
         XCTAssertEqual(detail.titleField.frame.width, TaskMenuMetrics.popoverWidth - 24, accuracy: 0.5)
         let notes = try XCTUnwrap(detail.notesScrollView)
@@ -156,7 +156,7 @@ final class EditorFillTests: XCTestCase {
         XCTAssertGreaterThan(try XCTUnwrap(detail.notesScrollView).frame.height, 62)
     }
 
-    func testThePopoverListPushesTheFixedEditor() async throws {
+    func testThePopoverListPushesAFillingEditor() async throws {
         let state = await WindowTestSupport.makeSignedInState(userDefaults: isolated.defaults)
         let list = TaskListAppKitViewController(
             appState: state,
@@ -167,7 +167,15 @@ final class EditorFillTests: XCTestCase {
         list.loadViewIfNeeded()
         let review = try XCTUnwrap(state.primaryPane.tasks.first { $0.id == "today-review" })
         list.presentTaskDetail(for: review)
-        XCTAssertEqual(list.detailController?.fillsAvailableSpace, false)
+        XCTAssertEqual(list.detailController?.fillsAvailableSpace, true, "the popover's spare height goes to the notes too")
+    }
+
+    func testInThePopoverTheNotesTakeTheSpareHeight() async throws {
+        // The popover's width and a typical popover height.
+        let detail = await hostEditor(subtaskCount: 0, size: NSSize(width: TaskMenuMetrics.popoverWidth, height: 520), fills: true)
+        XCTAssertEqual(detail.titleField.frame.width, TaskMenuMetrics.popoverWidth - 24, accuracy: 0.5)
+        XCTAssertEqual(detail.view.frame.height, 520, accuracy: 0.5, "the editor never resizes the popover")
+        XCTAssertGreaterThan(try XCTUnwrap(detail.notesScrollView).frame.height, 140)
     }
 
     func testTheWideEditorTakesHalfTheWindowByDefault() async throws {
