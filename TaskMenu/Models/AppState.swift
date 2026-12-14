@@ -802,9 +802,9 @@ final class AppState {
     /// True while Google's account chooser is open for Add Account.
     private(set) var isAddingAccount = false
 
-    /// Why the last Add Account or Sign In Again failed, for Settings >
-    /// Accounts (stub).
-    var accountErrorMessage: String? { nil }
+    /// Why the last Add Account or Sign In Again failed, shown in Settings >
+    /// Accounts where it was started. Cleared by the next attempt.
+    private(set) var accountErrorMessage: String?
 
     /// Opens Google's account chooser and adds the account picked, or, when
     /// it is already here, replaces its sign-in (how "Sign in again" works).
@@ -813,12 +813,14 @@ final class AppState {
         // A sign-in still on the unqualified keys would be overwritten by
         // the new one; it moves under its account within a few seconds.
         guard accountSessions.allSatisfy({ $0.accountID != nil }) else {
-            errorMessage = GoogleAccountError.accountNotReady.localizedDescription
+            accountErrorMessage = GoogleAccountError.accountNotReady.localizedDescription
+            errorMessage = accountErrorMessage
             return
         }
         isAddingAccount = true
         defer { isAddingAccount = false }
         errorMessage = nil
+        accountErrorMessage = nil
         do {
             let session = try await accountProvider.signInAccount()
             guard isSignedIn, let accountID = session.accountID else { return }
@@ -836,8 +838,19 @@ final class AppState {
             await loadTaskLists()
         } catch {
             guard isSignedIn else { return }
-            errorMessage = "Adding the account failed: \(error.localizedDescription)"
+            accountErrorMessage = Self.addAccountFailureMessage(for: error)
+            errorMessage = accountErrorMessage
         }
+    }
+
+    /// Google's consent screen lets each permission be left unticked; a
+    /// sign-in without Google Tasks is refused, so say which box it needs.
+    private static func addAccountFailureMessage(for error: Error) -> String {
+        if case .missingTasksPermission = error as? GoogleAuthError {
+            return "That account didn't give TaskMenu access to Google Tasks. Click Add Account again "
+                + "and, on Google's screen, tick the box that lets TaskMenu see and edit your tasks."
+        }
+        return "Adding the account failed: \(error.localizedDescription)"
     }
 
     /// "Sign in again" on an account whose sign-in expired: Google's chooser,

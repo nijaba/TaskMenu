@@ -100,6 +100,7 @@ private final class SettingsViewController: NSViewController {
             _ = appState.googleAccountProfile?.displayEmail
             _ = appState.accounts
             _ = appState.isAddingAccount
+            _ = appState.accountErrorMessage
             _ = appState.dueDateNotificationsEnabled
             _ = appState.menuBarCounterMode
             _ = appState.sideBySideListsEnabled
@@ -316,7 +317,7 @@ private final class SettingsViewController: NSViewController {
             return section("Accounts", views: [
                 singleAccountBox(),
                 accountButtons(showsDisconnectAll: false)
-            ])
+            ] + accountErrorLabel())
         }
 
         let list = SettingsAccountsListView(
@@ -338,7 +339,13 @@ private final class SettingsViewController: NSViewController {
                 lines: 0
             ),
             accountButtons(showsDisconnectAll: true)
-        ])
+        ] + accountErrorLabel())
+    }
+
+    /// Why the last Add Account failed, under the Add Account button.
+    private func accountErrorLabel() -> [NSView] {
+        guard let message = appState.accountErrorMessage else { return [] }
+        return [label(message, font: .callout, color: .systemRed, lines: 0)]
     }
 
     /// Signed out or in demo mode: the one row Settings always had.
