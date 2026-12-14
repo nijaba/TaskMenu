@@ -1663,3 +1663,20 @@ final class AppState {
         widgetSnapshotPublisher.setDefaultListID(listId)
     }
 }
+
+// MARK: - Settings export and import
+
+// STUB: implemented in the next commit.
+extension AppState: SettingsTransferStore {
+    var currentAppSettings: AppSettings { AppSettings() }
+    func applyAppSettings(_ settings: AppSettings) {}
+
+    func exportSettingsJSON(now: Date = Date()) -> String { "" }
+
+    func previewSettingsImport(_ text: String) throws -> SettingsImportPreview {
+        try SettingsTransfer.preview(text, against: self)
+    }
+
+    @discardableResult
+    func applySettingsImport(_ preview: SettingsImportPreview) -> Int { 0 }
+}

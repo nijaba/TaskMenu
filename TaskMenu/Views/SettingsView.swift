@@ -6,7 +6,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     private let settingsViewController: SettingsViewController
     private var hasCenteredWindow = false
 
-    init(appState: AppState) {
+    init(appState: AppState, pasteboard: NSPasteboard = .general, now: @escaping @MainActor () -> Date = { Date() }) {
         settingsViewController = SettingsViewController(appState: appState)
 
         let window = NSWindow(contentViewController: settingsViewController)
