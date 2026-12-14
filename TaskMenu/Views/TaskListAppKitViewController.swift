@@ -132,7 +132,13 @@ final class TaskListAppKitViewController: NSViewController {
     }()
 
     /// The page pushed over the list: the task editor or the view editor.
-    private var detailController: NSViewController?
+    private var detailPage: NSViewController?
+    /// A subtask's editor opened from the task editor's subtask section.
+    /// It sits over the task editor, which stays alive (hidden) underneath so
+    /// its unsaved edits survive the round trip.
+    /// The task editor pushed over the list, if that is the page shown.
+    var detailController: TaskDetailAppKitViewController? { detailPage as? TaskDetailAppKitViewController }
+    private(set) var subtaskDetailController: TaskDetailAppKitViewController?
     private var detailPageView: NSView?
     private var listLeadingConstraint: NSLayoutConstraint?
     private var detailLeadingConstraint: NSLayoutConstraint?
@@ -402,7 +408,7 @@ final class TaskListAppKitViewController: NSViewController {
             : 0
         if showsEditorBeside {
             // The editor now lives beside the list; a pushed one would cover it.
-            if let detail = detailController {
+            if let detail = detailPage {
                 listPageView.isHidden = false
                 listLeadingConstraint?.constant = 0
                 removeDetail(detail)
@@ -627,15 +633,15 @@ final class TaskListAppKitViewController: NSViewController {
 
     /// The detail page is pushed over the list and stays non-nil for the
     /// duration of both slide transitions, so this is also false while animating.
-    private var isShowingListPage: Bool { detailController == nil }
+    private var isShowingListPage: Bool { detailPage == nil }
 
     // MARK: - Detail Navigation
 
     /// Pushes the edit screen over the list with a navigation slide; the list
     /// page parallax-slides behind it. Skips motion when the user prefers
     /// reduced motion.
-    private func presentTaskDetail(for task: TaskItem) {
-        guard detailController == nil, !isTransitioningDetail else { return }
+    func presentTaskDetail(for task: TaskItem) {
+        guard detailPage == nil, !isTransitioningDetail else { return }
 
         // The detail screen has its own add-subtask field; leaving the list's
         // inline one open would put a stale field behind the pushed page.
@@ -649,13 +655,16 @@ final class TaskListAppKitViewController: NSViewController {
         let detail = TaskDetailAppKitViewController(appState: appState, pane: pane, task: task) { [weak self] in
             self?.dismissTaskDetail()
         }
+        detail.onOpenSubtask = { [weak self] child in
+            self?.presentSubtaskDetail(for: child)
+        }
         pushPage(detail)
     }
 
     /// Slides `detail` over the list page.
     private func pushPage(_ detail: NSViewController) {
         addChild(detail)
-        detailController = detail
+        detailPage = detail
 
         // An opaque-ish backing occludes the list page while the detail page
         // slides over it, matching the popover material.
@@ -711,7 +720,7 @@ final class TaskListAppKitViewController: NSViewController {
 
     /// Pops the edit screen and slides the list page back into place.
     private func dismissTaskDetail() {
-        guard let detail = detailController, !isTransitioningDetail else { return }
+        guard let detail = detailPage, !isTransitioningDetail else { return }
 
         listPageView.isHidden = false
 
@@ -737,12 +746,72 @@ final class TaskListAppKitViewController: NSViewController {
         })
     }
 
+    /// Shows a subtask's editor in place of its parent's editor (#15). Back
+    /// or Done on it returns to the parent's editor, not the list.
+    private func presentSubtaskDetail(for child: TaskItem) {
+        guard let parentDetail = detailController,
+              let pageView = detailPageView,
+              subtaskDetailController == nil,
+              !isTransitioningDetail
+        else {
+            return
+        }
+
+        let subtaskDetail = TaskDetailAppKitViewController(
+            appState: appState,
+            pane: pane,
+            task: child,
+            backTitle: parentDetail.titleField.stringValue.isEmpty
+                ? nil
+                : parentDetail.titleField.stringValue
+        ) { [weak self] in
+            self?.dismissSubtaskDetail()
+        }
+        addChild(subtaskDetail)
+        subtaskDetailController = subtaskDetail
+
+        let subtaskView = subtaskDetail.view
+        subtaskView.translatesAutoresizingMaskIntoConstraints = false
+        pageView.addSubview(subtaskView)
+        TaskMenuAppKit.pin(subtaskView, to: pageView)
+        let hadFocus = Self.firstResponder(in: parentDetail.view)
+        parentDetail.view.isHidden = true
+        if hadFocus {
+            view.window?.makeFirstResponder(subtaskDetail.titleField)
+        }
+    }
+
+    private func dismissSubtaskDetail() {
+        guard let subtaskDetail = subtaskDetailController else { return }
+        let hadFocus = Self.firstResponder(in: subtaskDetail.view)
+        subtaskDetail.view.removeFromSuperview()
+        subtaskDetail.removeFromParent()
+        subtaskDetailController = nil
+        guard let parentDetail = detailController else { return }
+        parentDetail.view.isHidden = false
+        if hadFocus {
+            view.window?.makeFirstResponder(parentDetail.titleField)
+        }
+    }
+
+    /// Whether keyboard focus is inside `container`, so Escape keeps reaching
+    /// whichever editor is on screen after a subtask push or pop.
+    private static func firstResponder(in container: NSView) -> Bool {
+        guard let responder = container.window?.firstResponder else { return false }
+        if let textView = responder as? NSTextView, textView.isFieldEditor,
+           let field = textView.delegate as? NSView {
+            return field.isDescendant(of: container)
+        }
+        return (responder as? NSView)?.isDescendant(of: container) ?? false
+    }
+
     private func removeDetail(_ detail: NSViewController) {
+        dismissSubtaskDetail()
         detail.view.removeFromSuperview()
         detail.removeFromParent()
         detailPageView?.removeFromSuperview()
         detailPageView = nil
-        detailController = nil
+        detailPage = nil
         detailLeadingConstraint = nil
     }
 
@@ -1000,7 +1069,7 @@ final class TaskListAppKitViewController: NSViewController {
     /// Pushes the view editor like the task editor. Idempotent: AppKit can
     /// send "New View…" twice.
     private func presentViewEditor(editing view: SavedView?) {
-        guard detailController == nil, !isTransitioningDetail else { return }
+        guard detailPage == nil, !isTransitioningDetail else { return }
         closeNewListComposer()
         closeAddSubtaskField()
         let editor = SavedViewEditorViewController(

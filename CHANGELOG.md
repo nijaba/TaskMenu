@@ -26,6 +26,7 @@
 - Export and import settings: Settings › General can copy your settings to the clipboard as JSON and import them, with a preview of exactly what will change. The same works from the command line with `--export-settings` and `--import-settings [--yes]`. Sign-in tokens and task data are never included.
 
 ### Fixed
+- Subtasks shown in a task's edit screen can now be edited: clicking one opens its own editor, and Back returns to the parent task (#15).
 - When Google rejected an account's sign-in while refreshing the widget, the widget removed the account from TaskMenu altogether. It now only signs that account out, so TaskMenu asks it to sign in again, and the other accounts' lists stay in the widget.
 
 ### Changed
