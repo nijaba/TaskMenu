@@ -47,6 +47,7 @@ final class TaskListHeaderView: NSView {
     private var viewShowsCompleted = true
     /// Each saved view's menu item, matched by identity.
     private var viewIDsByItem: [ObjectIdentifier: UUID] = [:]
+    private var lastSelectedViewID: UUID?
 
     private let listPopup = NSPopUpButton(frame: .zero, pullsDown: false)
     /// Hosts both the list picker and the inline new-list field so hiding one
@@ -125,6 +126,7 @@ final class TaskListHeaderView: NSView {
         self.viewSort = viewSort
         self.viewShowsCompleted = viewShowsCompleted
         lastSelectedListID = selectedListID
+        lastSelectedViewID = selectedViewID
         rebuildListMenu(
             taskLists: taskLists, accounts: accounts, selectedListID: selectedListID, pendingListIDs: pendingListIDs,
             savedViews: offersSavedViews ? savedViews : nil, selectedViewID: selectedViewID

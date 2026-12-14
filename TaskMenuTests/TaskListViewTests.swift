@@ -847,6 +847,37 @@ final class TaskListViewTests: XCTestCase {
     }
 
     @MainActor
+    func testChoosingNewViewWhileAViewIsShownSnapsThePickerBackToThatView() throws {
+        let header = makeHostedHeaderView()
+        let view = SavedView(
+            id: UUID(), name: "Mine", members: [SavedViewAccountMember(accountID: nil, includesAllLists: true, listIDs: [])],
+            searchText: "", showsCompleted: true, sort: .byList, defaultListID: nil
+        )
+        header.render(
+            listTitle: "Mine",
+            taskLists: makeLists(["A"]),
+            selectedListID: nil,
+            sortOrder: .myOrder,
+            isLoading: false,
+            viewSort: .byList,
+            savedViews: [view],
+            selectedViewID: view.id,
+            offersSavedViews: true
+        )
+        var beginCount = 0
+        header.onBeginNewView = { beginCount += 1 }
+        let popup = try XCTUnwrap(findPopUpButton(in: header))
+        XCTAssertEqual(popup.titleOfSelectedItem, "Mine")
+        let newViewIndex = try XCTUnwrap(popup.itemArray.firstIndex { $0.title == "New View…" })
+
+        popup.selectItem(at: newViewIndex)
+        _ = popup.sendAction(popup.action, to: popup.target)
+
+        XCTAssertEqual(beginCount, 1)
+        XCTAssertEqual(popup.titleOfSelectedItem, "Mine", "the picker snaps back to the shown view")
+    }
+
+    @MainActor
     func testNewListFieldSwapsInAndCommitsTrimmedTitleOnEnter() throws {
         let header = makeHostedHeaderView()
         let lists = makeLists(["Inbox"])
