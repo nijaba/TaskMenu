@@ -82,6 +82,7 @@
 		712EE0656C7009D19DA991DA /* AppStateMultiAccountOfflineTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3872417F9F62658F2B2D86AF /* AppStateMultiAccountOfflineTests.swift */; };
 		71741AC711419FF8D2AD33C4 /* GoogleAccounts.swift in Sources */ = {isa = PBXBuildFile; fileRef = E85CE51CAB52693FA6F4CCDA /* GoogleAccounts.swift */; };
 		71CE038EA37CE0C2A91B514E /* TaskLayoutTierTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 218E9409A5E5593FA16F4D45 /* TaskLayoutTierTests.swift */; };
+		72411E5D64170EB3AADE4D54 /* BulkMoveAcrossAccountsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD930F7850EFDADA9724169E /* BulkMoveAcrossAccountsTests.swift */; };
 		769F9F3B097D5D7C678CEE7F /* StatusBarController.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB4F099FA85A0476A96ED002 /* StatusBarController.swift */; };
 		76E308FD16F5E910DE7D81E6 /* GoogleTasksAPI.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4DC959FBC4EF3DD0EF5D14D6 /* GoogleTasksAPI.swift */; };
 		771B40A0CDD03DCBA099137B /* GoogleAccountKeychain.swift in Sources */ = {isa = PBXBuildFile; fileRef = 22BBBDC78573FEE9DAE9099D /* GoogleAccountKeychain.swift */; };
@@ -399,6 +400,7 @@
 		F6A9BDB1AC8E1981DE1FF29B /* AccountKeychainMigrationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountKeychainMigrationTests.swift; sourceTree = "<group>"; };
 		FBD449046D42ADB10ED15380 /* AccountIconTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountIconTests.swift; sourceTree = "<group>"; };
 		FD3C5A9A0D810DF391FFA463 /* AccountKeychainMigration.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountKeychainMigration.swift; sourceTree = "<group>"; };
+		FD930F7850EFDADA9724169E /* BulkMoveAcrossAccountsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BulkMoveAcrossAccountsTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXGroup section */
@@ -590,6 +592,7 @@
 				C5B8A7F41A4630E064FCD37E /* AppStateTaskCacheTests.swift */,
 				8F3614C7335BB0200D28F074 /* AppStateTests.swift */,
 				4D5E9C8AE4C528271425E17D /* AppStateWidgetPublishingTests.swift */,
+				FD930F7850EFDADA9724169E /* BulkMoveAcrossAccountsTests.swift */,
 				177301811E15E2AD10B84575 /* CompleteTaskIntentTests.swift */,
 				500B536CAEBC7F3B0AF40519 /* DateFormattingTests.swift */,
 				E31219315F608ED2061A3365 /* DemoModeTests.swift */,
@@ -878,6 +881,7 @@
 				6CCAFE1CB61A87FB1BB2F645 /* AppStateTaskCacheTests.swift in Sources */,
 				FEBB3BC550B3CC63B620ED8F /* AppStateTests.swift in Sources */,
 				01FB860663F8A58E5E49425E /* AppStateWidgetPublishingTests.swift in Sources */,
+				72411E5D64170EB3AADE4D54 /* BulkMoveAcrossAccountsTests.swift in Sources */,
 				9CC50A3268D38AFA971ADE53 /* CompleteTaskIntentTests.swift in Sources */,
 				11E28771324DA02B74C9983F /* DateFormattingTests.swift in Sources */,
 				DA25E72399919D98DA85845D /* DemoModeTests.swift in Sources */,

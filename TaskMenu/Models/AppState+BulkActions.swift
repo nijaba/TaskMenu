@@ -57,6 +57,11 @@ extension AppState {
 
     /// Each move puts its task first in the destination, so the tasks are
     /// moved last to first to arrive in the order they had.
+    /// Lists a multi-selection can move to.
+    func bulkMoveDestinations(for tasks: [TaskItem], in pane: TaskListPane) -> [TaskList] {
+        []
+    }
+
     func moveTasks(_ tasks: [TaskItem], toList destinationListID: String, from pane: TaskListPane? = nil) async -> BulkTaskActionResult {
         let pane = pane ?? primaryPane
         let selectedIDs = Set(tasks.map(\.id))
