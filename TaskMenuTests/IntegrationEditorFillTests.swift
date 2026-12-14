@@ -28,6 +28,7 @@ final class IntegrationEditorFillTests: XCTestCase {
         if inWindow { list.showsEditorBeside = false }
         let size = NSSize(width: inWindow ? 480 : TaskMenuMetrics.popoverWidth, height: 600)
         let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
         window.contentViewController = list
         window.setContentSize(size)
         self.window = window

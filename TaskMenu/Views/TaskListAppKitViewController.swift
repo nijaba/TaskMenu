@@ -856,6 +856,8 @@ final class TaskListAppKitViewController: NSViewController {
         ) { [weak self] in
             self?.dismissSubtaskDetail()
         }
+        // Like its parent's: fixed in the popover, filling in the window.
+        subtaskDetail.fillsAvailableSpace = isInResizableWindow
         addChild(subtaskDetail)
         subtaskDetailController = subtaskDetail
 
