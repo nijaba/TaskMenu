@@ -6,8 +6,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     private let settingsViewController: SettingsViewController
     private var hasCenteredWindow = false
 
-    init(appState: AppState) {
-        settingsViewController = SettingsViewController(appState: appState)
+    /// `pasteboard` and `now` are injectable so tests never touch the
+    /// developer's clipboard and get a fixed `exportedAt`.
+    init(appState: AppState, pasteboard: NSPasteboard = .general, now: @escaping @MainActor () -> Date = { Date() }) {
+        settingsViewController = SettingsViewController(appState: appState, pasteboard: pasteboard, now: now)
 
         let window = NSWindow(contentViewController: settingsViewController)
         window.title = "Settings"
@@ -54,7 +56,12 @@ private enum SettingsLayout {
 @MainActor
 private final class SettingsViewController: NSViewController {
     private let appState: AppState
+    private let pasteboard: NSPasteboard
+    private let now: @MainActor () -> Date
     private let observer = TaskMenuAppStateObserver()
+    /// Confirmation under the Export/Import buttons ("Settings copied to the
+    /// clipboard", "Applied 2 settings."); cleared when Settings reopens.
+    private var settingsTransferStatus: String?
 
     #if !APP_STORE_BUILD
     private let coffeeURL = URL(string: "https://buymeacoffee.com/crazytan")!
@@ -64,8 +71,10 @@ private final class SettingsViewController: NSViewController {
     private let supportURL = URL(string: "https://taskmenu.crazytan.dev/support")!
     private let privacyURL = URL(string: "https://taskmenu.crazytan.dev/privacy")!
 
-    init(appState: AppState) {
+    init(appState: AppState, pasteboard: NSPasteboard, now: @escaping @MainActor () -> Date) {
         self.appState = appState
+        self.pasteboard = pasteboard
+        self.now = now
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -89,6 +98,7 @@ private final class SettingsViewController: NSViewController {
     }
 
     func prepareToShow() {
+        settingsTransferStatus = nil
         render()
         refreshAccountProfile()
     }
@@ -251,6 +261,8 @@ private final class SettingsViewController: NSViewController {
         )
         #endif
 
+        rows.append(settingsTransferRow())
+
         return section("General", views: [groupBox(rows: rows)])
     }
 
@@ -271,6 +283,59 @@ private final class SettingsViewController: NSViewController {
             subtitleColor: .systemRed,
             control: recorder
         )
+    }
+
+    /// "Export Settings" copies the settings JSON to the clipboard;
+    /// "Import Settings…" opens the import sheet pre-filled from it.
+    private func settingsTransferRow() -> NSView {
+        let exportButton = actionButton(title: "Export Settings", onPress: { [weak self] _ in
+            self?.exportSettings()
+        })
+        exportButton.controlSize = .small
+        let importButton = actionButton(title: "Import Settings…", onPress: { [weak self] _ in
+            self?.showImportSettings()
+        })
+        importButton.controlSize = .small
+
+        let buttons = horizontalStack(spacing: 8)
+        buttons.addArrangedSubview(exportButton)
+        buttons.addArrangedSubview(importButton)
+
+        let stack = verticalStack(spacing: 4)
+        stack.addArrangedSubview(buttons)
+        let status = label(
+            settingsTransferStatus ?? "Copy settings as JSON, or paste them from another Mac.",
+            font: .callout,
+            color: .secondaryLabelColor,
+            lines: 0
+        )
+        status.preferredMaxLayoutWidth = SettingsLayout.contentWidth - 24
+        stack.addArrangedSubview(status)
+
+        let container = NSView()
+        container.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(stack)
+        TaskMenuAppKit.pin(stack, to: container, insets: NSEdgeInsets(top: 8, left: 12, bottom: 8, right: 12))
+        return container
+    }
+
+    private func exportSettings() {
+        pasteboard.clearContents()
+        pasteboard.setString(appState.exportSettingsJSON(now: now()), forType: .string)
+        settingsTransferStatus = "Settings copied to the clipboard"
+        render()
+    }
+
+    private func showImportSettings() {
+        let sheet = SettingsImportViewController(
+            appState: appState,
+            initialText: pasteboard.string(forType: .string) ?? "",
+            onApplied: { [weak self] count in
+                self?.settingsTransferStatus = "Applied \(count) \(count == 1 ? "setting" : "settings")."
+                self?.render()
+            }
+        )
+        presentAsSheet(sheet)
     }
 
     #if APP_STORE_BUILD
@@ -1117,4 +1182,151 @@ private extension NSFont {
     static var sectionTitle: NSFont {
         NSFont.systemFont(ofSize: NSFont.smallSystemFontSize, weight: .semibold)
     }
+}
+
+/// The "Import Settings…" sheet: an editable JSON text (pre-filled from the
+/// clipboard), a live preview of exactly what will change and what is
+/// skipped, and Cancel / Apply. Applying goes through `AppState`.
+@MainActor
+final class SettingsImportViewController: NSViewController, NSTextViewDelegate {
+    private let appState: AppState
+    private let initialText: String
+    private let onApplied: (Int) -> Void
+    private let textView = NSTextView()
+    private let previewLabel = NSTextField(wrappingLabelWithString: "")
+    private var applyButton: NSButton?
+    private var preview: SettingsImportPreview?
+
+    init(appState: AppState, initialText: String, onApplied: @escaping (Int) -> Void) {
+        self.appState = appState
+        self.initialText = initialText
+        self.onApplied = onApplied
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func loadView() {
+        let root = NSView(frame: NSRect(x: 0, y: 0, width: 440, height: 420))
+
+        let title = TaskMenuAppKit.label(
+            "Import Settings",
+            font: .systemFont(ofSize: NSFont.systemFontSize, weight: .semibold),
+            color: .labelColor
+        )
+        let help = TaskMenuAppKit.label(
+            "Paste exported settings below. Only the settings in the text are changed.",
+            font: .systemFont(ofSize: NSFont.smallSystemFontSize),
+            color: .secondaryLabelColor,
+            lines: 0
+        )
+
+        textView.string = initialText
+        textView.font = .monospacedSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular)
+        textView.isRichText = false
+        textView.allowsUndo = true
+        // JSON needs straight quotes and dashes.
+        textView.isAutomaticQuoteSubstitutionEnabled = false
+        textView.isAutomaticDashSubstitutionEnabled = false
+        textView.isAutomaticTextReplacementEnabled = false
+        textView.isAutomaticSpellingCorrectionEnabled = false
+        textView.isVerticallyResizable = true
+        textView.isHorizontallyResizable = false
+        textView.autoresizingMask = [.width]
+        textView.textContainer?.widthTracksTextView = true
+        textView.setAccessibilityLabel("Settings JSON")
+        textView.delegate = self
+
+        let textScroll = NSScrollView()
+        textScroll.translatesAutoresizingMaskIntoConstraints = false
+        textScroll.hasVerticalScroller = true
+        textScroll.borderType = .bezelBorder
+        textScroll.documentView = textView
+
+        previewLabel.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        previewLabel.isSelectable = true
+        previewLabel.translatesAutoresizingMaskIntoConstraints = false
+        previewLabel.setAccessibilityLabel("Import preview")
+        let previewScroll = NSScrollView()
+        previewScroll.translatesAutoresizingMaskIntoConstraints = false
+        previewScroll.hasVerticalScroller = true
+        previewScroll.drawsBackground = false
+        previewScroll.borderType = .noBorder
+        let previewDocument = FlippedView()
+        previewDocument.translatesAutoresizingMaskIntoConstraints = false
+        previewDocument.addSubview(previewLabel)
+        previewScroll.documentView = previewDocument
+        TaskMenuAppKit.pin(previewLabel, to: previewDocument)
+
+        let cancel = NSButton(title: "Cancel", target: self, action: #selector(cancel(_:)))
+        cancel.keyEquivalent = "\u{1b}"
+        let apply = NSButton(title: "Apply", target: self, action: #selector(apply(_:)))
+        apply.bezelColor = .controlAccentColor
+        applyButton = apply
+
+        let buttons = NSStackView(views: [NSView(), cancel, apply])
+        buttons.orientation = .horizontal
+        buttons.spacing = 8
+
+        let stack = NSStackView(views: [title, help, textScroll, previewScroll, buttons])
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 10
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        root.addSubview(stack)
+        TaskMenuAppKit.pin(stack, to: root, insets: NSEdgeInsets(top: 16, left: 16, bottom: 16, right: 16))
+
+        for view in [help, textScroll, previewScroll, buttons] {
+            view.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+        }
+        NSLayoutConstraint.activate([
+            textScroll.heightAnchor.constraint(equalToConstant: 180),
+            previewScroll.heightAnchor.constraint(greaterThanOrEqualToConstant: 80),
+            previewDocument.widthAnchor.constraint(equalTo: previewScroll.contentView.widthAnchor)
+        ])
+        view = root
+        updatePreview()
+    }
+
+    func textDidChange(_ notification: Notification) {
+        updatePreview()
+    }
+
+    private func updatePreview() {
+        do {
+            let preview = try appState.previewSettingsImport(textView.string)
+            self.preview = preview
+            previewLabel.stringValue = preview.text
+            previewLabel.textColor = .labelColor
+            applyButton?.isEnabled = !preview.changes.isEmpty
+        } catch {
+            preview = nil
+            previewLabel.stringValue = (error as? SettingsTransferError)?.message
+                ?? SettingsTransferError.invalidJSON.message
+            previewLabel.textColor = .systemRed
+            applyButton?.isEnabled = false
+        }
+    }
+
+    @objc private func cancel(_ sender: Any?) {
+        dismiss(self)
+    }
+
+    @objc private func apply(_ sender: Any?) {
+        // Re-check against the current settings, which may have changed
+        // while the sheet was open.
+        updatePreview()
+        guard let preview, !preview.changes.isEmpty else { return }
+        let count = appState.applySettingsImport(preview)
+        dismiss(self)
+        onApplied(count)
+    }
+}
+
+@MainActor
+private final class FlippedView: NSView {
+    override var isFlipped: Bool { true }
 }

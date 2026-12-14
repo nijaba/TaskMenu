@@ -49,6 +49,7 @@ TaskMenu keeps your Google Tasks a click away while you work. Open a compact pop
 - Create task lists and move tasks with their subtasks between lists
 - Drag-and-drop task reordering and nesting, plus sorting by due date
 - Optional menu bar count of open tasks or tasks due today, including overdue tasks
+- Export and import settings as JSON, from Settings or the command line (`--export-settings`, `--import-settings`), with a preview before anything changes
 - Keyboard shortcuts: ⌘N to add a task, ⌘F to filter, and ⌘, to open Settings
 - Demo mode with sample lists, available before signing in
 - Opens with your saved lists and tasks when offline, and refreshes from Google when the connection returns

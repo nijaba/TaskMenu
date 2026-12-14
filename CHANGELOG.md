@@ -23,6 +23,7 @@
 - Wide window layout (560 pt and wider): the task editor sits beside the list and follows the selection; switching tasks keeps what was typed, Return moves into the editor, and Done saves.
 - Two lists in the window from 800 pt wide when side by side is on, each with its own list picker; with it off, the window keeps the wide layout.
 - Multi-select in the window: ⌘-click, ⇧-click and ⌘A. With two or more tasks selected, a bar offers Mark Done, Mark Not Done, Move to and Delete (one confirmation naming the count); in the tiny layout the same actions are in "…" and the right-click menu. Space marks the selection done or not done, Delete deletes it after confirming, and Escape clears it. When some tasks fail, the error says how many. The popover keeps single selection.
+- Export and import settings: Settings › General can copy your settings to the clipboard as JSON and import them, with a preview of exactly what will change. The same works from the command line with `--export-settings` and `--import-settings [--yes]`. Sign-in tokens and task data are never included.
 
 ### Fixed
 - When Google rejected an account's sign-in while refreshing the widget, the widget removed the account from TaskMenu altogether. It now only signs that account out, so TaskMenu asks it to sign in again, and the other accounts' lists stay in the widget.
