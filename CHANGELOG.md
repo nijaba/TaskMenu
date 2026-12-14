@@ -24,6 +24,7 @@
 - Two lists in the window from 800 pt wide when side by side is on, each with its own list picker; with it off, the window keeps the wide layout.
 - Multi-select in the window: ⌘-click, ⇧-click and ⌘A. With two or more tasks selected, a bar offers Mark Done, Mark Not Done, Move to and Delete (one confirmation naming the count); in the tiny layout the same actions are in "…" and the right-click menu. Space marks the selection done or not done, Delete deletes it after confirming, and Escape clears it. When some tasks fail, the error says how many. The popover keeps single selection.
 - Export and import settings: Settings › General can copy your settings to the clipboard as JSON and import them, with a preview of exactly what will change. The same works from the command line with `--export-settings` and `--import-settings [--yes]`. Sign-in tokens and task data are never included.
+- Clickable links in tasks: web addresses (`https://…`, `www.…`) and email addresses in a task's title or notes show as links. Click one in the task list or in the task editor's notes to open it in your browser or mail app; clicking elsewhere on the row still opens the task, and editing shows the plain text.
 
 ### Fixed
 - Subtasks shown in a task's edit screen can now be edited: clicking one opens its own editor, and Back returns to the parent task (#15).

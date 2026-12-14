@@ -85,6 +85,11 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
     private var isRestoringSelection = false
     private var lastReportedSelectionIDs: [String] = []
 
+    /// Opens a link clicked in a task title. Tests replace it to record URLs.
+    var onOpenLink: (URL) -> Void = { url in
+        NSWorkspace.shared.open(url)
+    }
+
     private static let taskDragType = NSPasteboard.PasteboardType("dev.crazytan.TaskMenu.task-drag")
 
     private let scrollView = NSScrollView()
@@ -400,6 +405,9 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
         }
         outlineView.onSelectionCommand = { [weak self] command in
             self?.handleSelectionCommand(command) ?? false
+        }
+        outlineView.onOpenLink = { [weak self] url in
+            self?.onOpenLink(url)
         }
         outlineView.registerForDraggedTypes([Self.taskDragType])
         outlineView.setDraggingSourceOperationMask(.move, forLocal: true)
@@ -1105,6 +1113,9 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
                 guard let self, !self.isSearching else { return }
                 self.onToggleCollapsed?(entry.task.id)
             }
+            row.onOpenLink = { [weak self] url in
+                self?.onOpenLink(url)
+            }
             return row
         }
     }
@@ -1410,6 +1421,7 @@ private final class SubtaskComposerCellView: NSTableCellView {
 private final class TaskOutlineTaskCellView: NSTableCellView {
     var onToggle: (() -> Void)?
     var onToggleCollapse: (() -> Void)?
+    var onOpenLink: ((URL) -> Void)?
 
     private let entry: TaskListTaskEntry
     private let isFlashing: Bool
@@ -1489,30 +1501,35 @@ private final class TaskOutlineTaskCellView: NSTableCellView {
         }
         stack.addArrangedSubview(checkButton)
 
-        let title = TaskMenuAppKit.label(
+        let titleFont = NSFont.systemFont(ofSize: isTiny ? 12 : (entry.indentLevel > 0 ? 12.5 : 13))
+        let titleColor: NSColor = entry.task.isCompleted ? .tertiaryLabelColor : .labelColor
+        let title = TaskTitleLinkLabel(wrappingLabelWithString: entry.task.title)
+        title.font = titleFont
+        title.textColor = titleColor
+        title.maximumNumberOfLines = 1
+        title.lineBreakMode = .byTruncatingTail
+        title.translatesAutoresizingMaskIntoConstraints = false
+        title.attributedStringValue = TaskLinkText.attributedTitle(
             entry.task.title,
-            font: .systemFont(ofSize: isTiny ? 12 : (entry.indentLevel > 0 ? 12.5 : 13)),
-            color: entry.task.isCompleted ? .tertiaryLabelColor : .labelColor,
-            lines: 1
+            font: titleFont,
+            color: titleColor,
+            isCompleted: entry.task.isCompleted
         )
-        if entry.task.isCompleted {
-            let attributed = NSMutableAttributedString(string: entry.task.title)
-            attributed.addAttribute(
-                .strikethroughStyle,
-                value: NSUnderlineStyle.single.rawValue,
-                range: NSRange(location: 0, length: attributed.length)
-            )
-            attributed.addAttribute(
-                .foregroundColor,
-                value: NSColor.tertiaryLabelColor,
-                range: NSRange(location: 0, length: attributed.length)
-            )
-            title.attributedStringValue = attributed
-        }
         title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         // Truncated titles stay recoverable on hover.
         title.toolTip = entry.task.title
         stack.addArrangedSubview(title)
+        // Links in the title open on click (see `TaskListOutlineView`); for
+        // VoiceOver each one is also a custom action on the row.
+        let links = taskTextLinks(in: entry.task.title)
+        if !links.isEmpty {
+            setAccessibilityCustomActions(links.map { link in
+                NSAccessibilityCustomAction(name: "Open \(link.url.absoluteString)") { [weak self] in
+                    self?.onOpenLink?(link.url)
+                    return self != nil
+                }
+            })
+        }
         stack.addArrangedSubview(TaskMenuAppKit.spacer())
 
         if let listTag = entry.listTag {
@@ -1655,6 +1672,49 @@ private final class TaskListOutlineView: NSOutlineView {
     var onActivateSelectedRow: (() -> Void)?
     /// Selection keys; returns true when the list handled the key.
     var onSelectionCommand: ((TaskListKeyboardCommands.Command) -> Bool)?
+
+    var onOpenLink: ((URL) -> Void)?
+
+    /// A plain click on a link in a task title opens the link instead of
+    /// selecting or opening the row. Every other click, including modified
+    /// clicks and clicks elsewhere on the row, keeps the usual behavior.
+    override func mouseDown(with event: NSEvent) {
+        if let url = linkURL(for: event) {
+            onOpenLink?(url)
+            return
+        }
+        super.mouseDown(with: event)
+    }
+
+    func linkURL(for event: NSEvent) -> URL? {
+        let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        guard event.clickCount == 1,
+              modifiers.isDisjoint(with: [.command, .shift, .option, .control])
+        else {
+            return nil
+        }
+        let point = convert(event.locationInWindow, from: nil)
+        let row = row(at: point)
+        guard row >= 0,
+              let cell = view(atColumn: 0, row: row, makeIfNecessary: false),
+              let label = Self.titleLinkLabel(in: cell)
+        else {
+            return nil
+        }
+        return label.linkURL(at: label.convert(event.locationInWindow, from: nil))
+    }
+
+    private static func titleLinkLabel(in view: NSView) -> TaskTitleLinkLabel? {
+        if let label = view as? TaskTitleLinkLabel {
+            return label
+        }
+        for subview in view.subviews {
+            if let label = titleLinkLabel(in: subview) {
+                return label
+            }
+        }
+        return nil
+    }
 
     override func keyDown(with event: NSEvent) {
         let modifiers = event.modifierFlags.intersection([.command, .option, .control])
