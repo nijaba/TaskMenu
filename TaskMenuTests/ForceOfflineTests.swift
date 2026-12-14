@@ -79,6 +79,46 @@ final class ForceOfflineTests: OfflineEditTestCase {
         XCTAssertFalse(relaunched.forcesOffline)
     }
 
+    // MARK: --force-offline launch argument
+
+    func testTheLaunchArgumentTurnsForceOfflineOn() {
+        XCTAssertTrue(AppState.forcesOfflineAtLaunch(arguments: ["TaskMenu", "--force-offline"]))
+        XCTAssertFalse(AppState.forcesOfflineAtLaunch(arguments: ["TaskMenu"]))
+    }
+
+    /// A launch forced offline opens on the saved copy and asks Google for
+    /// nothing, the way a launch with no connection would.
+    func testAForcedOfflineLaunchShowsSavedTasksWithoutAskingGoogle() async throws {
+        let first = await makeOnlineState()
+        await first.waitForTaskCacheSave()
+        await api.editElsewhere("t1", in: "list1", title: "Changed on the web")
+
+        let relaunched = makeState()
+        relaunched.forcesOffline = true
+        await relaunched.bootstrapSignedInState()
+        await relaunched.refreshForMenuPresentation()
+        await relaunched.refreshTasks()
+
+        XCTAssertTrue(relaunched.isOffline)
+        XCTAssertNotNil(relaunched.savedTasksDate, "the saved copy is what is shown")
+        XCTAssertEqual(relaunched.tasks.first { $0.id == "t1" }?.title, "Buy milk", "Google was not asked")
+    }
+
+    func testTurningForceOfflineOffAfterLaunchRefreshesFromGoogle() async throws {
+        let first = await makeOnlineState()
+        await first.waitForTaskCacheSave()
+        await api.editElsewhere("t1", in: "list1", title: "Changed on the web")
+        let relaunched = makeState()
+        relaunched.forcesOffline = true
+        await relaunched.bootstrapSignedInState()
+
+        relaunched.forcesOffline = false
+        await waitUntil { await MainActor.run { relaunched.savedTasksDate == nil } }
+
+        XCTAssertFalse(relaunched.isOffline)
+        XCTAssertEqual(relaunched.tasks.first { $0.id == "t1" }?.title, "Changed on the web")
+    }
+
     // MARK: "…" menu
 
     func testTheOverflowMenuOffersForceOfflineWithItsState() throws {
