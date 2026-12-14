@@ -159,7 +159,8 @@ final class UserDefaultsSettingsStore: SettingsTransferStore {
             windowKeepsOnTop: userDefaults.object(forKey: Keys.windowKeepsOnTopKey) as? Bool ?? true,
             globalShortcut: GlobalShortcut.load(from: userDefaults).map(GlobalShortcutSetting.shortcut)
                 ?? GlobalShortcutSetting.none,
-            windowEditorFraction: userDefaults.object(forKey: Keys.windowEditorFractionKey) as? Double ?? 0.5
+            windowEditorFraction: userDefaults.object(forKey: Keys.windowEditorFractionKey) as? Double ?? 0.5,
+            notesPreviewEnabled: userDefaults.object(forKey: Keys.notesPreviewEnabledKey) as? Bool ?? true
         )
         #if !APP_STORE_BUILD
         settings.automaticUpdateChecks = userDefaults.object(
@@ -203,6 +204,9 @@ final class UserDefaultsSettingsStore: SettingsTransferStore {
         }
         if let value = settings.windowKeepsOnTop {
             userDefaults.set(value, forKey: Keys.windowKeepsOnTopKey)
+        }
+        if let value = settings.notesPreviewEnabled {
+            userDefaults.set(value, forKey: Keys.notesPreviewEnabledKey)
         }
         if let value = settings.windowEditorFraction {
             userDefaults.set(value, forKey: Keys.windowEditorFractionKey)
@@ -324,6 +328,7 @@ enum SettingsTransfer {
         compare(\.automaticUpdateChecks, "Automatically check for updates", onOff)
         compare(\.primarySortReversed, "Reverse order", onOff)
         compare(\.secondarySortReversed, "Second list reverse order", onOff)
+        compare(\.notesPreviewEnabled, "Notes in the task list", onOff)
         compare(\.windowKeepsOnTop, "Keep on Top", onOff)
         compare(\.windowEditorFraction, "Editor width") { "\(Int(($0 * 100).rounded()))%" }
         compare(\.globalShortcut, "Window shortcut") { setting in
@@ -385,6 +390,9 @@ enum SettingsTransfer {
             case "secondarySortReversed":
                 app.secondarySortReversed = boolean(value)
                 isValid = app.secondarySortReversed != nil
+            case "notesPreviewEnabled":
+                app.notesPreviewEnabled = boolean(value)
+                isValid = app.notesPreviewEnabled != nil
             case "windowKeepsOnTop":
                 app.windowKeepsOnTop = boolean(value)
                 isValid = app.windowKeepsOnTop != nil

@@ -29,7 +29,7 @@
 - Sort by last modified, newest change first.
 - Reverse order option in the Sort menu, for every sort and per side-by-side pane; the widget's sort settings gain both.
 - Saved views can also sort by Last modified and reverse their order; both are saved with the view.
-- Settings export and import also carry each list's Reverse order, Keep on Top, the window shortcut and the wide window's editor width.
+- Settings export and import also carry each list's Reverse order, Keep on Top, the window shortcut, the wide window's editor width and the notes preview switch.
 - With two or more accounts, the desktop widget's header shows the list's account icon in its color.
 - Task rows show a one-line preview of the task's notes under the title, with a Settings switch to turn it off.
 
