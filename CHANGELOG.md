@@ -28,6 +28,7 @@
 - Sort by last modified, newest change first.
 - Reverse order option in the Sort menu, for every sort and per side-by-side pane; the widget's sort settings gain both.
 
+- Saved views can also sort by Last modified and reverse their order; both are saved with the view.
 ### Fixed
 - Subtasks shown in a task's edit screen can now be edited: clicking one opens its own editor, and Back returns to the parent task (#15).
 - When Google rejected an account's sign-in while refreshing the widget, the widget removed the account from TaskMenu altogether. It now only signs that account out, so TaskMenu asks it to sign in again, and the other accounts' lists stay in the widget.

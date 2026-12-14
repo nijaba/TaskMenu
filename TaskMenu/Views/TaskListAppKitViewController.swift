@@ -274,6 +274,11 @@ final class TaskListAppKitViewController: NSViewController {
             closeAddSubtaskField()
             appState.setViewShowsCompleted(!view.showsCompleted, in: pane)
         }
+        headerView.onToggleViewSortReversed = { [weak self] in
+            guard let self, let view = appState.savedView(in: pane) else { return }
+            closeAddSubtaskField()
+            appState.setViewSortReversed(!view.isSortReversed, in: pane)
+        }
         headerView.onSelectSortOrder = { [weak self] order in
             guard let self, order != pane.sortOrder else { return }
             // Re-sorting rebuilds the rows, which would drop the inline subtask
@@ -1026,6 +1031,7 @@ final class TaskListAppKitViewController: NSViewController {
             pendingListIDs: Set(appState.taskLists.map(\.id).filter { appState.isPending(listID: $0) }),
             viewSort: view?.sort,
             viewShowsCompleted: view?.showsCompleted ?? true,
+            viewSortReversed: view?.isSortReversed ?? false,
             savedViews: appState.savedViews,
             selectedViewID: pane.selectedViewID,
             offersSavedViews: appState.isSignedIn,

@@ -10,7 +10,7 @@ enum SavedViewSort: String, Codable, Sendable, CaseIterable {
 
     var displayName: String {
         switch self {
-        case .lastModified: ""
+        case .lastModified: "Last modified"
         case .dueDate: "Due date"
         case .title: "Title"
         case .list: "List"
@@ -40,7 +40,27 @@ struct SavedView: Codable, Sendable, Equatable, Identifiable {
     var sort: SavedViewSort
     /// Where tasks added in the view go.
     var defaultListID: String?
+    /// Reverse order, as in a list's sort menu.
     var isSortReversed = false
+}
+
+extension SavedView {
+    private enum CodingKeys: String, CodingKey {
+        case id, name, members, searchText, showsCompleted, sort, defaultListID, isSortReversed
+    }
+
+    /// Views saved before Reverse order load unreversed.
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(UUID.self, forKey: .id)
+        name = try container.decode(String.self, forKey: .name)
+        members = try container.decode([SavedViewAccountMember].self, forKey: .members)
+        searchText = try container.decode(String.self, forKey: .searchText)
+        showsCompleted = try container.decode(Bool.self, forKey: .showsCompleted)
+        sort = try container.decode(SavedViewSort.self, forKey: .sort)
+        defaultListID = try container.decodeIfPresent(String.self, forKey: .defaultListID)
+        isSortReversed = try container.decodeIfPresent(Bool.self, forKey: .isSortReversed) ?? false
+    }
 }
 
 /// What a saved view shows right now.
@@ -118,21 +138,28 @@ enum SavedViewSorting {
                 task: task,
                 list: listIndex[listID] ?? Int.max,
                 listTitle: listTitle[listID] ?? "",
-                due: task.dueDate(in: calendar)
+                due: task.dueDate(in: calendar),
+                updated: task.updated.flatMap(DateFormatting.parseRFC3339)
             )
         }
-        typealias Entry = (offset: Int, task: TaskItem, list: Int, listTitle: String, due: Date?)
-        func byDue(_ left: Entry, _ right: Entry) -> Bool? {
-            switch (left.due, right.due) {
-            case let (leftDue?, rightDue?) where leftDue != rightDue: return leftDue < rightDue
+        typealias Entry = (offset: Int, task: TaskItem, list: Int, listTitle: String, due: Date?, updated: Date?)
+        /// Dated first in the given direction; undated last either way.
+        func byDate(_ left: Date?, _ right: Date?, newestFirst: Bool) -> Bool? {
+            switch (left, right) {
+            case let (leftDate?, rightDate?) where leftDate != rightDate:
+                return newestFirst ? leftDate > rightDate : leftDate < rightDate
             case (_?, nil): return true
             case (nil, _?): return false
             default: return nil
             }
         }
+        func byDue(_ left: Entry, _ right: Entry) -> Bool? {
+            byDate(left.due, right.due, newestFirst: false)
+        }
         func byText(_ left: String, _ right: String) -> Bool? {
             let order = left.localizedStandardCompare(right)
-            return order == .orderedSame ? nil : order == .orderedAscending
+            guard order != .orderedSame else { return nil }
+            return (order == .orderedAscending) != reversed
         }
         func byList(_ left: Entry, _ right: Entry) -> Bool? {
             left.list == right.list ? nil : left.list < right.list
@@ -141,15 +168,17 @@ enum SavedViewSorting {
             let decided: Bool?
             switch sort {
             case .dueDate:
-                decided = byDue(left, right) ?? byList(left, right)
+                decided = byDate(left.due, right.due, newestFirst: reversed) ?? byList(left, right)
+            case .lastModified:
+                decided = byDate(left.updated, right.updated, newestFirst: !reversed) ?? byList(left, right)
             case .title:
                 decided = byText(left.task.title, right.task.title) ?? byList(left, right)
             case .list:
                 decided = byText(left.listTitle, right.listTitle) ?? byList(left, right) ?? byDue(left, right)
             case .byList:
-                decided = byList(left, right)
-            case .lastModified:
-                decided = nil
+                // Reversed: the whole view bottom to top, as My order does.
+                let order = byList(left, right) ?? (left.offset < right.offset)
+                return order != reversed
             }
             return decided ?? (left.offset < right.offset)
         }

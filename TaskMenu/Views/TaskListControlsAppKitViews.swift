@@ -17,6 +17,7 @@ final class TaskListHeaderView: NSView {
     /// The sort menu while showing a view.
     var onSelectViewSort: ((SavedViewSort) -> Void)?
     var onToggleViewShowsCompleted: (() -> Void)?
+    var onToggleViewSortReversed: (() -> Void)?
     /// "Reverse order" was chosen; the receiver flips the pane's reverse flag.
     var onToggleSortReversed: (() -> Void)?
     /// "New List…" was chosen from the list picker.
@@ -47,6 +48,7 @@ final class TaskListHeaderView: NSView {
     /// The shown view's sort and completed switch; nil while showing a list.
     private var viewSort: SavedViewSort?
     private var viewShowsCompleted = true
+    private var viewSortReversed = false
     /// Each saved view's menu item, matched by identity.
     private var viewIDsByItem: [ObjectIdentifier: UUID] = [:]
     private var lastSelectedViewID: UUID?
@@ -132,6 +134,7 @@ final class TaskListHeaderView: NSView {
         self.sortOrder = sortOrder
         self.viewSort = viewSort
         self.viewShowsCompleted = viewShowsCompleted
+        self.viewSortReversed = viewSortReversed
         self.isSortReversed = isSortReversed
         updateSortButton()
         lastSelectedListID = selectedListID
@@ -524,6 +527,11 @@ final class TaskListHeaderView: NSView {
                 menu.addItem(item)
             }
             menu.addItem(.separator())
+            let reverse = ClosureMenuItem(title: "Reverse order") { [weak self] in
+                self?.onToggleViewSortReversed?()
+            }
+            reverse.state = viewSortReversed ? .on : .off
+            menu.addItem(reverse)
             let completed = ClosureMenuItem(title: "Show Completed Tasks") { [weak self] in
                 self?.onToggleViewShowsCompleted?()
             }

@@ -528,7 +528,9 @@ final class AppState {
         updateView(in: pane) { $0.sort = sort }
     }
 
-    func setViewSortReversed(_ reversed: Bool, in pane: TaskListPane) {}
+    func setViewSortReversed(_ reversed: Bool, in pane: TaskListPane) {
+        updateView(in: pane) { $0.isSortReversed = reversed }
+    }
 
     func setViewShowsCompleted(_ showsCompleted: Bool, in pane: TaskListPane) {
         updateView(in: pane) { $0.showsCompleted = showsCompleted }
@@ -759,7 +761,7 @@ final class AppState {
     /// its rows can be dragged into new positions.
     func canReorderTasks(in pane: TaskListPane) -> Bool {
         // In a view, only "By list" keeps Google's order, group by group.
-        if let view = savedView(in: pane) { return view.sort == .byList }
+        if let view = savedView(in: pane) { return view.sort == .byList && !view.isSortReversed }
         return pane.sortOrder == .myOrder && !pane.isSortReversed
     }
 
@@ -909,7 +911,8 @@ final class AppState {
             return tasksSorted(roots, by: pane.sortOrder, reversed: pane.isSortReversed)
         }
         return SavedViewSorting.sorted(
-            roots, by: view.sort, listIDByTaskID: pane.viewListIDByTaskID, lists: resolution.lists
+            roots, by: view.sort, reversed: view.isSortReversed,
+            listIDByTaskID: pane.viewListIDByTaskID, lists: resolution.lists
         )
     }
 
