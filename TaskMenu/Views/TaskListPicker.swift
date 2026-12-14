@@ -3,7 +3,9 @@ import Foundation
 /// One row of the list picker menu.
 enum TaskListPickerEntry: Equatable {
     /// An account's email above its lists (two or more accounts only).
-    case header(String)
+    /// With a short name set, `toolTip` is the email; `colorHex` is the
+    /// account's color.
+    case header(String, toolTip: String? = nil, colorHex: String? = nil)
     case list(id: String, title: String)
     case separator
     /// "New List…"; with two or more accounts, one per account.

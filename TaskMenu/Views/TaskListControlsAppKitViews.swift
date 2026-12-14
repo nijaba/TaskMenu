@@ -92,7 +92,8 @@ final class TaskListHeaderView: NSView {
         sortOrder: TaskSortOrder,
         isLoading: Bool,
         isComposingNewList: Bool = false,
-        accounts: [GoogleAccount] = []
+        accounts: [GoogleAccount] = [],
+        paneAccount: GoogleAccount? = nil
     ) {
         self.sortOrder = sortOrder
         lastSelectedListID = selectedListID
@@ -266,6 +267,8 @@ final class TaskListHeaderView: NSView {
     /// Builds the picker from `TaskListPicker.entries`: today's flat menu
     /// with one account, lists grouped under each account's email with two
     /// or more.
+    static let accountBadgeIdentifier = NSUserInterfaceItemIdentifier("paneAccountBadge")
+
     private func rebuildListMenu(
         taskLists: [TaskList],
         accounts: [GoogleAccount],
@@ -279,7 +282,7 @@ final class TaskListHeaderView: NSView {
 
         for entry in TaskListPicker.entries(taskLists: taskLists, accounts: accounts) {
             switch entry {
-            case .header(let title):
+            case .header(let title, _, _):
                 menu.addItem(.sectionHeader(title: title))
             case .list(let id, let title):
                 let item = NSMenuItem(title: title, action: #selector(listMenuItemSelected(_:)), keyEquivalent: "")

@@ -8,6 +8,15 @@ struct GoogleAccount: Equatable, Sendable, Identifiable {
     let email: String?
     let isDefault: Bool
     let needsSignIn: Bool
+    /// The account's short name and color; shown only with two or more
+    /// accounts.
+    var shortName: String? = nil
+    var colorHex: String? = nil
+
+    /// The short name, else the email.
+    var displayName: String {
+        email ?? "Google Account"
+    }
 
     static let pendingID = ""
 }

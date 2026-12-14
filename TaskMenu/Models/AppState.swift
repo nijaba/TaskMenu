@@ -902,6 +902,26 @@ final class AppState {
         await refreshTasks()
     }
 
+    // MARK: - Account colors and short names
+
+    /// Each account's color and short name, keyed by account ID.
+    private(set) var accountAppearances: [String: AccountAppearance] = [:]
+
+    func setAccountShortName(_ name: String, for accountID: String) {}
+
+    func setAccountColor(_ hex: String, for accountID: String) {}
+
+    /// The short name, else the email, of `accountID`.
+    func accountDisplayName(forAccountID accountID: String) -> String? {
+        nil
+    }
+
+    /// The account a pane's list belongs to, when there are two or more;
+    /// its header then shows the account.
+    func paneAccount(_ pane: TaskListPane) -> GoogleAccount? {
+        nil
+    }
+
     func moveAccount(_ accountID: String, to index: Int) {
         guard let from = accountSessions.firstIndex(where: { $0.accountID == accountID }) else { return }
         let session = accountSessions.remove(at: from)

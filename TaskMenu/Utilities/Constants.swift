@@ -59,6 +59,8 @@ enum Constants {
         /// Last list each pane showed, restored on launch when it still exists.
         static let primarySelectedListIdKey = "primarySelectedListId"
         static let secondarySelectedListIdKey = "secondarySelectedListId"
+        /// Each account's color and short name, keyed by account ID.
+        static let accountAppearancesKey = "accountAppearances"
     }
 
     enum Notifications {
