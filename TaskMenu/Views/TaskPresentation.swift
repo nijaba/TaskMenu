@@ -77,7 +77,7 @@ enum TaskRowNotesPreviewLayout {
         let font = font
         let bounds = (preview as NSString).boundingRect(
             with: NSSize(width: availableWidth, height: .greatestFiniteMagnitude),
-            options: [.usesLineFragmentOrigin],
+            options: [.usesLineFragmentOrigin, .usesFontLeading],
             attributes: [.font: font]
         )
         let fontLineHeight = NSLayoutManager().defaultLineHeight(for: font)
