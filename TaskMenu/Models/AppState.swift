@@ -797,7 +797,8 @@ final class AppState {
                 isDefault: id == defaultID,
                 needsSignIn: session.needsSignIn,
                 shortName: appearance?.shortName,
-                colorHex: appearance?.colorHex
+                colorHex: appearance?.colorHex,
+                iconName: AccountIcon.resolved(appearance?.iconName)
             )
         }
     }
@@ -921,7 +922,10 @@ final class AppState {
         updateAppearance(of: accountID) { $0.shortName = AccountShortName.normalized(name) }
     }
 
-    func setAccountIcon(_ name: String, for accountID: String) {}
+    func setAccountIcon(_ name: String, for accountID: String) {
+        let resolved = AccountIcon.resolved(name)
+        updateAppearance(of: accountID) { $0.iconName = resolved == AccountIcon.defaultName ? nil : resolved }
+    }
 
     func setAccountColor(_ hex: String, for accountID: String) {
         updateAppearance(of: accountID) { $0.colorHex = hex.uppercased() }

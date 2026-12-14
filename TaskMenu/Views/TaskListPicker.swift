@@ -31,7 +31,8 @@ enum TaskListPicker {
             entries.append(.header(
                 displayName(of: account),
                 toolTip: account.shortName == nil ? nil : account.email,
-                colorHex: account.colorHex
+                colorHex: account.colorHex,
+                iconName: AccountIcon.resolved(account.iconName)
             ))
             entries += lists.map { .list(id: $0.id, title: $0.title) }
         }

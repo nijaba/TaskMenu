@@ -437,6 +437,12 @@ private final class SettingsViewController: NSViewController {
         handle.contentTintColor = .tertiaryLabelColor
         handle.setAccessibilityElement(false)
         row.addArrangedSubview(handle)
+        row.addArrangedSubview(AccountIconButton(
+            iconName: account.iconName ?? AccountIcon.defaultName,
+            colorHex: account.colorHex
+        ) { [appState] name in
+            appState.setAccountIcon(name, for: account.id)
+        })
         row.addArrangedSubview(colorWell(for: account))
         let content = settingRow(titleView: title, subtitle: subtitle, subtitleColor: subtitleColor, control: controls)
         row.addArrangedSubview(content)

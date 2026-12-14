@@ -337,6 +337,19 @@ extension NSColor {
 }
 
 enum AccountBadge {
+    /// The account's icon tinted with its color. The image's accessibility
+    /// description is the symbol name.
+    static func icon(_ iconName: String?, colorHex: String?, pointSize: CGFloat = 12) -> NSImage? {
+        let name = AccountIcon.resolved(iconName)
+        let color = colorHex.flatMap { NSColor(accountHex: $0) } ?? .secondaryLabelColor
+        let configuration = NSImage.SymbolConfiguration(pointSize: pointSize, weight: .medium)
+            .applying(NSImage.SymbolConfiguration(paletteColors: [color]))
+        let image = NSImage(systemSymbolName: name, accessibilityDescription: name)?
+            .withSymbolConfiguration(configuration)
+        image?.accessibilityDescription = name
+        return image
+    }
+
     /// A small filled circle in the account's color, for menus.
     static func dot(colorHex: String?, diameter: CGFloat = 8) -> NSImage? {
         guard let colorHex, let color = NSColor(accountHex: colorHex) else { return nil }

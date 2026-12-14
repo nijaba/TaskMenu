@@ -288,7 +288,7 @@ final class TaskListHeaderView: NSView {
             return
         }
         let name = paneAccount.shortName.map { "\($0) (\(paneAccount.email ?? ""))" } ?? paneAccount.displayName
-        accountBadgeView.image = AccountBadge.dot(colorHex: paneAccount.colorHex, diameter: 9)
+        accountBadgeView.image = AccountBadge.icon(paneAccount.iconName, colorHex: paneAccount.colorHex, pointSize: 12)
         accountBadgeView.isHidden = false
         accountBadgeView.toolTip = name
         accountBadgeView.setAccessibilityLabel("Account \(paneAccount.displayName)")
@@ -308,10 +308,10 @@ final class TaskListHeaderView: NSView {
 
         for entry in TaskListPicker.entries(taskLists: taskLists, accounts: accounts) {
             switch entry {
-            case .header(let title, let toolTip, let colorHex, _):
+            case .header(let title, let toolTip, let colorHex, let iconName):
                 let item = NSMenuItem.sectionHeader(title: title)
                 item.toolTip = toolTip
-                item.image = AccountBadge.dot(colorHex: colorHex)
+                item.image = AccountBadge.icon(iconName, colorHex: colorHex, pointSize: 11)
                 menu.addItem(item)
             case .list(let id, let title):
                 let item = NSMenuItem(title: title, action: #selector(listMenuItemSelected(_:)), keyEquivalent: "")

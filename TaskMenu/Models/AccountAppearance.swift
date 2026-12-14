@@ -14,12 +14,16 @@ struct AccountAppearance: Codable, Sendable, Equatable {
 
 /// The symbols an account can show, tinted with its color.
 enum AccountIcon {
-    static let presets: [String] = []
-    static let defaultName = ""
+    static let presets: [String] = [
+        "person", "briefcase", "house", "building.2", "graduationcap", "heart",
+        "star", "cart", "airplane", "hammer", "leaf", "sparkles",
+    ]
+    static let defaultName = "person"
 
     /// A preset name, else the default.
     static func resolved(_ name: String?) -> String {
-        ""
+        guard let name, presets.contains(name) else { return defaultName }
+        return name
     }
 }
 

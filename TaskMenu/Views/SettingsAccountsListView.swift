@@ -179,12 +179,28 @@ final class SettingsActionsMenuButton: NSPopUpButton {
 @MainActor
 final class AccountIconButton: NSButton {
     let iconName: String
+    private let colorHex: String?
     private let onChoose: (String) -> Void
+    private var popover: NSPopover?
 
     init(iconName: String, colorHex: String?, onChoose: @escaping (String) -> Void) {
         self.iconName = iconName
+        self.colorHex = colorHex
         self.onChoose = onChoose
         super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        isBordered = false
+        bezelStyle = .regularSquare
+        imagePosition = .imageOnly
+        image = AccountBadge.icon(iconName, colorHex: colorHex, pointSize: 15)
+        toolTip = "Account icon"
+        setAccessibilityLabel("Account icon")
+        target = self
+        action = #selector(showGrid(_:))
+        NSLayoutConstraint.activate([
+            widthAnchor.constraint(equalToConstant: 24),
+            heightAnchor.constraint(equalToConstant: 22)
+        ])
     }
 
     @available(*, unavailable)
@@ -193,16 +209,35 @@ final class AccountIconButton: NSButton {
     }
 
     func makePresetGrid() -> AccountIconGridViewController {
-        AccountIconGridViewController(selected: iconName, colorHex: nil, onChoose: onChoose)
+        let grid = AccountIconGridViewController(selected: iconName, colorHex: colorHex) { [weak self] name in
+            self?.popover?.close()
+            self?.onChoose(name)
+        }
+        grid.loadViewIfNeeded()
+        return grid
+    }
+
+    @objc private func showGrid(_ sender: Any?) {
+        let popover = NSPopover()
+        popover.behavior = .transient
+        popover.contentViewController = makePresetGrid()
+        self.popover = popover
+        popover.show(relativeTo: bounds, of: self, preferredEdge: .maxY)
     }
 }
 
-/// The 12 presets in a grid, in a popover.
+/// The 12 presets in a 6×2 grid, in a popover.
 @MainActor
 final class AccountIconGridViewController: NSViewController {
     private(set) var presetButtons: [NSButton] = []
+    private let selected: String
+    private let colorHex: String?
+    private let onChoose: (String) -> Void
 
     init(selected: String, colorHex: String?, onChoose: @escaping (String) -> Void) {
+        self.selected = selected
+        self.colorHex = colorHex
+        self.onChoose = onChoose
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -212,6 +247,42 @@ final class AccountIconGridViewController: NSViewController {
     }
 
     override func loadView() {
-        view = NSView()
+        let rows = stride(from: 0, to: AccountIcon.presets.count, by: 6).map { start in
+            Array(AccountIcon.presets[start..<min(start + 6, AccountIcon.presets.count)])
+        }
+        presetButtons = []
+        let grid = NSGridView(views: rows.map { names in
+            names.map { name -> NSView in
+                let button = NSButton()
+                button.bezelStyle = .regularSquare
+                button.setButtonType(.pushOnPushOff)
+                button.isBordered = name == selected
+                button.state = name == selected ? .on : .off
+                button.image = AccountBadge.icon(name, colorHex: colorHex, pointSize: 16)
+                button.imagePosition = .imageOnly
+                button.identifier = NSUserInterfaceItemIdentifier(name)
+                button.setAccessibilityLabel(name)
+                button.toolTip = name
+                button.target = self
+                button.action = #selector(choose(_:))
+                button.translatesAutoresizingMaskIntoConstraints = false
+                button.widthAnchor.constraint(equalToConstant: 30).isActive = true
+                button.heightAnchor.constraint(equalToConstant: 28).isActive = true
+                presetButtons.append(button)
+                return button
+            }
+        })
+        grid.rowSpacing = 4
+        grid.columnSpacing = 4
+        grid.translatesAutoresizingMaskIntoConstraints = false
+        let container = NSView()
+        container.addSubview(grid)
+        TaskMenuAppKit.pin(grid, to: container, insets: NSEdgeInsets(top: 10, left: 10, bottom: 10, right: 10))
+        view = container
+    }
+
+    @objc private func choose(_ sender: NSButton) {
+        guard let name = sender.identifier?.rawValue else { return }
+        onChoose(name)
     }
 }
