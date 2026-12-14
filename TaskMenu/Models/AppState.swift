@@ -531,14 +531,40 @@ final class AppState {
         return view.defaultList(in: resolution)
     }
 
-    /// Where a task added in `pane` goes. Stub.
+    /// Where a task added in `pane` goes; the one place that decides it,
+    /// for both the add and the quick-add placeholder. In a list, that list.
+    /// In a view: a list picked for this task (`pickedListID`) wins; else
+    /// the first of `selectedTaskIDs` (in display order) sends it to that
+    /// task's list and account, at the top level even for a subtask; else,
+    /// with nothing selected or the selected task's list gone from the
+    /// view, the view's "Add new tasks to" list. The popover passes no
+    /// selection.
     func addTarget(in pane: TaskListPane, selectedTaskIDs: [String], pickedListID: String? = nil) -> TaskList? {
-        nil
+        guard pane.selectedViewID != nil else {
+            return pane.selectedListId.flatMap { id in taskLists.first { $0.id == id } }
+        }
+        let shown = viewResolution(in: pane)?.lists ?? []
+        if let pickedListID, let picked = shown.first(where: { $0.id == pickedListID }) {
+            return picked
+        }
+        if let first = selectedTaskIDs.first,
+           let listID = pane.viewListIDByTaskID[first],
+           let list = shown.first(where: { $0.id == listID }) {
+            return list
+        }
+        return viewDefaultList(in: pane)
     }
 
-    /// The add target as the quick-add field names it. Stub.
+    /// The add target as the quick-add field names it: "My Tasks · Work"
+    /// (the account's short name, else its email) when the view spans
+    /// accounts, else the list's title.
     func addTargetTitle(in pane: TaskListPane, selectedTaskIDs: [String], pickedListID: String? = nil) -> String? {
-        nil
+        guard let list = addTarget(in: pane, selectedTaskIDs: selectedTaskIDs, pickedListID: pickedListID) else { return nil }
+        guard viewResolution(in: pane)?.spansAccounts == true,
+              let accountID = list.accountID,
+              let account = accountDisplayName(forAccountID: accountID)
+        else { return list.title }
+        return "\(list.title) · \(account)"
     }
 
     func setViewSort(_ sort: SavedViewSort, in pane: TaskListPane) {
@@ -2268,9 +2294,14 @@ final class AppState {
         selectedTaskIDs: [String] = []
     ) async -> TaskItem? {
         let pane = pane ?? primaryPane
-        // A view adds to its default list unless another was picked.
-        let target = overrideListID.flatMap { id in taskLists.first { $0.id == id }?.id }
-            ?? (pane.selectedViewID != nil ? viewDefaultList(in: pane)?.id : pane.selectedListId)
+        // Outside a view a picked list still wins (e.g. a test or a caller
+        // naming the list); in a view `addTarget` applies the view's rule.
+        let target: String?
+        if pane.selectedViewID == nil, let overrideListID {
+            target = taskLists.first { $0.id == overrideListID }?.id
+        } else {
+            target = addTarget(in: pane, selectedTaskIDs: selectedTaskIDs, pickedListID: overrideListID)?.id
+        }
         guard let listId = target else { return nil }
         if shouldQueueEdits {
             return createTaskOffline(title: title, parentId: nil, in: listId)

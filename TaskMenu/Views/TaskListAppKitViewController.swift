@@ -87,6 +87,12 @@ final class TaskListAppKitViewController: NSViewController {
     /// The quick-add field's placeholder, for tests.
     var quickAddPlaceholder: String { quickAddView.placeholder }
 
+    /// The selection a new task follows in a view: the window's, in display
+    /// order. The popover has none, so its tasks go to the view's list.
+    private var addTargetSelection: [String] {
+        isInResizableWindow ? selectedTaskIDs : []
+    }
+
     /// Selects these tasks, opening the completed section or a collapsed
     /// parent when one of them is inside it.
     func selectTasks(withIDs taskIDs: [String]) {
@@ -324,9 +330,10 @@ final class TaskListAppKitViewController: NSViewController {
             // A list picked for this one task in a view, then back to the
             // view's default.
             let targetListID = quickAddView.takeTargetListID()
+            let selection = addTargetSelection
             Task { [weak self] in
                 guard let self,
-                      let task = await appState.addTask(title: title, in: pane, toList: targetListID)
+                      let task = await appState.addTask(title: title, in: pane, toList: targetListID, selectedTaskIDs: selection)
                 else { return }
                 contentView.flashTask(taskID: task.id)
             }
@@ -622,6 +629,10 @@ final class TaskListAppKitViewController: NSViewController {
 
     private func selectionDidChange(_ tasks: [TaskItem]) {
         updateSelectionActionBar()
+        // In a view a new task follows the selection; say where it goes.
+        if pane.selectedViewID != nil {
+            quickAddView.refreshPlaceholder()
+        }
         updateEmbeddedEditor(for: tasks)
     }
 
@@ -1134,11 +1145,17 @@ final class TaskListAppKitViewController: NSViewController {
             paneAccount: appState.paneAccount(pane)
         )
         if view != nil {
+            quickAddView.titleForTarget = { [weak self] picked in
+                guard let self else { return listTitle }
+                return appState.addTargetTitle(in: pane, selectedTaskIDs: addTargetSelection, pickedListID: picked) ?? listTitle
+            }
             quickAddView.render(
                 listTitle: appState.viewDefaultList(in: pane)?.title ?? listTitle,
-                targetLists: appState.viewResolution(in: pane)?.lists ?? []
+                targetLists: appState.viewResolution(in: pane)?.lists ?? [],
+                accounts: appState.accounts
             )
         } else {
+            quickAddView.titleForTarget = nil
             quickAddView.render(listTitle: listTitle)
         }
         let note = appState.viewResolution(in: pane)?.note

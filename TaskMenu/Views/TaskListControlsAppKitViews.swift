@@ -781,11 +781,18 @@ final class TaskQuickAddView: NSView {
     var isTargetButtonShown: Bool { !targetButton.isHidden }
 
     /// Refreshes the placeholder, e.g. when the selection changes.
-    func refreshPlaceholder() {}
+    func refreshPlaceholder() {
+        updatePlaceholder()
+    }
 
+    private var accounts: [GoogleAccount] = []
+
+    /// `accounts` groups the list menu under account headers when the lists
+    /// span two or more of them.
     func render(listTitle: String, targetLists: [TaskList] = [], accounts: [GoogleAccount] = []) {
         defaultTitle = listTitle
         self.targetLists = targetLists
+        self.accounts = accounts
         if let targetListID, !targetLists.contains(where: { $0.id == targetListID }) {
             self.targetListID = nil
         }
@@ -803,22 +810,31 @@ final class TaskQuickAddView: NSView {
     }
 
     private func updatePlaceholder() {
-        let title = targetLists.first { $0.id == targetListID }?.title ?? defaultTitle
+        let title = titleForTarget?(targetListID)
+            ?? targetLists.first { $0.id == targetListID }?.title
+            ?? defaultTitle
         field.placeholderString = "Add a task to \(title)"
     }
 
-    /// Built separately so tests can read it.
+    /// Built separately so tests can read it. Lists of two or more accounts
+    /// are grouped under their account's header.
     func targetMenu() -> NSMenu {
         let menu = NSMenu()
         menu.autoenablesItems = false
-        for list in targetLists {
-            let item = ClosureMenuItem(title: list.title) { [weak self] in
-                self?.targetListID = list.id
-                self?.updatePlaceholder()
-                self?.focusField()
+        for group in AccountListGroups.groups(targetLists, accounts: accounts) {
+            if let header = group.header {
+                menu.addItem(header.menuItem())
             }
-            item.state = list.id == targetListID ? .on : .off
-            menu.addItem(item)
+            for list in group.lists {
+                let item = ClosureMenuItem(title: list.title) { [weak self] in
+                    self?.targetListID = list.id
+                    self?.updatePlaceholder()
+                    self?.focusField()
+                }
+                item.state = list.id == targetListID ? .on : .off
+                item.indentationLevel = group.header == nil ? 0 : 1
+                menu.addItem(item)
+            }
         }
         return menu
     }

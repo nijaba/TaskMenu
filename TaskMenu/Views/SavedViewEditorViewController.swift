@@ -9,6 +9,8 @@ final class SavedViewEditorViewController: NSViewController {
     private let editingID: UUID?
     private var draft: SavedViewDraft
     private let accountEmails: [String?: String]
+    private let accounts: [GoogleAccount]
+    private var defaultListLabel: NSView?
     private let onSave: (SavedView) -> Void
     private let onCancel: () -> Void
 
@@ -36,6 +38,7 @@ final class SavedViewEditorViewController: NSViewController {
             emails[account.id] = account.email
         }
         accountEmails = emails
+        self.accounts = accounts
         self.onSave = onSave
         self.onCancel = onCancel
         super.init(nibName: nil, bundle: nil)
@@ -91,7 +94,9 @@ final class SavedViewEditorViewController: NSViewController {
         checklistStack.spacing = 4
         form.addArrangedSubview(checklistStack)
 
-        form.addArrangedSubview(sectionLabel("Add new tasks to"))
+        let defaultLabel = sectionLabel("Add new tasks to")
+        defaultListLabel = defaultLabel
+        form.addArrangedSubview(defaultLabel)
         defaultListPopup.controlSize = .small
         defaultListPopup.target = self
         defaultListPopup.action = #selector(defaultListChanged(_:))
@@ -194,16 +199,55 @@ final class SavedViewEditorViewController: NSViewController {
         renderDefaultList()
     }
 
+    /// The lists grouped under their accounts' headers when they span
+    /// accounts (lists are often all called "My Tasks"); the closed popup
+    /// then names the account too. A view of one list has nothing to
+    /// choose, so the setting hides.
     private func renderDefaultList() {
-        defaultListPopup.removeAllItems()
-        for list in draft.chosenLists {
-            defaultListPopup.addItem(withTitle: list.title)
-            defaultListPopup.lastItem?.representedObject = list.id
+        let chosen = draft.chosenLists
+        // Built item by item: `addItem(withTitle:)` drops an item whose
+        // title is already there, and lists of several accounts share names.
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        var selected: NSMenuItem?
+        for group in AccountListGroups.groups(chosen, accounts: accounts) {
+            if let header = group.header {
+                menu.addItem(header.menuItem())
+            }
+            for list in group.lists {
+                let item = NSMenuItem(title: list.title, action: #selector(defaultListChanged(_:)), keyEquivalent: "")
+                item.target = self
+                item.representedObject = list.id
+                item.indentationLevel = group.header == nil ? 0 : 1
+                menu.addItem(item)
+                if list.id == draft.resolvedDefaultListID { selected = item }
+            }
         }
-        if let index = draft.chosenLists.firstIndex(where: { $0.id == draft.resolvedDefaultListID }) {
-            defaultListPopup.selectItem(at: index)
+        defaultListPopup.menu = menu
+        if let selected { defaultListPopup.select(selected) }
+        updateDefaultListTitle()
+        defaultListPopup.isEnabled = !chosen.isEmpty
+        let shows = chosen.count > 1
+        defaultListPopup.isHidden = !shows
+        defaultListLabel?.isHidden = !shows
+    }
+
+    /// The closed popup's text: the chosen list, with its account when the
+    /// view spans accounts.
+    private func updateDefaultListTitle() {
+        guard let cell = defaultListPopup.cell as? NSPopUpButtonCell else { return }
+        let chosen = draft.chosenLists
+        guard let list = chosen.first(where: { $0.id == draft.resolvedDefaultListID }),
+              Set(chosen.map(\.accountID)).count > 1
+        else {
+            cell.usesItemFromMenu = true
+            return
         }
-        defaultListPopup.isEnabled = !draft.chosenLists.isEmpty
+        cell.usesItemFromMenu = false
+        let shown = NSMenuItem(title: AccountListGroups.title(of: list, among: chosen, accounts: accounts), action: nil, keyEquivalent: "")
+        shown.image = accounts.first { $0.id == list.accountID }
+            .flatMap { AccountBadge.icon($0.iconName, colorHex: $0.colorHex, pointSize: 11) }
+        cell.menuItem = shown
     }
 
     @objc private func accountToggled(_ sender: NSButton) {
@@ -219,8 +263,12 @@ final class SavedViewEditorViewController: NSViewController {
         renderChecklist()
     }
 
-    @objc private func defaultListChanged(_ sender: NSPopUpButton) {
-        draft.defaultListID = sender.selectedItem?.representedObject as? String
+    @objc private func defaultListChanged(_ sender: Any?) {
+        let item = (sender as? NSMenuItem) ?? defaultListPopup.selectedItem
+        guard let listID = item?.representedObject as? String else { return }
+        draft.defaultListID = listID
+        if let item { defaultListPopup.select(item) }
+        updateDefaultListTitle()
     }
 
     // MARK: Save / Cancel
@@ -248,13 +296,18 @@ final class SavedViewEditorViewController: NSViewController {
     var currentDraft: SavedViewDraft { draft }
 
     /// Whether "Add new tasks to" shows (a view of two or more lists).
-    var showsDefaultListSetting: Bool { true }
+    var showsDefaultListSetting: Bool { !defaultListPopup.isHidden }
 
     /// The "Add new tasks to" menu's items, for tests.
     var defaultListMenuItems: [NSMenuItem] { defaultListPopup.itemArray }
 
     /// What the closed "Add new tasks to" popup reads.
-    var defaultListDisplayTitle: String { defaultListPopup.titleOfSelectedItem ?? "" }
+    var defaultListDisplayTitle: String {
+        guard let cell = defaultListPopup.cell as? NSPopUpButtonCell, !cell.usesItemFromMenu else {
+            return defaultListPopup.titleOfSelectedItem ?? ""
+        }
+        return cell.menuItem?.title ?? ""
+    }
 
     /// Ticks or unticks a list, as clicking its checkbox does; for tests.
     func setList(_ listID: String, included: Bool) {

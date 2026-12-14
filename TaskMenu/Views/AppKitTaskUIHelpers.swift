@@ -405,3 +405,58 @@ enum AccountBadge {
         return image
     }
 }
+
+/// Lists grouped by account for a menu, so lists named alike ("My Tasks"
+/// in every account) can be told apart: with lists of two or more
+/// accounts, each group carries its account's header; with one, none.
+enum AccountListGroups {
+    struct Header: Equatable {
+        /// The short name, else the email.
+        let title: String
+        let toolTip: String?
+        let colorHex: String?
+        let iconName: String?
+
+        /// A disabled section header with the account's icon in its color.
+        @MainActor
+        func menuItem() -> NSMenuItem {
+            let item = NSMenuItem.sectionHeader(title: title)
+            item.isEnabled = false
+            item.toolTip = toolTip
+            item.image = AccountBadge.icon(iconName, colorHex: colorHex, pointSize: 11)
+            return item
+        }
+    }
+
+    struct Group: Equatable {
+        let header: Header?
+        let lists: [TaskList]
+    }
+
+    /// Groups in the order the lists come, each account once.
+    static func groups(_ lists: [TaskList], accounts: [GoogleAccount]) -> [Group] {
+        var order: [String?] = []
+        for list in lists where !order.contains(list.accountID) {
+            order.append(list.accountID)
+        }
+        guard order.count > 1 else { return [Group(header: nil, lists: lists)] }
+        return order.map { accountID in
+            let account = accounts.first { $0.id == accountID }
+            let header = Header(
+                title: account?.displayName ?? "Google Account",
+                toolTip: account?.shortName == nil ? nil : account?.email,
+                colorHex: account?.colorHex,
+                iconName: account?.iconName
+            )
+            return Group(header: header, lists: lists.filter { $0.accountID == accountID })
+        }
+    }
+
+    /// "My Tasks · Work" when `lists` span accounts, else the list's title.
+    static func title(of list: TaskList, among lists: [TaskList], accounts: [GoogleAccount]) -> String {
+        guard Set(lists.map(\.accountID)).count > 1,
+              let account = accounts.first(where: { $0.id == list.accountID })
+        else { return list.title }
+        return "\(list.title) · \(account.displayName)"
+    }
+}
