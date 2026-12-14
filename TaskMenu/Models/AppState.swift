@@ -214,6 +214,13 @@ final class AppState {
             networkPathChanged(isSatisfied: isSystemPathSatisfied)
         }
     }
+
+    /// Debug builds' `--force-offline` launch argument: Force Offline is on
+    /// from the start, so a launch with no connection can be tried with the
+    /// Mac online.
+    static func forcesOfflineAtLaunch(arguments: [String]) -> Bool {
+        false
+    }
     #endif
 
     private var isPathForcedDown: Bool {
