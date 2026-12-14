@@ -2297,8 +2297,9 @@ final class AppState {
         // Outside a view a picked list still wins (e.g. a test or a caller
         // naming the list); in a view `addTarget` applies the view's rule.
         let target: String?
-        if pane.selectedViewID == nil, let overrideListID {
-            target = taskLists.first { $0.id == overrideListID }?.id
+        if pane.selectedViewID == nil {
+            // A list adds to itself, even before the catalog has loaded.
+            target = overrideListID.flatMap { id in taskLists.first { $0.id == id }?.id } ?? pane.selectedListId
         } else {
             target = addTarget(in: pane, selectedTaskIDs: selectedTaskIDs, pickedListID: overrideListID)?.id
         }
