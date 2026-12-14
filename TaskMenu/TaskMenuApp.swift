@@ -114,6 +114,13 @@ enum TaskMenuApplication {
     private(set) static var installedDelegate: TaskMenuAppDelegate?
 
     static func main() {
+        // `--export-settings` / `--import-settings [--yes]` run and exit here,
+        // before NSApplication, the status item, or AppState (and with them
+        // any network or Keychain work) exist.
+        if let command = SettingsCommandLine.command(arguments: CommandLine.arguments) {
+            exit(SettingsCommandLine.runLive(command))
+        }
+
         let application = NSApplication.shared
         let delegate = TaskMenuAppDelegate()
         installedDelegate = delegate

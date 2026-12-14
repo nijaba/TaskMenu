@@ -1666,17 +1666,87 @@ final class AppState {
 
 // MARK: - Settings export and import
 
-// STUB: implemented in the next commit.
+/// Settings export/import against the running app: reads the live values and
+/// applies through the same setters Settings and the popover use, so the UI
+/// and side effects (notification sync, counter refresh, pane loads) follow.
 extension AppState: SettingsTransferStore {
-    var currentAppSettings: AppSettings { AppSettings() }
-    func applyAppSettings(_ settings: AppSettings) {}
+    var currentAppSettings: AppSettings {
+        var settings = AppSettings(
+            primarySortOrder: primaryPane.sortOrder,
+            secondarySortOrder: secondaryPane.sortOrder,
+            menuBarCounter: menuBarCounterMode,
+            sideBySideLists: sideBySideListsEnabled,
+            // Demo mode shows sample lists; their ids mean nothing elsewhere.
+            primaryListId: isDemoMode ? nil : primaryPane.selectedListId,
+            secondaryListId: isDemoMode ? nil : secondaryPane.selectedListId,
+            dueDateNotifications: dueDateNotificationsEnabled,
+            reduceTransparency: reduceTransparency
+        )
+        #if !APP_STORE_BUILD
+        settings.automaticUpdateChecks = automaticUpdateChecksEnabled
+        #endif
+        return settings
+    }
 
-    func exportSettingsJSON(now: Date = Date()) -> String { "" }
+    func applyAppSettings(_ settings: AppSettings) {
+        if let value = settings.primarySortOrder { setSortOrder(value, in: primaryPane) }
+        if let value = settings.secondarySortOrder { setSortOrder(value, in: secondaryPane) }
+        if let value = settings.menuBarCounter { menuBarCounterMode = value }
+        if let value = settings.dueDateNotifications { dueDateNotificationsEnabled = value }
+        if let value = settings.reduceTransparency { reduceTransparency = value }
+        #if !APP_STORE_BUILD
+        if let value = settings.automaticUpdateChecks { automaticUpdateChecksEnabled = value }
+        #endif
+        // Layout before list selections, so a secondary list lands in a pane
+        // that is already shown.
+        if let value = settings.sideBySideLists { sideBySideListsEnabled = value }
+        if let listId = settings.primaryListId { applyImportedListSelection(listId, in: primaryPane) }
+        if let listId = settings.secondaryListId { applyImportedListSelection(listId, in: secondaryPane) }
+    }
+
+    /// The current settings as pretty-printed JSON (see `SettingsTransfer`).
+    func exportSettingsJSON(now: Date = Date()) -> String {
+        SettingsTransfer.exportJSON(currentAppSettings, now: now)
+    }
 
     func previewSettingsImport(_ text: String) throws -> SettingsImportPreview {
         try SettingsTransfer.preview(text, against: self)
     }
 
+    /// Applies a preview's changes; returns how many settings changed.
     @discardableResult
-    func applySettingsImport(_ preview: SettingsImportPreview) -> Int { 0 }
+    func applySettingsImport(_ preview: SettingsImportPreview) -> Int {
+        SettingsTransfer.apply(preview, to: self)
+    }
+
+    /// Points `pane` at an imported list id. Once the account's lists are
+    /// loaded, a known list is selected (and loaded) the normal way, and an
+    /// unknown one is only stored for the next launch, where reconciliation
+    /// drops it if it is still missing. Before that (signed out, or lists not
+    /// loaded yet) the id is restored exactly like a launch restores it.
+    /// Demo mode never shows real lists, so the id is only stored.
+    private func applyImportedListSelection(_ listId: String, in pane: TaskListPane) {
+        let key = Self.selectedListIdKey(for: pane.id)
+        if isDemoMode {
+            userDefaults.set(listId, forKey: key)
+            return
+        }
+        guard isSignedIn, !taskLists.isEmpty else {
+            pane.selectedListId = listId
+            userDefaults.set(listId, forKey: key)
+            return
+        }
+        guard taskLists.contains(where: { $0.id == listId }) else {
+            userDefaults.set(listId, forKey: key)
+            return
+        }
+        // What `selectList(_:in:)` does, with the selection made right away
+        // and only the refresh left to run.
+        setSelectedList(listId, in: pane)
+        guard visiblePanes.contains(where: { $0 === pane }) else { return }
+        showCachedTasks(of: listId, in: pane)
+        Task { [weak self] in
+            await self?.refreshTasks(in: pane)
+        }
+    }
 }

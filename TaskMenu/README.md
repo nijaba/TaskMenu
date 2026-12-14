@@ -7,6 +7,7 @@ This folder is the macOS application target. Launches install an `NSStatusItem`,
 - `TaskMenuApp.swift` - `@main`, app delegate wiring, UI mode selection, MetricKit startup, signed-in bootstrap, settings window ownership, cold-start "Get URL" Apple Event registration/buffering for widget deep links, and the running-app Darwin-notification listener that reconciles state after a widget completion.
 - `StatusBarController.swift` - AppKit status item, popover presentation (including the idempotent `showPopover()` widget deep links present through), right-click menu (Settings, Quit), outside-click closing, menu-open refresh trigger, and the pending-task count title next to the icon (driven by `AppState.menuBarPendingCount` through the Observation glue; icon only when the count is 0, the setting is Off, or the app is signed out). `MenuBarCounterPresentation` is the pure title/imagePosition/length helper.
 - `TaskWidgetDeepLinkRouting.swift` - pure widget deep-link routing: `TaskWidgetDeepLinkRouter` (the routing decision — activate, sign-in gate, bootstrap, select list, present popover — against the small `DeepLinkAppStateRouting`/`DeepLinkPopoverPresenting` protocols `AppState`/`StatusBarController` conform to) and `DeepLinkColdStartBuffer` (holds at most one pending link until the app is ready). No `NSAppleEventManager`, AppKit event plumbing, or live status item — unit-testable with fakes.
+- `SettingsCommandLine.swift` - the `--export-settings` / `--import-settings [--yes]` command line (all builds): argument parsing (`SettingsCommand`), the run loop over injectable stdin/stdout/stderr and an injectable "another instance is running" check (exit 0 / 1 bad input or usage / 2 another TaskMenu with the same bundle identifier is running, found through `NSRunningApplication` excluding this pid), and `runLive`, which `TaskMenuApplication.main()` calls before `NSApplication` exists. Reads and writes only the app's UserDefaults domain through `UserDefaultsSettingsStore` (see `Models/SettingsTransfer.swift`).
 - `TaskMenuMainMenu.swift` - `NSApplication.mainMenu` factory (application/File/Edit menus) and its install helper.
 - `Models/` - `@MainActor` app state and Google Tasks data models.
 - `Services/` - OAuth, API, keychain, notification, metrics, and update-check services.
@@ -17,6 +18,7 @@ This folder is the macOS application target. Launches install an `NSStatusItem`,
 
 ## Lifecycle Notes
 
+- `TaskMenuApplication.main()` first checks for `--export-settings` / `--import-settings`; when present it runs `SettingsCommandLine.runLive` and exits with its status, so no status item, window, `AppState`, network, or Keychain access ever happens in that process. Every other launch continues unchanged.
 - `TaskMenuAppDelegate` owns the shared `AppState`. Pass that same instance into status-bar and settings UI.
 - `applicationDidFinishLaunching` installs the main menu unconditionally, before the UI-mode branch, so every mode (popover, Settings, `--testing-window`) gets it.
 - `applicationDidFinishLaunching` calls `bootstrapSignedInState()` asynchronously. Avoid blocking launch with network work.

@@ -7,6 +7,9 @@
 
 ## Unreleased
 
+### Added
+- Export and import settings: Settings › General can copy your settings to the clipboard as JSON and import them, with a preview of exactly what will change. The same works from the command line with `--export-settings` and `--import-settings [--yes]`. Sign-in tokens and task data are never included.
+
 ## v1.7.0 (2026-10-19)
 
 ### Added
