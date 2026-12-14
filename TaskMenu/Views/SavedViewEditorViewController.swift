@@ -82,7 +82,8 @@ final class SavedViewEditorViewController: NSViewController {
 
         nameField.stringValue = draft.name
         nameField.setAccessibilityLabel("View name")
-        form.addArrangedSubview(fieldBox(nameField))
+        let nameBox = fieldBox(nameField)
+        form.addArrangedSubview(nameBox)
 
         form.addArrangedSubview(sectionLabel("Lists"))
         checklistStack.orientation = .vertical
@@ -113,7 +114,8 @@ final class SavedViewEditorViewController: NSViewController {
         form.addArrangedSubview(sectionLabel("Filter"))
         filterField.stringValue = draft.searchText
         filterField.setAccessibilityLabel("Filter")
-        form.addArrangedSubview(fieldBox(filterField))
+        let filterBox = fieldBox(filterField)
+        form.addArrangedSubview(filterBox)
 
         let documentView = FlippedView()
         documentView.translatesAutoresizingMaskIntoConstraints = false
@@ -143,7 +145,9 @@ final class SavedViewEditorViewController: NSViewController {
             scrollView.widthAnchor.constraint(equalTo: root.widthAnchor),
             documentView.topAnchor.constraint(equalTo: scrollView.contentView.topAnchor),
             documentView.leadingAnchor.constraint(equalTo: scrollView.contentView.leadingAnchor),
-            nameField.widthAnchor.constraint(greaterThanOrEqualToConstant: 200),
+            // Fields span the page at any window width.
+            nameBox.widthAnchor.constraint(equalTo: form.widthAnchor, constant: -24),
+            filterBox.widthAnchor.constraint(equalTo: form.widthAnchor, constant: -24),
         ])
         renderChecklist()
     }
@@ -259,7 +263,6 @@ final class SavedViewEditorViewController: NSViewController {
         field.font = .systemFont(ofSize: 13)
         box.addSubview(field)
         TaskMenuAppKit.pin(field, to: box, insets: NSEdgeInsets(top: 4, left: 8, bottom: 4, right: 8))
-        box.widthAnchor.constraint(equalToConstant: 260).isActive = true
         return box
     }
 }
