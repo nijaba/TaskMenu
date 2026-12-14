@@ -119,6 +119,98 @@ struct TaskListEntityQuery: EntityQuery {
     }
 }
 
+/// One choice of the widget's "Show" menu: a saved view or a list, from
+/// `TaskWidgetSourceCatalog`. Identity is a `TaskWidgetSource.identifier`
+/// ("view:<id>" or "list:<id>"); the title is the view's or list's name.
+struct TaskWidgetSourceEntity: AppEntity {
+    let id: String
+    let title: String
+
+    static let typeDisplayRepresentation: TypeDisplayRepresentation = "View or List"
+    static let defaultQuery = TaskWidgetSourceEntityQuery()
+
+    var displayRepresentation: DisplayRepresentation {
+        DisplayRepresentation(title: "\(title)")
+    }
+
+    init(id: String, title: String) {
+        self.id = id
+        self.title = title
+    }
+
+    init(_ entry: TaskWidgetSourceCatalogEntry) {
+        self.id = entry.id
+        self.title = entry.title
+    }
+}
+
+/// The "Show" menu: saved views, then each account's lists in TaskMenu's
+/// account order, one section each. Section titles are account emails read
+/// from the shared Keychain for this menu only (as the Account menu does);
+/// the shared snapshot never holds them.
+struct TaskWidgetSourceEntityQuery: EntityQuery {
+    /// An older widget's list, so its first edit keeps showing that list.
+    @IntentParameterDependency<TaskListWidgetConfigurationIntent>(\.$list)
+    var configuration
+
+    init() {}
+
+    private var store: TaskWidgetSnapshotStore { TaskWidgetSnapshotStore() }
+
+    private var accounts: [TaskWidgetAccountEntry] {
+        TaskWidgetAccounts.entries(keychain: KeychainService(accessGroup: SharedConstants.keychainAccessGroup))
+    }
+
+    func entities(for identifiers: [TaskWidgetSourceEntity.ID]) async throws -> [TaskWidgetSourceEntity] {
+        TaskWidgetSourceCatalog.entries(for: identifiers, in: store.read(), defaultAccountID: accounts.first?.id)
+            .map(TaskWidgetSourceEntity.init)
+    }
+
+    func suggestedEntities() async throws -> IntentItemCollection<TaskWidgetSourceEntity> {
+        let accounts = accounts
+        let entries = TaskWidgetSourceCatalog.entries(
+            in: store.read(), accountOrder: accounts.map(\.id), defaultAccountID: accounts.first?.id
+        )
+        var sections: [IntentItemSection<TaskWidgetSourceEntity>] = []
+        var current: (section: TaskWidgetSourceCatalogEntry.Section, items: [TaskWidgetSourceEntity])?
+        func close() {
+            guard let current else { return }
+            sections.append(IntentItemSection(title(for: current.section, accounts: accounts), items: current.items))
+        }
+        for entry in entries {
+            if current?.section == entry.section {
+                current?.items.append(TaskWidgetSourceEntity(entry))
+            } else {
+                close()
+                current = (entry.section, [TaskWidgetSourceEntity(entry)])
+            }
+        }
+        close()
+        return IntentItemCollection(sections: sections)
+    }
+
+    func defaultResult() async -> TaskWidgetSourceEntity? {
+        let accounts = accounts
+        return TaskWidgetSourceCatalog.defaultEntry(
+            in: store.read(),
+            legacyListID: configuration?.list.id,
+            accountOrder: accounts.map(\.id),
+            defaultAccountID: accounts.first?.id
+        )
+        .map(TaskWidgetSourceEntity.init)
+    }
+
+    private func title(for section: TaskWidgetSourceCatalogEntry.Section, accounts: [TaskWidgetAccountEntry]) -> LocalizedStringResource {
+        switch section {
+        case .views:
+            return "Saved Views"
+        case .account(let accountID):
+            let email = accounts.first { $0.id == accountID }?.email
+            return "\(email ?? "Lists")"
+        }
+    }
+}
+
 /// `sortOrder`'s `AppEnum`, mapping 1:1 onto `TaskSortOrder`. Kept as its own
 /// type because `AppEnum`/`DisplayRepresentation` require `AppIntents`, which
 /// `TaskSortOrder` (shared with the app and `TaskWidgetProjection`) must not
@@ -158,13 +250,20 @@ enum TaskWidgetSortOrderOption: String, AppEnum {
 /// resolution, or if the snapshot has no lists at all) as `.noCache`.
 struct TaskListWidgetConfigurationIntent: WidgetConfigurationIntent {
     static let title: LocalizedStringResource = "Task List"
-    static let description = IntentDescription("Choose a Google account, one of its task lists, and a sort order to show on your desktop.")
+    static let description = IntentDescription("Choose a saved view or a task list, and for a list its sort order, to show on your desktop.")
 
-    /// `nil` for widgets added before accounts could be chosen: they follow
-    /// their list's account (`TaskWidgetAccounts.resolve`).
+    /// What the widget shows: a saved view or any account's list. `nil` for
+    /// widgets added before it existed: they keep showing `list`.
+    @Parameter(title: "Show")
+    var show: TaskWidgetSourceEntity?
+
+    /// Older widgets' choice, hidden from the settings now that "Show"
+    /// replaces it; `nil` for widgets added before accounts could be
+    /// chosen: they follow their list's account (`TaskWidgetAccounts.resolve`).
     @Parameter(title: "Account")
     var account: TaskAccountEntity?
 
+    /// Older widgets' list, hidden from the settings (see `show`).
     @Parameter(title: "List")
     var list: TaskListEntity?
 
@@ -174,14 +273,28 @@ struct TaskListWidgetConfigurationIntent: WidgetConfigurationIntent {
     @Parameter(title: "Reverse Order", default: false)
     var sortReversed: Bool
 
+    /// A saved view keeps its own sort, so its widget shows only "Show".
+    static var parameterSummary: some ParameterSummary {
+        When(\.$show, identifier: .hasPrefix, TaskWidgetSource.viewIdentifierPrefix) {
+            Summary("Show \(\.$show)")
+        } otherwise: {
+            Summary("Show \(\.$show)") {
+                \.$sortOrder
+                \.$sortReversed
+            }
+        }
+    }
+
     init() {}
 
     init(
+        show: TaskWidgetSourceEntity? = nil,
         account: TaskAccountEntity? = nil,
         list: TaskListEntity?,
         sortOrder: TaskWidgetSortOrderOption = .myOrder,
         sortReversed: Bool = false
     ) {
+        self.show = show
         self.account = account
         self.list = list
         self.sortOrder = sortOrder

@@ -16,6 +16,7 @@ enum TaskWidgetDeepLink: Sendable, Equatable {
 
     private static let host = "widget"
     private static let listPath = "/list"
+    private static let viewPath = "/view"
 
     /// Builds a `taskmenu://widget/list?id=...` URL for `listID`. Returns
     /// `nil` for an id that could never round-trip through `parse(_:)`
@@ -34,7 +35,14 @@ enum TaskWidgetDeepLink: Sendable, Equatable {
 
     /// `taskmenu://widget/view?id=<saved view id>`.
     static func url(forViewID viewID: String) -> URL? {
-        nil
+        guard !viewID.isEmpty, viewID.count <= maxListIDLength else { return nil }
+
+        var components = URLComponents()
+        components.scheme = TaskWidgetConstants.deepLinkScheme
+        components.host = host
+        components.path = viewPath
+        components.queryItems = [URLQueryItem(name: "id", value: viewID)]
+        return components.url
     }
 
     /// Parses `url` into a `TaskWidgetDeepLink`. Accepts only:
@@ -53,7 +61,7 @@ enum TaskWidgetDeepLink: Sendable, Equatable {
         }
         guard components.scheme == TaskWidgetConstants.deepLinkScheme else { return nil }
         guard components.host == host else { return nil }
-        guard components.path == listPath else { return nil }
+        guard components.path == listPath || components.path == viewPath else { return nil }
 
         let idQueryItems = (components.queryItems ?? []).filter { $0.name == "id" }
         guard idQueryItems.count == 1,
@@ -64,6 +72,6 @@ enum TaskWidgetDeepLink: Sendable, Equatable {
             return nil
         }
 
-        return .list(id: id)
+        return components.path == viewPath ? .view(id: id) : .list(id: id)
     }
 }

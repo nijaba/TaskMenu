@@ -603,6 +603,7 @@ final class AppState {
 
     private func persistSavedViews() {
         SavedViewStore.save(savedViews, to: userDefaults)
+        publishSavedViewsToWidget()
     }
 
     private func updateView(in pane: TaskListPane, _ change: (inout SavedView) -> Void) {
@@ -3733,11 +3734,23 @@ final class AppState {
             defaultListID: primaryPane.selectedListId
         )
         publishAccountLooksToWidget(force: true)
+        publishSavedViewsToWidget(force: true)
     }
 
     /// The last looks handed to the widget, so unchanged ones are not
     /// rewritten on every appearance or session change.
     @ObservationIgnored private var publishedWidgetAccountLooks: [TaskWidgetAccountLook]?
+    @ObservationIgnored private var publishedWidgetViews: [TaskWidgetViewSnapshot]?
+
+    /// Shares the saved views' definitions with the widget: names, lists,
+    /// filter text and sort, never emails or short names.
+    private func publishSavedViewsToWidget(force: Bool = false) {
+        guard !isDemoMode else { return }
+        let views = savedViews.map(TaskWidgetViewSnapshot.init)
+        guard force || views != publishedWidgetViews else { return }
+        publishedWidgetViews = views
+        widgetSnapshotPublisher.publishSavedViews(views)
+    }
 
     /// Each account's color and icon for the widget header, in account
     /// order; none with one account (the header then needs no account).

@@ -40,76 +40,118 @@ struct TaskListWidgetProvider: AppIntentTimelineProvider {
         .placeholder(family: context.family)
     }
 
+    /// What the configuration shows: "Show" when set, else an older
+    /// widget's list (with its account choice, which "Show" replaces).
+    private enum Choice {
+        case view(id: String, title: String)
+        case list(id: String, title: String, configuredAccountID: String?)
+    }
+
+    private func choice(for configuration: TaskListWidgetConfigurationIntent) -> Choice? {
+        if let show = configuration.show {
+            switch TaskWidgetSource(identifier: show.id) {
+            case .view(let id): return .view(id: id, title: show.title)
+            case .list(let id): return .list(id: id, title: show.title, configuredAccountID: nil)
+            case nil: break
+            }
+        }
+        return configuration.list.map { .list(id: $0.id, title: $0.title, configuredAccountID: configuration.account?.id) }
+    }
+
+    /// TaskMenu's accounts in its order; the first is the default account.
+    private var accountOrder: [String] {
+        TaskWidgetAccounts.entries(keychain: keychain).map(\.id)
+    }
+
     /// Gallery/preview snapshot: fictional sample content in preview
     /// context, otherwise a cache-only read. Never waits on Google.
     func snapshot(for configuration: TaskListWidgetConfigurationIntent, in context: Context) async -> TaskListWidgetEntry {
         if context.isPreview {
             return .placeholder(family: context.family)
         }
-        guard let list = configuration.list else {
+        switch choice(for: configuration) {
+        case nil:
             return Self.unconfiguredEntry(family: context.family, sortOrder: configuration.sortOrder.sortOrder)
-        }
-        let snapshot = store.read()
-        let resolution = TaskWidgetAccounts.resolve(
-            configuredAccountID: configuration.account?.id, listID: list.id, snapshot: snapshot, keychain: keychain
-        )
-        if case .removed = resolution {
-            let content = TaskWidgetTimelineLoader.accountRemovedContent(
-                listID: list.id, listTitle: list.title, sortOrder: configuration.sortOrder.sortOrder
+        case .view(let id, let title):
+            let order = accountOrder
+            let content = TaskWidgetTimelineLoader.viewContent(
+                viewID: id, viewTitle: title, snapshot: store.read(),
+                accountOrder: order, defaultAccountID: order.first,
+                rowBudget: Self.rowBudget(for: context.family)
             )
             return TaskListWidgetEntry(date: Date(), family: context.family, content: content)
+        case .list(let listID, let listTitle, let configuredAccountID):
+            let snapshot = store.read()
+            let resolution = TaskWidgetAccounts.resolve(
+                configuredAccountID: configuredAccountID, listID: listID, snapshot: snapshot, keychain: keychain
+            )
+            if case .removed = resolution {
+                let content = TaskWidgetTimelineLoader.accountRemovedContent(
+                    listID: listID, listTitle: listTitle, sortOrder: configuration.sortOrder.sortOrder
+                )
+                return TaskListWidgetEntry(date: Date(), family: context.family, content: content)
+            }
+            var content = TaskWidgetTimelineLoader.cachedContent(
+                listID: listID,
+                listTitle: listTitle,
+                sortOrder: configuration.sortOrder.sortOrder,
+                sortReversed: configuration.sortReversed,
+                rowBudget: Self.rowBudget(for: context.family),
+                snapshot: snapshot
+            )
+            if case .account(let accountID) = resolution {
+                content.accountLook = snapshot.accountLook(for: accountID)
+            }
+            return TaskListWidgetEntry(date: Date(), family: context.family, content: content)
         }
-        var content = TaskWidgetTimelineLoader.cachedContent(
-            listID: list.id,
-            listTitle: list.title,
-            sortOrder: configuration.sortOrder.sortOrder,
-            sortReversed: configuration.sortReversed,
-            rowBudget: Self.rowBudget(for: context.family),
-            snapshot: snapshot
-        )
-        if case .account(let accountID) = resolution {
-            content.accountLook = snapshot.accountLook(for: accountID)
-        }
-        return TaskListWidgetEntry(date: Date(), family: context.family, content: content)
     }
 
     /// Live-first, cache-fallback load; always returns exactly one entry and
     /// asks WidgetKit for the next refresh ~30 minutes out. WidgetKit owns
     /// actual scheduling — this is a request, not a guarantee.
     func timeline(for configuration: TaskListWidgetConfigurationIntent, in context: Context) async -> Timeline<TaskListWidgetEntry> {
-        guard let list = configuration.list else {
+        let next = TimelineReloadPolicy.after(Date().addingTimeInterval(30 * 60))
+        switch choice(for: configuration) {
+        case nil:
             let entry = Self.unconfiguredEntry(family: context.family, sortOrder: configuration.sortOrder.sortOrder)
-            return Timeline(entries: [entry], policy: .after(Date().addingTimeInterval(30 * 60)))
-        }
-        let accountID: String?
-        switch TaskWidgetAccounts.resolve(
-            configuredAccountID: configuration.account?.id, listID: list.id, snapshot: store.read(), keychain: keychain
-        ) {
-        case .removed:
-            let content = TaskWidgetTimelineLoader.accountRemovedContent(
-                listID: list.id, listTitle: list.title, sortOrder: configuration.sortOrder.sortOrder
+            return Timeline(entries: [entry], policy: next)
+        case .view(let id, let title):
+            let order = accountOrder
+            let content = await TaskWidgetTimelineLoader.loadLiveView(
+                viewID: id, viewTitle: title, store: store, keychain: keychain,
+                accountOrder: order, defaultAccountID: order.first, makeAPI: makeAPI,
+                rowBudget: Self.rowBudget(for: context.family)
             )
-            let entry = TaskListWidgetEntry(date: Date(), family: context.family, content: content)
-            return Timeline(entries: [entry], policy: .after(Date().addingTimeInterval(30 * 60)))
-        case .account(let resolved):
-            accountID = resolved
-        case .pending:
-            accountID = nil
+            return Timeline(entries: [TaskListWidgetEntry(date: Date(), family: context.family, content: content)], policy: next)
+        case .list(let listID, let listTitle, let configuredAccountID):
+            let accountID: String?
+            switch TaskWidgetAccounts.resolve(
+                configuredAccountID: configuredAccountID, listID: listID, snapshot: store.read(), keychain: keychain
+            ) {
+            case .removed:
+                let content = TaskWidgetTimelineLoader.accountRemovedContent(
+                    listID: listID, listTitle: listTitle, sortOrder: configuration.sortOrder.sortOrder
+                )
+                return Timeline(entries: [TaskListWidgetEntry(date: Date(), family: context.family, content: content)], policy: next)
+            case .account(let resolved):
+                accountID = resolved
+            case .pending:
+                accountID = nil
+            }
+            var content = await TaskWidgetTimelineLoader.loadLive(
+                listID: listID,
+                listTitle: listTitle,
+                sortOrder: configuration.sortOrder.sortOrder,
+                sortReversed: configuration.sortReversed,
+                rowBudget: Self.rowBudget(for: context.family),
+                store: store,
+                keychain: keychain,
+                api: makeAPI(accountID),
+                accountID: accountID
+            )
+            content.accountLook = store.read().accountLook(for: accountID)
+            return Timeline(entries: [TaskListWidgetEntry(date: Date(), family: context.family, content: content)], policy: next)
         }
-        var content = await TaskWidgetTimelineLoader.loadLive(
-            listID: list.id,
-            listTitle: list.title,
-            sortOrder: configuration.sortOrder.sortOrder,
-            sortReversed: configuration.sortReversed,
-            rowBudget: Self.rowBudget(for: context.family),
-            store: store,
-            keychain: keychain,
-            api: makeAPI(accountID),
-            accountID: accountID
-        )
-        content.accountLook = store.read().accountLook(for: accountID)
-        let entry = TaskListWidgetEntry(date: Date(), family: context.family, content: content)
-        return Timeline(entries: [entry], policy: .after(Date().addingTimeInterval(30 * 60)))
     }
 
     /// `configuration.list` is only `nil` before `TaskListEntityQuery.defaultResult()`

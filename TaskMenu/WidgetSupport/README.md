@@ -10,6 +10,7 @@ security boundary and invariants agents must preserve.
 
 - `TaskWidgetConstants.swift` - widget kind, snapshot file name, deep-link
   scheme, Darwin change-notification name, and current schema version.
+- `TaskWidgetSavedViews.swift` - saved views for the widget: `TaskWidgetViewSnapshot`/`TaskWidgetViewMember` (a view's definition only: id, name, members by account ID, filter text, sort, reversed; no emails, short names or task data), `TaskWidgetSource` ("view:<id>"/"list:<id>"), `TaskWidgetSourceCatalog` (the Show menu: views, then each account's lists in account order; the default keeps an older widget's list), `TaskWidgetViewLists`, and `TaskWidgetTimelineLoader.viewContent`/`loadLiveView` (resolve with `SavedView.resolve`, merge open tasks, filter by title like the app's search, sort with `SavedViewSorting` through `TaskWidgetProjection.projectView`; fetch each list with its own account, saved tasks for the rest, a rejected account signed out as a list widget does).
 - `TaskWidgetSnapshot.swift` - versioned, minimized DTOs written to the App
   Group container: `TaskWidgetSnapshot`, `TaskWidgetAuthenticationState`,
   `TaskWidgetListSnapshot`, `TaskWidgetTaskSnapshot`, and
@@ -22,8 +23,8 @@ security boundary and invariants agents must preserve.
 - `TaskWidgetProjection.swift` - open-task filtering, root ordering (reusing
   `tasksSorted(_:by:reversed:calendar:)`), direct-subtask flattening/indentation, row
   budgets, and `+N more` remainder counting.
-- `TaskWidgetDeepLink.swift` - strict `taskmenu://widget/list?id=...`
-  construction and parsing only. It has no side effects and does not touch
+- `TaskWidgetDeepLink.swift` - strict `taskmenu://widget/list?id=...` and
+  `taskmenu://widget/view?id=...` construction and parsing only. It has no side effects and does not touch
   `AppState`, `StatusBarController`, or `NSAppleEventManager` — app-side
   routing is owned elsewhere (see `AGENTS.md`'s target-membership notes).
 - `TaskWidgetChangeSignal.swift` - Darwin notification wrapper used after a

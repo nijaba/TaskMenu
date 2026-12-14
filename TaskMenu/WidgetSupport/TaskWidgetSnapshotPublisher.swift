@@ -203,6 +203,15 @@ struct TaskWidgetSnapshotPublisher: TaskWidgetSnapshotPublishing {
         }
     }
 
+    func publishSavedViews(_ views: [TaskWidgetViewSnapshot]) {
+        do {
+            try store.setViews(views)
+            reloadTimelines()
+        } catch {
+            logFailure("publishSavedViews", error)
+        }
+    }
+
     func clear() {
         do {
             try store.clear()

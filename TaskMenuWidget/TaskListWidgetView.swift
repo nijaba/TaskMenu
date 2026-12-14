@@ -4,12 +4,23 @@ import WidgetKit
 /// Pure rendering of one `TaskListWidgetEntry`: it reads only `entry` and
 /// builds `Link`s (from `TaskWidgetDeepLink.url(forListID:)`) and
 /// `Button(intent:)`s (backed by `CompleteTaskIntent`) — no file, Keychain,
-/// or network access anywhere in this file.
+/// or network access anywhere in this file. A saved view's widget is
+/// read-only: no completion circles, and a tap anywhere opens TaskMenu on
+/// the view (`TaskWidgetDeepLink.url(forViewID:)`).
 struct TaskListWidgetView: View {
     let entry: TaskListWidgetEntry
 
+    private var isView: Bool { entry.content.viewID != nil }
+
+    /// A list's link, for its header, rows and footer. Nil for a view,
+    /// whose whole widget is one tap target instead.
     private var deepLinkURL: URL? {
-        entry.content.listID.flatMap(TaskWidgetDeepLink.url(forListID:))
+        guard !isView else { return nil }
+        return entry.content.listID.flatMap(TaskWidgetDeepLink.url(forListID:))
+    }
+
+    private var viewURL: URL? {
+        entry.content.viewID.flatMap(TaskWidgetDeepLink.url(forViewID:))
     }
 
     var body: some View {
@@ -27,6 +38,7 @@ struct TaskListWidgetView: View {
         }
         .padding(.vertical, 2)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .widgetURL(viewURL)
         .containerBackground(for: .widget) {
             Color(nsColor: .windowBackgroundColor)
         }
@@ -58,9 +70,20 @@ struct TaskListWidgetView: View {
     /// takes the checklist icon's place.
     private func headerLabel(_ title: String) -> some View {
         Label {
-            Text(title)
+            HStack(spacing: 6) {
+                Text(title)
+                    .lineLimit(1)
+                if let count = entry.content.taskCount {
+                    Text("\(count)")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .accessibilityLabel(count == 1 ? "1 task" : "\(count) tasks")
+                }
+            }
         } icon: {
-            if let look = entry.content.accountLook, let rgb = look.rgb {
+            if isView {
+                Image(systemName: "rectangle.stack")
+            } else if let look = entry.content.accountLook, let rgb = look.rgb {
                 Image(systemName: look.iconName)
                     .foregroundStyle(Color(red: rgb.red, green: rgb.green, blue: rgb.blue))
             } else {
@@ -79,7 +102,13 @@ struct TaskListWidgetView: View {
         case .signedOut:
             messageBody(systemImage: "person.crop.circle.badge.exclamationmark", text: "Open TaskMenu to sign in")
         case .viewDeleted:
-            messageBody(systemImage: "rectangle.stack.badge.minus", text: "This view was deleted")
+            VStack(alignment: .leading, spacing: 2) {
+                messageBody(systemImage: "rectangle.stack", text: "This view was deleted")
+                Text("Edit the widget to choose what it shows.")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+            }
         case .accountRemoved:
             messageBody(systemImage: "person.crop.circle.badge.xmark", text: "Account removed — edit widget")
         case .listUnavailable:
@@ -121,7 +150,9 @@ struct TaskListWidgetView: View {
         let listID = entry.content.listID ?? ""
         return VStack(alignment: .leading, spacing: 4) {
             ForEach(projection.rows.prefix(visibleCount)) { row in
-                TaskListWidgetRowView(row: row, listID: listID, accountID: entry.content.accountID, deepLinkURL: deepLinkURL)
+                TaskListWidgetRowView(
+                    row: row, listID: listID, accountID: entry.content.accountID, deepLinkURL: deepLinkURL, isReadOnly: isView
+                )
             }
         }
     }
@@ -167,24 +198,36 @@ struct TaskListWidgetView: View {
 
 /// One task row: a leading `Button(intent:)` completion control that owns
 /// only its own hit region (never the whole row), and a `Link` over the task
-/// text/due badge.
+/// text/due badge. In a saved view's widget the row is read-only text, ending
+/// with the task's account icon when the view spans accounts.
 private struct TaskListWidgetRowView: View {
     let row: TaskWidgetProjectedRow
     let listID: String
     let accountID: String?
     let deepLinkURL: URL?
+    var isReadOnly = false
 
     var body: some View {
         HStack(alignment: .top, spacing: 6) {
-            Button(intent: CompleteTaskIntent(listID: listID, taskID: row.task.id, taskTitle: row.task.title, accountID: accountID)) {
-                Image(systemName: "circle")
-                    .font(.system(size: 18))
-                    .foregroundStyle(.secondary)
+            if !isReadOnly {
+                Button(intent: CompleteTaskIntent(listID: listID, taskID: row.task.id, taskTitle: row.task.title, accountID: accountID)) {
+                    Image(systemName: "circle")
+                        .font(.system(size: 18))
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Complete \(row.task.title)")
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Complete \(row.task.title)")
 
             textContent
+
+            if let look = row.accountLook, let rgb = look.rgb {
+                Spacer(minLength: 4)
+                Image(systemName: look.iconName)
+                    .font(.system(size: 12))
+                    .foregroundStyle(Color(red: rgb.red, green: rgb.green, blue: rgb.blue))
+                    .accessibilityHidden(true)
+            }
         }
         .padding(.leading, row.isSubtask ? 14 : 0)
     }

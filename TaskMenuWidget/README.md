@@ -13,7 +13,12 @@ for the full design; this file tracks what actually exists in this folder.
 - `TaskListWidget.swift` - the `Widget` itself: `AppIntentConfiguration`
   wiring `TaskListWidgetConfigurationIntent` to `TaskListWidgetProvider` and
   `TaskListWidgetView`, `.supportedFamilies([.systemSmall, .systemMedium, .systemLarge])`.
-- `TaskListWidgetConfiguration.swift` - `TaskAccountEntity` (`AppEntity`,
+- `TaskListWidgetConfiguration.swift` - `TaskWidgetSourceEntity` and
+  `TaskWidgetSourceEntityQuery` (the "Show" menu: identity is a
+  `TaskWidgetSource.identifier`, "view:<id>" or "list:<id>"; suggestions come
+  from `TaskWidgetSourceCatalog` in sections, Saved Views then one per account
+  titled by its email read from the Keychain for the menu only; the default
+  depends on `\.$list` so an older widget keeps its list), `TaskAccountEntity` (`AppEntity`,
   identity is the stable Google account ID, shown by email) and
   `TaskAccountEntityQuery` (the shared Keychain's account index through
   `TaskWidgetAccounts`, defaulting to the default account), `TaskListEntity`
@@ -22,11 +27,13 @@ for the full design; this file tracks what actually exists in this folder.
   `TaskWidgetListCatalog` in `TaskMenu/WidgetSupport/`, filtered to the
   chosen account through `@IntentParameterDependency`), `TaskWidgetSortOrderOption`
   (`AppEnum` mapping onto `TaskSortOrder`), and
-  `TaskListWidgetConfigurationIntent` (`WidgetConfigurationIntent`: `account`
-  (`nil` for widgets added before accounts, which follow their list's
-  account), required `list`, `sortOrder` defaulting to `.myOrder`,
-  `sortReversed` defaulting to `false`).
-- `TaskListWidgetProvider.swift` - `AppIntentTimelineProvider`. Wires
+  `TaskListWidgetConfigurationIntent` (`WidgetConfigurationIntent`: `show`,
+  the only choice besides the sort; `account` and `list`, hidden older
+  choices that a widget without `show` keeps using (`account` `nil` for
+  widgets added before accounts, which follow their list's account);
+  `sortOrder` defaulting to `.myOrder` and `sortReversed` defaulting to
+  `false`, both hidden by the `ParameterSummary` when `show` is a view).
+- `TaskListWidgetProvider.swift` - `AppIntentTimelineProvider`. Picks `show`, else the older `list`; a view goes through `TaskWidgetTimelineLoader.viewContent` (snapshot) and `loadLiveView` (timeline, each list with its own account). For a list it wires
   `TaskWidgetTimelineLoader` (`TaskMenu/WidgetSupport/`, Foundation-only) to
   WidgetKit's `Context`/`Timeline`, resolves the widget's account with
   `TaskWidgetAccounts.resolve` (an account TaskMenu no longer has renders
@@ -49,6 +56,7 @@ for the full design; this file tracks what actually exists in this folder.
   populated, populated stale/offline) and carries `#Preview` fixtures for
   signed-out, empty, offline-cache, overdue, subtasks, truncated,
   list-unavailable, and no-cache, across all three families.
+  A saved view's entry (`viewID` set) is read-only: no completion circles, the view's name and task count in the header, a row's account icon at its end when the view spans accounts, "This view was deleted" with an edit hint, and `.widgetURL` to `taskmenu://widget/view?id=` so a tap anywhere opens the view.
 - `CompleteTaskIntent.swift` - the interactive completion `AppIntent`
   (`openAppWhenRun = false`). Carries `listID`/`taskID` (untrusted, used only for API path/query construction), the widget's
   `accountID` (empty for rows rendered before accounts, which follow the

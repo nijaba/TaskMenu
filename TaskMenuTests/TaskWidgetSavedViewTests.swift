@@ -397,15 +397,18 @@ final class TaskWidgetSavedViewTests: XCTestCase {
     private actor ListAPI: TasksAPIProtocol {
         let tasksByListID: [String: [TaskItem]]
         let fails: Bool
+        let rejects: Bool
         private(set) var fetched: [String] = []
-        init(_ tasksByListID: [String: [TaskItem]], fails: Bool = false) {
+        init(_ tasksByListID: [String: [TaskItem]], fails: Bool = false, rejects: Bool = false) {
             self.tasksByListID = tasksByListID
             self.fails = fails
+            self.rejects = rejects
         }
         func listTaskLists() async throws -> [TaskList] { [] }
         func createTaskList(title: String) async throws -> TaskList { throw URLError(.badServerResponse) }
         func listTasks(listId: String, showCompleted: Bool, showHidden: Bool) async throws -> [TaskItem] {
             fetched.append(listId)
+            if rejects { throw APIError.unauthorized }
             if fails { throw URLError(.notConnectedToInternet) }
             return tasksByListID[listId] ?? []
         }
@@ -446,6 +449,34 @@ final class TaskWidgetSavedViewTests: XCTestCase {
         XCTAssertEqual(store.read().lists.first { $0.id == "a1" }?.tasks.map(\.id), ["a-fresh"], "saved for next time")
         let saved = String(decoding: try JSONEncoder().encode(store.read()), as: UTF8.self)
         XCTAssertFalse(saved.contains("private"), "notes never reach the shared file")
+    }
+
+    /// An account Google turns away is signed out of the widget, as a list
+    /// widget does, and the view shows the other account's lists.
+    func testARejectedAccountLeavesTheViewWithTheOthers() async throws {
+        let store = TaskWidgetSnapshotStore(directoryURL: directory)
+        try store.write(makeSnapshot(views: [makeView(sort: .title)]))
+        let keychain = InMemoryKeychainService(accessGroup: "shared-group")
+        try AccountKeychainFixtures.seedAccount(keychain, D.accountA, email: D.emailA)
+        try AccountKeychainFixtures.seedAccount(keychain, D.accountB, email: D.emailB)
+        try AccountKeychainFixtures.seedIndex(keychain, [D.accountA, D.accountB], defaultAccountID: D.accountA)
+        let fresh = TaskItem(
+            id: "a-fresh", title: "Fresh from Google", notes: nil, status: .needsAction, due: nil,
+            selfLink: nil, parent: nil, position: "001", updated: nil
+        )
+        let apiA = ListAPI(["a1": [fresh]])
+        let apiB = ListAPI([:], rejects: true)
+        let shown = await TaskWidgetTimelineLoader.loadLiveView(
+            viewID: viewID, viewTitle: "Focus", store: store, keychain: keychain,
+            accountOrder: [D.accountA, D.accountB], defaultAccountID: D.accountA,
+            makeAPI: { accountID in accountID == D.accountB ? apiB : apiA },
+            rowBudget: 10, now: now, calendar: calendar
+        )
+        XCTAssertEqual(titles(shown), ["Fresh from Google"])
+        XCTAssertEqual(shown.status, .live)
+        XCTAssertFalse(store.read().lists.contains { $0.accountID == D.accountB }, "the rejected account's tasks are dropped")
+        XCTAssertNil(try keychain.readString(key: AccountKeychainFixtures.accountKey(AccountKeychainFixtures.refreshKey, D.accountB)))
+        XCTAssertNotNil(try keychain.readString(key: AccountKeychainFixtures.accountKey(AccountKeychainFixtures.refreshKey, D.accountA)))
     }
 
     // MARK: The view link

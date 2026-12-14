@@ -57,7 +57,7 @@ enum TaskWidgetDeepLinkRouter {
         appState: any DeepLinkAppStateRouting,
         popover: any DeepLinkPopoverPresenting
     ) async {
-        guard case let .list(id)? = TaskWidgetDeepLink.parse(url) else { return }
+        guard let link = TaskWidgetDeepLink.parse(url) else { return }
 
         activate()
 
@@ -70,8 +70,18 @@ enum TaskWidgetDeepLinkRouter {
             await appState.bootstrapSignedInState()
         }
 
-        if appState.taskLists.contains(where: { $0.id == id }) {
-            await appState.selectList(id, in: appState.primaryPane)
+        switch link {
+        case .list(let id):
+            if appState.taskLists.contains(where: { $0.id == id }) {
+                await appState.selectList(id, in: appState.primaryPane)
+            }
+        case .view(let id):
+            // A saved view's widget: open TaskMenu on that view.
+            if let views = appState as? any DeepLinkViewRouting,
+               let viewID = UUID(uuidString: id),
+               views.savedViews.contains(where: { $0.id == viewID }) {
+                await views.selectView(viewID, in: appState.primaryPane)
+            }
         }
 
         popover.showPopover()

@@ -126,6 +126,51 @@ enum TaskWidgetProjection {
         return TaskWidgetProjectedList(rows: visibleRows, remainderCount: rows.count - visibleRows.count)
     }
 
+    /// A saved view's rows: roots ordered by `SavedViewSorting` (the app's
+    /// own view sort), each followed by its subtasks in Google's order.
+    /// `total` counts every row, those past `rowBudget` included.
+    static func projectView(
+        tasks: [TaskWidgetTaskSnapshot],
+        sort: SavedViewSort,
+        reversed: Bool,
+        listIDByTaskID: [String: String],
+        lists: [TaskList],
+        look: (String) -> TaskWidgetAccountLook?,
+        rowBudget: Int,
+        now: Date = Date(),
+        calendar: Calendar = .current
+    ) -> (list: TaskWidgetProjectedList, total: Int) {
+        let openTasks = tasks.filter { $0.status == .needsAction }
+        let openIDs = Set(openTasks.map(\.id))
+        func isRoot(_ task: TaskWidgetTaskSnapshot) -> Bool {
+            guard let parent = task.parent else { return true }
+            return !openIDs.contains(parent)
+        }
+        let roots = orderPreservingTaskItemSort(openTasks.filter(isRoot)) {
+            SavedViewSorting.sorted($0, by: sort, reversed: reversed, listIDByTaskID: listIDByTaskID, lists: lists, calendar: calendar)
+        }
+        var subtasksByParent: [String: [TaskWidgetTaskSnapshot]] = [:]
+        for task in openTasks where !isRoot(task) {
+            if let parent = task.parent { subtasksByParent[parent, default: []].append(task) }
+        }
+        var rows: [TaskWidgetProjectedRow] = []
+        func row(_ task: TaskWidgetTaskSnapshot, isSubtask: Bool) -> TaskWidgetProjectedRow {
+            TaskWidgetProjectedRow(
+                task: task,
+                isSubtask: isSubtask,
+                dueTreatment: dueTreatment(for: task.due, now: now, calendar: calendar),
+                accountLook: look(task.id)
+            )
+        }
+        for root in roots {
+            rows.append(row(root, isSubtask: false))
+            let children = orderPreservingTaskItemSort(subtasksByParent[root.id] ?? [], tasksSortedByGooglePosition)
+            rows += children.map { row($0, isSubtask: true) }
+        }
+        let visible = Array(rows.prefix(max(0, rowBudget)))
+        return (TaskWidgetProjectedList(rows: visible, remainderCount: rows.count - visible.count), rows.count)
+    }
+
     /// Computes the due treatment for a raw Google due-date wire string
     /// (`yyyy-MM-ddT00:00:00.000Z`, or `nil` for undated), using
     /// `TaskItem.dueDate(in:)`'s date-only parsing so a task at midnight UTC
