@@ -2,8 +2,9 @@ import AppKit
 import XCTest
 @testable import TaskMenu
 
-/// In the window, a subtask's editor (opened from its parent's editor) fills
-/// the pane like the parent's; the popover keeps the fixed 320 pt editor.
+/// A subtask's editor (opened from its parent's editor) fills its pane like
+/// the parent's: in the window the width too, in the popover the spare
+/// height goes to the notes.
 @MainActor
 final class IntegrationEditorFillTests: XCTestCase {
     private var isolated: IsolatedDefaults!
@@ -60,10 +61,11 @@ final class IntegrationEditorFillTests: XCTestCase {
         XCTAssertEqual(subtask.titleField.frame.width, 480 - 24, accuracy: 0.5)
     }
 
-    func testThePopoverSubtaskEditorKeepsItsFixedSize() async throws {
+    func testThePopoverSubtaskEditorFillsLikeItsParent() async throws {
         let state = await WindowTestSupport.makeSignedInState(userDefaults: isolated.defaults)
         let list = await makeList(state: state, inWindow: false)
         let subtask = try await openSubtask(in: list, state: state)
-        XCTAssertFalse(subtask.fillsAvailableSpace)
+        XCTAssertTrue(subtask.fillsAvailableSpace, "matches the popover's task editor")
+        XCTAssertEqual(subtask.fillsAvailableSpace, list.detailController?.fillsAvailableSpace)
     }
 }
