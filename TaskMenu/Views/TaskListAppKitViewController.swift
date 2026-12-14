@@ -527,7 +527,7 @@ final class TaskListAppKitViewController: NSViewController {
     }
 
     private func moveMenu(for tasks: [TaskItem]) -> NSMenu? {
-        let destinations = appState.taskLists.filter { $0.id != pane.selectedListId }
+        let destinations = appState.bulkMoveDestinations(for: tasks, in: pane)
         guard !destinations.isEmpty else { return nil }
         let menu = NSMenu()
         menu.autoenablesItems = false

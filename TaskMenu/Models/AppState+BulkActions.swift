@@ -58,8 +58,15 @@ extension AppState {
     /// Each move puts its task first in the destination, so the tasks are
     /// moved last to first to arrive in the order they had.
     /// Lists a multi-selection can move to.
+    /// Tasks only move within their own account: one account's lists, less
+    /// a list that already holds every selected task; none across accounts.
     func bulkMoveDestinations(for tasks: [TaskItem], in pane: TaskListPane) -> [TaskList] {
-        []
+        let listIDs = Set(tasks.compactMap { listID(ofTaskID: $0.id, in: pane) })
+        let accountIDs = Set(listIDs.map { id in taskLists.first { $0.id == id }?.accountID })
+        guard accountIDs.count == 1, let accountID = accountIDs.first else { return [] }
+        return taskLists.filter { list in
+            list.accountID == accountID && !(listIDs.count == 1 && listIDs.contains(list.id))
+        }
     }
 
     func moveTasks(_ tasks: [TaskItem], toList destinationListID: String, from pane: TaskListPane? = nil) async -> BulkTaskActionResult {
