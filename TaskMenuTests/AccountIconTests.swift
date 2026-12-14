@@ -97,6 +97,13 @@ final class AccountIconTests: XCTestCase {
         let content = try XCTUnwrap(controller.window?.contentViewController)
         content.loadViewIfNeeded()
 
+        // A table only makes the rows it shows; with more General rows
+        // above, the second account sits below the fold.
+        for table in views(of: NSTableView.self, in: content.view) {
+            for row in 0..<table.numberOfRows {
+                _ = table.view(atColumn: 0, row: row, makeIfNecessary: true)
+            }
+        }
         let buttons = views(of: AccountIconButton.self, in: content.view)
         XCTAssertEqual(buttons.count, 2)
         let button = try XCTUnwrap(buttons.first)

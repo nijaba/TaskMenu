@@ -240,6 +240,13 @@ final class AccountAppearanceTests: XCTestCase {
         let content = try XCTUnwrap(controller.window?.contentViewController)
         content.loadViewIfNeeded()
 
+        // A table only makes the rows it shows; with more General rows
+        // above, the second account sits below the fold.
+        for table in views(of: NSTableView.self, in: content.view) {
+            for row in 0..<table.numberOfRows {
+                _ = table.view(atColumn: 0, row: row, makeIfNecessary: true)
+            }
+        }
         let fields = views(of: NSTextField.self, in: content.view).filter { $0.placeholderString == "Short name" }
         let wells = views(of: NSColorWell.self, in: content.view)
         XCTAssertEqual(fields.count, 2)
