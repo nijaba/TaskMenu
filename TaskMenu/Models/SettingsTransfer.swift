@@ -30,6 +30,30 @@ struct AppSettings: Codable, Sendable, Equatable {
     var reduceTransparency: Bool?
     /// Always nil in Mac App Store builds, which have no update checker.
     var automaticUpdateChecks: Bool?
+    var primarySortReversed: Bool?
+    var secondarySortReversed: Bool?
+    var windowKeepsOnTop: Bool?
+    var globalShortcut: GlobalShortcutSetting?
+}
+
+/// The window shortcut in a settings file: a shortcut, or none (JSON null)
+/// when the user cleared it.
+enum GlobalShortcutSetting: Codable, Sendable, Equatable {
+    case none
+    case shortcut(GlobalShortcut)
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        self = container.decodeNil() ? .none : .shortcut(try container.decode(GlobalShortcut.self))
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .none: try container.encodeNil()
+        case let .shortcut(shortcut): try container.encode(shortcut)
+        }
+    }
 }
 
 /// The whole exported file.
