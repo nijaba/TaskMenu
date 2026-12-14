@@ -18,6 +18,7 @@ struct TaskWidgetSnapshot: Codable, Sendable, Equatable {
     var authentication: TaskWidgetAuthenticationState
     var defaultListID: String?
     var lists: [TaskWidgetListSnapshot]
+    var accountLooks: [TaskWidgetAccountLook]? = nil
 
     init(
         schemaVersion: Int = TaskWidgetConstants.currentSchemaVersion,
@@ -125,4 +126,17 @@ struct TaskWidgetTaskSnapshot: Codable, Sendable, Equatable, Identifiable {
         self.position = position
         self.updated = updated
     }
+}
+
+/// Stub.
+struct TaskWidgetAccountLook: Codable, Sendable, Equatable {
+    var accountID: String
+    var colorHex: String
+    var iconName: String
+
+    var rgb: (red: Double, green: Double, blue: Double)? { nil }
+}
+
+extension TaskWidgetSnapshot {
+    func accountLook(for accountID: String?) -> TaskWidgetAccountLook? { nil }
 }

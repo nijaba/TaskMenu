@@ -38,6 +38,12 @@ protocol TaskWidgetSnapshotPublishing: Sendable {
 
     /// Sign-out, disconnect, or demo exit: wipes all shared widget state.
     func clear()
+
+    func publishAccountLooks(_ looks: [TaskWidgetAccountLook])
+}
+
+extension TaskWidgetSnapshotPublishing {
+    func publishAccountLooks(_ looks: [TaskWidgetAccountLook]) {}
 }
 
 /// Default publisher for any context that must never write shared widget

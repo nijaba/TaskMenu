@@ -174,6 +174,8 @@ struct TaskWidgetSnapshotStore: Sendable {
         }
     }
 
+    func setAccountLooks(_ looks: [TaskWidgetAccountLook]) throws {}
+
     /// Drops one account's lists; a list saved without an account belongs
     /// to `defaultAccountID`.
     func removeLists(ofAccount accountID: String, defaultAccountID: String?) throws {
