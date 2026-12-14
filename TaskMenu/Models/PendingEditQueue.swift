@@ -28,7 +28,8 @@ struct PendingEdit: Codable, Sendable, Equatable, Identifiable {
 
     let id: UUID
     var kind: Kind
-    /// The account the edit belongs to (stub).
+    /// The Google account the edit goes to; nil for edits queued before
+    /// accounts, which go to the list's account.
     var accountID: String?
 
     init(id: UUID = UUID(), kind: Kind, accountID: String? = nil) {
@@ -42,6 +43,10 @@ struct PendingEdit: Codable, Sendable, Equatable, Identifiable {
 /// temporary-id rules the replay relies on. Pure value type: no I/O.
 struct PendingEditQueue: Codable, Sendable, Equatable {
     private(set) var edits: [PendingEdit] = []
+
+    init(edits: [PendingEdit] = []) {
+        self.edits = edits
+    }
 
     var isEmpty: Bool { edits.isEmpty }
     var count: Int { edits.count }
@@ -86,7 +91,7 @@ struct PendingEditQueue: Codable, Sendable, Equatable {
                 return
             }
             if Self.hasSameFields(before, after) { return }
-            edits.append(PendingEdit(id: id, kind: kind))
+            edits.append(PendingEdit(id: id, kind: kind, accountID: accountID))
         case let .delete(listID, task):
             let offlineIDs = offlineCreatedSubtree(of: task.id)
             if offlineIDs.contains(task.id) {
@@ -105,9 +110,9 @@ struct PendingEditQueue: Codable, Sendable, Equatable {
                 edit.updatesTask(task.id) || edit.movesTask(task.id)
                     || offlineIDs.contains { edit.refersToTask($0) }
             }
-            edits.append(PendingEdit(id: id, kind: .delete(listID: listID, task: base)))
+            edits.append(PendingEdit(id: id, kind: .delete(listID: listID, task: base), accountID: accountID))
         case .createList, .createTask, .move:
-            edits.append(PendingEdit(id: id, kind: kind))
+            edits.append(PendingEdit(id: id, kind: kind, accountID: accountID))
         }
     }
 

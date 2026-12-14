@@ -194,6 +194,8 @@ final class AppStateMultiAccountOfflineTests: XCTestCase {
 
         try await rename("ta1", in: "a1", to: "Buy oat milk", state: state)
         try await rename("tb1", in: "b1", to: "Write the report", state: state)
+        // Selecting b1 retried the queue; that attempt fails offline.
+        await state.waitForPendingEditSync()
 
         XCTAssertEqual(state.pendingEditCount, 2, "the strip counts every account's changes")
         XCTAssertEqual(state.pendingEditStatusMessage, "Offline. 2 changes will sync when you're back online.")

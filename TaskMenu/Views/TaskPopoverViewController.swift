@@ -536,7 +536,10 @@ final class TaskPopoverViewController: NSViewController {
 
     private func reviewNextConflict() async {
         while let conflict = appState.pendingEditConflicts.first {
-            let content = PendingEditPresentation.conflictAlert(for: conflict)
+            let content = PendingEditPresentation.conflictAlert(
+                for: conflict,
+                accountEmail: appState.accountEmail(for: conflict)
+            )
             let alert = NSAlert()
             alert.alertStyle = .warning
             alert.messageText = content.messageText

@@ -475,6 +475,12 @@ private final class SettingsViewController: NSViewController {
         alert.messageText = "Remove \(account.email ?? "this Google account")?"
         alert.informativeText = "TaskMenu will sign this account out and revoke its access. "
             + "Its lists leave TaskMenu; your other accounts stay."
+        // Only this account's unsynced changes are lost.
+        if let warning = PendingEditPresentation.removeAccountWarning(
+            unsyncedCount: appState.unsyncedChangeCount(forAccountID: account.id)
+        ) {
+            alert.informativeText += "\n\n" + warning
+        }
         alert.addButton(withTitle: "Remove")
         alert.addButton(withTitle: "Cancel")
 

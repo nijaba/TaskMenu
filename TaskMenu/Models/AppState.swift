@@ -247,11 +247,20 @@ final class AppState {
     /// Queued edits plus unresolved conflicts: what a sign-out would lose.
     var unsyncedChangeCount: Int { pendingEdits.count + pendingEditConflicts.count }
 
-    /// One account's unsynced changes (stub).
-    func unsyncedChangeCount(forAccountID accountID: String) -> Int { 0 }
+    /// One account's queued edits plus unresolved conflicts: what removing
+    /// that account would lose.
+    func unsyncedChangeCount(forAccountID accountID: String) -> Int {
+        let edits = pendingEdits.edits.filter { session(for: $0)?.accountID == accountID }
+        let conflicts = pendingEditConflicts.filter { session(for: $0.edit)?.accountID == accountID }
+        return edits.count + conflicts.count
+    }
 
-    /// The account a conflict belongs to (stub).
-    func accountEmail(for conflict: PendingEditConflict) -> String? { nil }
+    /// The account a conflict belongs to, for the Review alert; nil with a
+    /// single account.
+    func accountEmail(for conflict: PendingEditConflict) -> String? {
+        guard isMultiAccount else { return nil }
+        return session(for: conflict.edit)?.email
+    }
 
     /// Whether signing out must ask first, because unsynced changes would be lost.
     var requiresSignOutConfirmation: Bool { !isDemoMode && unsyncedChangeCount > 0 }
@@ -904,6 +913,8 @@ final class AppState {
             exitDemoMode()
             return
         }
+        // Each account's queue, written while its account is still known.
+        savePendingEdits()
         for session in accountSessions where session.auth !== authService {
             session.auth?.signOut()
         }
@@ -998,6 +1009,8 @@ final class AppState {
                 }
             } else {
                 accountSessions.append(session)
+                // Changes kept when this account was signed out before.
+                restorePendingEdits(of: session, requiringSameAccount: true)
             }
             accountProvider.saveOrder(accountSessions.compactMap(\.accountID))
             defaultAccountID = accountProvider.defaultAccountID ?? defaultAccountID
@@ -1035,6 +1048,13 @@ final class AppState {
             await disconnectGoogleAccount()
             return
         }
+
+        // Its unsynced changes and saved tasks go with it (Settings warned).
+        let leaving = accountSessions[index]
+        pendingEdits = PendingEditQueue(edits: pendingEdits.edits.filter { session(for: $0) !== leaving })
+        pendingEditConflicts.removeAll { session(for: $0.edit) === leaving }
+        pendingEditStore.clear(accountID: accountID)
+        taskCacheStore.clear(accountID: accountID)
 
         let session = accountSessions.remove(at: index)
         let listIDs = taskLists.filter { $0.accountID == accountID }.map(\.id)
@@ -1211,9 +1231,15 @@ final class AppState {
         guard isSignedIn else { return }
         if let otherError {
             handleError(otherError)
+        } else {
+            // Every working account answered: Google's copy replaces the
+            // saved one.
+            savedTasksDate = nil
+            lastRequestFailedOffline = false
         }
         reconcilePaneSelections()
         publishCatalogToWidget()
+        scheduleTaskCacheSave()
         await refreshTasks()
         scheduleMenuBarCountRefresh()
     }
@@ -1233,11 +1259,9 @@ final class AppState {
         userDefaults.set(release.version, forKey: Constants.UserDefaults.lastAlertedUpdateVersionKey)
     }
 
+    /// `keepingUnsyncedEdits`: the caller already saved each account's queue
+    /// (`forceSignOut`, while the accounts were still known).
     private func clearSignedInState(keepingUnsyncedEdits: Bool = false) {
-        if keepingUnsyncedEdits {
-            // Written while the account email is still known.
-            savePendingEdits()
-        }
         stopMenuBarCountRefresh()
         isSignedIn = false
         googleAccountProfile = nil
@@ -1258,7 +1282,7 @@ final class AppState {
         // A pending save would write the signed-out account's tasks back.
         taskCacheSaveTask?.cancel()
         taskCacheSaveTask = nil
-        taskCacheStore.clear()
+        taskCacheStore.clearAll()
         // Unsynced edits belong to the account that is leaving. A replay in
         // flight sees the new generation and stops after its current request.
         sessionGeneration += 1
@@ -1269,7 +1293,7 @@ final class AppState {
         pendingSignOut = nil
         lastRequestFailedOffline = false
         if !keepingUnsyncedEdits {
-            pendingEditStore.clear()
+            pendingEditStore.clearAll()
         }
         // Unconditional: sign-out, disconnect, and demo exit all funnel
         // through this method, and `isDemoMode` is always false by the time
@@ -1296,7 +1320,7 @@ final class AppState {
     func loadTaskLists() async {
         // Google's copy would hide edits it has not received yet: send them
         // first; the replay reloads once the queue is empty.
-        if !isDemoMode, !pendingEdits.isEmpty {
+        if !isDemoMode, hasReplayableEdits {
             startPendingEditSync()
             return
         }
@@ -1431,14 +1455,14 @@ final class AppState {
         let pane = pane ?? primaryPane
         let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedTitle.isEmpty, isSignedIn else { return nil }
-        if shouldQueueEdits {
-            return createTaskListOffline(title: trimmedTitle, in: pane)
-        }
         // The account asked for, else the one the pane shows, else the first.
         let targetSession: GoogleAccountSession? = isDemoMode ? nil
             : accountID.flatMap { id in accountSessions.first { $0.accountID == id } }
             ?? pane.selectedListId.flatMap(session(forListID:))
             ?? accountSessions.first
+        if shouldQueueEdits {
+            return createTaskListOffline(title: trimmedTitle, in: pane, accountID: targetSession?.accountID)
+        }
         do {
             var list = try await (targetSession?.api ?? api).createTaskList(title: trimmedTitle)
             // Sign-out (or leaving the demo) during the request cleared the
@@ -1459,7 +1483,7 @@ final class AppState {
             guard isSignedIn else { return nil }
             if canQueue(after: error) {
                 markRequestFailedOffline()
-                return createTaskListOffline(title: trimmedTitle, in: pane)
+                return createTaskListOffline(title: trimmedTitle, in: pane, accountID: targetSession?.accountID)
             }
             handleError(error, session: targetSession)
             return nil
@@ -1468,9 +1492,11 @@ final class AppState {
 
     /// Adds a list with a temporary id, selects it in `pane`, and queues its
     /// creation. Tasks added to it are queued against the temporary id.
-    private func createTaskListOffline(title: String, in pane: TaskListPane) -> TaskList {
-        let list = TaskList(id: PendingEditQueue.makeTemporaryID(), title: title, selfLink: nil, updated: nil)
+    private func createTaskListOffline(title: String, in pane: TaskListPane, accountID: String?) -> TaskList {
+        var list = TaskList(id: PendingEditQueue.makeTemporaryID(), title: title, selfLink: nil, updated: nil)
+        list.accountID = accountID
         taskLists.append(list)
+        sortTaskListsByAccount()
         taskCacheByListID[list.id] = []
         queueEdit(.createList(listID: list.id, title: title))
         ensureSecondaryPaneSelection()
@@ -1589,7 +1615,7 @@ final class AppState {
 
         // Opening the popover is a natural moment to retry: the path may
         // look fine while Google was unreachable a moment ago.
-        if !isDemoMode, !pendingEdits.isEmpty {
+        if !isDemoMode, hasReplayableEdits {
             await syncPendingEdits()
             return
         }
@@ -1651,7 +1677,7 @@ final class AppState {
     /// loading flag work independently.
     private func loadTasks(for listId: String, into targetPanes: [TaskListPane]) async {
         // Same reason as `loadTaskLists()`: queued edits are sent first.
-        if !isDemoMode, !pendingEdits.isEmpty {
+        if !isDemoMode, hasReplayableEdits {
             startPendingEditSync()
             return
         }
@@ -2423,17 +2449,35 @@ final class AppState {
     /// `init`, and by `--testing-window --offline` after it marks its session
     /// signed in.
     func restoreSavedTasks() {
-        guard !isDemoMode, let snapshot = taskCacheStore.load() else { return }
-        if let savedEmail = snapshot.accountEmail,
-           let currentEmail = googleAccountProfile?.email,
-           savedEmail.caseInsensitiveCompare(currentEmail) != .orderedSame {
-            taskCacheStore.clear()
-            return
+        guard !isDemoMode else { return }
+        moveSingleTaskCacheFileToItsAccount()
+        var lists: [TaskList] = []
+        var tasksByListID: [String: [TaskItem]] = [:]
+        var oldestSave: Date?
+        // Every working account's own file, in the accounts' order.
+        for session in accountSessions where !session.needsSignIn {
+            guard let snapshot = taskCacheStore.load(accountID: session.accountID) else { continue }
+            if let savedEmail = snapshot.accountEmail,
+               let currentEmail = offlineEmail(of: session),
+               savedEmail.caseInsensitiveCompare(currentEmail) != .orderedSame {
+                taskCacheStore.clear(accountID: session.accountID)
+                continue
+            }
+            let accountLists = snapshot.taskLists.map { list in
+                var list = list
+                list.accountID = session.accountID ?? list.accountID
+                return list
+            }
+            let knownListIDs = Set(accountLists.map(\.id))
+            lists += accountLists
+            tasksByListID.merge(snapshot.tasksByListID.filter { knownListIDs.contains($0.key) }) { current, _ in current }
+            oldestSave = min(oldestSave ?? snapshot.savedAt, snapshot.savedAt)
         }
-        let knownListIDs = Set(snapshot.taskLists.map(\.id))
-        taskLists = snapshot.taskLists
-        taskCacheByListID = snapshot.tasksByListID.filter { knownListIDs.contains($0.key) }
-        savedTasksDate = snapshot.savedAt
+        guard let oldestSave else { return }
+        taskLists = lists
+        taskCacheByListID = tasksByListID
+        // The oldest account's save time: no account is shown as newer than it is.
+        savedTasksDate = oldestSave
         reconcilePaneSelections()
         for pane in visiblePanes {
             if let listId = pane.selectedListId {
@@ -2460,19 +2504,51 @@ final class AppState {
         }
     }
 
+    /// Writes each account's lists and fully fetched tasks to its own file,
+    /// named by its account ID. An account with no lists shown (one that
+    /// must sign in again) keeps the file it has.
     private func saveTaskCacheNow() {
         taskCacheSaveTask = nil
         guard isSignedIn, !isDemoMode, !taskLists.isEmpty else { return }
-        let knownListIDs = Set(taskLists.map(\.id))
-        let fullyFetched = taskCacheByListID.filter { listID, _ in
-            knownListIDs.contains(listID) && !partiallyCachedListIDs.contains(listID)
+        let savedAt = currentDate()
+        for session in accountSessions {
+            let lists = taskLists.filter { list($0, belongsTo: session) }
+            guard !lists.isEmpty else { continue }
+            let knownListIDs = Set(lists.map(\.id))
+            let fullyFetched = taskCacheByListID.filter { listID, _ in
+                knownListIDs.contains(listID) && !partiallyCachedListIDs.contains(listID)
+            }
+            taskCacheStore.save(TaskCacheSnapshot(
+                accountEmail: offlineEmail(of: session),
+                savedAt: savedAt,
+                taskLists: lists,
+                tasksByListID: fullyFetched
+            ), accountID: session.accountID)
         }
+    }
+
+    /// The single task cache file saved before accounts goes to the account
+    /// it names (the first account when it names none); with no such
+    /// account it is deleted. Kept while no account has an ID yet.
+    private func moveSingleTaskCacheFileToItsAccount() {
+        guard accountSessions.contains(where: { $0.accountID != nil }),
+              let snapshot = taskCacheStore.load(accountID: nil)
+        else { return }
+        taskCacheStore.clear(accountID: nil)
+        guard let session = offlineSession(named: snapshot.accountEmail),
+              let accountID = session.accountID,
+              taskCacheStore.load(accountID: accountID) == nil
+        else { return }
         taskCacheStore.save(TaskCacheSnapshot(
-            accountEmail: googleAccountProfile?.email,
-            savedAt: currentDate(),
-            taskLists: taskLists,
-            tasksByListID: fullyFetched
-        ))
+            accountEmail: snapshot.accountEmail ?? offlineEmail(of: session),
+            savedAt: snapshot.savedAt,
+            taskLists: snapshot.taskLists.map { list in
+                var list = list
+                list.accountID = accountID
+                return list
+            },
+            tasksByListID: snapshot.tasksByListID
+        ), accountID: accountID)
     }
 
     /// Awaits a debounced task cache save in flight (tests).
@@ -2496,7 +2572,8 @@ final class AppState {
     /// at once when Google looks reachable (edits made while earlier ones
     /// wait still go through the queue, so Google gets them in order).
     private func queueEdit(_ kind: PendingEdit.Kind) {
-        pendingEdits.enqueue(kind)
+        let listID = PendingEdit(kind: kind).listID
+        pendingEdits.enqueue(kind, accountID: offlineSession(forListID: listID)?.accountID)
         savePendingEdits()
         if isNetworkPathSatisfied, !lastRequestFailedOffline {
             startPendingEditSync()
@@ -2520,33 +2597,138 @@ final class AppState {
         startPendingEditSync()
     }
 
+    /// Saves each account's edits and conflicts to its own file (named by
+    /// its account ID), deleting the file of an account with none left.
     private func savePendingEdits() {
         guard isSignedIn, !isDemoMode else { return }
-        if pendingEdits.isEmpty, pendingEditConflicts.isEmpty {
-            pendingEditStore.clear()
-            return
+        for session in accountSessions {
+            let edits = pendingEdits.edits.filter { self.session(for: $0) === session }
+            let conflicts = pendingEditConflicts.filter { self.session(for: $0.edit) === session }
+            if edits.isEmpty, conflicts.isEmpty {
+                pendingEditStore.clear(accountID: session.accountID)
+                continue
+            }
+            pendingEditStore.save(PendingEditSnapshot(
+                accountEmail: offlineEmail(of: session),
+                queue: PendingEditQueue(edits: edits),
+                conflicts: conflicts
+            ), accountID: session.accountID)
         }
-        pendingEditStore.save(PendingEditSnapshot(
-            accountEmail: googleAccountProfile?.email,
-            queue: pendingEdits,
-            conflicts: pendingEditConflicts
-        ))
     }
 
-    /// Reloads the queue and conflicts saved by the previous launch. The
-    /// saved task cache already shows those edits, so nothing is re-applied.
-    /// A queue saved for another account is deleted unread.
+    /// Reloads every account's queue and conflicts saved by the previous
+    /// launch. The saved task cache already shows those edits, so nothing is
+    /// re-applied. A queue saved for another account is deleted unread.
     private func restorePendingEdits() {
-        guard !isDemoMode, let snapshot = pendingEditStore.load() else { return }
-        if let savedEmail = snapshot.accountEmail,
-           let currentEmail = googleAccountProfile?.email,
-           savedEmail.caseInsensitiveCompare(currentEmail) != .orderedSame {
-            pendingEditStore.clear()
+        guard !isDemoMode else { return }
+        moveSingleQueueFileToItsAccount()
+        for session in accountSessions {
+            restorePendingEdits(of: session, requiringSameAccount: false)
+        }
+    }
+
+    /// Adds one account's saved queue. `requiringSameAccount` (after a
+    /// sign-in) also deletes a queue whose account is unknown.
+    private func restorePendingEdits(of session: GoogleAccountSession, requiringSameAccount: Bool) {
+        guard let snapshot = pendingEditStore.load(accountID: session.accountID) else { return }
+        let email = offlineEmail(of: session)
+        let sameAccount = snapshot.accountEmail.map { saved in
+            email.map { saved.caseInsensitiveCompare($0) == .orderedSame }
+        }
+        if sameAccount == .some(.some(false)) || (requiringSameAccount && sameAccount != .some(.some(true))) {
+            pendingEditStore.clear(accountID: session.accountID)
             return
         }
-        pendingEdits = snapshot.queue
-        pendingEditConflicts = snapshot.conflicts
+        let tag = { (edit: PendingEdit) -> PendingEdit in
+            var edit = edit
+            edit.accountID = edit.accountID ?? session.accountID
+            return edit
+        }
+        pendingEdits = PendingEditQueue(edits: pendingEdits.edits + snapshot.queue.edits.map(tag))
+        pendingEditConflicts += snapshot.conflicts.map { conflict in
+            PendingEditConflict(edit: tag(conflict.edit), serverTask: conflict.serverTask, reason: conflict.reason)
+        }
     }
+
+    /// The single queue file saved before accounts goes to the account it
+    /// names (the first account when it names none); with no such account
+    /// it is deleted. Kept while no account has an ID yet: it is still the
+    /// current file then.
+    private func moveSingleQueueFileToItsAccount() {
+        guard accountSessions.contains(where: { $0.accountID != nil }),
+              let snapshot = pendingEditStore.load(accountID: nil)
+        else { return }
+        pendingEditStore.clear(accountID: nil)
+        guard let session = offlineSession(named: snapshot.accountEmail),
+              let accountID = session.accountID,
+              pendingEditStore.load(accountID: accountID) == nil
+        else { return }
+        let tag = { (edit: PendingEdit) -> PendingEdit in
+            var edit = edit
+            edit.accountID = accountID
+            return edit
+        }
+        pendingEditStore.save(PendingEditSnapshot(
+            accountEmail: snapshot.accountEmail ?? offlineEmail(of: session),
+            queue: PendingEditQueue(edits: snapshot.queue.edits.map(tag)),
+            conflicts: snapshot.conflicts.map {
+                PendingEditConflict(edit: tag($0.edit), serverTask: $0.serverTask, reason: $0.reason)
+            }
+        ), accountID: accountID)
+    }
+
+    // MARK: - Offline data per account
+
+    /// The account an edit goes to: its own, else its list's (edits queued
+    /// before accounts), else the first. Nil when its account was removed.
+    private func session(for edit: PendingEdit) -> GoogleAccountSession? {
+        if let accountID = edit.accountID {
+            return accountSessions.first { $0.accountID == accountID }
+        }
+        return offlineSession(forListID: edit.listID)
+    }
+
+    /// The account a list belongs to; with one account, that account.
+    private func offlineSession(forListID listID: String) -> GoogleAccountSession? {
+        guard !isDemoMode else { return nil }
+        return session(forListID: listID) ?? accountSessions.first
+    }
+
+    /// The account named by an offline file saved before accounts: the
+    /// first account when it names none.
+    private func offlineSession(named email: String?) -> GoogleAccountSession? {
+        guard let email else { return accountSessions.first }
+        return accountSessions.first { session in
+            offlineEmail(of: session).map { $0.caseInsensitiveCompare(email) == .orderedSame } ?? false
+        }
+    }
+
+    /// The email saved with an account's offline files, to check they are
+    /// restored for the same account.
+    private func offlineEmail(of session: GoogleAccountSession) -> String? {
+        if accountSessions.count == 1, let email = googleAccountProfile?.email {
+            return email
+        }
+        return session.email
+    }
+
+    /// Whether a list belongs to `session`; with one account every list does.
+    private func list(_ list: TaskList, belongsTo session: GoogleAccountSession) -> Bool {
+        accountSessions.count == 1 || list.accountID == session.accountID
+    }
+
+    /// An edit whose account works: with several accounts, one that must
+    /// sign in again, or was removed, waits. A single account's edits follow
+    /// the app's own sign-in.
+    private func canReplay(_ edit: PendingEdit) -> Bool {
+        guard isMultiAccount else { return true }
+        guard let session = session(for: edit) else { return edit.accountID == nil }
+        return !session.needsSignIn
+    }
+
+    private var replayableEditCount: Int { pendingEdits.edits.filter(canReplay).count }
+
+    private var hasReplayableEdits: Bool { pendingEdits.edits.contains(where: canReplay) }
 
     // MARK: - Pending markers
 
@@ -2611,6 +2793,14 @@ final class AppState {
             stopPendingSignOutForConflicts()
             return
         }
+        // Edits of an account that must sign in again could not be sent.
+        guard pendingEdits.isEmpty else {
+            let count = pendingEdits.count
+            errorMessage = count == 1
+                ? "Not signed out: 1 change waits for its account to sign in again."
+                : "Not signed out: \(count) changes wait for their account to sign in again."
+            return
+        }
         await performSignOut(kind)
     }
 
@@ -2644,16 +2834,11 @@ final class AppState {
     /// own sign-out deletes it). It is replayed only for the account that
     /// made it; for any other account, or an unknown one, it is deleted.
     private func restoreKeptPendingEdits() {
-        guard !isDemoMode, let snapshot = pendingEditStore.load() else { return }
-        guard let savedEmail = snapshot.accountEmail,
-              let currentEmail = googleAccountProfile?.email,
-              savedEmail.caseInsensitiveCompare(currentEmail) == .orderedSame
-        else {
-            pendingEditStore.clear()
-            return
+        guard !isDemoMode else { return }
+        moveSingleQueueFileToItsAccount()
+        for session in accountSessions {
+            restorePendingEdits(of: session, requiringSameAccount: true)
         }
-        pendingEdits = snapshot.queue
-        pendingEditConflicts = snapshot.conflicts
     }
 
     // MARK: - Offline edit replay
@@ -2677,7 +2862,7 @@ final class AppState {
     /// Starts a replay unless one is running: a single replay at a time keeps
     /// the edits in order.
     private func startPendingEditSync() {
-        guard pendingEditSyncTask == nil, isSignedIn, !isDemoMode, !pendingEdits.isEmpty else { return }
+        guard pendingEditSyncTask == nil, isSignedIn, !isDemoMode, hasReplayableEdits else { return }
         // Debug "Force Offline": nothing may reach Google until it is turned
         // off, which starts the sync.
         guard !isPathForcedDown else { return }
@@ -2698,6 +2883,9 @@ final class AppState {
         case continued
         case conflict(PendingEditConflict.Reason, serverTask: TaskItem?)
         case offline
+        /// The edit's account must sign in again (others still work): its
+        /// edits stay queued and the replay moves on to the other accounts.
+        case accountExpired
         /// The session ended (sign-out, expired token): stop without saving.
         case stopped
     }
@@ -2711,13 +2899,14 @@ final class AppState {
         replayServerTasks = [:]
         replayWrittenTaskIDs = []
         var completed = 0
-        var total = pendingEdits.count
+        var total = replayableEditCount
         pendingEditSyncProgress = PendingEditSyncProgress(completed: 0, total: total)
         defer {
             if generation == sessionGeneration { pendingEditSyncProgress = nil }
         }
 
-        while let edit = pendingEdits.edits.first {
+        // An account that must sign in again keeps its edits for later.
+        while let edit = pendingEdits.edits.first(where: canReplay) {
             guard generation == sessionGeneration, !Task.isCancelled else { return }
             let outcome = await replay(edit, checkingConflicts: true)
             guard generation == sessionGeneration else { return }
@@ -2735,11 +2924,13 @@ final class AppState {
                 markRequestFailedOffline()
                 savePendingEdits()
                 return
+            case .accountExpired:
+                break
             case .stopped:
                 return
             }
             savePendingEdits()
-            total = max(total, completed + pendingEdits.count)
+            total = max(total, completed + replayableEditCount)
             pendingEditSyncProgress = PendingEditSyncProgress(completed: completed, total: total)
         }
 
@@ -2757,6 +2948,8 @@ final class AppState {
     /// Sends one queued edit. With `checkingConflicts`, an edit to a task
     /// that changed or vanished on Google since it was queued is not sent.
     private func replay(_ edit: PendingEdit, checkingConflicts: Bool) async -> ReplayOutcome {
+        // The edit's own account, never the one the panes happen to show.
+        let api = session(for: edit)?.api ?? self.api(forListID: edit.listID)
         // An id still temporary here means the create it depends on failed.
         if (PendingEditQueue.isTemporaryID(edit.listID) && !createsList(edit))
             || (edit.taskID.map(PendingEditQueue.isTemporaryID) == true && !isCreate(edit)) {
@@ -2776,7 +2969,7 @@ final class AppState {
                         serverTasks = []
                         replayServerTasks[edit.listID] = []
                     } else {
-                        return outcome(for: error)
+                        return outcome(for: error, edit: edit)
                     }
                 }
             }
@@ -2850,7 +3043,7 @@ final class AppState {
             if case APIError.serverError(404, _) = error, edit.updatesTask(edit.taskID ?? "") {
                 return .conflict(.deletedElsewhere, serverTask: nil)
             }
-            return outcome(for: error)
+            return outcome(for: error, edit: edit)
         }
     }
 
@@ -2867,11 +3060,17 @@ final class AppState {
     /// What a failed request means for the replay: offline stops it and
     /// keeps the edit; an expired session goes through the usual sign-out;
     /// anything else is reported for review and the replay moves on.
-    private func outcome(for error: Error) -> ReplayOutcome {
+    private func outcome(for error: Error, edit: PendingEdit) -> ReplayOutcome {
         if Self.isNetworkError(error) { return .offline }
         if let apiError = error as? APIError {
             switch apiError {
             case .unauthorized, .insufficientScope:
+                // With several accounts only this one signs out; the others
+                // keep syncing.
+                if isMultiAccount, let session = session(for: edit) {
+                    expireAccount(session, error: error)
+                    return isSignedIn ? .accountExpired : .stopped
+                }
                 handleError(error)
                 return .stopped
             default:
@@ -2893,6 +3092,8 @@ final class AppState {
     private func adoptCreatedList(temporaryID: String, list: TaskList) {
         pendingEdits.replaceListID(temporaryID, with: list.id)
         if let index = taskLists.firstIndex(where: { $0.id == temporaryID }) {
+            var list = list
+            list.accountID = taskLists[index].accountID
             taskLists[index] = list
         }
         if let cached = taskCacheByListID.removeValue(forKey: temporaryID) {
@@ -2940,7 +3141,10 @@ final class AppState {
         if conflict.reason == .deletedElsewhere, case let .update(listID, _, after) = conflict.edit.kind {
             // Google no longer has the task: create it again as edited.
             outcome = await replay(
-                PendingEdit(kind: .createTask(listID: listID, task: after.with(parent: .some(nil)))),
+                PendingEdit(
+                    kind: .createTask(listID: listID, task: after.with(parent: .some(nil))),
+                    accountID: conflict.edit.accountID
+                ),
                 checkingConflicts: false
             )
         } else if conflict.reason == .deletedElsewhere {
@@ -2965,7 +3169,7 @@ final class AppState {
             if case let .failed(message) = reason {
                 errorMessage = message
             }
-        case .stopped:
+        case .accountExpired, .stopped:
             return
         }
     }

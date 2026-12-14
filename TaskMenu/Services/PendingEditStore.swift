@@ -27,13 +27,17 @@ protocol PendingEditStoring: Sendable {
     func load() -> PendingEditSnapshot?
     func save(_ snapshot: PendingEditSnapshot)
     func clear()
-    /// One account's file (stub).
+    /// One account's file, named by its account ID (never its email);
+    /// `nil` is the single file saved before accounts.
     func load(accountID: String?) -> PendingEditSnapshot?
     func save(_ snapshot: PendingEditSnapshot, accountID: String?)
     func clear(accountID: String?)
+    /// Every account's file and the single file saved before accounts.
     func clearAll()
 }
 
+/// Stores that know only the single file (test doubles) keep working for a
+/// session without an account ID.
 extension PendingEditStoring {
     func load(accountID: String?) -> PendingEditSnapshot? { accountID == nil ? load() : nil }
     func save(_ snapshot: PendingEditSnapshot, accountID: String?) { if accountID == nil { save(snapshot) } }
@@ -51,13 +55,25 @@ struct NoOpPendingEditStore: PendingEditStoring {
 /// One JSON file in Application Support, not Caches: these are the user's
 /// unsent changes, and the system may purge Caches.
 struct FilePendingEditStore: PendingEditStoring {
+    static let baseName = "PendingEdits"
     static let fileName = "PendingEdits.json"
 
+    /// The single file saved before accounts.
     let fileURL: URL
+    let directoryURL: URL
 
     init(directoryURL: URL? = nil) {
         let directory = directoryURL ?? Self.defaultDirectoryURL()
+        self.directoryURL = directory
         self.fileURL = directory.appendingPathComponent(Self.fileName)
+    }
+
+    /// `PendingEdits.<accountID>.json`; nil for an ID that is not a plain
+    /// Google account ID, so nothing can be written outside the directory.
+    func fileURL(accountID: String?) -> URL? {
+        guard let accountID else { return fileURL }
+        guard GoogleAccountKeychain.isValidAccountID(accountID) else { return nil }
+        return directoryURL.appendingPathComponent("\(Self.baseName).\(accountID).json")
     }
 
     static func defaultDirectoryURL() -> URL {
@@ -67,18 +83,25 @@ struct FilePendingEditStore: PendingEditStoring {
         return support.appendingPathComponent(bundleID, isDirectory: true)
     }
 
-    func load() -> PendingEditSnapshot? {
-        guard let data = try? Data(contentsOf: fileURL) else { return nil }
+    func load() -> PendingEditSnapshot? { load(accountID: nil) }
+    func save(_ snapshot: PendingEditSnapshot) { save(snapshot, accountID: nil) }
+    func clear() { clear(accountID: nil) }
+
+    func load(accountID: String?) -> PendingEditSnapshot? {
+        guard let fileURL = fileURL(accountID: accountID),
+              let data = try? Data(contentsOf: fileURL)
+        else { return nil }
         guard let snapshot = try? JSONDecoder().decode(PendingEditSnapshot.self, from: data),
               snapshot.schemaVersion == PendingEditSnapshot.currentSchemaVersion
         else {
-            clear()
+            clear(accountID: accountID)
             return nil
         }
         return snapshot
     }
 
-    func save(_ snapshot: PendingEditSnapshot) {
+    func save(_ snapshot: PendingEditSnapshot, accountID: String?) {
+        guard let fileURL = fileURL(accountID: accountID) else { return }
         guard let data = try? JSONEncoder().encode(snapshot) else { return }
         do {
             try FileManager.default.createDirectory(
@@ -91,7 +114,16 @@ struct FilePendingEditStore: PendingEditStoring {
         }
     }
 
-    func clear() {
+    func clear(accountID: String?) {
+        guard let fileURL = fileURL(accountID: accountID) else { return }
         try? FileManager.default.removeItem(at: fileURL)
+    }
+
+    func clearAll() {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: directoryURL.path)) ?? []
+        for name in names where name == Self.fileName
+            || (name.hasPrefix(Self.baseName + ".") && name.hasSuffix(".json")) {
+            try? FileManager.default.removeItem(at: directoryURL.appendingPathComponent(name))
+        }
     }
 }

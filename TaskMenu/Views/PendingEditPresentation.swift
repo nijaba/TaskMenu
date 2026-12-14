@@ -37,13 +37,24 @@ enum PendingEditPresentation {
         var laterTitle: String
     }
 
-    /// The alert naming the account (stub).
+    /// The alert, naming the account first when TaskMenu has several.
     static func conflictAlert(for conflict: PendingEditConflict, accountEmail: String?) -> ConflictAlert {
-        conflictAlert(for: conflict)
+        var alert = conflictAlert(for: conflict)
+        if let accountEmail {
+            alert.informativeText = "Account: \(accountEmail)\n" + alert.informativeText
+        }
+        return alert
     }
 
-    /// The Remove Account warning (stub).
-    static func removeAccountWarning(unsyncedCount: Int) -> String? { nil }
+    /// Added to Remove Account's confirmation when that account has changes
+    /// that have not reached Google; removing it deletes them.
+    static func removeAccountWarning(unsyncedCount: Int) -> String? {
+        switch unsyncedCount {
+        case ..<1: nil
+        case 1: "1 change in this account hasn't reached Google Tasks yet and will be deleted from this Mac."
+        default: "\(unsyncedCount) changes in this account haven't reached Google Tasks yet and will be deleted from this Mac."
+        }
+    }
 
     static func conflictAlert(for conflict: PendingEditConflict) -> ConflictAlert {
         let change = "Your change: \(conflict.changeDescription)."

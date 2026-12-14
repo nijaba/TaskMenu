@@ -37,13 +37,17 @@ protocol TaskCacheStoring: Sendable {
     func load() -> TaskCacheSnapshot?
     func save(_ snapshot: TaskCacheSnapshot)
     func clear()
-    /// One account's file (stub).
+    /// One account's file, named by its account ID (never its email);
+    /// `nil` is the single file saved before accounts.
     func load(accountID: String?) -> TaskCacheSnapshot?
     func save(_ snapshot: TaskCacheSnapshot, accountID: String?)
     func clear(accountID: String?)
+    /// Every account's file and the single file saved before accounts.
     func clearAll()
 }
 
+/// Stores that know only the single file (test doubles) keep working for a
+/// session without an account ID.
 extension TaskCacheStoring {
     func load(accountID: String?) -> TaskCacheSnapshot? { accountID == nil ? load() : nil }
     func save(_ snapshot: TaskCacheSnapshot, accountID: String?) { if accountID == nil { save(snapshot) } }
@@ -63,13 +67,25 @@ struct NoOpTaskCacheStore: TaskCacheStoring {
 /// source of truth. Unreadable, corrupt, or newer-schema files are treated
 /// as missing and removed.
 struct FileTaskCacheStore: TaskCacheStoring {
+    static let baseName = "TaskCache"
     static let fileName = "TaskCache.json"
 
+    /// The single file saved before accounts.
     let fileURL: URL
+    let directoryURL: URL
 
     init(directoryURL: URL? = nil) {
         let directory = directoryURL ?? Self.defaultDirectoryURL()
+        self.directoryURL = directory
         self.fileURL = directory.appendingPathComponent(Self.fileName)
+    }
+
+    /// `TaskCache.<accountID>.json`; nil for an ID that is not a plain
+    /// Google account ID, so nothing can be written outside the directory.
+    func fileURL(accountID: String?) -> URL? {
+        guard let accountID else { return fileURL }
+        guard GoogleAccountKeychain.isValidAccountID(accountID) else { return nil }
+        return directoryURL.appendingPathComponent("\(Self.baseName).\(accountID).json")
     }
 
     static func defaultDirectoryURL() -> URL {
@@ -79,20 +95,27 @@ struct FileTaskCacheStore: TaskCacheStoring {
         return caches.appendingPathComponent(bundleID, isDirectory: true)
     }
 
-    func load() -> TaskCacheSnapshot? {
-        guard let data = try? Data(contentsOf: fileURL) else { return nil }
+    func load() -> TaskCacheSnapshot? { load(accountID: nil) }
+    func save(_ snapshot: TaskCacheSnapshot) { save(snapshot, accountID: nil) }
+    func clear() { clear(accountID: nil) }
+
+    func load(accountID: String?) -> TaskCacheSnapshot? {
+        guard let fileURL = fileURL(accountID: accountID),
+              let data = try? Data(contentsOf: fileURL)
+        else { return nil }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         guard let snapshot = try? decoder.decode(TaskCacheSnapshot.self, from: data),
               snapshot.schemaVersion == TaskCacheSnapshot.currentSchemaVersion
         else {
-            clear()
+            clear(accountID: accountID)
             return nil
         }
         return snapshot
     }
 
-    func save(_ snapshot: TaskCacheSnapshot) {
+    func save(_ snapshot: TaskCacheSnapshot, accountID: String?) {
+        guard let fileURL = fileURL(accountID: accountID) else { return }
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         guard let data = try? encoder.encode(snapshot) else { return }
@@ -108,7 +131,16 @@ struct FileTaskCacheStore: TaskCacheStoring {
         }
     }
 
-    func clear() {
+    func clear(accountID: String?) {
+        guard let fileURL = fileURL(accountID: accountID) else { return }
         try? FileManager.default.removeItem(at: fileURL)
+    }
+
+    func clearAll() {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: directoryURL.path)) ?? []
+        for name in names where name == Self.fileName
+            || (name.hasPrefix(Self.baseName + ".") && name.hasSuffix(".json")) {
+            try? FileManager.default.removeItem(at: directoryURL.appendingPathComponent(name))
+        }
     }
 }
