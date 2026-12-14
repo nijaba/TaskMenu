@@ -137,6 +137,9 @@ final class TaskNotesPreviewWindowTests: XCTestCase {
 
     private func makeHostedContentView(width: CGFloat) -> (TaskListContentView, NSWindow) {
         let content = TaskListContentView()
+        // The view turns its autoresizing mask off for its popover constraints;
+        // here it is placed by frame, so turn it back on or the frame is lost.
+        content.translatesAutoresizingMaskIntoConstraints = true
         let host = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: width, height: 400),
             styleMask: [.titled, .resizable],
