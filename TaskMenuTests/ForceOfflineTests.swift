@@ -102,6 +102,12 @@ final class ForceOfflineTests: OfflineEditTestCase {
         XCTAssertTrue(relaunched.isOffline)
         XCTAssertNotNil(relaunched.savedTasksDate, "the saved copy is what is shown")
         XCTAssertEqual(relaunched.tasks.first { $0.id == "t1" }?.title, "Buy milk", "Google was not asked")
+        let savedAt = try XCTUnwrap(relaunched.savedTasksDate)
+        XCTAssertEqual(
+            relaunched.errorMessage,
+            AppState.offlineMessage(savedAt: savedAt, now: Date()),
+            "the strip says the tasks are a saved copy, as with no connection"
+        )
     }
 
     func testTurningForceOfflineOffAfterLaunchRefreshesFromGoogle() async throws {
@@ -116,6 +122,7 @@ final class ForceOfflineTests: OfflineEditTestCase {
         await waitUntil { await MainActor.run { relaunched.savedTasksDate == nil } }
 
         XCTAssertFalse(relaunched.isOffline)
+        XCTAssertNil(relaunched.errorMessage, "the saved-copy strip goes away")
         XCTAssertEqual(relaunched.tasks.first { $0.id == "t1" }?.title, "Changed on the web")
     }
 
