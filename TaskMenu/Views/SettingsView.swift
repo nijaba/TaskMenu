@@ -410,7 +410,6 @@ private final class SettingsViewController: NSViewController {
         )
 
         let controls = horizontalStack(spacing: 6)
-        controls.addArrangedSubview(shortNameField(for: account))
         if account.needsSignIn {
             let signIn = actionButton(title: "Sign In Again", onPress: { [appState] _ in
                 Task { await appState.reauthenticateAccount(account.id) }
@@ -437,14 +436,24 @@ private final class SettingsViewController: NSViewController {
         handle.contentTintColor = .tertiaryLabelColor
         handle.setAccessibilityElement(false)
         row.addArrangedSubview(handle)
-        row.addArrangedSubview(AccountIconButton(
+        // The look sits under the email, so a narrow window keeps the email
+        // readable: icon, color, then short name.
+        let look = horizontalStack(spacing: 6)
+        look.addArrangedSubview(AccountIconButton(
             iconName: account.iconName ?? AccountIcon.defaultName,
             colorHex: account.colorHex
         ) { [appState] name in
             appState.setAccountIcon(name, for: account.id)
         })
-        row.addArrangedSubview(colorWell(for: account))
-        let content = settingRow(titleView: title, subtitle: subtitle, subtitleColor: subtitleColor, control: controls)
+        look.addArrangedSubview(colorWell(for: account))
+        look.addArrangedSubview(shortNameField(for: account))
+        let content = settingRow(
+            titleView: title,
+            subtitle: subtitle,
+            subtitleColor: subtitleColor,
+            below: look,
+            control: controls
+        )
         row.addArrangedSubview(content)
         row.edgeInsets = NSEdgeInsets(top: 0, left: 10, bottom: 0, right: 0)
         return row
@@ -461,8 +470,8 @@ private final class SettingsViewController: NSViewController {
         well.setAccessibilityLabel("Color for \(account.email ?? "Google Account")")
         well.toolTip = "Account color"
         NSLayoutConstraint.activate([
-            well.widthAnchor.constraint(equalToConstant: 28),
-            well.heightAnchor.constraint(equalToConstant: 18)
+            well.widthAnchor.constraint(equalToConstant: 26),
+            well.heightAnchor.constraint(equalToConstant: 16)
         ])
         return well
     }
@@ -480,7 +489,7 @@ private final class SettingsViewController: NSViewController {
         field.identifier = NSUserInterfaceItemIdentifier(account.id)
         field.setAccessibilityLabel("Short name for \(account.email ?? "Google Account")")
         field.toolTip = "Shown instead of the email, up to \(AccountShortName.maxLength) characters"
-        field.widthAnchor.constraint(equalToConstant: 88).isActive = true
+        field.widthAnchor.constraint(equalToConstant: 110).isActive = true
         return field
     }
 
@@ -762,6 +771,7 @@ private final class SettingsViewController: NSViewController {
         titleView: NSTextField,
         subtitle: String? = nil,
         subtitleColor: NSColor = .secondaryLabelColor,
+        below: NSView? = nil,
         control: NSView
     ) -> NSView {
         let titles = verticalStack(spacing: 2)
@@ -771,6 +781,10 @@ private final class SettingsViewController: NSViewController {
             let subtitleLabel = label(subtitle, font: .callout, color: subtitleColor, lines: 0)
             subtitleLabel.preferredMaxLayoutWidth = SettingsLayout.contentWidth - 120
             titles.addArrangedSubview(subtitleLabel)
+        }
+        if let below {
+            titles.setCustomSpacing(6, after: titles.arrangedSubviews.last ?? titleView)
+            titles.addArrangedSubview(below)
         }
 
         let row = horizontalStack(spacing: 8)

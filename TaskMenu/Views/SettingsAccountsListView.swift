@@ -5,7 +5,8 @@ import AppKit
 /// built by `SettingsViewController` so they match its other setting rows.
 @MainActor
 final class SettingsAccountsListView: NSView, NSTableViewDataSource, NSTableViewDelegate {
-    static let rowHeight: CGFloat = 48
+    /// Email, "Default" and the color and short name under them.
+    static let rowHeight: CGFloat = 70
     private static let dragType = NSPasteboard.PasteboardType("dev.crazytan.TaskMenu.account-row")
 
     private let accounts: [GoogleAccount]
