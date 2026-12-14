@@ -282,6 +282,11 @@ final class TaskListAppKitViewController: NSViewController {
             closeAddSubtaskField()
             appState.setSortOrder(order, in: pane)
         }
+        headerView.onToggleSortReversed = { [weak self] in
+            guard let self else { return }
+            closeAddSubtaskField()
+            appState.setSortReversed(!pane.isSortReversed, in: pane)
+        }
 
         quickAddView.onCommit = { [weak self] title in
             guard let self else { return }
@@ -1014,6 +1019,7 @@ final class TaskListAppKitViewController: NSViewController {
             taskLists: appState.taskLists,
             selectedListID: pane.selectedListId,
             sortOrder: pane.sortOrder,
+            isSortReversed: pane.isSortReversed,
             isLoading: pane.isLoading,
             isComposingNewList: isComposingNewList,
             accounts: appState.accounts,
@@ -1130,6 +1136,7 @@ final class TaskListAppKitViewController: NSViewController {
             _ = pane.collapsedTaskIDs
             _ = pane.searchText
             _ = pane.sortOrder
+            _ = pane.isSortReversed
             _ = appState.sideBySideListsEnabled
             // Row markers clear as Google confirms each queued edit.
             _ = appState.pendingEdits

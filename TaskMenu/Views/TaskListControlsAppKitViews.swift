@@ -17,6 +17,8 @@ final class TaskListHeaderView: NSView {
     /// The sort menu while showing a view.
     var onSelectViewSort: ((SavedViewSort) -> Void)?
     var onToggleViewShowsCompleted: (() -> Void)?
+    /// "Reverse order" was chosen; the receiver flips the pane's reverse flag.
+    var onToggleSortReversed: (() -> Void)?
     /// "New List…" was chosen from the list picker.
     var onBeginNewList: (() -> Void)?
     /// The account of the "New List…" item last chosen; nil with one
@@ -48,6 +50,8 @@ final class TaskListHeaderView: NSView {
     /// Each saved view's menu item, matched by identity.
     private var viewIDsByItem: [ObjectIdentifier: UUID] = [:]
     private var lastSelectedViewID: UUID?
+    /// Current reverse flag, reflected as the "Reverse order" checkmark.
+    private var isSortReversed = false
 
     private let listPopup = NSPopUpButton(frame: .zero, pullsDown: false)
     /// Hosts both the list picker and the inline new-list field so hiding one
@@ -112,6 +116,7 @@ final class TaskListHeaderView: NSView {
         taskLists: [TaskList],
         selectedListID: String?,
         sortOrder: TaskSortOrder,
+        isSortReversed: Bool = false,
         isLoading: Bool,
         isComposingNewList: Bool = false,
         accounts: [GoogleAccount] = [],
@@ -126,6 +131,8 @@ final class TaskListHeaderView: NSView {
         self.sortOrder = sortOrder
         self.viewSort = viewSort
         self.viewShowsCompleted = viewShowsCompleted
+        self.isSortReversed = isSortReversed
+        updateSortButton()
         lastSelectedListID = selectedListID
         lastSelectedViewID = selectedViewID
         rebuildListMenu(
@@ -232,6 +239,7 @@ final class TaskListHeaderView: NSView {
         layoutButton.onPress = { [weak self] in
             self?.onToggleSideBySide?()
         }
+        sortButton.setAccessibilityLabel("Sort tasks")
         sortButton.onPress = { [weak self] in
             self?.showSortMenu()
         }
@@ -250,6 +258,18 @@ final class TaskListHeaderView: NSView {
         )
         layoutButton.contentTintColor = isSideBySideEnabled ? .controlAccentColor : .secondaryLabelColor
         layoutButton.toolTip = isSideBySideEnabled ? "Show one list" : "Show two lists side by side"
+    }
+
+    /// Tints the sort button whenever the list is not in plain My order, so a
+    /// reordered list is recognizable without opening the menu, and names the
+    /// current sort in its tooltip.
+    private func updateSortButton() {
+        let isDefault = sortOrder == .myOrder && !isSortReversed
+        // nil keeps the same tint as the neighbouring header buttons.
+        sortButton.contentTintColor = isDefault ? nil : .controlAccentColor
+        sortButton.toolTip = isSortReversed
+            ? "Sorted by \(sortOrder.displayName), reversed"
+            : "Sorted by \(sortOrder.displayName)"
     }
 
     /// The inline field that replaces the picker while a list is being named.
@@ -517,6 +537,12 @@ final class TaskListHeaderView: NSView {
             item.state = order == sortOrder ? .on : .off
             menu.addItem(item)
         }
+        menu.addItem(.separator())
+        let reverseItem = ClosureMenuItem(title: "Reverse order") { [weak self] in
+            self?.onToggleSortReversed?()
+        }
+        reverseItem.state = isSortReversed ? .on : .off
+        menu.addItem(reverseItem)
         return menu
     }
 

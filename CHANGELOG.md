@@ -25,12 +25,15 @@
 - Multi-select in the window: ⌘-click, ⇧-click and ⌘A. With two or more tasks selected, a bar offers Mark Done, Mark Not Done, Move to and Delete (one confirmation naming the count); in the tiny layout the same actions are in "…" and the right-click menu. Space marks the selection done or not done, Delete deletes it after confirming, and Escape clears it. When some tasks fail, the error says how many. The popover keeps single selection.
 - Export and import settings: Settings › General can copy your settings to the clipboard as JSON and import them, with a preview of exactly what will change. The same works from the command line with `--export-settings` and `--import-settings [--yes]`. Sign-in tokens and task data are never included.
 - Clickable links in tasks: web addresses (`https://…`, `www.…`) and email addresses in a task's title or notes show as links. Click one in the task list or in the task editor's notes to open it in your browser or mail app; clicking elsewhere on the row still opens the task, and editing shows the plain text.
+- Sort by last modified, newest change first.
+- Reverse order option in the Sort menu, for every sort and per side-by-side pane; the widget's sort settings gain both.
 
 ### Fixed
 - Subtasks shown in a task's edit screen can now be edited: clicking one opens its own editor, and Back returns to the parent task (#15).
 - When Google rejected an account's sign-in while refreshing the widget, the widget removed the account from TaskMenu altogether. It now only signs that account out, so TaskMenu asks it to sign in again, and the other accounts' lists stay in the widget.
 
 ### Changed
+- The sort button is highlighted and names the current sort in its tooltip whenever a list isn't in plain My order.
 - Sign-in credentials are now stored per Google account in the Keychain, the groundwork for multiple accounts. Existing sign-ins move over automatically on first launch and nothing changes on screen.
 - Going back to a TaskMenu version from before this change asks you to sign in again.
 

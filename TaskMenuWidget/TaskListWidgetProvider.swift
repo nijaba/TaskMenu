@@ -62,6 +62,7 @@ struct TaskListWidgetProvider: AppIntentTimelineProvider {
             listID: list.id,
             listTitle: list.title,
             sortOrder: configuration.sortOrder.sortOrder,
+            sortReversed: configuration.sortReversed,
             rowBudget: Self.rowBudget(for: context.family),
             snapshot: snapshot
         )
@@ -95,6 +96,7 @@ struct TaskListWidgetProvider: AppIntentTimelineProvider {
             listID: list.id,
             listTitle: list.title,
             sortOrder: configuration.sortOrder.sortOrder,
+            sortReversed: configuration.sortReversed,
             rowBudget: Self.rowBudget(for: context.family),
             store: store,
             keychain: keychain,

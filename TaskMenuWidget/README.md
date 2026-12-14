@@ -24,7 +24,8 @@ for the full design; this file tracks what actually exists in this folder.
   (`AppEnum` mapping onto `TaskSortOrder`), and
   `TaskListWidgetConfigurationIntent` (`WidgetConfigurationIntent`: `account`
   (`nil` for widgets added before accounts, which follow their list's
-  account), required `list`, `sortOrder` defaulting to `.myOrder`).
+  account), required `list`, `sortOrder` defaulting to `.myOrder`,
+  `sortReversed` defaulting to `false`).
 - `TaskListWidgetProvider.swift` - `AppIntentTimelineProvider`. Wires
   `TaskWidgetTimelineLoader` (`TaskMenu/WidgetSupport/`, Foundation-only) to
   WidgetKit's `Context`/`Timeline`, resolves the widget's account with
