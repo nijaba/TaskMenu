@@ -34,6 +34,7 @@ struct AppSettings: Codable, Sendable, Equatable {
     var secondarySortReversed: Bool?
     var windowKeepsOnTop: Bool?
     var globalShortcut: GlobalShortcutSetting?
+    var windowEditorFraction: Double?
 }
 
 /// The window shortcut in a settings file: a shortcut, or none (JSON null)

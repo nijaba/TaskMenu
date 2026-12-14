@@ -135,4 +135,40 @@ final class SettingsTransferWindowTests: XCTestCase {
         XCTAssertFalse(state.windowKeepsOnTop)
         XCTAssertEqual(state.globalShortcut, controlOptionK)
     }
+
+    // MARK: Editor split
+
+    func testTheEditorSplitExportsAndRoundTrips() throws {
+        XCTAssertEqual(store().currentAppSettings.windowEditorFraction, 0.5)
+        userDefaults.set(0.62, forKey: Constants.UserDefaults.windowEditorFractionKey)
+        let app = try appSection(SettingsTransfer.exportJSON(store().currentAppSettings, now: fixedNow))
+        XCTAssertEqual(app["windowEditorFraction"] as? Double, 0.62)
+
+        let otherSuite = suiteName + ".split"
+        let other = try XCTUnwrap(UserDefaults(suiteName: otherSuite))
+        defer { other.removePersistentDomain(forName: otherSuite) }
+        let preview = try SettingsTransfer.preview(SettingsTransfer.exportJSON(store().currentAppSettings, now: fixedNow), against: store(other))
+        XCTAssertTrue(preview.text.contains("Will change: Editor width: 50% → 62%"), preview.text)
+        SettingsTransfer.apply(preview, to: store(other))
+        XCTAssertEqual(other.double(forKey: Constants.UserDefaults.windowEditorFractionKey), 0.62, accuracy: 0.0001)
+    }
+
+    func testAnEditorSplitOutsideTenToNinetyPercentIsSkipped() throws {
+        let preview = try SettingsTransfer.preview(
+            file(#"{"windowEditorFraction": 1.5, "windowKeepsOnTop": false}"#), against: store()
+        )
+        XCTAssertEqual(preview.changes.map(\.setting), ["Keep on Top"])
+        XCTAssertTrue(preview.skipped.contains { $0.hasPrefix("app.windowEditorFraction") })
+    }
+
+    func testApplyingTheEditorSplitUpdatesTheRunningApp() throws {
+        let state = AppState(
+            authService: GoogleAuthService(keychain: InMemoryKeychainService()),
+            userDefaults: userDefaults,
+            dueDateNotificationService: TestDueDateNotificationService()
+        )
+        let preview = try state.previewSettingsImport(file(#"{"windowEditorFraction": 0.4}"#))
+        XCTAssertEqual(state.applySettingsImport(preview), 1)
+        XCTAssertEqual(state.windowEditorFraction, 0.4, accuracy: 0.0001)
+    }
 }
