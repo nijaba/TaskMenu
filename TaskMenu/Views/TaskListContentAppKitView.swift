@@ -456,7 +456,8 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
                     indentLevel: task.parent == nil ? 0 : 1,
                     section: .completed,
                     isPending: appState.isPending(taskID: task.id),
-                    listTag: appState.listTag(for: task, in: pane)
+                    listTag: appState.listTag(for: task, in: pane),
+                    account: appState.rowAccount(for: task, in: pane)
                 )),
                 parentKey: nil
             )
@@ -496,7 +497,8 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
             indentLevel: level,
             section: task.isCompleted ? .completed : .active,
             isPending: appState.isPending(taskID: task.id),
-            listTag: appState.listTag(for: task, in: pane)
+            listTag: appState.listTag(for: task, in: pane),
+                    account: appState.rowAccount(for: task, in: pane)
         )
         let nodeKey = TaskOutlineNode.key(forTaskID: task.id)
         // While searching, matching completed subtasks render inline instead of
@@ -539,7 +541,8 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
                             indentLevel: level + 1,
                             section: .completed,
                             isPending: appState.isPending(taskID: child.id),
-                            listTag: appState.listTag(for: child, in: pane)
+                            listTag: appState.listTag(for: child, in: pane),
+                            account: appState.rowAccount(for: child, in: pane)
                         )),
                         parentKey: nodeKey
                     )
@@ -1066,7 +1069,7 @@ private final class TaskOutlineNode: NSObject {
             return "composer|\(parentID)|\(indentLevel)"
         case .task(let entry):
             let due = entry.task.due ?? ""
-            return "task|\(entry.task.title)|\(entry.task.isCompleted)|\(due)|\(entry.indentLevel)|\(entry.section)|\(children.isEmpty)|\(isCollapsed)|\(entry.isPending)|\(entry.listTag ?? "")"
+            return "task|\(entry.task.title)|\(entry.task.isCompleted)|\(due)|\(entry.indentLevel)|\(entry.section)|\(children.isEmpty)|\(isCollapsed)|\(entry.isPending)|\(entry.listTag ?? "")|\(entry.account.map { "\($0.iconName ?? "")\($0.colorHex ?? "")" } ?? "")"
         }
     }
 
@@ -1349,6 +1352,18 @@ private final class TaskOutlineTaskCellView: NSTableCellView {
             checkButton.widthAnchor.constraint(equalToConstant: 26),
             checkButton.heightAnchor.constraint(lessThanOrEqualToConstant: 24)
         ])
+        if let account = entry.account {
+            // A view that mixes accounts: whose task this is, at any width.
+            let icon = NSImageView()
+            icon.identifier = TaskListRowLayout.accountIconIdentifier
+            icon.image = AccountBadge.icon(account.iconName, colorHex: account.colorHex, pointSize: 11)
+            icon.toolTip = account.displayName
+            icon.setAccessibilityLabel("Account \(account.displayName)")
+            icon.setContentHuggingPriority(.required, for: .horizontal)
+            icon.setContentCompressionResistancePriority(.required, for: .horizontal)
+            stack.addArrangedSubview(icon)
+            stack.setCustomSpacing(2, after: icon)
+        }
         stack.addArrangedSubview(checkButton)
 
         let title = TaskMenuAppKit.label(

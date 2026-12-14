@@ -140,6 +140,9 @@ final class AccountRowIconTests: XCTestCase {
         var icons: [String] = []
         for row in 0..<outline.numberOfRows {
             guard let cell = outline.view(atColumn: 0, row: row, makeIfNecessary: true) else { continue }
+            // Off screen nothing lays the row out; do it so frames compare.
+            cell.frame = NSRect(x: 0, y: 0, width: 360, height: max(outline.rect(ofRow: row).height, 34))
+            cell.layoutSubtreeIfNeeded()
             let views = descendants(of: cell)
             guard let check = views.first(where: { ($0.accessibilityLabel() ?? "").hasPrefix("Mark ") }) else { continue }
             let icon = try XCTUnwrap(

@@ -187,8 +187,13 @@ enum SavedViewPresentation {
     static let pickerHeader = "Saved Views"
     static let newViewTitle = "New View…"
 
+    /// "Projects · Work" with a short name, else "Projects · W" from the
+    /// email; the bare list title when the view keeps to one account.
     static func rowTag(listTitle: String, accountName: String?, accountEmail: String?, spansAccounts: Bool) -> String {
-        rowTag(listTitle: listTitle, accountEmail: accountEmail, spansAccounts: spansAccounts)
+        guard spansAccounts, let accountName else {
+            return rowTag(listTitle: listTitle, accountEmail: accountEmail, spansAccounts: spansAccounts)
+        }
+        return "\(listTitle) · \(accountName)"
     }
 
     static func rowTag(listTitle: String, accountEmail: String?, spansAccounts: Bool) -> String {

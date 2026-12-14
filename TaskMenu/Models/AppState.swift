@@ -475,6 +475,7 @@ final class AppState {
         else { return nil }
         return SavedViewPresentation.rowTag(
             listTitle: list.title,
+            accountName: list.accountID.flatMap { accountAppearances[$0]?.shortName },
             accountEmail: accountEmail(forListID: listID),
             spansAccounts: resolution.spansAccounts
         )
@@ -483,7 +484,11 @@ final class AppState {
     /// The account of `task`'s row in a view that mixes accounts; its icon
     /// goes before the checkbox. Nil in a list or a one-account view.
     func rowAccount(for task: TaskItem, in pane: TaskListPane) -> GoogleAccount? {
-        nil
+        guard let resolution = viewResolution(in: pane), resolution.spansAccounts,
+              let listID = pane.viewListIDByTaskID[task.id],
+              let accountID = taskLists.first(where: { $0.id == listID })?.accountID
+        else { return nil }
+        return accounts.first { $0.id == accountID }
     }
 
     /// Lists `task`, shown in `pane`, can move to: the other lists of its
@@ -1405,10 +1410,17 @@ final class AppState {
     /// The account a pane's list belongs to, when there are two or more;
     /// its header then shows the account.
     func paneAccount(_ pane: TaskListPane) -> GoogleAccount? {
-        guard isMultiAccount,
-              let listID = pane.selectedListId,
-              let accountID = taskLists.first(where: { $0.id == listID })?.accountID
-        else { return nil }
+        guard isMultiAccount else { return nil }
+        let accountID: String?
+        if pane.selectedViewID != nil {
+            // A view of one account names it once, in the header; a view
+            // that mixes accounts names them on each row instead.
+            guard let resolution = viewResolution(in: pane), !resolution.spansAccounts else { return nil }
+            accountID = resolution.lists.first?.accountID
+        } else {
+            accountID = pane.selectedListId.flatMap { listID in taskLists.first { $0.id == listID }?.accountID }
+        }
+        guard let accountID else { return nil }
         return accounts.first { $0.id == accountID }
     }
 
