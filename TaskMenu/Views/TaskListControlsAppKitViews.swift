@@ -120,7 +120,8 @@ final class TaskListHeaderView: NSView {
         viewShowsCompleted: Bool = true,
         savedViews: [SavedView] = [],
         selectedViewID: UUID? = nil,
-        offersSavedViews: Bool = false
+        offersSavedViews: Bool = false,
+        paneAccount: GoogleAccount? = nil
     ) {
         self.sortOrder = sortOrder
         self.viewSort = viewSort
@@ -131,7 +132,9 @@ final class TaskListHeaderView: NSView {
             taskLists: taskLists, accounts: accounts, selectedListID: selectedListID, pendingListIDs: pendingListIDs,
             savedViews: offersSavedViews ? savedViews : nil, selectedViewID: selectedViewID
         )
+        self.paneAccount = paneAccount
         listPopup.attributedTitle = headerTitle(listTitle: listTitle)
+        renderAccountBadge()
         // The menu always ends with "New List…", so the picker stays usable
         // with one list, or none.
         listPopup.isEnabled = true
@@ -187,6 +190,11 @@ final class TaskListHeaderView: NSView {
         expand.priority = .defaultLow + 10
         newListExpandConstraint = expand
         setupNewListComposer()
+        accountBadgeView.translatesAutoresizingMaskIntoConstraints = false
+        accountBadgeView.identifier = Self.accountBadgeIdentifier
+        accountBadgeView.isHidden = true
+        accountBadgeView.setContentHuggingPriority(.required, for: .horizontal)
+        stack.addArrangedSubview(accountBadgeView)
         stack.addArrangedSubview(listSwitcherContainer)
 
         stack.addArrangedSubview(TaskMenuAppKit.spacer())
@@ -300,6 +308,27 @@ final class TaskListHeaderView: NSView {
     /// Builds the picker from `TaskListPicker.entries`: today's flat menu
     /// with one account, lists grouped under each account's email with two
     /// or more.
+    /// The account of the shown list, with two or more accounts.
+    private var paneAccount: GoogleAccount?
+    /// Before the list name: the account's color, with two or more accounts.
+    private let accountBadgeView = NSImageView()
+    static let accountBadgeIdentifier = NSUserInterfaceItemIdentifier("paneAccountBadge")
+
+    private func renderAccountBadge() {
+        guard let paneAccount else {
+            accountBadgeView.isHidden = true
+            accountBadgeView.toolTip = nil
+            listPopup.toolTip = "Switch task list"
+            return
+        }
+        let name = paneAccount.shortName.map { "\($0) (\(paneAccount.email ?? ""))" } ?? paneAccount.displayName
+        accountBadgeView.image = AccountBadge.icon(paneAccount.iconName, colorHex: paneAccount.colorHex, pointSize: 12)
+        accountBadgeView.isHidden = false
+        accountBadgeView.toolTip = name
+        accountBadgeView.setAccessibilityLabel("Account \(paneAccount.displayName)")
+        listPopup.toolTip = name
+    }
+
     private func rebuildListMenu(
         taskLists: [TaskList],
         accounts: [GoogleAccount],
@@ -317,8 +346,11 @@ final class TaskListHeaderView: NSView {
 
         for entry in TaskListPicker.entries(taskLists: taskLists, accounts: accounts, savedViews: savedViews) {
             switch entry {
-            case .header(let title):
-                menu.addItem(.sectionHeader(title: title))
+            case .header(let title, let toolTip, let colorHex, let iconName):
+                let item = NSMenuItem.sectionHeader(title: title)
+                item.toolTip = toolTip
+                item.image = AccountBadge.icon(iconName, colorHex: colorHex, pointSize: 11)
+                menu.addItem(item)
             case .list(let id, let title):
                 let item = NSMenuItem(title: title, action: #selector(listMenuItemSelected(_:)), keyEquivalent: "")
                 item.target = self

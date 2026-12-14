@@ -533,7 +533,8 @@ final class TaskListAppKitViewController: NSViewController {
             viewShowsCompleted: view?.showsCompleted ?? true,
             savedViews: appState.savedViews,
             selectedViewID: pane.selectedViewID,
-            offersSavedViews: appState.isSignedIn
+            offersSavedViews: appState.isSignedIn,
+            paneAccount: appState.paneAccount(pane)
         )
         if view != nil {
             quickAddView.render(

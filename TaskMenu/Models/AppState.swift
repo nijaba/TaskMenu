@@ -905,7 +905,9 @@ final class AppState {
     /// Every signed-in Google account, in the user's order. The first is the
     /// one `authService` started with unless it was removed. With one
     /// session the app behaves exactly as before accounts existed.
-    private(set) var accountSessions: [GoogleAccountSession] = []
+    private(set) var accountSessions: [GoogleAccountSession] = [] {
+        didSet { assignMissingAccountAppearances() }
+    }
     private(set) var defaultAccountID: String?
     /// Held separately so demo mode can swap `api` out and restore it on exit.
     private let liveAPI: any TasksAPIProtocol
@@ -1044,6 +1046,8 @@ final class AppState {
         self.reduceTransparency = userDefaults.bool(forKey: Constants.UserDefaults.reduceTransparencyKey)
         self.accountProvider = accountProvider
         self.defaultAccountID = accountProvider?.defaultAccountID
+        // Before the sessions: setting them assigns colors to new accounts.
+        self.accountAppearances = AccountAppearanceStore.load(from: userDefaults)
         if let accountSessions, !accountSessions.isEmpty {
             self.accountSessions = Self.ordered(accountSessions, by: accountProvider)
             self.isSignedIn = accountSessions.contains { !$0.needsSignIn }
@@ -1063,6 +1067,7 @@ final class AppState {
         networkMonitor?.start { [weak self] isSatisfied in
             self?.networkPathChanged(isSatisfied: isSatisfied)
         }
+        assignMissingAccountAppearances()
     }
 
     /// The session for `authService` followed by every other stored account,
@@ -1233,11 +1238,15 @@ final class AppState {
         let defaultID = defaultAccountID ?? accountSessions.first?.accountID
         return accountSessions.map { session in
             let id = session.accountID ?? GoogleAccount.pendingID
+            let appearance = accountAppearances[id]
             return GoogleAccount(
                 id: id,
                 email: session.email,
                 isDefault: id == defaultID,
-                needsSignIn: session.needsSignIn
+                needsSignIn: session.needsSignIn,
+                shortName: appearance?.shortName,
+                colorHex: appearance?.colorHex,
+                iconName: AccountIcon.resolved(appearance?.iconName)
             )
         }
     }
@@ -1330,6 +1339,8 @@ final class AppState {
         taskCacheStore.clear(accountID: accountID)
 
         let session = accountSessions.remove(at: index)
+        accountAppearances[accountID] = nil
+        AccountAppearanceStore.save(accountAppearances, to: userDefaults)
         let listIDs = taskLists.filter { $0.accountID == accountID }.map(\.id)
         let taskIDsByListID = listIDs.map { ($0, taskCacheByListID[$0]?.map(\.id) ?? []) }
         dropLists(listIDs)
@@ -1359,6 +1370,63 @@ final class AppState {
                 + "Review access at myaccount.google.com/permissions."
         }
         await refreshTasks()
+    }
+
+    // MARK: - Account colors and short names
+
+    /// Each account's color and short name, keyed by account ID.
+    private(set) var accountAppearances: [String: AccountAppearance] = [:]
+
+    func setAccountShortName(_ name: String, for accountID: String) {
+        updateAppearance(of: accountID) { $0.shortName = AccountShortName.normalized(name) }
+    }
+
+    func setAccountIcon(_ name: String, for accountID: String) {
+        let resolved = AccountIcon.resolved(name)
+        updateAppearance(of: accountID) { $0.iconName = resolved == AccountIcon.defaultName ? nil : resolved }
+    }
+
+    func setAccountColor(_ hex: String, for accountID: String) {
+        updateAppearance(of: accountID) { $0.colorHex = hex.uppercased() }
+    }
+
+    /// The short name, else the email, of `accountID`.
+    func accountDisplayName(forAccountID accountID: String) -> String? {
+        accountAppearances[accountID]?.shortName
+            ?? accountSessions.first { $0.accountID == accountID }?.email
+    }
+
+    /// The account a pane's list belongs to, when there are two or more;
+    /// its header then shows the account.
+    func paneAccount(_ pane: TaskListPane) -> GoogleAccount? {
+        guard isMultiAccount,
+              let listID = pane.selectedListId,
+              let accountID = taskLists.first(where: { $0.id == listID })?.accountID
+        else { return nil }
+        return accounts.first { $0.id == accountID }
+    }
+
+    private func updateAppearance(of accountID: String, _ change: (inout AccountAppearance) -> Void) {
+        guard accountSessions.contains(where: { $0.accountID == accountID }) else { return }
+        var appearance = accountAppearances[accountID]
+            ?? AccountAppearance(colorHex: AccountPalette.nextColor(used: accountAppearances.values.map(\.colorHex)))
+        change(&appearance)
+        accountAppearances[accountID] = appearance
+        AccountAppearanceStore.save(accountAppearances, to: userDefaults)
+    }
+
+    /// Gives every account without a look the first unused palette color,
+    /// and saves it, so colors never shift as accounts come and go.
+    private func assignMissingAccountAppearances() {
+        var changed = false
+        for accountID in accountSessions.compactMap(\.accountID) where accountAppearances[accountID] == nil {
+            let used = accountAppearances.values.map(\.colorHex)
+            accountAppearances[accountID] = AccountAppearance(colorHex: AccountPalette.nextColor(used: used))
+            changed = true
+        }
+        if changed {
+            AccountAppearanceStore.save(accountAppearances, to: userDefaults)
+        }
     }
 
     func moveAccount(_ accountID: String, to index: Int) {
@@ -2647,7 +2715,10 @@ final class AppState {
                   let list = taskLists.first(where: { $0.id == targetListID })
             else { continue }
             // The account is named only when there is more than one.
-            let accountName = isMultiAccount ? session(forListID: targetListID)?.email : nil
+            let accountID = taskLists.first { $0.id == targetListID }?.accountID
+            let accountName = isMultiAccount
+                ? accountID.flatMap { accountDisplayName(forAccountID: $0) } ?? session(forListID: targetListID)?.email
+                : nil
             await dueDateNotificationService.syncNotifications(
                 for: tasks(in: targetListID),
                 in: list,

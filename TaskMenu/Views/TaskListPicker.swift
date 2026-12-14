@@ -3,7 +3,9 @@ import Foundation
 /// One row of the list picker menu.
 enum TaskListPickerEntry: Equatable {
     /// An account's email above its lists (two or more accounts only).
-    case header(String)
+    /// With a short name set, `toolTip` is the email; `colorHex` is the
+    /// account's color.
+    case header(String, toolTip: String? = nil, colorHex: String? = nil, iconName: String? = nil)
     case list(id: String, title: String)
     case separator
     /// "New List…"; with two or more accounts, one per account.
@@ -44,7 +46,13 @@ enum TaskListPicker {
         for account in accounts {
             let lists = taskLists.filter { ($0.accountID ?? GoogleAccount.pendingID) == account.id }
             guard !lists.isEmpty else { continue }
-            entries.append(.header(displayName(of: account)))
+            // A short name replaces the email, which moves to the tooltip.
+            entries.append(.header(
+                displayName(of: account),
+                toolTip: account.shortName == nil ? nil : account.email,
+                colorHex: account.colorHex,
+                iconName: AccountIcon.resolved(account.iconName)
+            ))
             entries += lists.map { .list(id: $0.id, title: $0.title) }
         }
         if !entries.isEmpty { entries.append(.separator) }
@@ -55,6 +63,6 @@ enum TaskListPicker {
     }
 
     static func displayName(of account: GoogleAccount) -> String {
-        account.email ?? "Google Account"
+        account.displayName
     }
 }
