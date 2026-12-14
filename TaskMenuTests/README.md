@@ -78,6 +78,7 @@ Unit tests cover model behavior, app state, services, pure view helpers, and app
 - `SettingsTransferTests.swift` - settings export/import against an injected `UserDefaults(suiteName:)` and fixed `now`: export fields, pretty-printed sorted keys, defaults for unset keys, round trip into another domain, only present keys replaced, unknown/newer sections and keys skipped and listed, invalid JSON / wrong format / bad version applying nothing, invalid values skipped, tokens and update-check history never exported or written, the preview text, applying through `AppState`, and the command line (argument parsing, `--yes`, exit codes 0/1/2, and the "another instance running" refusal through an injected check).
 - `SettingsTransferRowTests.swift` - the Settings › General "Export Settings" button (copies to a private test pasteboard, confirms) and "Import Settings…" sheet (pre-filled from the pasteboard, preview and skipped lines, Apply updates `AppState`; invalid text shows the error and disables Apply).
 - `SettingsSideBySideRowTests.swift` - the "Show two lists side by side" switch in Settings › General: present, mirrors `AppState.sideBySideListsEnabled`, and writes it back.
+- `SettingsAccountScrollTests.swift` - editing an account's short name, color or icon keeps the Settings scroll position.
 - `SettingsScrollPositionTests.swift` - the Settings page keeps its scroll position when a change re-renders it, and starts at the top when reopened.
 
 ## Test Doubles
