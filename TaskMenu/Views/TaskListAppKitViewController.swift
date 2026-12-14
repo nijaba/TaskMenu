@@ -678,8 +678,9 @@ final class TaskListAppKitViewController: NSViewController {
         let detail = TaskDetailAppKitViewController(appState: appState, pane: pane, task: task) { [weak self] in
             self?.dismissTaskDetail()
         }
-        // The popover keeps its fixed editor; the window's fills the pane.
-        detail.fillsAvailableSpace = isInResizableWindow
+        // Fills the pane: in the popover the spare height goes to the notes,
+        // in the window the width too.
+        detail.fillsAvailableSpace = true
         addChild(detail)
         detailController = detail
 
