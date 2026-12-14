@@ -1,6 +1,7 @@
 import Foundation
 
-/// Strict `taskmenu://widget/list?id=<percent-encoded google list id>` deep
+/// Strict `taskmenu://widget/list?id=<percent-encoded google list id>` (or
+/// `taskmenu://widget/view?id=<saved view id>`) deep
 /// link. This type only builds and parses the URL; routing it into the
 /// popover (activating TaskMenu, bootstrapping lists, calling
 /// `AppState.selectList`, presenting `StatusBarController`) is app-only
@@ -48,7 +49,7 @@ enum TaskWidgetDeepLink: Sendable, Equatable {
     /// Parses `url` into a `TaskWidgetDeepLink`. Accepts only:
     /// - scheme `taskmenu`;
     /// - host `widget`;
-    /// - path `/list`;
+    /// - path `/list` (a list) or `/view` (a saved view, by its UUID string);
     /// - exactly one query item named `id` with a nonempty value no longer
     ///   than `maxListIDLength`.
     ///
