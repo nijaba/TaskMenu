@@ -1,6 +1,49 @@
 import AppIntents
 import Foundation
 
+/// One Google account the widget can show, from the shared Keychain's
+/// account index (`TaskWidgetAccounts`). Identity is the stable account ID;
+/// the email is display-only and never written to the shared snapshot.
+struct TaskAccountEntity: AppEntity {
+    let id: String
+    let email: String?
+
+    static let typeDisplayRepresentation: TypeDisplayRepresentation = "Account"
+    static let defaultQuery = TaskAccountEntityQuery()
+
+    var displayRepresentation: DisplayRepresentation {
+        DisplayRepresentation(title: "\(email ?? "Google account")")
+    }
+
+    init(_ entry: TaskWidgetAccountEntry) {
+        self.id = entry.id
+        self.email = entry.email
+    }
+}
+
+/// Lists the accounts TaskMenu has, in its order, defaulting to its default
+/// account. Reads the shared Keychain only; never the network.
+struct TaskAccountEntityQuery: EntityQuery {
+    init() {}
+
+    private var keychain: KeychainService {
+        KeychainService(accessGroup: SharedConstants.keychainAccessGroup)
+    }
+
+    func entities(for identifiers: [TaskAccountEntity.ID]) async throws -> [TaskAccountEntity] {
+        let entries = TaskWidgetAccounts.entries(keychain: keychain)
+        return identifiers.compactMap { id in entries.first { $0.id == id }.map(TaskAccountEntity.init) }
+    }
+
+    func suggestedEntities() async throws -> [TaskAccountEntity] {
+        TaskWidgetAccounts.entries(keychain: keychain).map(TaskAccountEntity.init)
+    }
+
+    func defaultResult() async -> TaskAccountEntity? {
+        TaskWidgetAccounts.defaultEntry(keychain: keychain).map(TaskAccountEntity.init)
+    }
+}
+
 /// AppIntents wrapper around `TaskWidgetListCatalogEntry`
 /// (`TaskMenu/WidgetSupport/TaskWidgetListCatalog.swift`) — identity is the
 /// Google list id; the display representation carries only the title (never
@@ -35,6 +78,18 @@ struct TaskListEntity: AppEntity {
 struct TaskListEntityQuery: EntityQuery {
     var store: TaskWidgetSnapshotStore
 
+    /// The widget's chosen account, so the list choices are its lists.
+    @IntentParameterDependency<TaskListWidgetConfigurationIntent>(\.$account)
+    var configuration
+
+    private var accountID: String? {
+        configuration?.account.id
+    }
+
+    private var defaultAccountID: String? {
+        TaskWidgetAccounts.defaultEntry(keychain: KeychainService(accessGroup: SharedConstants.keychainAccessGroup))?.id
+    }
+
     /// Satisfies `EntityQuery`'s required no-argument initializer (used when
     /// AppIntents constructs a query on its own, e.g. `AppEntity.defaultQuery`'s
     /// stored instance already covers that; this keeps the type constructible
@@ -54,11 +109,13 @@ struct TaskListEntityQuery: EntityQuery {
     }
 
     func suggestedEntities() async throws -> [TaskListEntity] {
-        TaskWidgetListCatalog.suggestedEntries(in: store.read()).map(TaskListEntity.init)
+        TaskWidgetListCatalog.suggestedEntries(in: store.read(), accountID: accountID, defaultAccountID: defaultAccountID)
+            .map(TaskListEntity.init)
     }
 
     func defaultResult() async -> TaskListEntity? {
-        TaskWidgetListCatalog.defaultEntry(in: store.read()).map(TaskListEntity.init)
+        TaskWidgetListCatalog.defaultEntry(in: store.read(), accountID: accountID, defaultAccountID: defaultAccountID)
+            .map(TaskListEntity.init)
     }
 }
 
@@ -97,7 +154,12 @@ enum TaskWidgetSortOrderOption: String, AppEnum {
 /// resolution, or if the snapshot has no lists at all) as `.noCache`.
 struct TaskListWidgetConfigurationIntent: WidgetConfigurationIntent {
     static let title: LocalizedStringResource = "Task List"
-    static let description = IntentDescription("Choose a Google Tasks list and sort order to show on your desktop.")
+    static let description = IntentDescription("Choose a Google account, one of its task lists, and a sort order to show on your desktop.")
+
+    /// `nil` for widgets added before accounts could be chosen: they follow
+    /// their list's account (`TaskWidgetAccounts.resolve`).
+    @Parameter(title: "Account")
+    var account: TaskAccountEntity?
 
     @Parameter(title: "List")
     var list: TaskListEntity?
@@ -107,7 +169,8 @@ struct TaskListWidgetConfigurationIntent: WidgetConfigurationIntent {
 
     init() {}
 
-    init(list: TaskListEntity?, sortOrder: TaskWidgetSortOrderOption = .myOrder) {
+    init(account: TaskAccountEntity? = nil, list: TaskListEntity?, sortOrder: TaskWidgetSortOrderOption = .myOrder) {
+        self.account = account
         self.list = list
         self.sortOrder = sortOrder
     }

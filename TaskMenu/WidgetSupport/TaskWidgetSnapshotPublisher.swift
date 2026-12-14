@@ -118,9 +118,20 @@ struct TaskWidgetSnapshotPublisher: TaskWidgetSnapshotPublishing {
                 // its tasks. `.distantPast` guarantees this can never win a
                 // race against a real task publish for the same list id.
                 try store.replaceList(
-                    TaskWidgetListSnapshot(id: list.id, title: list.title),
+                    TaskWidgetListSnapshot(id: list.id, title: list.title, accountID: list.accountID),
                     requestStartedAt: .distantPast
                 )
+            }
+            // Each list's account (never its email), also for lists stored
+            // before accounts were recorded.
+            var accountIDsByListID: [String: String] = [:]
+            for list in lists {
+                if let accountID = list.accountID {
+                    accountIDsByListID[list.id] = accountID
+                }
+            }
+            if !accountIDsByListID.isEmpty {
+                try store.setAccountIDs(accountIDsByListID)
             }
             try store.setDefaultListID(defaultListID)
             try store.setAuthentication(authentication)

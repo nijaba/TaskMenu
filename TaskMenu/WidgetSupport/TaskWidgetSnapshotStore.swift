@@ -148,6 +148,11 @@ struct TaskWidgetSnapshotStore: Sendable {
                     accepted = false
                     return
                 }
+                var list = list
+                // A write that does not know the account keeps the stored one.
+                if list.accountID == nil {
+                    list.accountID = snapshot.lists[index].accountID
+                }
                 snapshot.lists[index] = list
             } else {
                 snapshot.lists.append(list)
@@ -158,11 +163,25 @@ struct TaskWidgetSnapshotStore: Sendable {
         return accepted
     }
 
-    /// Records which account each list belongs to (stub).
-    func setAccountIDs(_ accountIDsByListID: [String: String]) throws {}
+    /// Records which account each stored list belongs to.
+    func setAccountIDs(_ accountIDsByListID: [String: String]) throws {
+        try coordinatedMutate { snapshot in
+            for index in snapshot.lists.indices {
+                if let accountID = accountIDsByListID[snapshot.lists[index].id] {
+                    snapshot.lists[index].accountID = accountID
+                }
+            }
+        }
+    }
 
-    /// Drops one account's lists (stub).
-    func removeLists(ofAccount accountID: String, defaultAccountID: String?) throws {}
+    /// Drops one account's lists; a list saved without an account belongs
+    /// to `defaultAccountID`.
+    func removeLists(ofAccount accountID: String, defaultAccountID: String?) throws {
+        try coordinatedMutate { snapshot in
+            snapshot.lists.removeAll { ($0.accountID ?? defaultAccountID) == accountID }
+            snapshot.generatedAt = Date()
+        }
+    }
 
     // MARK: Coordinated I/O primitives
 

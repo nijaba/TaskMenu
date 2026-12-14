@@ -141,8 +141,35 @@ struct GoogleAccountKeychain: Sendable {
         }
     }
 
-    /// Deletes one account's tokens (stub).
-    func expireTokens(of accountID: String) throws {}
+    /// Deletes one account's tokens but keeps its profile and its place in
+    /// the index, as the app does when Google rejects an account's refresh
+    /// token: TaskMenu then lists it as needing to sign in again.
+    func expireTokens(of accountID: String) throws {
+        for baseKey in [
+            SharedConstants.Keychain.accessTokenKey,
+            SharedConstants.Keychain.refreshTokenKey,
+            SharedConstants.Keychain.expirationKey,
+        ] {
+            try keychain.delete(key: Self.key(baseKey, for: .account(accountID)))
+        }
+    }
+
+    /// The email saved with one account's profile, if any.
+    func email(of accountID: String) -> String? {
+        let key = Self.key(SharedConstants.Keychain.accountProfileKey, for: .account(accountID))
+        guard let data = (try? keychain.read(key: key)) ?? nil,
+              let profile = try? JSONDecoder().decode(StoredProfile.self, from: data)
+        else {
+            return nil
+        }
+        let email = profile.email?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return email?.isEmpty == false ? email : nil
+    }
+
+    /// The part of the app's `GoogleAccountProfile` the widget reads.
+    private struct StoredProfile: Decodable {
+        var email: String?
+    }
 
     /// Clears whatever `activeLocation()` reads from.
     func clearActiveCredentials() throws {

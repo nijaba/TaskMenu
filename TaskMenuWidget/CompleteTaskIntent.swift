@@ -25,30 +25,51 @@ struct CompleteTaskIntent: AppIntent {
     /// read back to decide what to mutate.
     @Parameter(title: "Task Title")
     var taskTitle: String
+    /// The widget's account (stable ID); empty for widgets rendered before
+    /// accounts, which then follow the list's account.
+    @Parameter(title: "Account ID")
+    var accountID: String
 
     init() {
         listID = ""
         taskID = ""
         taskTitle = ""
+        accountID = ""
     }
 
-    init(listID: String, taskID: String, taskTitle: String) {
+    init(listID: String, taskID: String, taskTitle: String, accountID: String? = nil) {
         self.listID = listID
         self.taskID = taskID
         self.taskTitle = taskTitle
+        self.accountID = accountID ?? ""
     }
 
     func perform() async throws -> some IntentResult {
         let store = TaskWidgetSnapshotStore()
         let keychain = KeychainService(accessGroup: SharedConstants.keychainAccessGroup)
-        let api = GoogleTasksAPI(tokenProvider: WidgetGoogleAccessTokenProvider())
+        let account: String?
+        switch TaskWidgetAccounts.resolve(
+            configuredAccountID: accountID.isEmpty ? nil : accountID,
+            listID: listID,
+            snapshot: store.read(),
+            keychain: keychain
+        ) {
+        case .removed:
+            throw CompleteTaskIntentError.notCompleted
+        case .account(let resolved):
+            account = resolved
+        case .pending:
+            account = nil
+        }
+        let api = GoogleTasksAPI(tokenProvider: WidgetGoogleAccessTokenProvider(accountID: account))
 
         let outcome = await TaskWidgetCompletionCoordinator.complete(
             listID: listID,
             taskID: taskID,
             store: store,
             keychain: keychain,
-            api: api
+            api: api,
+            accountID: account
         )
 
         // Only after the coordinated write actually commits something.

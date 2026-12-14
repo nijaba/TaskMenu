@@ -12,13 +12,13 @@ import WidgetKit
 struct TaskListWidgetProvider: AppIntentTimelineProvider {
     private let store: TaskWidgetSnapshotStore
     private let keychain: any KeychainServiceProtocol
-    private let makeAPI: @Sendable () -> any TasksAPIProtocol
+    private let makeAPI: @Sendable (_ accountID: String?) -> any TasksAPIProtocol
 
     init(
         store: TaskWidgetSnapshotStore = TaskWidgetSnapshotStore(),
         keychain: any KeychainServiceProtocol = KeychainService(accessGroup: SharedConstants.keychainAccessGroup),
-        makeAPI: @escaping @Sendable () -> any TasksAPIProtocol = {
-            GoogleTasksAPI(tokenProvider: WidgetGoogleAccessTokenProvider())
+        makeAPI: @escaping @Sendable (_ accountID: String?) -> any TasksAPIProtocol = { accountID in
+            GoogleTasksAPI(tokenProvider: WidgetGoogleAccessTokenProvider(accountID: accountID))
         }
     ) {
         self.store = store
@@ -49,12 +49,21 @@ struct TaskListWidgetProvider: AppIntentTimelineProvider {
         guard let list = configuration.list else {
             return Self.unconfiguredEntry(family: context.family, sortOrder: configuration.sortOrder.sortOrder)
         }
+        let snapshot = store.read()
+        if case .removed = TaskWidgetAccounts.resolve(
+            configuredAccountID: configuration.account?.id, listID: list.id, snapshot: snapshot, keychain: keychain
+        ) {
+            let content = TaskWidgetTimelineLoader.accountRemovedContent(
+                listID: list.id, listTitle: list.title, sortOrder: configuration.sortOrder.sortOrder
+            )
+            return TaskListWidgetEntry(date: Date(), family: context.family, content: content)
+        }
         let content = TaskWidgetTimelineLoader.cachedContent(
             listID: list.id,
             listTitle: list.title,
             sortOrder: configuration.sortOrder.sortOrder,
             rowBudget: Self.rowBudget(for: context.family),
-            snapshot: store.read()
+            snapshot: snapshot
         )
         return TaskListWidgetEntry(date: Date(), family: context.family, content: content)
     }
@@ -67,6 +76,21 @@ struct TaskListWidgetProvider: AppIntentTimelineProvider {
             let entry = Self.unconfiguredEntry(family: context.family, sortOrder: configuration.sortOrder.sortOrder)
             return Timeline(entries: [entry], policy: .after(Date().addingTimeInterval(30 * 60)))
         }
+        let accountID: String?
+        switch TaskWidgetAccounts.resolve(
+            configuredAccountID: configuration.account?.id, listID: list.id, snapshot: store.read(), keychain: keychain
+        ) {
+        case .removed:
+            let content = TaskWidgetTimelineLoader.accountRemovedContent(
+                listID: list.id, listTitle: list.title, sortOrder: configuration.sortOrder.sortOrder
+            )
+            let entry = TaskListWidgetEntry(date: Date(), family: context.family, content: content)
+            return Timeline(entries: [entry], policy: .after(Date().addingTimeInterval(30 * 60)))
+        case .account(let resolved):
+            accountID = resolved
+        case .pending:
+            accountID = nil
+        }
         let content = await TaskWidgetTimelineLoader.loadLive(
             listID: list.id,
             listTitle: list.title,
@@ -74,7 +98,8 @@ struct TaskListWidgetProvider: AppIntentTimelineProvider {
             rowBudget: Self.rowBudget(for: context.family),
             store: store,
             keychain: keychain,
-            api: makeAPI()
+            api: makeAPI(accountID),
+            accountID: accountID
         )
         let entry = TaskListWidgetEntry(date: Date(), family: context.family, content: content)
         return Timeline(entries: [entry], policy: .after(Date().addingTimeInterval(30 * 60)))

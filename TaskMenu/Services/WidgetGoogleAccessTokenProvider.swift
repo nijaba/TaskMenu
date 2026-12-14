@@ -12,6 +12,8 @@ import Foundation
 actor WidgetGoogleAccessTokenProvider: AccessTokenProviding {
     private let keychain: any KeychainServiceProtocol
     private let refresher: GoogleTokenRefresher
+    /// The widget's chosen account; `nil` follows the default account.
+    private let accountID: String?
     private var refreshTask: Task<String, any Error>?
 
     /// - Parameters:
@@ -19,6 +21,8 @@ actor WidgetGoogleAccessTokenProvider: AccessTokenProviding {
     ///     should pass `KeychainService(accessGroup: SharedConstants.keychainAccessGroup)`;
     ///     the default here does exactly that.
     ///   - refresher: The shared refresh-token request/response policy.
+    ///   - accountID: The account whose items to use; `nil` for the
+    ///     default account (or a sign-in not moved under its account yet).
     init(
         keychain: any KeychainServiceProtocol = KeychainService(accessGroup: SharedConstants.keychainAccessGroup),
         refresher: GoogleTokenRefresher = GoogleTokenRefresher(),
@@ -26,13 +30,15 @@ actor WidgetGoogleAccessTokenProvider: AccessTokenProviding {
     ) {
         self.keychain = keychain
         self.refresher = refresher
+        self.accountID = accountID
     }
 
     func validAccessToken() async throws -> String {
-        // The default account (or a sign-in the app has not moved under its
-        // account yet), resolved on every call: the app may have migrated
-        // or switched accounts since the last one.
-        let location = GoogleAccountKeychain(keychain: keychain).activeLocation()
+        // The chosen account, else the default one (or a sign-in the app has
+        // not moved under its account yet), resolved on every call: the app
+        // may have migrated or switched accounts since the last one.
+        let location = accountID.map(GoogleCredentialLocation.account)
+            ?? GoogleAccountKeychain(keychain: keychain).activeLocation()
         if let cached = cachedAccessTokenIfValid(at: location) {
             return cached
         }
@@ -84,8 +90,15 @@ actor WidgetGoogleAccessTokenProvider: AccessTokenProviding {
             persist(result: result, at: location)
             return result.accessToken
         } catch GoogleTokenRefresherError.definitiveRejection {
-            // Only this sign-in: other accounts keep their items.
-            try? GoogleAccountKeychain(keychain: keychain).clear(location)
+            // Only this sign-in: other accounts keep their items. An account
+            // keeps its profile and index entry, as in the app.
+            let accounts = GoogleAccountKeychain(keychain: keychain)
+            switch location {
+            case .pending:
+                try? accounts.clear(.pending)
+            case .account(let accountID):
+                try? accounts.expireTokens(of: accountID)
+            }
             throw APIError.unauthorized
         } catch GoogleTokenRefresherError.transient(let apiError) {
             throw apiError

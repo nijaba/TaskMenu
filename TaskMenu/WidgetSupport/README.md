@@ -59,6 +59,7 @@ security boundary and invariants agents must preserve.
   to the cached fallback. `minimize(_:)` is the single place that turns
   fetched `TaskItem`s into open-only `TaskWidgetTaskSnapshot`s, shared with
   `TaskWidgetCompletionCoordinator`'s post-completion refetch below.
+- `TaskWidgetAccounts.swift` - `TaskWidgetAccountEntry` (account ID + email) and `TaskWidgetAccounts`: the widget's account choices from the shared Keychain's account index (emails read from each account's profile item, never written to the snapshot), `resolve(configuredAccountID:listID:snapshot:keychain:)` (a chosen account, `.removed` when TaskMenu no longer has it, else the list's account, else the default account or a pending sign-in), and `handleRejection(accountID:keychain:store:)` (expires only that account's tokens and drops its lists; clears the whole snapshot when no account is left signed in).
 - `TaskWidgetListCatalog.swift` - `TaskWidgetListCatalogEntry` (id + title)
   and the pure decision logic behind the widget configuration's list
   picker: `entries(for:in:)` (only ids that still exist, in the order

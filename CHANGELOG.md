@@ -11,6 +11,10 @@
 - Several Google accounts at once. Settings > Accounts lists them; Add Account opens Google's account chooser, and each account can be removed, reordered by dragging, or made the default. Lists from every account appear together, grouped under each account's email in the list picker, and either pane can show a list from any account.
 - The menu bar count adds up every account, and due-date reminders come from every account (naming the account when there are several).
 - When one account's sign-in expires, only that account asks to sign in again; the others keep working.
+- Each desktop widget can show any of your accounts: its settings now ask for an Account, then offer that account's lists. Widgets added earlier keep working and follow their list's account. A widget set to an account you have removed says "Account removed — edit widget".
+
+### Fixed
+- When Google rejected an account's sign-in while refreshing the widget, the widget removed the account from TaskMenu altogether. It now only signs that account out, so TaskMenu asks it to sign in again, and the other accounts' lists stay in the widget.
 
 ### Changed
 - Sign-in credentials are now stored per Google account in the Keychain, the groundwork for multiple accounts. Existing sign-ins move over automatically on first launch and nothing changes on screen.

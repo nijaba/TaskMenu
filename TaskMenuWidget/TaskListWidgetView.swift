@@ -63,8 +63,10 @@ struct TaskListWidgetView: View {
     @ViewBuilder
     private func content(visibleCount: Int) -> some View {
         switch entry.content.status {
-        case .signedOut, .accountRemoved:
+        case .signedOut:
             messageBody(systemImage: "person.crop.circle.badge.exclamationmark", text: "Open TaskMenu to sign in")
+        case .accountRemoved:
+            messageBody(systemImage: "person.crop.circle.badge.xmark", text: "Account removed — edit widget")
         case .listUnavailable:
             messageBody(systemImage: "exclamationmark.triangle", text: "List unavailable — open TaskMenu")
         case .noCache:
@@ -104,7 +106,7 @@ struct TaskListWidgetView: View {
         let listID = entry.content.listID ?? ""
         return VStack(alignment: .leading, spacing: 4) {
             ForEach(projection.rows.prefix(visibleCount)) { row in
-                TaskListWidgetRowView(row: row, listID: listID, deepLinkURL: deepLinkURL)
+                TaskListWidgetRowView(row: row, listID: listID, accountID: entry.content.accountID, deepLinkURL: deepLinkURL)
             }
         }
     }
@@ -154,11 +156,12 @@ struct TaskListWidgetView: View {
 private struct TaskListWidgetRowView: View {
     let row: TaskWidgetProjectedRow
     let listID: String
+    let accountID: String?
     let deepLinkURL: URL?
 
     var body: some View {
         HStack(alignment: .top, spacing: 6) {
-            Button(intent: CompleteTaskIntent(listID: listID, taskID: row.task.id, taskTitle: row.task.title)) {
+            Button(intent: CompleteTaskIntent(listID: listID, taskID: row.task.id, taskTitle: row.task.title, accountID: accountID)) {
                 Image(systemName: "circle")
                     .font(.system(size: 18))
                     .foregroundStyle(.secondary)

@@ -75,9 +75,10 @@ enum TaskWidgetCompletionCoordinator {
         do {
             _ = try await api.setTaskCompleted(listId: listID, taskId: taskID)
         } catch APIError.unauthorized {
-            try? GoogleAccountKeychain(keychain: keychain).clearActiveCredentials()
-            let cleared = (try? store.clear()) != nil
-            return TaskWidgetCompletionOutcome(result: .authFailure, sharedStateChanged: cleared)
+            let changed = TaskWidgetAccounts.handleRejection(
+                accountID: accountID ?? cachedList.accountID, keychain: keychain, store: store
+            )
+            return TaskWidgetCompletionOutcome(result: .authFailure, sharedStateChanged: changed)
         } catch {
             return TaskWidgetCompletionOutcome(result: .transientFailure, sharedStateChanged: false)
         }
@@ -104,7 +105,8 @@ enum TaskWidgetCompletionCoordinator {
         if let refreshed = try? await api.listTasks(listId: listID, showCompleted: false, showHidden: false) {
             let minimized = TaskWidgetTimelineLoader.minimize(refreshed)
             let listSnapshot = TaskWidgetListSnapshot(
-                id: listID, title: cachedList.title, refreshedAt: Date(), refreshStartedAt: requestStartedAt, tasks: minimized
+                id: listID, title: cachedList.title, refreshedAt: Date(), refreshStartedAt: requestStartedAt, tasks: minimized,
+                accountID: cachedList.accountID ?? accountID
             )
             if let accepted = try? store.replaceList(listSnapshot, requestStartedAt: requestStartedAt) {
                 sharedStateChanged = accepted

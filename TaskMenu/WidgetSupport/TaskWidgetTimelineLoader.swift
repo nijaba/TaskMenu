@@ -35,7 +35,8 @@ enum TaskWidgetTimelineLoader {
             listID: listID,
             listTitle: cachedList.title,
             sortOrder: sortOrder,
-            projection: projection
+            projection: projection,
+            accountID: cachedList.accountID
         )
     }
 
@@ -80,9 +81,12 @@ enum TaskWidgetTimelineLoader {
         do {
             let tasks = try await api.listTasks(listId: listID, showCompleted: false, showHidden: false)
             let minimized = minimize(tasks)
-            let resolvedTitle = snapshot.lists.first(where: { $0.id == listID })?.title ?? listTitle ?? listID
+            let cachedList = snapshot.lists.first(where: { $0.id == listID })
+            let resolvedTitle = cachedList?.title ?? listTitle ?? listID
+            let resolvedAccountID = cachedList?.accountID ?? accountID
             let listSnapshot = TaskWidgetListSnapshot(
-                id: listID, title: resolvedTitle, refreshedAt: Date(), refreshStartedAt: requestStartedAt, tasks: minimized
+                id: listID, title: resolvedTitle, refreshedAt: Date(), refreshStartedAt: requestStartedAt, tasks: minimized,
+                accountID: resolvedAccountID
             )
             // Best-effort: a rejected (stale) write still leaves valid cache
             // in place for the next timeline refresh to pick up; this call
@@ -92,14 +96,16 @@ enum TaskWidgetTimelineLoader {
             let projection = TaskWidgetProjection.project(
                 tasks: minimized, sortOrder: sortOrder, rowBudget: rowBudget, now: now, calendar: calendar
             )
-            return TaskWidgetEntryContent(status: .live, listID: listID, listTitle: resolvedTitle, sortOrder: sortOrder, projection: projection)
+            return TaskWidgetEntryContent(
+                status: .live, listID: listID, listTitle: resolvedTitle, sortOrder: sortOrder, projection: projection,
+                accountID: resolvedAccountID
+            )
         } catch APIError.unauthorized {
-            // Definitive rejection (or no valid refresh token at all): clear
-            // the active account's shared credentials (other accounts keep
-            // theirs) and every cached task title so
-            // nothing private survives in the widget.
-            try? GoogleAccountKeychain(keychain: keychain).clearActiveCredentials()
-            try? store.clear()
+            // Definitive rejection (or no valid refresh token at all): expire
+            // this account's shared credentials (other accounts keep theirs)
+            // and drop its cached task titles so nothing private survives in
+            // the widget.
+            TaskWidgetAccounts.handleRejection(accountID: accountID, keychain: keychain, store: store)
             return TaskWidgetEntryContent(status: .signedOut, listID: listID, listTitle: listTitle, sortOrder: sortOrder, projection: nil)
         } catch APIError.serverError(404, _) {
             // The configured list is gone. Never fall back to another list;
@@ -115,6 +121,11 @@ enum TaskWidgetTimelineLoader {
                 snapshot: snapshot, now: now, calendar: calendar
             )
         }
+    }
+
+    /// What a widget set to an account TaskMenu no longer has shows.
+    static func accountRemovedContent(listID: String?, listTitle: String?, sortOrder: TaskSortOrder) -> TaskWidgetEntryContent {
+        TaskWidgetEntryContent(status: .accountRemoved, listID: listID, listTitle: listTitle, sortOrder: sortOrder, projection: nil)
     }
 
     /// Minimizes fetched tasks to the snapshot DTO, defensively re-filtering

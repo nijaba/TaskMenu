@@ -13,16 +13,23 @@ for the full design; this file tracks what actually exists in this folder.
 - `TaskListWidget.swift` - the `Widget` itself: `AppIntentConfiguration`
   wiring `TaskListWidgetConfigurationIntent` to `TaskListWidgetProvider` and
   `TaskListWidgetView`, `.supportedFamilies([.systemSmall, .systemMedium, .systemLarge])`.
-- `TaskListWidgetConfiguration.swift` - `TaskListEntity` (`AppEntity`,
-  identity is the Google list id, display representation is title-only),
-  `TaskListEntityQuery` (`EntityQuery`, thin wrapper around
-  `TaskWidgetListCatalog` in `TaskMenu/WidgetSupport/`), `TaskWidgetSortOrderOption`
+- `TaskListWidgetConfiguration.swift` - `TaskAccountEntity` (`AppEntity`,
+  identity is the stable Google account ID, shown by email) and
+  `TaskAccountEntityQuery` (the shared Keychain's account index through
+  `TaskWidgetAccounts`, defaulting to the default account), `TaskListEntity`
+  (`AppEntity`, identity is the Google list id, display representation is
+  title-only), `TaskListEntityQuery` (`EntityQuery`, thin wrapper around
+  `TaskWidgetListCatalog` in `TaskMenu/WidgetSupport/`, filtered to the
+  chosen account through `@IntentParameterDependency`), `TaskWidgetSortOrderOption`
   (`AppEnum` mapping onto `TaskSortOrder`), and
-  `TaskListWidgetConfigurationIntent` (`WidgetConfigurationIntent`: required
-  `list`, `sortOrder` defaulting to `.myOrder`).
+  `TaskListWidgetConfigurationIntent` (`WidgetConfigurationIntent`: `account`
+  (`nil` for widgets added before accounts, which follow their list's
+  account), required `list`, `sortOrder` defaulting to `.myOrder`).
 - `TaskListWidgetProvider.swift` - `AppIntentTimelineProvider`. Wires
   `TaskWidgetTimelineLoader` (`TaskMenu/WidgetSupport/`, Foundation-only) to
-  WidgetKit's `Context`/`Timeline`, and is the one place that maps
+  WidgetKit's `Context`/`Timeline`, resolves the widget's account with
+  `TaskWidgetAccounts.resolve` (an account TaskMenu no longer has renders
+  "Account removed — edit widget"), builds that account's API client, and is the one place that maps
   `WidgetFamily` to a row budget (`TaskWidgetProjectionConstants.{small,medium,large}RowBudget`)
   so `TaskWidgetProjection` never has to import WidgetKit. `placeholder(in:)`
   and `snapshot(for:in:)` in preview context never touch I/O; `snapshot`
@@ -41,8 +48,9 @@ for the full design; this file tracks what actually exists in this folder.
   signed-out, empty, offline-cache, overdue, subtasks, truncated,
   list-unavailable, and no-cache, across all three families.
 - `CompleteTaskIntent.swift` - the interactive completion `AppIntent`
-  (`openAppWhenRun = false`). Carries `listID`/`taskID` (untrusted, used only
-  for API path/query construction) and a display-only `taskTitle`. All
+  (`openAppWhenRun = false`). Carries `listID`/`taskID` (untrusted, used only for API path/query construction), the widget's
+  `accountID` (empty for rows rendered before accounts, which follow the
+  list's account), and a display-only `taskTitle`. All
   verification/cascade/refetch/publish logic lives in
   `TaskWidgetCompletionCoordinator` (`TaskMenu/WidgetSupport/`); this file
   only wires that coordinator to `AppIntent` and calls
