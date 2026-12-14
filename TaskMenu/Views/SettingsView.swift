@@ -62,6 +62,9 @@ private final class SettingsViewController: NSViewController {
     /// Confirmation under the Export/Import buttons ("Settings copied to the
     /// clipboard", "Applied 2 settings."); cleared when Settings reopens.
     private var settingsTransferStatus: String?
+    /// The page's scroll view, replaced on every render; read before each
+    /// rebuild to carry the scroll position over.
+    private weak var scrollView: NSScrollView?
 
     #if !APP_STORE_BUILD
     private let coffeeURL = URL(string: "https://buymeacoffee.com/crazytan")!
@@ -99,7 +102,8 @@ private final class SettingsViewController: NSViewController {
 
     func prepareToShow() {
         settingsTransferStatus = nil
-        render()
+        // A freshly opened Settings window starts at the top.
+        render(preservingScrollPosition: false)
         refreshAccountProfile()
     }
 
@@ -136,7 +140,13 @@ private final class SettingsViewController: NSViewController {
         }
     }
 
-    private func render() {
+    /// Rebuilds the whole Settings page. Every change (a switch, a picker, an
+    /// update-check result) re-renders, so by default the page keeps the
+    /// scroll position it had instead of jumping back to the top.
+    private func render(preservingScrollPosition: Bool = true) {
+        let previousScrollOffset = preservingScrollPosition
+            ? scrollView?.contentView.bounds.origin.y ?? 0
+            : 0
         view.subviews.forEach { $0.removeFromSuperview() }
 
         let scrollView = NSScrollView()
@@ -147,12 +157,15 @@ private final class SettingsViewController: NSViewController {
         scrollView.scrollerStyle = .overlay
         scrollView.translatesAutoresizingMaskIntoConstraints = false
 
-        let documentView = NSView(frame: NSRect(
+        // Flipped so a clip-view origin of 0 is the top of the page and a
+        // saved offset means the same thing after the page is rebuilt.
+        let documentView = SettingsDocumentView(frame: NSRect(
             origin: .zero,
             size: NSSize(width: SettingsLayout.windowWidth, height: SettingsLayout.windowHeight)
         ))
         documentView.translatesAutoresizingMaskIntoConstraints = false
         scrollView.documentView = documentView
+        self.scrollView = scrollView
 
         let stack = rootStack()
         documentView.addSubview(stack)
@@ -190,6 +203,18 @@ private final class SettingsViewController: NSViewController {
                 constant: -SettingsLayout.contentInsets.bottom
             )
         ])
+
+        restoreScrollOffset(previousScrollOffset, in: scrollView)
+    }
+
+    private func restoreScrollOffset(_ offset: CGFloat, in scrollView: NSScrollView) {
+        guard offset > 0 else { return }
+        view.layoutSubtreeIfNeeded()
+        let documentHeight = scrollView.documentView?.frame.height ?? 0
+        let visibleHeight = scrollView.contentView.bounds.height
+        let clampedOffset = min(offset, max(0, documentHeight - visibleHeight))
+        scrollView.contentView.scroll(to: NSPoint(x: 0, y: clampedOffset))
+        scrollView.reflectScrolledClipView(scrollView.contentView)
     }
 
     private func rootStack() -> NSStackView {
@@ -1328,5 +1353,11 @@ final class SettingsImportViewController: NSViewController, NSTextViewDelegate {
 
 @MainActor
 private final class FlippedView: NSView {
+    override var isFlipped: Bool { true }
+}
+
+/// Top-down coordinates for the Settings page, so scroll offsets count from
+/// the top.
+private final class SettingsDocumentView: NSView {
     override var isFlipped: Bool { true }
 }
