@@ -6,9 +6,11 @@ enum SavedViewSort: String, Codable, Sendable, CaseIterable {
     case title
     case list
     case byList
+    case lastModified
 
     var displayName: String {
         switch self {
+        case .lastModified: ""
         case .dueDate: "Due date"
         case .title: "Title"
         case .list: "List"
@@ -38,6 +40,7 @@ struct SavedView: Codable, Sendable, Equatable, Identifiable {
     var sort: SavedViewSort
     /// Where tasks added in the view go.
     var defaultListID: String?
+    var isSortReversed = false
 }
 
 /// What a saved view shows right now.
@@ -100,6 +103,7 @@ enum SavedViewSorting {
     static func sorted(
         _ tasks: [TaskItem],
         by sort: SavedViewSort,
+        reversed: Bool = false,
         listIDByTaskID: [String: String],
         lists: [TaskList],
         calendar: Calendar = .current
@@ -144,6 +148,8 @@ enum SavedViewSorting {
                 decided = byText(left.listTitle, right.listTitle) ?? byList(left, right) ?? byDue(left, right)
             case .byList:
                 decided = byList(left, right)
+            case .lastModified:
+                decided = nil
             }
             return decided ?? (left.offset < right.offset)
         }

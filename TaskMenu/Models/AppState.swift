@@ -528,6 +528,8 @@ final class AppState {
         updateView(in: pane) { $0.sort = sort }
     }
 
+    func setViewSortReversed(_ reversed: Bool, in pane: TaskListPane) {}
+
     func setViewShowsCompleted(_ showsCompleted: Bool, in pane: TaskListPane) {
         updateView(in: pane) { $0.showsCompleted = showsCompleted }
     }

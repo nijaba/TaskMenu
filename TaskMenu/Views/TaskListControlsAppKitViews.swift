@@ -123,6 +123,7 @@ final class TaskListHeaderView: NSView {
         pendingListIDs: Set<String> = [],
         viewSort: SavedViewSort? = nil,
         viewShowsCompleted: Bool = true,
+        viewSortReversed: Bool = false,
         savedViews: [SavedView] = [],
         selectedViewID: UUID? = nil,
         offersSavedViews: Bool = false,
