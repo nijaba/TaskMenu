@@ -212,6 +212,13 @@ final class AppState {
         didSet {
             guard forcesOffline != oldValue else { return }
             networkPathChanged(isSatisfied: isSystemPathSatisfied)
+            // Nothing was fetched while it was on: fetch now, as a launch
+            // with a connection would.
+            if !forcesOffline, isNetworkPathSatisfied, isSignedIn, !isDemoMode {
+                Task { [weak self] in
+                    await self?.loadTaskLists()
+                }
+            }
         }
     }
 
@@ -219,7 +226,7 @@ final class AppState {
     /// from the start, so a launch with no connection can be tried with the
     /// Mac online.
     static func forcesOfflineAtLaunch(arguments: [String]) -> Bool {
-        false
+        arguments.contains("--force-offline")
     }
     #endif
 
@@ -1340,6 +1347,8 @@ final class AppState {
                 hasCompletedInitialTaskLoad = true
             }
         }
+        // Debug "Force Offline": Google is not asked; the saved copy stays.
+        if isPathForcedDown, !isDemoMode { return }
         if isMultiAccount {
             await loadTaskListsFromEveryAccount()
             return
@@ -1581,7 +1590,7 @@ final class AppState {
     /// N, no request burst).
     private func refreshMenuBarCounts(includingSelectedList: Bool) async {
         // Fetched lists would overwrite queued edits shown in the caches.
-        guard pendingEdits.isEmpty else { return }
+        guard pendingEdits.isEmpty, !isPathForcedDown else { return }
         let listIDs = taskLists.map(\.id)
         for listID in listIDs {
             guard isSignedIn, menuBarCounterMode != .off, !Task.isCancelled else { return }
@@ -1690,6 +1699,7 @@ final class AppState {
             startPendingEditSync()
             return
         }
+        if isPathForcedDown, !isDemoMode { return }
         // Captured before the request so the widget publisher can reject an
         // older overlapping fetch that happens to finish later; see
         // `cacheFetchedTasks(_:for:requestStartedAt:)`.

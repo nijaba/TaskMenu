@@ -139,12 +139,19 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
             return Self.makeTestingWindowAppState()
         }
 
-        return AppState(
+        let state = AppState(
             taskCacheStore: FileTaskCacheStore(),
             pendingEditStore: FilePendingEditStore(),
             networkMonitor: SystemNetworkPathMonitor(),
             accountProvider: KeychainGoogleAccountProvider()
         )
+        #if DEBUG
+        // Before the first load, so no request reaches Google.
+        if AppState.forcesOfflineAtLaunch(arguments: CommandLine.arguments) {
+            state.forcesOffline = true
+        }
+        #endif
+        return state
     }()
 
     /// Builds a fully in-memory `AppState` for `--testing-window` launches:
