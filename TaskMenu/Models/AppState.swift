@@ -531,6 +531,16 @@ final class AppState {
         return view.defaultList(in: resolution)
     }
 
+    /// Where a task added in `pane` goes. Stub.
+    func addTarget(in pane: TaskListPane, selectedTaskIDs: [String], pickedListID: String? = nil) -> TaskList? {
+        nil
+    }
+
+    /// The add target as the quick-add field names it. Stub.
+    func addTargetTitle(in pane: TaskListPane, selectedTaskIDs: [String], pickedListID: String? = nil) -> String? {
+        nil
+    }
+
     func setViewSort(_ sort: SavedViewSort, in pane: TaskListPane) {
         updateView(in: pane) { $0.sort = sort }
     }
@@ -2251,7 +2261,12 @@ final class AppState {
     }
 
     @discardableResult
-    func addTask(title: String, in pane: TaskListPane? = nil, toList overrideListID: String? = nil) async -> TaskItem? {
+    func addTask(
+        title: String,
+        in pane: TaskListPane? = nil,
+        toList overrideListID: String? = nil,
+        selectedTaskIDs: [String] = []
+    ) async -> TaskItem? {
         let pane = pane ?? primaryPane
         // A view adds to its default list unless another was picked.
         let target = overrideListID.flatMap { id in taskLists.first { $0.id == id }?.id }

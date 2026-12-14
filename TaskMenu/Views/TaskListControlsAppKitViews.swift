@@ -770,7 +770,20 @@ final class TaskQuickAddView: NSView {
 
     /// `targetLists` (a view's lists) shows the menu that picks another
     /// list for one task; empty hides it.
-    func render(listTitle: String, targetLists: [TaskList] = []) {
+    /// Names the list a task goes to: the picked list's id, or nil for the
+    /// default. Unset, the placeholder names the list title.
+    var titleForTarget: ((String?) -> String)?
+
+    /// The field's placeholder, for tests.
+    var placeholder: String { field.placeholderString ?? "" }
+
+    /// Whether the button that picks another list shows.
+    var isTargetButtonShown: Bool { !targetButton.isHidden }
+
+    /// Refreshes the placeholder, e.g. when the selection changes.
+    func refreshPlaceholder() {}
+
+    func render(listTitle: String, targetLists: [TaskList] = [], accounts: [GoogleAccount] = []) {
         defaultTitle = listTitle
         self.targetLists = targetLists
         if let targetListID, !targetLists.contains(where: { $0.id == targetListID }) {

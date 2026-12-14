@@ -84,6 +84,9 @@ final class TaskListAppKitViewController: NSViewController {
 
     var selectedTaskIDs: [String] { contentView.selectedTasks.map(\.id) }
 
+    /// The quick-add field's placeholder, for tests.
+    var quickAddPlaceholder: String { quickAddView.placeholder }
+
     /// Selects these tasks, opening the completed section or a collapsed
     /// parent when one of them is inside it.
     func selectTasks(withIDs taskIDs: [String]) {

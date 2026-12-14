@@ -247,6 +247,21 @@ final class SavedViewEditorViewController: NSViewController {
     /// Internal so tests can drive the form.
     var currentDraft: SavedViewDraft { draft }
 
+    /// Whether "Add new tasks to" shows (a view of two or more lists).
+    var showsDefaultListSetting: Bool { true }
+
+    /// The "Add new tasks to" menu's items, for tests.
+    var defaultListMenuItems: [NSMenuItem] { defaultListPopup.itemArray }
+
+    /// What the closed "Add new tasks to" popup reads.
+    var defaultListDisplayTitle: String { defaultListPopup.titleOfSelectedItem ?? "" }
+
+    /// Ticks or unticks a list, as clicking its checkbox does; for tests.
+    func setList(_ listID: String, included: Bool) {
+        draft.setList(listID, included: included)
+        renderChecklist()
+    }
+
     // MARK: Layout helpers
 
     private func sectionLabel(_ text: String) -> NSView {
