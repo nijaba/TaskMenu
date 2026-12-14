@@ -174,7 +174,12 @@ struct TaskWidgetSnapshotStore: Sendable {
         }
     }
 
-    func setAccountLooks(_ looks: [TaskWidgetAccountLook]) throws {}
+    /// Replaces the accounts' colors and icons; empty clears them.
+    func setAccountLooks(_ looks: [TaskWidgetAccountLook]) throws {
+        try coordinatedMutate { snapshot in
+            snapshot.accountLooks = looks.isEmpty ? nil : looks
+        }
+    }
 
     /// Drops one account's lists; a list saved without an account belongs
     /// to `defaultAccountID`.

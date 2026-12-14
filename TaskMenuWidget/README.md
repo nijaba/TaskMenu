@@ -41,7 +41,8 @@ for the full design; this file tracks what actually exists in this folder.
   `.placeholder(family:)` builds fictional sample content faithful to the
   family with zero I/O.
 - `TaskListWidgetView.swift` - pure SwiftUI rendering of one
-  `TaskListWidgetEntry`: no file/Keychain/network access, only `Link`s (via
+  `TaskListWidgetEntry` (the header shows the account icon in its color in
+  place of the checklist icon when the entry has an `accountLook`): no file/Keychain/network access, only `Link`s (via
   `TaskWidgetDeepLink.url(forListID:)`) and `Button(intent:)`s backed by
   `CompleteTaskIntent`. Covers every required state (placeholder/sample,
   signed out, first-run/no cache, configured list unavailable, empty list,

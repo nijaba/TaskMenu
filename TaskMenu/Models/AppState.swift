@@ -1012,7 +1012,10 @@ final class AppState {
     /// one `authService` started with unless it was removed. With one
     /// session the app behaves exactly as before accounts existed.
     private(set) var accountSessions: [GoogleAccountSession] = [] {
-        didSet { assignMissingAccountAppearances() }
+        didSet {
+            assignMissingAccountAppearances()
+            publishAccountLooksToWidget()
+        }
     }
     private(set) var defaultAccountID: String?
     /// Held separately so demo mode can swap `api` out and restore it on exit.
@@ -1492,7 +1495,9 @@ final class AppState {
     // MARK: - Account colors and short names
 
     /// Each account's color and short name, keyed by account ID.
-    private(set) var accountAppearances: [String: AccountAppearance] = [:]
+    private(set) var accountAppearances: [String: AccountAppearance] = [:] {
+        didSet { publishAccountLooksToWidget() }
+    }
 
     func setAccountShortName(_ name: String, for accountID: String) {
         updateAppearance(of: accountID) { $0.shortName = AccountShortName.normalized(name) }
@@ -3704,6 +3709,29 @@ final class AppState {
             lists: taskLists,
             defaultListID: primaryPane.selectedListId
         )
+        publishAccountLooksToWidget(force: true)
+    }
+
+    /// The last looks handed to the widget, so unchanged ones are not
+    /// rewritten on every appearance or session change.
+    @ObservationIgnored private var publishedWidgetAccountLooks: [TaskWidgetAccountLook]?
+
+    /// Each account's color and icon for the widget header, in account
+    /// order; none with one account (the header then needs no account).
+    private func publishAccountLooksToWidget(force: Bool = false) {
+        guard !isDemoMode else { return }
+        let accountIDs = accountSessions.compactMap(\.accountID)
+        let looks: [TaskWidgetAccountLook] = accountIDs.count < 2 ? [] : accountIDs.compactMap { accountID in
+            guard let appearance = accountAppearances[accountID] else { return nil }
+            return TaskWidgetAccountLook(
+                accountID: accountID,
+                colorHex: appearance.colorHex,
+                iconName: AccountIcon.resolved(appearance.iconName)
+            )
+        }
+        guard force || looks != publishedWidgetAccountLooks else { return }
+        publishedWidgetAccountLooks = looks
+        widgetSnapshotPublisher.publishAccountLooks(looks)
     }
 
     /// Publishes one list's current open-task content: every accepted

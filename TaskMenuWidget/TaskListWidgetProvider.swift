@@ -50,15 +50,16 @@ struct TaskListWidgetProvider: AppIntentTimelineProvider {
             return Self.unconfiguredEntry(family: context.family, sortOrder: configuration.sortOrder.sortOrder)
         }
         let snapshot = store.read()
-        if case .removed = TaskWidgetAccounts.resolve(
+        let resolution = TaskWidgetAccounts.resolve(
             configuredAccountID: configuration.account?.id, listID: list.id, snapshot: snapshot, keychain: keychain
-        ) {
+        )
+        if case .removed = resolution {
             let content = TaskWidgetTimelineLoader.accountRemovedContent(
                 listID: list.id, listTitle: list.title, sortOrder: configuration.sortOrder.sortOrder
             )
             return TaskListWidgetEntry(date: Date(), family: context.family, content: content)
         }
-        let content = TaskWidgetTimelineLoader.cachedContent(
+        var content = TaskWidgetTimelineLoader.cachedContent(
             listID: list.id,
             listTitle: list.title,
             sortOrder: configuration.sortOrder.sortOrder,
@@ -66,6 +67,9 @@ struct TaskListWidgetProvider: AppIntentTimelineProvider {
             rowBudget: Self.rowBudget(for: context.family),
             snapshot: snapshot
         )
+        if case .account(let accountID) = resolution {
+            content.accountLook = snapshot.accountLook(for: accountID)
+        }
         return TaskListWidgetEntry(date: Date(), family: context.family, content: content)
     }
 
@@ -92,7 +96,7 @@ struct TaskListWidgetProvider: AppIntentTimelineProvider {
         case .pending:
             accountID = nil
         }
-        let content = await TaskWidgetTimelineLoader.loadLive(
+        var content = await TaskWidgetTimelineLoader.loadLive(
             listID: list.id,
             listTitle: list.title,
             sortOrder: configuration.sortOrder.sortOrder,
@@ -103,6 +107,7 @@ struct TaskListWidgetProvider: AppIntentTimelineProvider {
             api: makeAPI(accountID),
             accountID: accountID
         )
+        content.accountLook = store.read().accountLook(for: accountID)
         let entry = TaskListWidgetEntry(date: Date(), family: context.family, content: content)
         return Timeline(entries: [entry], policy: .after(Date().addingTimeInterval(30 * 60)))
     }

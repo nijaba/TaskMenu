@@ -128,15 +128,32 @@ struct TaskWidgetTaskSnapshot: Codable, Sendable, Equatable, Identifiable {
     }
 }
 
-/// Stub.
+/// One account's color and icon for the widget header, published only when
+/// TaskMenu has two or more accounts. Never the account's email or short
+/// name.
 struct TaskWidgetAccountLook: Codable, Sendable, Equatable {
     var accountID: String
+    /// "#RRGGBB".
     var colorHex: String
+    /// An SF Symbol name from `AccountIcon.presets`.
     var iconName: String
 
-    var rgb: (red: Double, green: Double, blue: Double)? { nil }
+    /// 0...1 components of `colorHex`; nil when it is not "#RRGGBB".
+    var rgb: (red: Double, green: Double, blue: Double)? {
+        let digits = colorHex.hasPrefix("#") ? colorHex.dropFirst() : Substring(colorHex)
+        guard digits.count == 6, let value = UInt32(digits, radix: 16) else { return nil }
+        return (
+            red: Double((value >> 16) & 0xFF) / 255,
+            green: Double((value >> 8) & 0xFF) / 255,
+            blue: Double(value & 0xFF) / 255
+        )
+    }
 }
 
 extension TaskWidgetSnapshot {
-    func accountLook(for accountID: String?) -> TaskWidgetAccountLook? { nil }
+    /// The look of `accountID`, when TaskMenu published one.
+    func accountLook(for accountID: String?) -> TaskWidgetAccountLook? {
+        guard let accountID else { return nil }
+        return accountLooks?.first { $0.accountID == accountID }
+    }
 }

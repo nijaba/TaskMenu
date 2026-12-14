@@ -12,7 +12,10 @@ security boundary and invariants agents must preserve.
   scheme, Darwin change-notification name, and current schema version.
 - `TaskWidgetSnapshot.swift` - versioned, minimized DTOs written to the App
   Group container: `TaskWidgetSnapshot`, `TaskWidgetAuthenticationState`,
-  `TaskWidgetListSnapshot`, `TaskWidgetTaskSnapshot`.
+  `TaskWidgetListSnapshot`, `TaskWidgetTaskSnapshot`, and
+  `TaskWidgetAccountLook` (each account's color and icon for the header,
+  published by `AppState` only with two or more accounts; never an email or
+  short name; `accountLook(for:)` finds one).
 - `TaskWidgetSnapshotStore.swift` - `NSFileCoordinator`-coordinated,
   atomic-replace reads/writes of the snapshot file, including the
   stale-write-protected `replaceList(_:requestStartedAt:)`.

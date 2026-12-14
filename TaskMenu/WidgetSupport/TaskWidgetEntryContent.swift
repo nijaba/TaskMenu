@@ -41,6 +41,8 @@ struct TaskWidgetEntryContent: Sendable, Equatable {
     let projection: TaskWidgetProjectedList?
     /// The account the rows belong to, for `CompleteTaskIntent`.
     var accountID: String? = nil
+    /// Its color and icon for the header, with two or more accounts.
+    var accountLook: TaskWidgetAccountLook? = nil
 
     /// Fictional, clearly-sample content for the widget placeholder and the
     /// gallery/preview snapshot when `context.isPreview` is true. Never

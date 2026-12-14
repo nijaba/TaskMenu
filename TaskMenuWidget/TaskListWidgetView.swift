@@ -46,16 +46,29 @@ struct TaskListWidgetView: View {
         let title = entry.content.listTitle ?? "TaskMenu"
         if let deepLinkURL {
             Link(destination: deepLinkURL) {
-                Label(title, systemImage: "checklist")
-                    .font(.system(size: 16, weight: .bold))
-                    .lineLimit(1)
+                headerLabel(title)
             }
             .accessibilityLabel("Open \(title) in TaskMenu")
         } else {
-            Label(title, systemImage: "checklist")
-                .font(.system(size: 16, weight: .bold))
-                .lineLimit(1)
+            headerLabel(title)
         }
+    }
+
+    /// With two or more accounts, the list's account icon in its color
+    /// takes the checklist icon's place.
+    private func headerLabel(_ title: String) -> some View {
+        Label {
+            Text(title)
+        } icon: {
+            if let look = entry.content.accountLook, let rgb = look.rgb {
+                Image(systemName: look.iconName)
+                    .foregroundStyle(Color(red: rgb.red, green: rgb.green, blue: rgb.blue))
+            } else {
+                Image(systemName: "checklist")
+            }
+        }
+        .font(.system(size: 16, weight: .bold))
+        .lineLimit(1)
     }
 
     // MARK: Body by status

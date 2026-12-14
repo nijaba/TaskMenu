@@ -39,10 +39,13 @@ protocol TaskWidgetSnapshotPublishing: Sendable {
     /// Sign-out, disconnect, or demo exit: wipes all shared widget state.
     func clear()
 
+    /// Each account's color and icon for the widget header; empty with one
+    /// account. Never emails or short names.
     func publishAccountLooks(_ looks: [TaskWidgetAccountLook])
 }
 
 extension TaskWidgetSnapshotPublishing {
+    /// Publishers that keep no widget state ignore account looks.
     func publishAccountLooks(_ looks: [TaskWidgetAccountLook]) {}
 }
 
@@ -182,6 +185,15 @@ struct TaskWidgetSnapshotPublisher: TaskWidgetSnapshotPublishing {
             reloadTimelines()
         } catch {
             logFailure("setDefaultListID", error)
+        }
+    }
+
+    func publishAccountLooks(_ looks: [TaskWidgetAccountLook]) {
+        do {
+            try store.setAccountLooks(looks)
+            reloadTimelines()
+        } catch {
+            logFailure("publishAccountLooks", error)
         }
     }
 
