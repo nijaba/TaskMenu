@@ -27,7 +27,12 @@ enum TaskListPicker {
         for account in accounts {
             let lists = taskLists.filter { ($0.accountID ?? GoogleAccount.pendingID) == account.id }
             guard !lists.isEmpty else { continue }
-            entries.append(.header(displayName(of: account)))
+            // A short name replaces the email, which moves to the tooltip.
+            entries.append(.header(
+                displayName(of: account),
+                toolTip: account.shortName == nil ? nil : account.email,
+                colorHex: account.colorHex
+            ))
             entries += lists.map { .list(id: $0.id, title: $0.title) }
         }
         if !entries.isEmpty { entries.append(.separator) }
@@ -38,6 +43,6 @@ enum TaskListPicker {
     }
 
     static func displayName(of account: GoogleAccount) -> String {
-        account.email ?? "Google Account"
+        account.displayName
     }
 }

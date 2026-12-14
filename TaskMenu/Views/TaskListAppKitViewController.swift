@@ -466,7 +466,8 @@ final class TaskListAppKitViewController: NSViewController {
             sortOrder: pane.sortOrder,
             isLoading: pane.isLoading,
             isComposingNewList: isComposingNewList,
-            accounts: appState.accounts
+            accounts: appState.accounts,
+            paneAccount: appState.paneAccount(pane)
         )
         quickAddView.render(listTitle: listTitle)
         searchBarView.render(

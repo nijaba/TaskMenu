@@ -11,6 +11,7 @@
 - Several Google accounts at once. Settings > Accounts lists them; Add Account opens Google's account chooser, and each account can be removed, reordered by dragging, or made the default. Lists from every account appear together, grouped under each account's email in the list picker, and either pane can show a list from any account.
 - The menu bar count adds up every account, and due-date reminders come from every account (naming the account when there are several).
 - When one account's sign-in expires, only that account asks to sign in again; the others keep working.
+- **Account colors and short names** — with two or more accounts, each gets a color (new accounts take a distinct one automatically) and can have a short name of up to 12 characters, such as "Work", set in Settings > Accounts. The list picker groups lists under the short name with the account's color (the email shows as a tooltip), the list header shows the account's color dot, and reminders name the account by its short name. With one account nothing changes.
 
 ### Changed
 - Sign-in credentials are now stored per Google account in the Keychain, the groundwork for multiple accounts. Existing sign-ins move over automatically on first launch and nothing changes on screen.

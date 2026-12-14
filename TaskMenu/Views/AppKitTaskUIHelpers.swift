@@ -313,3 +313,39 @@ final class ClosureMenuItem: NSMenuItem {
         closure()
     }
 }
+
+/// Account colors as AppKit draws them.
+extension NSColor {
+    /// `#RRGGBB`; nil for anything else.
+    convenience init?(accountHex hex: String) {
+        let digits = hex.hasPrefix("#") ? String(hex.dropFirst()) : hex
+        guard digits.count == 6, let value = UInt32(digits, radix: 16) else { return nil }
+        self.init(
+            srgbRed: CGFloat((value >> 16) & 0xFF) / 255,
+            green: CGFloat((value >> 8) & 0xFF) / 255,
+            blue: CGFloat(value & 0xFF) / 255,
+            alpha: 1
+        )
+    }
+
+    /// `#RRGGBB` in sRGB.
+    var accountHex: String {
+        let color = usingColorSpace(.sRGB) ?? self
+        func byte(_ component: CGFloat) -> Int { Int((min(max(component, 0), 1) * 255).rounded()) }
+        return String(format: "#%02X%02X%02X", byte(color.redComponent), byte(color.greenComponent), byte(color.blueComponent))
+    }
+}
+
+enum AccountBadge {
+    /// A small filled circle in the account's color, for menus.
+    static func dot(colorHex: String?, diameter: CGFloat = 8) -> NSImage? {
+        guard let colorHex, let color = NSColor(accountHex: colorHex) else { return nil }
+        let image = NSImage(size: NSSize(width: diameter, height: diameter), flipped: false) { rect in
+            color.setFill()
+            NSBezierPath(ovalIn: rect).fill()
+            return true
+        }
+        image.accessibilityDescription = nil
+        return image
+    }
+}

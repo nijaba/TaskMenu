@@ -15,7 +15,7 @@ struct GoogleAccount: Equatable, Sendable, Identifiable {
 
     /// The short name, else the email.
     var displayName: String {
-        email ?? "Google Account"
+        shortName ?? email ?? "Google Account"
     }
 
     static let pendingID = ""

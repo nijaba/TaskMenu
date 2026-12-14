@@ -410,6 +410,7 @@ private final class SettingsViewController: NSViewController {
         )
 
         let controls = horizontalStack(spacing: 6)
+        controls.addArrangedSubview(shortNameField(for: account))
         if account.needsSignIn {
             let signIn = actionButton(title: "Sign In Again", onPress: { [appState] _ in
                 Task { await appState.reauthenticateAccount(account.id) }
@@ -436,10 +437,57 @@ private final class SettingsViewController: NSViewController {
         handle.contentTintColor = .tertiaryLabelColor
         handle.setAccessibilityElement(false)
         row.addArrangedSubview(handle)
+        row.addArrangedSubview(colorWell(for: account))
         let content = settingRow(titleView: title, subtitle: subtitle, subtitleColor: subtitleColor, control: controls)
         row.addArrangedSubview(content)
         row.edgeInsets = NSEdgeInsets(top: 0, left: 10, bottom: 0, right: 0)
         return row
+    }
+
+    /// The account's color, shown wherever two or more accounts meet.
+    private func colorWell(for account: GoogleAccount) -> NSView {
+        let well = NSColorWell(style: .minimal)
+        well.translatesAutoresizingMaskIntoConstraints = false
+        well.color = account.colorHex.flatMap { NSColor(accountHex: $0) } ?? .systemBlue
+        well.target = self
+        well.action = #selector(accountColorChanged(_:))
+        well.identifier = NSUserInterfaceItemIdentifier(account.id)
+        well.setAccessibilityLabel("Color for \(account.email ?? "Google Account")")
+        well.toolTip = "Account color"
+        NSLayoutConstraint.activate([
+            well.widthAnchor.constraint(equalToConstant: 28),
+            well.heightAnchor.constraint(equalToConstant: 18)
+        ])
+        return well
+    }
+
+    /// Up to 12 characters shown instead of the email, e.g. "Work".
+    private func shortNameField(for account: GoogleAccount) -> NSView {
+        let field = NSTextField(string: account.shortName ?? "")
+        field.placeholderString = "Short name"
+        field.controlSize = .small
+        field.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        field.translatesAutoresizingMaskIntoConstraints = false
+        field.target = self
+        field.action = #selector(accountShortNameChanged(_:))
+        field.cell?.sendsActionOnEndEditing = true
+        field.identifier = NSUserInterfaceItemIdentifier(account.id)
+        field.setAccessibilityLabel("Short name for \(account.email ?? "Google Account")")
+        field.toolTip = "Shown instead of the email, up to \(AccountShortName.maxLength) characters"
+        field.widthAnchor.constraint(equalToConstant: 88).isActive = true
+        return field
+    }
+
+    @objc private func accountColorChanged(_ sender: NSColorWell) {
+        guard let accountID = sender.identifier?.rawValue else { return }
+        appState.setAccountColor(sender.color.accountHex, for: accountID)
+    }
+
+    @objc private func accountShortNameChanged(_ sender: NSTextField) {
+        guard let accountID = sender.identifier?.rawValue else { return }
+        let name = AccountShortName.normalized(sender.stringValue)
+        guard name != appState.accounts.first(where: { $0.id == accountID })?.shortName else { return }
+        appState.setAccountShortName(sender.stringValue, for: accountID)
     }
 
     private func accountButtons(showsDisconnectAll: Bool) -> NSView {
