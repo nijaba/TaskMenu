@@ -8,6 +8,19 @@ struct AccountAppearance: Codable, Sendable, Equatable {
     var colorHex: String
     /// Up to `AccountShortName.maxLength` characters; nil shows the email.
     var shortName: String?
+    /// One of `AccountIcon.presets`; nil (and older saves) show the person.
+    var iconName: String? = nil
+}
+
+/// The symbols an account can show, tinted with its color.
+enum AccountIcon {
+    static let presets: [String] = []
+    static let defaultName = ""
+
+    /// A preset name, else the default.
+    static func resolved(_ name: String?) -> String {
+        ""
+    }
 }
 
 /// The colors new accounts get, chosen to stay apart from one another in

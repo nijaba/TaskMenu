@@ -56,10 +56,10 @@ final class TaskListPickerTests: XCTestCase {
         )
 
         XCTAssertEqual(entries, [
-            .header(D.emailA),
+            .header(D.emailA, iconName: AccountIcon.defaultName),
             .list(id: "a1", title: "Work"),
             .list(id: "a2", title: "Errands"),
-            .header(D.emailB),
+            .header(D.emailB, iconName: AccountIcon.defaultName),
             .list(id: "b1", title: "Home"),
             .separator,
             .newList(accountID: D.accountA, title: "New List in \(D.emailA)…"),
@@ -74,7 +74,7 @@ final class TaskListPickerTests: XCTestCase {
         )
 
         XCTAssertEqual(entries, [
-            .header(D.emailA),
+            .header(D.emailA, iconName: AccountIcon.defaultName),
             .list(id: "a1", title: "Work"),
             .separator,
             .newList(accountID: D.accountA, title: "New List in \(D.emailA)…"),

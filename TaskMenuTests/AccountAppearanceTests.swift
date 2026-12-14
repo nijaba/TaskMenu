@@ -194,9 +194,9 @@ final class AccountAppearanceTests: XCTestCase {
         let entries = TaskListPicker.entries(taskLists: [a1, b1], accounts: [work, home])
 
         XCTAssertEqual(entries, [
-            .header("Work", toolTip: D.emailA, colorHex: "#0A84FF"),
+            .header("Work", toolTip: D.emailA, colorHex: "#0A84FF", iconName: "person"),
             .list(id: "a1", title: "Inbox"),
-            .header(D.emailB, toolTip: nil, colorHex: "#FF9F0A"),
+            .header(D.emailB, toolTip: nil, colorHex: "#FF9F0A", iconName: "person"),
             .list(id: "b1", title: "Chores"),
             .separator,
             .newList(accountID: D.accountA, title: "New List in Work…"),

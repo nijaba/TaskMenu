@@ -174,3 +174,44 @@ final class SettingsActionsMenuButton: NSPopUpButton {
         action.perform()
     }
 }
+
+/// Settings > Accounts: the account's icon, which opens a grid of presets.
+@MainActor
+final class AccountIconButton: NSButton {
+    let iconName: String
+    private let onChoose: (String) -> Void
+
+    init(iconName: String, colorHex: String?, onChoose: @escaping (String) -> Void) {
+        self.iconName = iconName
+        self.onChoose = onChoose
+        super.init(frame: .zero)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    func makePresetGrid() -> AccountIconGridViewController {
+        AccountIconGridViewController(selected: iconName, colorHex: nil, onChoose: onChoose)
+    }
+}
+
+/// The 12 presets in a grid, in a popover.
+@MainActor
+final class AccountIconGridViewController: NSViewController {
+    private(set) var presetButtons: [NSButton] = []
+
+    init(selected: String, colorHex: String?, onChoose: @escaping (String) -> Void) {
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func loadView() {
+        view = NSView()
+    }
+}

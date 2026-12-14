@@ -308,7 +308,7 @@ final class TaskListHeaderView: NSView {
 
         for entry in TaskListPicker.entries(taskLists: taskLists, accounts: accounts) {
             switch entry {
-            case .header(let title, let toolTip, let colorHex):
+            case .header(let title, let toolTip, let colorHex, _):
                 let item = NSMenuItem.sectionHeader(title: title)
                 item.toolTip = toolTip
                 item.image = AccountBadge.dot(colorHex: colorHex)

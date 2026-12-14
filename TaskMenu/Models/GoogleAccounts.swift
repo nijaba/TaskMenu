@@ -12,6 +12,7 @@ struct GoogleAccount: Equatable, Sendable, Identifiable {
     /// accounts.
     var shortName: String? = nil
     var colorHex: String? = nil
+    var iconName: String? = nil
 
     /// The short name, else the email.
     var displayName: String {

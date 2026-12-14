@@ -921,6 +921,8 @@ final class AppState {
         updateAppearance(of: accountID) { $0.shortName = AccountShortName.normalized(name) }
     }
 
+    func setAccountIcon(_ name: String, for accountID: String) {}
+
     func setAccountColor(_ hex: String, for accountID: String) {
         updateAppearance(of: accountID) { $0.colorHex = hex.uppercased() }
     }

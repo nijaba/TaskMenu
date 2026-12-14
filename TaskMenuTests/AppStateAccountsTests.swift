@@ -93,11 +93,11 @@ final class AppStateAccountsTests: XCTestCase {
         let state = makeState(provider: provider)
 
         XCTAssertEqual(state.accounts, [
-            // Each account carries its default color from the palette.
+            // Each account carries its default color and icon.
             GoogleAccount(id: D.accountA, email: D.emailA, isDefault: false, needsSignIn: false,
-                          colorHex: AccountPalette.colors[0]),
+                          colorHex: AccountPalette.colors[0], iconName: AccountIcon.defaultName),
             GoogleAccount(id: D.accountB, email: D.emailB, isDefault: true, needsSignIn: false,
-                          colorHex: AccountPalette.colors[1]),
+                          colorHex: AccountPalette.colors[1], iconName: AccountIcon.defaultName),
         ])
         XCTAssertTrue(state.hasMultipleAccounts)
     }
