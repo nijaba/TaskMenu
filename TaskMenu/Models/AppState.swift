@@ -395,23 +395,13 @@ final class AppState {
         saveGlobalShortcut()
     }
 
-    /// Stored wrapped, so "no shortcut" is told apart from "never set".
-    private struct StoredGlobalShortcut: Codable {
-        let shortcut: GlobalShortcut?
-    }
-
     private func saveGlobalShortcut() {
-        guard let data = try? JSONEncoder().encode(StoredGlobalShortcut(shortcut: globalShortcut)) else { return }
+        guard let data = GlobalShortcut.storedData(globalShortcut) else { return }
         userDefaults.set(data, forKey: Constants.UserDefaults.globalShortcutKey)
     }
 
     private static func loadGlobalShortcut(from userDefaults: UserDefaults) -> GlobalShortcut? {
-        guard let data = userDefaults.data(forKey: Constants.UserDefaults.globalShortcutKey),
-              let stored = try? JSONDecoder().decode(StoredGlobalShortcut.self, from: data)
-        else {
-            return .defaultShortcut
-        }
-        return stored.shortcut
+        GlobalShortcut.load(from: userDefaults)
     }
 
     var reduceTransparency: Bool {
@@ -3760,7 +3750,11 @@ extension AppState: SettingsTransferStore {
             primaryListId: isDemoMode ? nil : primaryPane.selectedListId,
             secondaryListId: isDemoMode ? nil : secondaryPane.selectedListId,
             dueDateNotifications: dueDateNotificationsEnabled,
-            reduceTransparency: reduceTransparency
+            reduceTransparency: reduceTransparency,
+            primarySortReversed: primaryPane.isSortReversed,
+            secondarySortReversed: secondaryPane.isSortReversed,
+            windowKeepsOnTop: windowKeepsOnTop,
+            globalShortcut: globalShortcut.map(GlobalShortcutSetting.shortcut) ?? GlobalShortcutSetting.none
         )
         #if !APP_STORE_BUILD
         settings.automaticUpdateChecks = automaticUpdateChecksEnabled
@@ -3774,6 +3768,14 @@ extension AppState: SettingsTransferStore {
         if let value = settings.menuBarCounter { menuBarCounterMode = value }
         if let value = settings.dueDateNotifications { dueDateNotificationsEnabled = value }
         if let value = settings.reduceTransparency { reduceTransparency = value }
+        if let value = settings.primarySortReversed { setSortReversed(value, in: primaryPane) }
+        if let value = settings.secondarySortReversed { setSortReversed(value, in: secondaryPane) }
+        if let value = settings.windowKeepsOnTop { windowKeepsOnTop = value }
+        switch settings.globalShortcut {
+        case .none?: setGlobalShortcut(nil)
+        case let .shortcut(shortcut)?: setGlobalShortcut(shortcut)
+        case nil: break
+        }
         #if !APP_STORE_BUILD
         if let value = settings.automaticUpdateChecks { automaticUpdateChecksEnabled = value }
         #endif

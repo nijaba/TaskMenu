@@ -100,3 +100,31 @@ enum GlobalShortcutRefusal: Equatable, Sendable {
         }
     }
 }
+
+extension GlobalShortcut {
+    /// From a settings file's raw modifier flags; extra flags are dropped
+    /// as in the main initializer.
+    init(keyCode: UInt16, modifierFlagsRawValue: UInt, keyLabel: String) {
+        self.init(keyCode: keyCode, modifiers: NSEvent.ModifierFlags(rawValue: modifierFlagsRawValue), keyLabel: keyLabel)
+    }
+
+    /// Stored wrapped, so "no shortcut" is told apart from "never set".
+    private struct Stored: Codable {
+        let shortcut: GlobalShortcut?
+    }
+
+    /// The UserDefaults value for `shortcut` (nil: cleared).
+    static func storedData(_ shortcut: GlobalShortcut?) -> Data? {
+        try? JSONEncoder().encode(Stored(shortcut: shortcut))
+    }
+
+    /// The saved shortcut; ⌥⇧⌘T when none was ever saved.
+    static func load(from userDefaults: UserDefaults) -> GlobalShortcut? {
+        guard let data = userDefaults.data(forKey: Constants.UserDefaults.globalShortcutKey),
+              let stored = try? JSONDecoder().decode(Stored.self, from: data)
+        else {
+            return .defaultShortcut
+        }
+        return stored.shortcut
+    }
+}

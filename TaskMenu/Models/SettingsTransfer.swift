@@ -151,7 +151,12 @@ final class UserDefaultsSettingsStore: SettingsTransferStore {
             primaryListId: userDefaults.string(forKey: Keys.primarySelectedListIdKey),
             secondaryListId: userDefaults.string(forKey: Keys.secondarySelectedListIdKey),
             dueDateNotifications: userDefaults.object(forKey: Keys.dueDateNotificationsEnabledKey) as? Bool ?? true,
-            reduceTransparency: userDefaults.bool(forKey: Keys.reduceTransparencyKey)
+            reduceTransparency: userDefaults.bool(forKey: Keys.reduceTransparencyKey),
+            primarySortReversed: userDefaults.bool(forKey: Keys.taskSortReversedKey),
+            secondarySortReversed: userDefaults.bool(forKey: Keys.secondaryTaskSortReversedKey),
+            windowKeepsOnTop: userDefaults.object(forKey: Keys.windowKeepsOnTopKey) as? Bool ?? true,
+            globalShortcut: GlobalShortcut.load(from: userDefaults).map(GlobalShortcutSetting.shortcut)
+                ?? GlobalShortcutSetting.none
         )
         #if !APP_STORE_BUILD
         settings.automaticUpdateChecks = userDefaults.object(
@@ -186,6 +191,21 @@ final class UserDefaultsSettingsStore: SettingsTransferStore {
         }
         if let value = settings.reduceTransparency {
             userDefaults.set(value, forKey: Keys.reduceTransparencyKey)
+        }
+        if let value = settings.primarySortReversed {
+            userDefaults.set(value, forKey: Keys.taskSortReversedKey)
+        }
+        if let value = settings.secondarySortReversed {
+            userDefaults.set(value, forKey: Keys.secondaryTaskSortReversedKey)
+        }
+        if let value = settings.windowKeepsOnTop {
+            userDefaults.set(value, forKey: Keys.windowKeepsOnTopKey)
+        }
+        if let value = settings.globalShortcut {
+            let shortcut: GlobalShortcut? = if case let .shortcut(shortcut) = value { shortcut } else { nil }
+            if let data = GlobalShortcut.storedData(shortcut) {
+                userDefaults.set(data, forKey: Keys.globalShortcutKey)
+            }
         }
         #if !APP_STORE_BUILD
         if let value = settings.automaticUpdateChecks {
@@ -296,6 +316,12 @@ enum SettingsTransfer {
         compare(\.dueDateNotifications, "Due date notifications", onOff)
         compare(\.reduceTransparency, "Reduce transparency", onOff)
         compare(\.automaticUpdateChecks, "Automatically check for updates", onOff)
+        compare(\.primarySortReversed, "Reverse order", onOff)
+        compare(\.secondarySortReversed, "Second list reverse order", onOff)
+        compare(\.windowKeepsOnTop, "Keep on Top", onOff)
+        compare(\.globalShortcut, "Window shortcut") { setting in
+            if case let .shortcut(shortcut) = setting { shortcut.displayString } else { "None" }
+        }
 
         return SettingsImportPreview(changes: changes, skipped: imported.skipped, settingsToApply: toApply)
     }
@@ -346,6 +372,18 @@ enum SettingsTransfer {
             case "reduceTransparency":
                 app.reduceTransparency = boolean(value)
                 isValid = app.reduceTransparency != nil
+            case "primarySortReversed":
+                app.primarySortReversed = boolean(value)
+                isValid = app.primarySortReversed != nil
+            case "secondarySortReversed":
+                app.secondarySortReversed = boolean(value)
+                isValid = app.secondarySortReversed != nil
+            case "windowKeepsOnTop":
+                app.windowKeepsOnTop = boolean(value)
+                isValid = app.windowKeepsOnTop != nil
+            case "globalShortcut":
+                app.globalShortcut = shortcutSetting(value)
+                isValid = app.globalShortcut != nil
             case "automaticUpdateChecks":
                 #if APP_STORE_BUILD
                 // No update checker, and no toggle, in Mac App Store builds.
@@ -370,6 +408,20 @@ enum SettingsTransfer {
     private static func boolean(_ value: Any) -> Bool? {
         guard let number = value as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() else { return nil }
         return number.boolValue
+    }
+
+    /// null (no shortcut) or {"keyCode", "modifierFlagsRawValue", "keyLabel"}
+    /// with Command, Option or Control.
+    private static func shortcutSetting(_ value: Any) -> GlobalShortcutSetting? {
+        if value is NSNull { return GlobalShortcutSetting.none }
+        guard let fields = value as? [String: Any],
+              let keyCode = integer(fields["keyCode"]), (0...0x7F).contains(keyCode),
+              let flags = integer(fields["modifierFlagsRawValue"]), flags >= 0,
+              let label = fields["keyLabel"] as? String, !label.isEmpty, label.count <= 8,
+              label.rangeOfCharacter(from: .controlCharacters) == nil
+        else { return nil }
+        let shortcut = GlobalShortcut(keyCode: UInt16(keyCode), modifierFlagsRawValue: UInt(flags), keyLabel: label)
+        return shortcut.hasRequiredModifier ? .shortcut(shortcut) : nil
     }
 
     /// A whole JSON number (not a boolean).
