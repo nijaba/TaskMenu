@@ -755,8 +755,9 @@ final class TaskListAppKitViewController: NSViewController {
         detail.onOpenSubtask = { [weak self] child in
             self?.presentSubtaskDetail(for: child)
         }
-        // The popover keeps its fixed editor; the window's fills the pane.
-        detail.fillsAvailableSpace = isInResizableWindow
+        // Fills the pane: in the popover the spare height goes to the notes,
+        // in the window the width too.
+        detail.fillsAvailableSpace = true
         pushPage(detail)
     }
 
