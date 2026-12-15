@@ -2,7 +2,8 @@ import AppKit
 
 /// The opt-in resizable task window, opened from the popover's "…" >
 /// Open in Window or the global shortcut. A panel so it can float above
-/// other apps without the app needing a Dock icon; it shows on every Space,
+/// other apps without the app needing a Dock icon; it shows on every Space
+/// except other apps' full-screen ones,
 /// remembers its frame, and picks a layout tier from its size. The popover
 /// is unchanged and keeps working alongside it.
 @MainActor
@@ -54,7 +55,9 @@ final class TaskWindowController: NSWindowController {
         panel.hidesOnDeactivate = false
         panel.becomesKeyOnlyIfNeeded = false
         panel.tabbingMode = .disallowed
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        // Every Space, but not another app's full-screen Space:
+        // `.fullScreenAuxiliary` would put it over full-screen apps.
+        panel.collectionBehavior = [.canJoinAllSpaces]
         panel.contentViewController = taskViewController
         panel.contentMinSize = Self.minimumContentSize
         panel.setContentSize(contentSize ?? Self.defaultContentSize)

@@ -46,6 +46,9 @@
 - Sign-in credentials are now stored per Google account in the Keychain, the groundwork for multiple accounts. Existing sign-ins move over automatically on first launch and nothing changes on screen.
 - Going back to a TaskMenu version from before this change asks you to sign in again.
 
+### Fixed
+- The resizable window no longer appears over other apps' full-screen windows; it still shows on every regular Space.
+
 ## v1.7.0 (2026-10-19)
 
 ### Added
