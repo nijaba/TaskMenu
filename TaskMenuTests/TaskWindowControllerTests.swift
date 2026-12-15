@@ -56,7 +56,7 @@ final class TaskWindowControllerTests: XCTestCase {
 
     // MARK: - Panel
 
-    func testWindowIsAResizableFloatingPanelOnEverySpace() throws {
+    func testWindowIsAResizableFloatingPanelOnEverySpaceExceptFullScreen() throws {
         let controller = makeController(state: WindowTestSupport.makeState(userDefaults: isolated.defaults))
         let panel = try XCTUnwrap(controller.window as? NSPanel)
         XCTAssertTrue(panel.styleMask.contains(.titled))
@@ -70,7 +70,8 @@ final class TaskWindowControllerTests: XCTestCase {
         XCTAssertFalse(panel.isReleasedWhenClosed)
         XCTAssertEqual(panel.level, .floating)
         XCTAssertTrue(panel.collectionBehavior.contains(.canJoinAllSpaces))
-        XCTAssertTrue(panel.collectionBehavior.contains(.fullScreenAuxiliary))
+        // Every Space, but not over another app's full-screen window.
+        XCTAssertFalse(panel.collectionBehavior.contains(.fullScreenAuxiliary))
         XCTAssertEqual(panel.contentMinSize, NSSize(width: 160, height: 120))
         XCTAssertEqual(TaskWindowController.minimumContentSize, NSSize(width: 160, height: 120))
     }
