@@ -40,14 +40,12 @@
 - Settings keeps its scroll position when you change a setting instead of jumping back to the top.
 - Subtasks shown in a task's edit screen can now be edited: clicking one opens its own editor, and Back returns to the parent task (#15).
 - When Google rejected an account's sign-in while refreshing the widget, the widget removed the account from TaskMenu altogether. It now only signs that account out, so TaskMenu asks it to sign in again, and the other accounts' lists stay in the widget.
+- The resizable window no longer appears over other apps' full-screen windows; it still shows on every regular Space.
 
 ### Changed
 - The sort button is highlighted and names the current sort in its tooltip whenever a list isn't in plain My order.
 - Sign-in credentials are now stored per Google account in the Keychain, the groundwork for multiple accounts. Existing sign-ins move over automatically on first launch and nothing changes on screen.
 - Going back to a TaskMenu version from before this change asks you to sign in again.
-
-### Fixed
-- The resizable window no longer appears over other apps' full-screen windows; it still shows on every regular Space.
 
 ## v1.7.0 (2026-10-19)
 
