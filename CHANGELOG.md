@@ -11,6 +11,9 @@
 - Tiny layout for a small window (under 240 pt wide or 200 pt tall): the list name, its open-task count, and one-line rows with a due-date dot. Everything else stays in "…" and the right-click menu, and the header is shorter with a smaller title.
 - Global show/hide-window shortcut, ⌥⇧⌘T by default, changeable or clearable in Settings › General › Window shortcut. A combination macOS uses itself (such as ⌃⌥Space for switching input sources) is refused as "Used by macOS", and one another app holds as "Shortcut unavailable". The default is not the ⌘⇧T from the old TODO entry, because browsers use ⌘⇧T to reopen a closed tab and a global shortcut would take it from them.
 
+### Fixed
+- The resizable window no longer appears over other apps' full-screen windows; it still shows on every regular Space.
+
 ## v1.7.0 (2026-10-19)
 
 ### Added
