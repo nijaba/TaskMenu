@@ -34,6 +34,31 @@ final class TaskNotesPreviewTests: XCTestCase {
         XCTAssertNil(taskNotesPreview(for: makeTask(id: "2", notes: " \n\t ")))
     }
 
+    /// Notes can run to kilobytes; the preview keeps only a bounded prefix,
+    /// collapsed the same way, instead of splitting the whole string.
+    func testLongNotesGiveABoundedPreviewOfTheFirstWords() throws {
+        let filler = String(repeating: "lorem ipsum\n\n dolor   sit amet ", count: 300)
+        let notes = "Pack the passport and\ncharger. " + filler + "END-MARKER"
+        XCTAssertGreaterThan(notes.utf8.count, 8_000)
+
+        let preview = try XCTUnwrap(taskNotesPreview(for: makeTask(id: "1", notes: notes)))
+
+        XCTAssertTrue(preview.hasPrefix("Pack the passport and charger. lorem ipsum dolor sit amet lorem"))
+        XCTAssertLessThanOrEqual(preview.count, taskNotesPreviewCharacterLimit)
+        XCTAssertGreaterThanOrEqual(preview.count, taskNotesPreviewCharacterLimit - 1)
+        XCTAssertFalse(preview.hasSuffix(" "))
+        XCTAssertFalse(preview.contains("END-MARKER"))
+        XCTAssertFalse(preview.contains("\n"))
+        XCTAssertFalse(preview.contains("  "))
+    }
+
+    func testPreviewLimitNeverEndsOnAnAddedSpace() {
+        let task = makeTask(id: "1", notes: "abc   def")
+        XCTAssertEqual(taskNotesPreview(for: task, limit: 3), "abc")
+        XCTAssertEqual(taskNotesPreview(for: task, limit: 4), "abc")
+        XCTAssertEqual(taskNotesPreview(for: task, limit: 5), "abc d")
+    }
+
     // MARK: - Lines and row height
 
     func testLineCountFollowsNotesAndMaximum() {
@@ -54,7 +79,10 @@ final class TaskNotesPreviewTests: XCTestCase {
         XCTAssertEqual(TaskRowNotesPreviewLayout.rowHeight(previewLines: 0), 34)
     }
 
-    func testRowGrowsByOneLineHeightPerPreviewLine() {
+    /// Layout-helper arithmetic only: the list shows at most one preview
+    /// line today, so two lines is never rendered; this pins the formula
+    /// `rowHeight(previewLines:)` would apply if that changed.
+    func testRowHeightHelperAddsOneLineHeightPerPreviewLine() {
         let one = TaskRowNotesPreviewLayout.rowHeight(previewLines: 1)
         let two = TaskRowNotesPreviewLayout.rowHeight(previewLines: 2)
         XCTAssertGreaterThan(one, 34)
@@ -89,8 +117,11 @@ final class TaskNotesPreviewTests: XCTestCase {
         XCTAssertFalse(state.notesPreviewEnabled)
 
         state.notesPreviewEnabled = true
-        for _ in 0..<20 { await Task.yield() }
-        XCTAssertEqual(try XCTUnwrap(notesSwitch(in: contentViewController.view)).state, .on)
+        // Settings re-renders on the observation callback; wait for the
+        // rebuilt switch rather than for a fixed number of yields.
+        await waitUntil("the Settings switch turns back on") {
+            self.notesSwitch(in: contentViewController.view)?.state == .on
+        }
     }
 
     // MARK: - Rendered rows
@@ -146,7 +177,55 @@ final class TaskNotesPreviewTests: XCTestCase {
         XCTAssertTrue(labelTexts(in: cell).contains("Photos first"))
     }
 
+    /// The tooltip shows the notes with their line breaks, so an edit that
+    /// only changes line breaks (same collapsed preview) still updates it.
+    func testEditingOnlyLineBreaksUpdatesThePreviewTooltip() throws {
+        let state = makeState()
+        state.tasks = [makeTask(id: "a", title: "Renew passport", notes: "Photos\nForm", position: "1")]
+        let content = makeHostedContentView()
+        content.render(appState: state, showCompleted: false, expandedCompletedSubtaskParentIDs: [])
+        let outline = try XCTUnwrap(findOutlineView(in: content))
+        let before = try XCTUnwrap(outline.view(atColumn: 0, row: 0, makeIfNecessary: true))
+        XCTAssertEqual(previewLabel(in: before, text: "Photos Form")?.toolTip, "Photos\nForm")
+
+        // Same collapsed preview, different line breaks; the second render
+        // takes the animated diff path, as a real edit does.
+        state.tasks = [makeTask(id: "a", title: "Renew passport", notes: "Photos\n\nForm", position: "1")]
+        content.render(appState: state, showCompleted: false, expandedCompletedSubtaskParentIDs: [])
+
+        let after = try XCTUnwrap(outline.view(atColumn: 0, row: 0, makeIfNecessary: true))
+        XCTAssertEqual(previewLabel(in: after, text: "Photos Form")?.toolTip, "Photos\n\nForm")
+    }
+
+    private func previewLabel(in view: NSView, text: String) -> NSTextField? {
+        if let field = view as? NSTextField, field.stringValue == text { return field }
+        for subview in view.subviews {
+            if let found = previewLabel(in: subview, text: text) { return found }
+        }
+        return nil
+    }
+
     // MARK: - Helpers
+
+    /// Polls `condition` on the main actor until it holds, failing the test
+    /// if it still does not after `timeout`.
+    private func waitUntil(
+        _ description: String,
+        timeout: Duration = .seconds(2),
+        file: StaticString = #filePath,
+        line: UInt = #line,
+        _ condition: () -> Bool
+    ) async {
+        let deadline = ContinuousClock.now + timeout
+        while !condition() {
+            guard ContinuousClock.now < deadline else {
+                XCTFail("Timed out waiting until \(description)", file: file, line: line)
+                return
+            }
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+    }
 
     private func makeState() -> AppState {
         AppState(

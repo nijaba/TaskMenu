@@ -44,14 +44,45 @@ func searchResultCountText(_ count: Int) -> String {
     count == 1 ? "1 result" : "\(count) results"
 }
 
+/// Most characters a notes preview keeps: far more than one row line shows
+/// (the label truncates the rest), but small enough that long notes cost the
+/// same to preview as short ones.
+let taskNotesPreviewCharacterLimit = 300
+
 /// The task's notes as one run of text for the list row's preview: line
 /// breaks and runs of whitespace collapse into single spaces, so a short
-/// first line does not leave the rest of the preview empty.
-func taskNotesPreview(for task: TaskItem) -> String? {
+/// first line does not leave the rest of the preview empty. The walk stops
+/// once `limit` characters are kept, since rows render it several times per
+/// pass and notes can run to many kilobytes.
+func taskNotesPreview(for task: TaskItem, limit: Int = taskNotesPreviewCharacterLimit) -> String? {
     guard let notes = task.notes else { return nil }
-    let words = notes.split(whereSeparator: { $0.isWhitespace || $0.isNewline })
-    guard !words.isEmpty else { return nil }
-    return words.joined(separator: " ")
+    var preview = ""
+    var kept = 0
+    var pendingSpace = false
+    for character in notes {
+        if character.isWhitespace {
+            pendingSpace = kept > 0
+            continue
+        }
+        if pendingSpace {
+            // Room for the space and the character after it, so a cut
+            // preview never ends on a space.
+            guard kept + 2 <= limit else { break }
+            preview.append(" ")
+            kept += 1
+            pendingSpace = false
+        }
+        guard kept < limit else { break }
+        preview.append(character)
+        kept += 1
+    }
+    return preview.isEmpty ? nil : preview
+}
+
+/// Whether the task has notes a preview would show, without building it:
+/// stops at the first visible character.
+func taskHasNotesPreview(_ task: TaskItem) -> Bool {
+    task.notes?.contains(where: { !$0.isWhitespace }) ?? false
 }
 
 /// Sizes of the notes preview under a task row's title.
@@ -72,8 +103,10 @@ enum TaskRowNotesPreviewLayout {
     /// `availableWidth`, capped at `maxLines`. Without a width it is
     /// `maxLines`. Completed tasks keep theirs, dimmed.
     static func lineCount(for task: TaskItem, maxLines: Int, availableWidth: CGFloat? = nil) -> Int {
-        guard maxLines > 0, let preview = taskNotesPreview(for: task) else { return 0 }
-        guard maxLines > 1, let availableWidth, availableWidth > 0 else { return maxLines }
+        guard maxLines > 0, taskHasNotesPreview(task) else { return 0 }
+        guard maxLines > 1, let availableWidth, availableWidth > 0,
+              let preview = taskNotesPreview(for: task)
+        else { return maxLines }
         let font = font
         let bounds = (preview as NSString).boundingRect(
             with: NSSize(width: availableWidth, height: .greatestFiniteMagnitude),
@@ -182,6 +215,15 @@ enum TaskListPresentation {
     }
 }
 
+/// Built once (lazily, like every global) instead of per call: links are
+/// detected twice per task-row render and on every keystroke in the notes
+/// editor. `NSDataDetector` is immutable once created and safe to match with
+/// from several threads at once (the SDK marks it `Sendable`), so one shared
+/// instance needs no isolation.
+private let taskLinkDetector = try? NSDataDetector(
+    types: NSTextCheckingResult.CheckingType.link.rawValue
+)
+
 /// A web or mail link found in a task's title or notes. `range` is in UTF-16
 /// units, ready for `NSAttributedString`.
 struct TaskTextLink: Equatable, Sendable {
@@ -196,7 +238,7 @@ struct TaskTextLink: Equatable, Sendable {
 /// itself is never changed.
 func taskTextLinks(in text: String) -> [TaskTextLink] {
     guard text.contains(where: { $0 == "." || $0 == ":" || $0 == "@" }),
-          let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
+          let detector = taskLinkDetector
     else {
         return []
     }

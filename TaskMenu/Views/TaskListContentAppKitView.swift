@@ -130,9 +130,12 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
     /// when it changes.
     private var measuredRowWidth: CGFloat = 0
     /// Identifies the list/search/sort context of the last render; a context
-    /// switch (different list, search keystroke, sort change) re-renders
-    /// without row animations.
+    /// switch (different list, search keystroke, sort or reverse change)
+    /// re-renders without row animations.
     private var lastRenderContextKey = ""
+    /// Whether the last `render` took the keyed animated-diff path rather than
+    /// a plain reload. Read by tests; rendering never consults it.
+    private(set) var lastRenderWasAnimated = false
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -186,16 +189,18 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
         viewListIDByTaskID = savedView == nil ? nil : pane.viewListIDByTaskID
         measuredRowWidth = outlineView.bounds.width
 
-        let viewKey = savedView.map { "\($0.id)|\($0.sort.rawValue)|\($0.showsCompleted)" } ?? ""
+        let viewKey = savedView.map { "\($0.id)|\($0.sort.rawValue)|\($0.isSortReversed)|\($0.showsCompleted)" } ?? ""
         notesPreviewMaxLines = appState.notesPreviewEnabled ? notesPreviewLineLimit : 0
         // The preview line count is in the key so turning previews on or off
-        // reloads every row (and its height) instead of diffing.
-        let contextKey = "\(pane.selectedListId ?? "")|\(viewKey)|\(pane.searchText)|\(pane.sortOrder.rawValue)|\(notesPreviewMaxLines)"
+        // reloads every row (and its height) instead of diffing; so is the
+        // reverse flag, which reorders every root like a sort change does.
+        let contextKey = "\(pane.selectedListId ?? "")|\(viewKey)|\(pane.searchText)|\(pane.sortOrder.rawValue)|\(pane.isSortReversed)|\(notesPreviewMaxLines)"
         let animated = hasRenderedOnce
             && contextKey == lastRenderContextKey
             && window != nil
             && !emptyStateWillChangeVisibility(appState: appState, pane: pane)
         lastRenderContextKey = contextKey
+        lastRenderWasAnimated = animated
 
         let selectedIDsBeforeRender = selectedTasks.map(\.id)
         isRestoringSelection = true
@@ -425,6 +430,9 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
         }
         outlineView.onSelectionCommand = { [weak self] command in
             self?.handleSelectionCommand(command) ?? false
+        }
+        outlineView.onOpenLink = { [weak self] url in
+            self?.onOpenLink(url)
         }
         outlineView.onOpenLink = { [weak self] url in
             self?.onOpenLink(url)
@@ -1252,7 +1260,10 @@ private final class TaskOutlineNode: NSObject {
             return "composer|\(parentID)|\(indentLevel)"
         case .task(let entry):
             let due = entry.task.due ?? ""
-            let notes = taskNotesPreview(for: entry.task) ?? ""
+            // The raw notes, not the collapsed preview: the preview's tooltip
+            // shows them with their line breaks, so an edit that only moves
+            // line breaks still has to reload the row.
+            let notes = entry.task.notes ?? ""
             return "task|\(entry.task.title)|\(notes)|\(entry.task.isCompleted)|\(due)|\(entry.indentLevel)|\(entry.section)|\(children.isEmpty)|\(isCollapsed)|\(entry.isPending)|\(entry.listTag ?? "")|\(entry.account.map { "\($0.iconName ?? "")\($0.colorHex ?? "")" } ?? "")"
         }
     }
@@ -1742,6 +1753,35 @@ private final class TaskOutlineTaskCellView: NSTableCellView {
     }
 }
 
+/// What a press that started on title-link text turns into, decided one
+/// tracking event at a time.
+enum TaskTitleLinkPress: Equatable {
+    case openLink
+    case beginRowDrag
+    case keepTracking
+
+    /// How far (in points, either axis) the pointer may wander before a press
+    /// on a link counts as a drag rather than a click.
+    static let dragThreshold: CGFloat = 4
+
+    static func outcome(
+        of type: NSEvent.EventType,
+        at location: NSPoint,
+        pressedAt start: NSPoint
+    ) -> TaskTitleLinkPress {
+        let moved = abs(location.x - start.x) > dragThreshold
+            || abs(location.y - start.y) > dragThreshold
+        switch type {
+        case .leftMouseDragged:
+            return moved ? .beginRowDrag : .keepTracking
+        case .leftMouseUp:
+            return .openLink
+        default:
+            return .keepTracking
+        }
+    }
+}
+
 /// Keys the task list handles itself.
 enum TaskListKeyboardCommands {
     enum Command: Equatable {
@@ -1778,31 +1818,94 @@ enum TaskListKeyboardCommands {
     }
 }
 
+/// Internal (not private) so tests can check how a press is routed.
 @MainActor
-private final class TaskListOutlineView: NSOutlineView {
+final class TaskListOutlineView: NSOutlineView {
     var menuForRow: ((Int) -> NSMenu?)?
     var onActivateSelectedRow: (() -> Void)?
     /// Selection keys; returns true when the list handled the key.
     var onSelectionCommand: ((TaskListKeyboardCommands.Command) -> Bool)?
 
     var onOpenLink: ((URL) -> Void)?
+    /// Test seam: where the link-press tracking loop reads its next mouse
+    /// event. Nil in the app, which reads the window's event queue.
+    var linkTrackingEventSource: (() -> NSEvent?)?
+    /// Test seam: what happens when a press is handed to `NSOutlineView`
+    /// (a click off a link, a modified click, or a link press that turned
+    /// into a drag). Nil in the app, which calls `super.mouseDown`.
+    var outlineMouseDownOverride: ((NSEvent) -> Void)?
 
-    /// A plain click on a link in a task title opens the link instead of
-    /// selecting or opening the row. Every other click, including modified
-    /// clicks and clicks elsewhere on the row, keeps the usual behavior.
+    /// A plain press on a link in a task title is tracked here instead of in
+    /// `super`: a release without movement opens the link (no selection, no
+    /// row action), and moving past `TaskTitleLinkPress.dragThreshold` hands
+    /// the press to `super` so the row drag (reorder) still starts. Later
+    /// clicks of a double-click on the link are swallowed so the row action
+    /// does not open the task editor. Modified clicks and clicks elsewhere on
+    /// the row go straight to `super`.
     override func mouseDown(with event: NSEvent) {
-        if let url = linkURL(for: event) {
-            onOpenLink?(url)
+        guard let url = linkURL(for: event) else {
+            handToOutline(event)
             return
         }
-        super.mouseDown(with: event)
+        guard event.clickCount == 1 else { return }
+        trackLinkPress(opening: url, mouseDown: event)
     }
 
+    /// `NSOutlineView.mouseDown` runs its own tracking loop and only starts a
+    /// row drag from inside it, so the decision has to be made before calling
+    /// `super`. Once the press turns into a drag, the drag event that crossed
+    /// the threshold is put back at the front of the queue and `super` is
+    /// called with the original mouse-down: its loop then sees the same
+    /// down/drag sequence it would have seen without this override, and
+    /// starts the drag through the data source's `pasteboardWriterForItem`
+    /// exactly as for any other press on the row.
+    private func trackLinkPress(opening url: URL, mouseDown: NSEvent) {
+        guard let window else { return }
+        let nextEvent: () -> NSEvent? = linkTrackingEventSource ?? {
+            window.nextEvent(
+                matching: [.leftMouseUp, .leftMouseDragged],
+                until: .distantFuture,
+                inMode: .eventTracking,
+                dequeue: true
+            )
+        }
+        while let next = nextEvent() {
+            switch TaskTitleLinkPress.outcome(
+                of: next.type,
+                at: next.locationInWindow,
+                pressedAt: mouseDown.locationInWindow
+            ) {
+            case .openLink:
+                onOpenLink?(url)
+                return
+            case .beginRowDrag:
+                if let outlineMouseDownOverride {
+                    outlineMouseDownOverride(mouseDown)
+                } else {
+                    window.postEvent(next, atStart: true)
+                    super.mouseDown(with: mouseDown)
+                }
+                return
+            case .keepTracking:
+                continue
+            }
+        }
+    }
+
+    private func handToOutline(_ event: NSEvent) {
+        if let outlineMouseDownOverride {
+            outlineMouseDownOverride(event)
+        } else {
+            super.mouseDown(with: event)
+        }
+    }
+
+    /// The link under a click without command, shift, option, or control, if
+    /// any. The click count is not checked here; `mouseDown` decides what a
+    /// repeated click does.
     func linkURL(for event: NSEvent) -> URL? {
         let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-        guard event.clickCount == 1,
-              modifiers.isDisjoint(with: [.command, .shift, .option, .control])
-        else {
+        guard modifiers.isDisjoint(with: [.command, .shift, .option, .control]) else {
             return nil
         }
         let point = convert(event.locationInWindow, from: nil)

@@ -7,9 +7,21 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     private var hasCenteredWindow = false
 
     /// `pasteboard` and `now` are injectable so tests never touch the
-    /// developer's clipboard and get a fixed `exportedAt`.
-    init(appState: AppState, pasteboard: NSPasteboard = .general, now: @escaping @MainActor () -> Date = { Date() }) {
-        settingsViewController = SettingsViewController(appState: appState, pasteboard: pasteboard, now: now)
+    /// developer's clipboard and get a fixed `exportedAt`; tests and the
+    /// testing window inject `launchAtLoginService` so they never register a
+    /// real login item.
+    init(
+        appState: AppState,
+        pasteboard: NSPasteboard = .general,
+        now: @escaping @MainActor () -> Date = { Date() },
+        launchAtLoginService: any LaunchAtLoginServicing = SystemLaunchAtLoginService()
+    ) {
+        settingsViewController = SettingsViewController(
+            appState: appState,
+            pasteboard: pasteboard,
+            now: now,
+            launchAtLoginService: launchAtLoginService
+        )
 
         let window = NSWindow(contentViewController: settingsViewController)
         window.title = "Settings"
@@ -34,13 +46,20 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     }
 
     func showSettings() {
-        settingsViewController.prepareToShow()
+        prepareToShow()
         if !hasCenteredWindow {
             window?.center()
             hasCenteredWindow = true
         }
         showWindow(nil)
         NSApplication.shared.activate(ignoringOtherApps: true)
+    }
+
+    /// Resets the page for a fresh opening (scrolled to the top, account
+    /// profile refreshed). `showSettings()` calls it before showing the
+    /// window; tests call it directly, without activating the app.
+    func prepareToShow() {
+        settingsViewController.prepareToShow()
     }
 }
 
@@ -58,6 +77,7 @@ private final class SettingsViewController: NSViewController {
     private let appState: AppState
     private let pasteboard: NSPasteboard
     private let now: @MainActor () -> Date
+    private let launchAtLoginService: any LaunchAtLoginServicing
     private let observer = TaskMenuAppStateObserver()
     /// Confirmation under the Export/Import buttons ("Settings copied to the
     /// clipboard", "Applied 2 settings."); cleared when Settings reopens.
@@ -74,10 +94,16 @@ private final class SettingsViewController: NSViewController {
     private let supportURL = URL(string: "https://taskmenu.crazytan.dev/support")!
     private let privacyURL = URL(string: "https://taskmenu.crazytan.dev/privacy")!
 
-    init(appState: AppState, pasteboard: NSPasteboard, now: @escaping @MainActor () -> Date) {
+    init(
+        appState: AppState,
+        pasteboard: NSPasteboard,
+        now: @escaping @MainActor () -> Date,
+        launchAtLoginService: any LaunchAtLoginServicing
+    ) {
         self.appState = appState
         self.pasteboard = pasteboard
         self.now = now
+        self.launchAtLoginService = launchAtLoginService
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -236,7 +262,7 @@ private final class SettingsViewController: NSViewController {
         var rows = [
             switchRow(
                 title: "Launch at login",
-                isOn: SMAppService.mainApp.status == .enabled,
+                isOn: launchAtLoginService.status == .enabled,
                 onChange: { [weak self] isOn in
                     self?.setLaunchAtLogin(isOn)
                 }
@@ -784,9 +810,9 @@ private final class SettingsViewController: NSViewController {
     private func setLaunchAtLogin(_ enabled: Bool) {
         do {
             if enabled {
-                try SMAppService.mainApp.register()
+                try launchAtLoginService.register()
             } else {
-                try SMAppService.mainApp.unregister()
+                try launchAtLoginService.unregister()
             }
 
             // register() can return without throwing while the login item is
@@ -794,7 +820,7 @@ private final class SettingsViewController: NSViewController {
             // snaps back on the next render.
             if SettingsLaunchAtLogin.needsApprovalNotice(
                 enabling: enabled,
-                status: SMAppService.mainApp.status
+                status: launchAtLoginService.status
             ) {
                 presentLaunchAtLoginNotice(
                     style: .informational,
@@ -817,7 +843,7 @@ private final class SettingsViewController: NSViewController {
             )
         }
 
-        // The toggle re-renders from the actual SMAppService status.
+        // The toggle re-renders from the service's actual status.
         render()
     }
 
@@ -833,8 +859,8 @@ private final class SettingsViewController: NSViewController {
         alert.addButton(withTitle: "OK")
         alert.addButton(withTitle: "Open Login Items Settings")
 
-        let openLoginItems: () -> Void = {
-            SMAppService.openSystemSettingsLoginItems()
+        let openLoginItems: () -> Void = { [launchAtLoginService] in
+            launchAtLoginService.openSystemSettingsLoginItems()
         }
 
         if let window = view.window {
