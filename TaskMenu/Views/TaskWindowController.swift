@@ -23,6 +23,11 @@ final class TaskWindowController: NSWindowController {
     private var appliedPolicy: NSApplication.ActivationPolicy = .accessory
     /// Runs when the window closes; `--window-size` quits with it.
     var onClose: (() -> Void)?
+    /// The frame size the user last chose by resizing (or the restored one).
+    /// Moving to another screen puts it back.
+    private(set) var preferredFrameSize: NSSize = .zero
+    /// Zoomed to fill its screen. Internal so tests can set it.
+    var isMaximized = false
 
     /// `frameAutosaveName` nil keeps the frame out of user defaults
     /// (`--testing-window`, tests). `contentSize` overrides a remembered frame.
@@ -128,7 +133,26 @@ final class TaskWindowController: NSWindowController {
     }
 }
 
+extension TaskWindowController {
+    /// Where the window goes once it lands on a screen whose visible area is
+    /// `visibleFrame`.
+    static func frameAfterScreenChange(
+        current: NSRect,
+        preferredSize: NSSize,
+        isMaximized: Bool,
+        visibleFrame: NSRect
+    ) -> NSRect {
+        current
+    }
+}
+
 extension TaskWindowController: NSWindowDelegate {
+    func windowDidChangeScreen(_ notification: Notification) {}
+
+    func windowShouldZoom(_ window: NSWindow, toFrame newFrame: NSRect) -> Bool {
+        true
+    }
+
     func windowWillClose(_ notification: Notification) {
         updateActivationPolicy(windowIsClosing: true)
         onClose?()
