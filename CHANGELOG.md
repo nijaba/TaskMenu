@@ -6,6 +6,9 @@
 
 ## Unreleased
 
+### Fixed
+- Moving the window to another screen no longer changes its size. A maximized window fills the new screen.
+
 ### Added
 - Resizable task window, opened from the popover's "…" > Open in Window or a global shortcut. It floats above other windows (turn off with "…" > Keep on Top), shows on every Space, remembers its size and position, and has a short title bar. With Keep on Top off, TaskMenu appears in the Dock and ⌘Tab while the window is open. The popover is unchanged.
 - Tiny layout for a small window (under 240 pt wide or 200 pt tall): the list name, its open-task count, and one-line rows with a due-date dot. Everything else stays in "…" and the right-click menu, and the header is shorter with a smaller title.
