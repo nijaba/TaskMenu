@@ -99,6 +99,29 @@ final class AppStateOfflineEditTests: OfflineEditTestCase {
         XCTAssertEqual(state.pendingEditCount, 1)
     }
 
+    /// A burst of Move commands offline queues one move, with where the task
+    /// ended up, instead of one per press.
+    func testMoveCommandBurstOfflineQueuesOneMove() async throws {
+        let state = await makeOfflineState()
+        state.moveCommandSyncDelay = .seconds(600)
+
+        await state.moveTask(try XCTUnwrap(liveTask("t1", in: state)), by: .down)
+        await state.moveTask(try XCTUnwrap(liveTask("t1", in: state)), by: .down)
+        XCTAssertEqual(state.pendingEditCount, 0, "nothing queued mid-burst")
+        await state.flushPendingMoves()
+
+        XCTAssertEqual(state.rootTasks.map(\.id), ["t2", "t3", "t1"])
+        XCTAssertEqual(state.pendingEditCount, 1)
+        guard case let .move(_, _, parentID, previousID, destinationListID)? = state.pendingEdits.edits.first?.kind else {
+            return XCTFail("expected a queued move")
+        }
+        XCTAssertNil(parentID)
+        XCTAssertEqual(previousID, "t3")
+        XCTAssertNil(destinationListID)
+        let writes = await api.writes
+        XCTAssertEqual(writes, [])
+    }
+
     func testMovingToAnotherListOfflineIsQueued() async throws {
         let state = await makeOfflineState()
 

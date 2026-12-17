@@ -37,6 +37,9 @@
 - With two or more accounts, the desktop widget's header shows the list's account icon in its color.
 - Task rows show a one-line preview of the task's notes under the title, with a Settings switch to turn it off.
 - In the resizable window the notes preview grows with the window: none in the tiny layout, one line in compact, up to two in wide and up to three with two lists. Rows are only as tall as their notes need.
+- Move tasks without dragging: right-click an open task in My order for Move Up, Move Down, Move to Top, Move to Bottom, and Make Subtask (or Move Out of Parent on a subtask), or press ⌥⌘↑/⌥⌘↓, ⇧⌥⌘↑/⇧⌥⌘↓, ⌘] and ⌘[ on the selected row. The row moves at once and stays selected; a burst of presses syncs to Google once, after a short pause.
+
+- The sort button is highlighted and names the current sort in its tooltip whenever a list isn't in plain My order.
 
 ### Fixed
 - Settings keeps its scroll position when you change a setting instead of jumping back to the top.
@@ -48,6 +51,7 @@
 - Opening a task's editor no longer leaves a blank strip on the left of the popover or window, or pushes two side-by-side lists sideways: the editor fills its list's full width.
 
 ### Changed
+- Reordering (drag-and-drop and the new Move commands) also works when My order is reversed; up and down always follow the screen.
 - A long task title wraps onto up to three lines in the task editor instead of scrolling sideways. Return in the title saves and closes the editor, and a pasted line break becomes a space.
 - In a wide window, the editor beside the list lets the title wrap onto up to five lines.
 - The sort button is highlighted and names the current sort in its tooltip whenever a list isn't in plain My order.
