@@ -280,7 +280,12 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
             ),
             networkMonitor: queueNetwork,
             accountProvider: accountProvider,
-            accountSessions: accountProvider.map { _ in
+            // `--offline` restores the saved copy at launch, which skips an
+            // account that needs to sign in; the in-memory auth service never
+            // is signed in, so the one fake account is given as signed in.
+            accountSessions: isOffline && accountProvider == nil
+                ? [GoogleAccountSession(accountID: nil, email: "testing-window@example.com", api: api)]
+                : accountProvider.map { _ in
                 [
                     GoogleAccountSession(
                         accountID: TestingWindowAccountProvider.firstAccountID,
