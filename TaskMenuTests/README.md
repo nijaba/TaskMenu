@@ -65,6 +65,7 @@ Unit tests cover model behavior, app state, services, pure view helpers, and app
 - `SettingsVersionRowTests.swift` - the rendered Settings version row, covering the `Version <version> (<commit>)` text and the `dev` fallback for unstamped builds.
 - `SettingsAccountsTests.swift` - a failed Add Account sets `accountErrorMessage` (naming the unticked Google Tasks box when that permission is missing), a later success clears it, and Settings > Accounts shows it.
 - `TaskLayoutTierTests.swift` - window layout tiers by size and their 16 pt hysteresis.
+- `TaskWindowScreenChangeTests.swift` - the window keeps the user's size when it moves to another screen (clamped to a smaller one, top-left corner kept), and a maximized window fills the new screen.
 - `TaskWindowControllerTests.swift` - the resizable window: panel flags (utility title bar), Keep on Top, frame autosave name, minimum size, close then toggle, content stretching, tier changes, the editor beside the list in wide (and in two-lists with side by side off), two panes split evenly only in the two-lists tier, leaving wide reaching the requested width, and the "…" menu's Open in Window / Keep on Top items, and the Dock/⌘Tab activation policy for each Keep on Top and visibility combination.
 - `TinyTierTests.swift` - the tiny tier's header (name, count, "…"), hidden filter and quick-add rows, and 24 pt rows with a due-date dot.
 - `GlobalShortcutTests.swift` - the shortcut value, display order, required modifiers, the recorder's key interpretation, and the Carbon modifier mapping.
