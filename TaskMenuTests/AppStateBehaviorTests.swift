@@ -619,7 +619,9 @@ final class AppStateBehaviorTests: XCTestCase {
         XCTAssertTrue(state.errorMessage!.contains("parse"))
     }
 
-    func testHandleErrorNetworkErrorSetsMessage() async {
+    /// Signed in, a lost connection is shown by the status line ("Offline"),
+    /// not as an error.
+    func testHandleErrorNetworkErrorShowsOfflineInsteadOfAnError() async {
         state.selectedListId = "list1"
 
         MockURLProtocol.requestHandler = { _ in
@@ -628,8 +630,8 @@ final class AppStateBehaviorTests: XCTestCase {
 
         await state.refreshTasks()
 
-        XCTAssertNotNil(state.errorMessage)
-        XCTAssertTrue(state.errorMessage!.contains("Network error"))
+        XCTAssertNil(state.errorMessage)
+        XCTAssertEqual(state.statusLine()?.kind, .offline)
     }
 
     // MARK: - addTask
