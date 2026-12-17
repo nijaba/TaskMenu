@@ -198,7 +198,7 @@ final class AppStateMultiAccountOfflineTests: XCTestCase {
         await state.waitForPendingEditSync()
 
         XCTAssertEqual(state.pendingEditCount, 2, "the strip counts every account's changes")
-        XCTAssertEqual(state.pendingEditStatusMessage, "Offline. 2 changes will sync when you're back online.")
+        XCTAssertEqual(state.statusLine()?.text.hasPrefix("Offline · 2 changes waiting"), true)
         let queuedA = try XCTUnwrap(editStore.snapshots[D.accountA])
         let queuedB = try XCTUnwrap(editStore.snapshots[D.accountB])
         XCTAssertEqual(queuedA.queue.edits.map(\.taskID), ["ta1"])

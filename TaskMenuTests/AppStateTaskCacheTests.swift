@@ -187,7 +187,8 @@ final class AppStateTaskCacheTests: XCTestCase {
         XCTAssertTrue(state.isSignedIn)
         XCTAssertEqual(state.tasks.map(\.id), ["c1"])
         XCTAssertNotNil(state.savedTasksDate)
-        XCTAssertEqual(state.errorMessage?.hasPrefix("Offline. Showing tasks saved at"), true)
+        XCTAssertNil(state.errorMessage, "offline is shown by the status line, not the error strip")
+        XCTAssertEqual(state.statusLine()?.text.hasPrefix("Offline · showing tasks saved at"), true)
     }
 
     func testPopoverPresentationReloadsListsWhileShowingSavedTasks() async {
@@ -275,16 +276,6 @@ final class AppStateTaskCacheTests: XCTestCase {
     }
 
     // MARK: - Offline message
-
-    func testOfflineMessageSaysTimeTodayAndDateOtherwise() {
-        let calendar = Calendar.current
-        let today = AppState.offlineMessage(savedAt: now.addingTimeInterval(-60), now: now, calendar: calendar)
-        let earlier = AppState.offlineMessage(savedAt: now.addingTimeInterval(-3 * 86_400), now: now, calendar: calendar)
-
-        XCTAssertTrue(today.hasPrefix("Offline. Showing tasks saved at "))
-        XCTAssertTrue(earlier.hasPrefix("Offline. Showing tasks saved "))
-        XCTAssertFalse(earlier.hasPrefix("Offline. Showing tasks saved at "))
-    }
 }
 
 /// Records saves and clears without touching disk.

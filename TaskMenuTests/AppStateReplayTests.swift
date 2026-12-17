@@ -29,11 +29,25 @@ final class AppStateReplayTests: OfflineEditTestCase {
         XCTAssertEqual(writes, ["update t2 Call Sam completed", "delete t3", "update t1 Buy oat milk"])
         XCTAssertEqual(state.pendingEditCount, 0)
         XCTAssertFalse(state.isOffline)
-        XCTAssertNil(state.pendingEditStatusMessage)
+        XCTAssertEqual(state.statusLine()?.kind, .synced, "a finished sync says so for a moment")
         XCTAssertNil(state.pendingEditSyncProgress)
         XCTAssertEqual(editStore.snapshot?.queue.count ?? 0, 0)
         let serverTitles = await api.serverTasks(in: "list1").map(\.title)
         XCTAssertEqual(state.tasks.map(\.title), serverTitles)
+    }
+
+    func testTheSyncedLineGoesAwayOnItsOwn() async throws {
+        let state = await makeOfflineState()
+        state.syncedConfirmationDuration = .milliseconds(50)
+        try await completeOffline("t2", in: state)
+
+        await goOnline(state)
+        XCTAssertEqual(state.statusLine()?.text, "All changes synced")
+
+        for _ in 0..<100 where state.statusLine() != nil {
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertNil(state.statusLine())
     }
 
     func testProgressStepsThroughTheQueue() async throws {
@@ -48,7 +62,7 @@ final class AppStateReplayTests: OfflineEditTestCase {
         await waitUntil { [api] in await api!.isPaused }
 
         XCTAssertEqual(state.pendingEditSyncProgress, PendingEditSyncProgress(completed: 1, total: 3))
-        XCTAssertEqual(state.pendingEditStatusMessage, "Syncing 2 of 3 changes…")
+        XCTAssertEqual(state.statusLine()?.text, "Syncing 2 of 3 changes…")
         XCTAssertEqual(editStore.snapshot?.queue.count, 2, "a confirmed edit leaves the saved queue at once")
 
         await api.resume()
@@ -111,7 +125,7 @@ final class AppStateReplayTests: OfflineEditTestCase {
         XCTAssertEqual(conflict.reason, .changedElsewhere)
         XCTAssertEqual(conflict.serverTask?.title, "Buy soy milk")
         XCTAssertEqual(conflict.title, "Buy oat milk")
-        XCTAssertEqual(state.pendingEditStatusMessage, "1 change conflicts with an edit made elsewhere.")
+        XCTAssertEqual(state.statusLine()?.text, "1 change conflicts with an edit made elsewhere")
         XCTAssertEqual(liveTask("t1", in: state)?.title, "Buy soy milk")
         XCTAssertEqual(editStore.snapshot?.conflicts.count, 1)
         XCTAssertTrue(state.requiresSignOutConfirmation)
@@ -130,7 +144,7 @@ final class AppStateReplayTests: OfflineEditTestCase {
         XCTAssertEqual(writes, ["update t1 Buy oat milk"])
         XCTAssertEqual(state.pendingEditConflicts, [])
         XCTAssertEqual(liveTask("t1", in: state)?.title, "Buy oat milk")
-        XCTAssertNil(state.pendingEditStatusMessage)
+        XCTAssertNil(state.statusLine())
     }
 
     func testKeepingGooglesDiscardsTheEdit() async throws {
@@ -202,7 +216,7 @@ final class AppStateReplayTests: OfflineEditTestCase {
         XCTAssertEqual(writes, ["update t2 Call Sam completed"])
         XCTAssertEqual(state.pendingEditCount, 2)
         XCTAssertTrue(state.isOffline)
-        XCTAssertEqual(state.pendingEditStatusMessage, "Offline. 2 changes will sync when you're back online.")
+        XCTAssertEqual(state.statusLine()?.text.hasPrefix("Offline · 2 changes waiting"), true)
         XCTAssertEqual(liveTask("t3", in: state)?.isCompleted, true)
     }
 

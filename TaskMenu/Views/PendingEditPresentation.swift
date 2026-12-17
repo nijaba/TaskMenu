@@ -9,21 +9,115 @@ enum PendingEditPresentation {
     static let pendingMarkerSymbol = "clock.arrow.circlepath"
     static let pendingMarkerLabel = "Waiting to sync"
 
-    /// What the strip is showing, which picks its symbol and tint.
-    enum StripStyle: Equatable {
-        case offline
-        case syncing(fractionCompleted: Double)
-        case conflicts
+    /// The one status line under the list: offline, changes waiting, a
+    /// sync in progress, conflicts to review, or a sync that just finished.
+    /// Errors keep their own red strip.
+    struct StatusLine: Equatable {
+        enum Kind: Equatable {
+            case offline
+            case waiting
+            case syncing(fractionCompleted: Double)
+            case conflicts
+            case synced
+        }
+
+        enum Action: Equatable {
+            case review
+            case cancelSignOut
+        }
+
+        var kind: Kind
+        var text: String
+        var action: Action?
     }
 
-    static func stripStyle(
-        progress: PendingEditSyncProgress?,
+    /// Picks the line from the app's state; nil when there is nothing to say.
+    /// `compact` is the Tiny window's short wording.
+    static func statusLine(
+        isOffline: Bool,
+        savedAt: Date?,
+        now: Date,
+        calendar: Calendar = .current,
         queuedCount: Int,
-        conflictCount: Int
-    ) -> StripStyle? {
-        if let progress { return .syncing(fractionCompleted: progress.fractionCompleted) }
-        if queuedCount > 0 { return .offline }
-        if conflictCount > 0 { return .conflicts }
+        progress: PendingEditSyncProgress?,
+        conflictCount: Int,
+        isSigningOut: Bool,
+        justSynced: Bool,
+        compact: Bool = false
+    ) -> StatusLine? {
+        let review: StatusLine.Action? = conflictCount > 0 ? .review : nil
+        let changes = { (count: Int) in count == 1 ? "1 change" : "\(count) changes" }
+
+        if let progress {
+            let current = min(progress.completed + 1, progress.total)
+            let text = compact
+                ? "Syncing \(current) of \(progress.total)…"
+                : "Syncing \(current) of \(progress.total) \(progress.total == 1 ? "change" : "changes")…"
+            return StatusLine(
+                kind: .syncing(fractionCompleted: progress.fractionCompleted),
+                text: text,
+                action: isSigningOut ? .cancelSignOut : nil
+            )
+        }
+
+        if isOffline {
+            var parts = ["Offline"]
+            if !compact {
+                if isSigningOut, queuedCount > 0 {
+                    parts.append("signing out after \(changes(queuedCount)) sync")
+                } else if queuedCount > 0 {
+                    parts.append("\(changes(queuedCount)) waiting")
+                }
+                if let savedAt, !isSigningOut {
+                    // "07:15" today, "Dec 16, 07:15" on another day.
+                    let isToday = calendar.isDate(savedAt, inSameDayAs: now)
+                    let time = savedAt.formatted(date: .omitted, time: .shortened)
+                    let when = isToday ? time : "\(savedAt.formatted(date: .abbreviated, time: .omitted)), \(time)"
+                    parts.append(queuedCount > 0
+                        ? "saved \(when)"
+                        : "showing tasks saved \(isToday ? "at " : "")\(when)")
+                }
+            } else if queuedCount > 0 {
+                parts.append("\(queuedCount) waiting")
+            }
+            return StatusLine(
+                kind: .offline,
+                text: parts.joined(separator: " · "),
+                action: isSigningOut ? .cancelSignOut : review
+            )
+        }
+
+        if isSigningOut, queuedCount > 0 {
+            return StatusLine(
+                kind: .waiting,
+                text: compact ? "\(queuedCount) waiting" : "Signing out after \(changes(queuedCount)) sync",
+                action: .cancelSignOut
+            )
+        }
+
+        if queuedCount > 0 {
+            return StatusLine(
+                kind: .waiting,
+                text: compact ? "\(queuedCount) waiting" : "\(changes(queuedCount)) waiting to sync",
+                action: review
+            )
+        }
+
+        if conflictCount > 0 {
+            let text: String
+            if compact {
+                text = conflictCount == 1 ? "1 conflict" : "\(conflictCount) conflicts"
+            } else {
+                text = conflictCount == 1
+                    ? "1 change conflicts with an edit made elsewhere"
+                    : "\(conflictCount) changes conflict with edits made elsewhere"
+            }
+            return StatusLine(kind: .conflicts, text: text, action: .review)
+        }
+
+        if justSynced {
+            return StatusLine(kind: .synced, text: compact ? "Synced" : "All changes synced", action: nil)
+        }
         return nil
     }
 
