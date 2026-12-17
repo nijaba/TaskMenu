@@ -42,6 +42,18 @@ final class EditorPaneWidthTests: XCTestCase {
         window?.layoutIfNeeded()
     }
 
+    /// Waits out the editor's slide-in, so its frame is where it lands.
+    private func settleSlide(of list: TaskListAppKitViewController, in window: NSWindow?) async {
+        for _ in 0..<60 {
+            await settle(window)
+            guard let detail = list.detailController,
+                  let host = detail.view.superview?.superview
+            else { return }
+            if abs(detail.view.superview?.frame.minX ?? 0) < 0.5, host.bounds.width > 0 { return }
+            try? await Task.sleep(nanoseconds: 20_000_000)
+        }
+    }
+
     private func frameInWindow(_ view: NSView) -> NSRect {
         view.convert(view.bounds, to: nil)
     }
@@ -68,7 +80,7 @@ final class EditorPaneWidthTests: XCTestCase {
         let list = try XCTUnwrap(WindowTestSupport.listControllers(in: content).first)
 
         list.presentTaskDetail(for: try firstOpenTask(in: state.primaryPane, state: state))
-        await settle(controller.window)
+        await settleSlide(of: list, in: controller.window)
 
         try assertEditorFills(list, x: 0, width: 420)
     }
@@ -86,7 +98,7 @@ final class EditorPaneWidthTests: XCTestCase {
         let right = try XCTUnwrap(lists.last)
 
         right.presentTaskDetail(for: try firstOpenTask(in: state.secondaryPane, state: state))
-        await settle(controller.window)
+        await settleSlide(of: right, in: controller.window)
 
         XCTAssertEqual(frameInWindow(left.view).minX, 0, accuracy: 0.5)
         XCTAssertEqual(frameInWindow(left.view).width, 450, accuracy: 0.5)
@@ -104,7 +116,7 @@ final class EditorPaneWidthTests: XCTestCase {
         let right = try XCTUnwrap(lists.last)
 
         left.presentTaskDetail(for: try firstOpenTask(in: state.primaryPane, state: state))
-        await settle(controller.window)
+        await settleSlide(of: left, in: controller.window)
 
         try assertEditorFills(left, x: 0, width: 450)
         XCTAssertEqual(frameInWindow(right.view).minX, 451, accuracy: 0.5)
@@ -121,7 +133,7 @@ final class EditorPaneWidthTests: XCTestCase {
         let list = try XCTUnwrap(WindowTestSupport.listControllers(in: popover).first)
 
         list.presentTaskDetail(for: try firstOpenTask(in: state.primaryPane, state: state))
-        await settle(host)
+        await settleSlide(of: list, in: host)
 
         try assertEditorFills(list, x: 0, width: TaskMenuMetrics.popoverWidth)
     }
