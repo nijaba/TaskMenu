@@ -8,6 +8,7 @@
 ## Unreleased
 
 ### Added
+- App links in tasks (#35): `claude://`, `slack://`, `zoommtg://`, `msteams://`, `notion://`, `obsidian://`, `things://`, `linear://`, `figma://`, `vscode://` and `message://` links in a task's title or notes are clickable like web links, and hovering one names the app that opens it ("Open in Claude"). A link whose app isn't installed stays plain text.
 - Clickable links in tasks: web addresses (`https://…`, `www.…`) and email addresses in a task's title or notes show as links. Click one in the task list or in the task editor's notes to open it in your browser or mail app; clicking elsewhere on the row still opens the task, and editing shows the plain text.
 - Task rows show a one-line preview of the task's notes under the title, with a Settings switch to turn it off.
 - Sort by last modified, newest change first.
