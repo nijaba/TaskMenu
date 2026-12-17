@@ -158,14 +158,15 @@ final class AppStateOfflineEditTests: OfflineEditTestCase {
 
     func testTheStripSaysHowManyChangesAreWaiting() async throws {
         let state = await makeOfflineState()
-        XCTAssertNil(state.pendingEditStatusMessage)
+        XCTAssertEqual(state.statusLine()?.kind, .offline)
+        XCTAssertEqual(state.statusLine()?.text.contains("waiting"), false)
 
         await state.toggleTask(try XCTUnwrap(liveTask("t2", in: state)))
-        XCTAssertEqual(state.pendingEditStatusMessage, "Offline. 1 change will sync when you're back online.")
+        XCTAssertEqual(state.statusLine()?.text.hasPrefix("Offline · 1 change waiting"), true)
 
         await state.toggleTask(try XCTUnwrap(liveTask("t3", in: state)))
         _ = await state.addTask(title: "Water plants")
-        XCTAssertEqual(state.pendingEditStatusMessage, "Offline. 3 changes will sync when you're back online.")
+        XCTAssertEqual(state.statusLine()?.text.hasPrefix("Offline · 3 changes waiting"), true)
     }
 
     func testDemoModeNeverQueues() async throws {

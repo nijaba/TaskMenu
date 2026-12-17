@@ -102,11 +102,13 @@ final class ForceOfflineTests: OfflineEditTestCase {
         XCTAssertTrue(relaunched.isOffline)
         XCTAssertNotNil(relaunched.savedTasksDate, "the saved copy is what is shown")
         XCTAssertEqual(relaunched.tasks.first { $0.id == "t1" }?.title, "Buy milk", "Google was not asked")
-        let savedAt = try XCTUnwrap(relaunched.savedTasksDate)
+        XCTAssertNotNil(relaunched.savedTasksDate)
+        XCTAssertNil(relaunched.errorMessage, "offline is a state, not an error")
+        XCTAssertEqual(relaunched.statusLine()?.kind, .offline)
         XCTAssertEqual(
-            relaunched.errorMessage,
-            AppState.offlineMessage(savedAt: savedAt, now: Date()),
-            "the strip says the tasks are a saved copy, as with no connection"
+            relaunched.statusLine()?.text.hasPrefix("Offline · showing tasks saved "),
+            true,
+            "the status line says the tasks are a saved copy, as with no connection"
         )
     }
 
@@ -122,7 +124,8 @@ final class ForceOfflineTests: OfflineEditTestCase {
         await waitUntil { await MainActor.run { relaunched.savedTasksDate == nil } }
 
         XCTAssertFalse(relaunched.isOffline)
-        XCTAssertNil(relaunched.errorMessage, "the saved-copy strip goes away")
+        XCTAssertNil(relaunched.errorMessage)
+        XCTAssertNil(relaunched.statusLine(), "the saved-copy line goes away")
         XCTAssertEqual(relaunched.tasks.first { $0.id == "t1" }?.title, "Changed on the web")
     }
 
