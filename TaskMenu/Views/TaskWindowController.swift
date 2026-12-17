@@ -28,6 +28,8 @@ final class TaskWindowController: NSWindowController {
     private(set) var preferredFrameSize: NSSize = .zero
     /// Zoomed to fill its screen. Internal so tests can set it.
     var isMaximized = false
+    /// Set while the window applies its own frame after a screen change.
+    private var isApplyingScreenFrame = false
 
     /// `frameAutosaveName` nil keeps the frame out of user defaults
     /// (`--testing-window`, tests). `contentSize` overrides a remembered frame.
@@ -75,6 +77,7 @@ final class TaskWindowController: NSWindowController {
             }
             panel.setFrameAutosaveName(frameAutosaveName)
         }
+        preferredFrameSize = panel.frame.size
         applyKeepOnTop()
         appStateObserver.observe { [appState] in
             _ = appState.windowKeepsOnTop
@@ -142,15 +145,49 @@ extension TaskWindowController {
         isMaximized: Bool,
         visibleFrame: NSRect
     ) -> NSRect {
-        current
+        if isMaximized {
+            return visibleFrame
+        }
+        let width = min(preferredSize.width, visibleFrame.width)
+        let height = min(preferredSize.height, visibleFrame.height)
+        // Keep the top-left corner where it landed, then pull the window
+        // fully onto the screen.
+        let top = min(max(current.maxY, visibleFrame.minY + height), visibleFrame.maxY)
+        let x = min(max(current.minX, visibleFrame.minX), visibleFrame.maxX - width)
+        return NSRect(x: x, y: top - height, width: width, height: height)
     }
 }
 
 extension TaskWindowController: NSWindowDelegate {
-    func windowDidChangeScreen(_ notification: Notification) {}
+    /// macOS may resize a window on its way to another screen; put back
+    /// the size the user chose, or fill the new screen when maximized.
+    func windowDidChangeScreen(_ notification: Notification) {
+        guard let window, let visibleFrame = window.screen?.visibleFrame else { return }
+        let target = Self.frameAfterScreenChange(
+            current: window.frame,
+            preferredSize: preferredFrameSize,
+            isMaximized: isMaximized,
+            visibleFrame: visibleFrame
+        )
+        guard target != window.frame else { return }
+        isApplyingScreenFrame = true
+        window.setFrame(target, display: true)
+        isApplyingScreenFrame = false
+    }
 
+    /// The green button or a title bar double-click: zooming to the screen's
+    /// standard frame maximizes, zooming back restores the user's frame.
     func windowShouldZoom(_ window: NSWindow, toFrame newFrame: NSRect) -> Bool {
-        true
+        let standard = window.screen?.visibleFrame ?? .zero
+        isMaximized = abs(newFrame.width - standard.width) < 1 && abs(newFrame.height - standard.height) < 1
+        return true
+    }
+
+    /// Only a drag by the user sets the size kept across screens.
+    func windowDidEndLiveResize(_ notification: Notification) {
+        guard let window, !isApplyingScreenFrame else { return }
+        isMaximized = false
+        preferredFrameSize = window.frame.size
     }
 
     func windowWillClose(_ notification: Notification) {
