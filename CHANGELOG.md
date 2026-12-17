@@ -46,6 +46,7 @@
 - Opening a task's editor no longer leaves a blank strip on the left of the popover or window, or pushes two side-by-side lists sideways: the editor fills its list's full width.
 
 ### Changed
+- A long task title wraps onto up to three lines in the task editor instead of scrolling sideways. Return in the title saves and closes the editor, and a pasted line break becomes a space.
 - The sort button is highlighted and names the current sort in its tooltip whenever a list isn't in plain My order.
 - Sign-in credentials are now stored per Google account in the Keychain, the groundwork for multiple accounts. Existing sign-ins move over automatically on first launch and nothing changes on screen.
 - Going back to a TaskMenu version from before this change asks you to sign in again.

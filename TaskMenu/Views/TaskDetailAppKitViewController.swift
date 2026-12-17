@@ -19,7 +19,7 @@ private enum TaskDetailViewMetrics {
 }
 
 @MainActor
-final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate {
+final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate, NSTextFieldDelegate {
     private let appState: AppState
     /// The pane this editor was pushed from; every read and mutation goes
     /// through it, so the second pane's editor never touches the first's list.
@@ -35,7 +35,7 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
 
     private let rootStack = NSStackView()
     /// Internal so tests can type into it before a save or move.
-    let titleField = NSTextField()
+    let titleField = TaskTitleField()
     private let notesTextView = NSTextView()
     private let notesPlaceholderLabel = TaskMenuAppKit.label(
         "Notes",
@@ -307,6 +307,10 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         titleField.font = .systemFont(ofSize: 13, weight: .medium)
         titleField.bezelStyle = .roundedBezel
         titleField.translatesAutoresizingMaskIntoConstraints = false
+        titleField.delegate = self
+        // Grows with the title, so it keeps its own height over the stack's.
+        titleField.setContentHuggingPriority(.required, for: .vertical)
+        titleField.setContentCompressionResistancePriority(.required, for: .vertical)
         fixWidthUnlessFilling(titleField)
     }
 
@@ -931,6 +935,23 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
             dueDateState.selection = dueDatePicker.dateValue
         }
         return dueDateState.applying(to: task)
+    }
+
+    /// The title stays one paragraph (#33): Return is Done, and the
+    /// line-break commands that would put a newline in it do nothing.
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+        guard control === titleField else { return false }
+        switch commandSelector {
+        case #selector(NSResponder.insertNewline(_:)):
+            saveTask()
+            return true
+        case #selector(NSResponder.insertLineBreak(_:)),
+             #selector(NSResponder.insertNewlineIgnoringFieldEditor(_:)),
+             #selector(NSResponder.insertParagraphSeparator(_:)):
+            return true
+        default:
+            return false
+        }
     }
 
     /// Internal so tests can save without clicking Done.
