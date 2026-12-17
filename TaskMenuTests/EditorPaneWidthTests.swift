@@ -74,7 +74,7 @@ final class EditorPaneWidthTests: XCTestCase {
 
     func testTheEditorFillsACompactWindow() async throws {
         let state = await WindowTestSupport.makeSignedInState(userDefaults: isolated.defaults)
-        let controller = await makeWindow(state: state, size: NSSize(width: 420, height: 560))
+        let controller = await makeWindow(state: state, size: NSSize(width: 520, height: 560))
         XCTAssertEqual(controller.layoutTier, .compact)
         let content = try XCTUnwrap(controller.window?.contentViewController)
         let list = try XCTUnwrap(WindowTestSupport.listControllers(in: content).first)
@@ -82,7 +82,7 @@ final class EditorPaneWidthTests: XCTestCase {
         list.presentTaskDetail(for: try firstOpenTask(in: state.primaryPane, state: state))
         await settleSlide(of: list, in: controller.window)
 
-        try assertEditorFills(list, x: 0, width: 420)
+        try assertEditorFills(list, x: 0, width: 520)
     }
 
     func testTheEditorInTheRightListStaysInTheRightHalf() async throws {

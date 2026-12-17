@@ -11,9 +11,13 @@ final class TaskLayoutTierTests: XCTestCase {
 
     func testWidthThresholds() {
         XCTAssertEqual(tier(160, 300), .tiny)
+        // Tiny reaches 480 pt, twice its first 240 pt, so a narrow
+        // window beside other apps keeps the short layout longer.
         XCTAssertEqual(tier(239, 500), .tiny)
-        XCTAssertEqual(tier(240, 500), .compact)
-        XCTAssertEqual(tier(320, 480), .compact)
+        XCTAssertEqual(tier(320, 480), .tiny)
+        XCTAssertEqual(tier(479, 500), .tiny)
+        XCTAssertEqual(tier(480, 500), .compact)
+        XCTAssertEqual(tier(520, 480), .compact)
         // Wide starts where the editor (320 pt) and a usable list fit side
         // by side; it was 480 before the editor came in.
         XCTAssertEqual(tier(559, 500), .compact)
@@ -24,23 +28,23 @@ final class TaskLayoutTierTests: XCTestCase {
     }
 
     func testAShortWindowIsTinyAtAnyWidth() {
-        XCTAssertEqual(tier(320, 199), .tiny)
-        XCTAssertEqual(tier(320, 200), .compact)
+        XCTAssertEqual(tier(500, 199), .tiny)
+        XCTAssertEqual(tier(500, 200), .compact)
         XCTAssertEqual(tier(1200, 150), .tiny)
     }
 
     func testLeavingTinyNeedsSixteenPointsMore() {
-        XCTAssertEqual(tier(250, 400, after: .tiny), .tiny)
-        XCTAssertEqual(tier(256, 400, after: .tiny), .compact)
-        XCTAssertEqual(tier(320, 210, after: .tiny), .tiny)
-        XCTAssertEqual(tier(320, 216, after: .tiny), .compact)
+        XCTAssertEqual(tier(490, 400, after: .tiny), .tiny)
+        XCTAssertEqual(tier(496, 400, after: .tiny), .compact)
+        XCTAssertEqual(tier(520, 210, after: .tiny), .tiny)
+        XCTAssertEqual(tier(520, 216, after: .tiny), .compact)
     }
 
     func testDroppingToTinyNeedsSixteenPointsLess() {
-        XCTAssertEqual(tier(230, 400, after: .compact), .compact)
-        XCTAssertEqual(tier(223, 400, after: .compact), .tiny)
-        XCTAssertEqual(tier(320, 190, after: .compact), .compact)
-        XCTAssertEqual(tier(320, 183, after: .compact), .tiny)
+        XCTAssertEqual(tier(470, 400, after: .compact), .compact)
+        XCTAssertEqual(tier(463, 400, after: .compact), .tiny)
+        XCTAssertEqual(tier(520, 190, after: .compact), .compact)
+        XCTAssertEqual(tier(520, 183, after: .compact), .tiny)
     }
 
     func testHysteresisBetweenTheWiderTiers() {

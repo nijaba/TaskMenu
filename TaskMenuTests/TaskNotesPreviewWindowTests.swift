@@ -44,7 +44,7 @@ final class TaskNotesPreviewWindowTests: XCTestCase {
         await resize(controller, to: NSSize(width: 200, height: 300))
         XCTAssertEqual(WindowTestSupport.listControllers(in: content).map(\.notesPreviewLineLimit), [0])
 
-        await resize(controller, to: NSSize(width: 400, height: 500))
+        await resize(controller, to: NSSize(width: 520, height: 500))
         XCTAssertEqual(WindowTestSupport.listControllers(in: content).map(\.notesPreviewLineLimit), [1])
 
         await resize(controller, to: NSSize(width: 700, height: 500))
