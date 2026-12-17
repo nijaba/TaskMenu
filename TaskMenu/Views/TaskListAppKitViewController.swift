@@ -489,6 +489,8 @@ final class TaskListAppKitViewController: NSViewController {
             }
             detail.hidesBackButton = true
             detail.fillsAvailableSpace = true
+            // Wide windows have room for five title lines (#33).
+            detail.titleField.maximumLines = 5
             addChild(detail)
             let detailView = detail.view
             detailView.translatesAutoresizingMaskIntoConstraints = false
