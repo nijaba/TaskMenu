@@ -15,6 +15,9 @@
 - Two lists in the window from 800 pt wide when side by side is on, each with its own list picker; with it off, the window keeps the wide layout.
 - Multi-select in the window: ⌘-click, ⇧-click and ⌘A. With two or more tasks selected, a bar offers Mark Done, Mark Not Done, Move to and Delete (one confirmation naming the count); in the tiny layout the same actions are in "…" and the right-click menu. Space marks the selection done or not done, Delete deletes it after confirming, and Escape clears it. When some tasks fail, the error says how many. The popover keeps single selection.
 
+### Fixed
+- Opening a task's editor no longer leaves a blank strip on the left of the popover or window, or pushes two side-by-side lists sideways: the editor fills its list's full width.
+
 ## v1.7.0 (2026-10-19)
 
 ### Added
