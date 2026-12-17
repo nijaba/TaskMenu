@@ -199,7 +199,7 @@ final class TaskWindowControllerTests: XCTestCase {
         let content = try XCTUnwrap(controller.window?.contentViewController)
         XCTAssertEqual(WindowTestSupport.listControllers(in: content).map(\.isTiny), [true])
 
-        await resize(controller, to: NSSize(width: 320, height: 500))
+        await resize(controller, to: NSSize(width: 520, height: 500))
         XCTAssertEqual(controller.layoutTier, .compact)
         XCTAssertEqual(WindowTestSupport.listControllers(in: content).map(\.isTiny), [false])
     }
@@ -208,7 +208,7 @@ final class TaskWindowControllerTests: XCTestCase {
         let state = await WindowTestSupport.makeSignedInState(userDefaults: isolated.defaults)
         let controller = makeController(state: state)
         controller.show()
-        await resize(controller, to: NSSize(width: 400, height: 500))
+        await resize(controller, to: NSSize(width: 520, height: 500))
         XCTAssertEqual(controller.layoutTier, .compact)
         let content = try XCTUnwrap(controller.window?.contentViewController)
         XCTAssertEqual(WindowTestSupport.listControllers(in: content).map(\.showsEditorBeside), [false])
@@ -253,7 +253,7 @@ final class TaskWindowControllerTests: XCTestCase {
         XCTAssertEqual(controller.layoutTier, .wide)
         XCTAssertEqual(WindowTestSupport.listControllers(in: content).map(\.showsEditorBeside), [true])
 
-        await resize(controller, to: NSSize(width: 400, height: 500))
+        await resize(controller, to: NSSize(width: 520, height: 500))
         XCTAssertEqual(controller.layoutTier, .compact)
         XCTAssertEqual(WindowTestSupport.listControllers(in: content).count, 1)
 
