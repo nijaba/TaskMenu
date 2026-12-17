@@ -235,6 +235,10 @@ final class TaskPopoverViewController: NSViewController {
             controllers.forEach(addChild)
             let paneRow = makePaneRow(controllers.map(\.view))
             rootStack.addArrangedSubview(paneRow)
+            // The stack's `.width` alignment only stretches at its low
+            // hugging priority, so a pane would shrink to a filling editor's
+            // narrower fitting width; pin the row to the full width instead.
+            paneRow.widthAnchor.constraint(equalTo: rootStack.widthAnchor).isActive = true
             if host == .popover {
                 let heightConstraint = paneRow.heightAnchor.constraint(equalToConstant: signedInContentHeight())
                 heightConstraint.isActive = true
