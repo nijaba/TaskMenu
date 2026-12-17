@@ -537,20 +537,16 @@ final class TaskPopoverViewController: NSViewController {
         self.errorStrip = strip
     }
 
-    private var syncStripStyle: PendingEditPresentation.StripStyle? {
-        guard !appState.isDemoMode else { return nil }
-        return PendingEditPresentation.stripStyle(
-            progress: appState.pendingEditSyncProgress,
-            queuedCount: appState.pendingEditCount,
-            conflictCount: appState.pendingEditConflicts.count
-        )
+    /// The status line for this host: the Tiny window gets the short wording.
+    private var statusLine: PendingEditPresentation.StatusLine? {
+        appState.statusLine(compact: host == .window && layoutTier.isTiny)
     }
 
-    /// The offline edit queue's strip, under the error strip: changes waiting
-    /// while offline, a determinate bar while they sync, or conflicts to
-    /// review.
+    /// The status line, under the error strip: offline (with the saved
+    /// copy's time and changes waiting), a determinate bar while syncing,
+    /// conflicts to review, or a sync that just finished.
     private func addSyncStripIfNeeded() {
-        guard let style = syncStripStyle, let message = appState.pendingEditStatusMessage else { return }
+        guard let line = statusLine else { return }
 
         let separator = NSBox()
         separator.boxType = .separator
@@ -569,16 +565,19 @@ final class TaskPopoverViewController: NSViewController {
 
         let symbolName: String
         let tint: NSColor
-        switch style {
+        switch line.kind {
         case .offline:
             symbolName = "icloud.slash"
             tint = .secondaryLabelColor
-        case .syncing:
+        case .waiting, .syncing:
             symbolName = "arrow.triangle.2.circlepath"
             tint = .secondaryLabelColor
         case .conflicts:
             symbolName = "exclamationmark.triangle.fill"
             tint = .systemOrange
+        case .synced:
+            symbolName = "checkmark.circle.fill"
+            tint = .systemGreen
         }
         let icon = NSImageView(image: TaskMenuAppKit.symbol(symbolName, pointSize: 11) ?? NSImage())
         icon.contentTintColor = tint
@@ -586,19 +585,17 @@ final class TaskPopoverViewController: NSViewController {
         stack.addArrangedSubview(icon)
 
         let label = TaskMenuAppKit.label(
-            message,
+            line.text,
             font: .systemFont(ofSize: NSFont.smallSystemFontSize),
-            color: style == .conflicts ? .labelColor : .secondaryLabelColor,
-            lines: 2
+            color: line.kind == .conflicts ? .labelColor : .secondaryLabelColor,
+            lines: 1
         )
-        label.toolTip = message
+        label.toolTip = line.text
         label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         stack.addArrangedSubview(label)
         stack.addArrangedSubview(TaskMenuAppKit.spacer())
 
-        var isSyncing = false
-        if case let .syncing(fraction) = style {
-            isSyncing = true
+        if case let .syncing(fraction) = line.kind {
             let bar = NSProgressIndicator()
             bar.style = .bar
             bar.isIndeterminate = false
@@ -611,19 +608,22 @@ final class TaskPopoverViewController: NSViewController {
             bar.setAccessibilityLabel("Sync progress")
             stack.addArrangedSubview(bar)
         }
-        if appState.pendingSignOut != nil {
+        switch line.action {
+        case .cancelSignOut:
             // "Sync and Sign Out" is waiting on this queue.
             let cancel = NSButton(title: "Cancel Sign Out", target: self, action: #selector(cancelPendingSignOut))
             cancel.bezelStyle = .rounded
             cancel.controlSize = .small
             cancel.setContentCompressionResistancePriority(.required, for: .horizontal)
             stack.addArrangedSubview(cancel)
-        } else if !isSyncing, !appState.pendingEditConflicts.isEmpty {
+        case .review:
             let review = NSButton(title: "Review", target: self, action: #selector(reviewConflicts))
             review.bezelStyle = .rounded
             review.controlSize = .small
             review.setContentCompressionResistancePriority(.required, for: .horizontal)
             stack.addArrangedSubview(review)
+        case nil:
+            break
         }
 
         rootStack.addArrangedSubview(strip)
@@ -682,7 +682,7 @@ final class TaskPopoverViewController: NSViewController {
         if appState.errorMessage != nil {
             height -= TaskMenuMetrics.errorStripHeight
         }
-        if syncStripStyle != nil, appState.pendingEditStatusMessage != nil {
+        if statusLine != nil {
             height -= TaskMenuMetrics.syncStripHeight
         }
         if appState.isDemoMode {
@@ -720,7 +720,7 @@ final class TaskPopoverViewController: NSViewController {
             _ = appState.reduceTransparency
             _ = appState.isLoading
             _ = appState.errorMessage
-            _ = appState.pendingEditStatusMessage
+            _ = appState.statusLine()
             _ = appState.pendingEditSyncProgress
             _ = appState.pendingEditConflicts.count
             _ = appState.pendingSignOut

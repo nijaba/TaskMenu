@@ -215,8 +215,6 @@ final class AppState {
             // Nothing was fetched while it was on: fetch now, as a launch
             // with a connection would.
             if !forcesOffline, isNetworkPathSatisfied, isSignedIn, !isDemoMode {
-                // The saved-copy strip it showed; a failed load sets it again.
-                errorMessage = nil
                 Task { [weak self] in
                     await self?.loadTaskLists()
                 }
@@ -281,27 +279,40 @@ final class AppState {
     /// Whether signing out must ask first, because unsynced changes would be lost.
     var requiresSignOutConfirmation: Bool { !isDemoMode && unsyncedChangeCount > 0 }
 
-    /// The strip text for the queue: a replay in progress, offline with
-    /// edits waiting, or conflicts to review. Nil when there is nothing to say.
-    var pendingEditStatusMessage: String? {
-        if let progress = pendingEditSyncProgress {
-            let current = min(progress.completed + 1, progress.total)
-            return "Syncing \(current) of \(progress.total) \(progress.total == 1 ? "change" : "changes")…"
+    /// The one status line under the list (offline, waiting, syncing,
+    /// conflicts, just synced); nil when there is nothing to say. `compact`
+    /// gives the Tiny window's short wording.
+    func statusLine(compact: Bool = false) -> PendingEditPresentation.StatusLine? {
+        guard isSignedIn, !isDemoMode else { return nil }
+        return PendingEditPresentation.statusLine(
+            isOffline: isOffline,
+            savedAt: savedTasksDate,
+            now: currentDate(),
+            queuedCount: pendingEdits.count,
+            progress: pendingEditSyncProgress,
+            conflictCount: pendingEditConflicts.count,
+            isSigningOut: pendingSignOut != nil,
+            justSynced: showsSyncedConfirmation,
+            compact: compact
+        )
+    }
+
+    /// How long "All changes synced" stays after the queue empties.
+    var syncedConfirmationDuration: Duration = .seconds(3)
+    /// True for `syncedConfirmationDuration` after a sync sends the last
+    /// queued change with no conflict left.
+    private(set) var showsSyncedConfirmation = false
+    private var syncedConfirmationTask: Task<Void, Never>?
+
+    private func showSyncedConfirmation() {
+        syncedConfirmationTask?.cancel()
+        showsSyncedConfirmation = true
+        let duration = syncedConfirmationDuration
+        syncedConfirmationTask = Task { [weak self] in
+            try? await Task.sleep(for: duration)
+            guard !Task.isCancelled else { return }
+            self?.showsSyncedConfirmation = false
         }
-        if !pendingEdits.isEmpty {
-            let count = pendingEdits.count
-            let changes = count == 1 ? "1 change will" : "\(count) changes will"
-            return isOffline
-                ? "Offline. \(changes) sync when you're back online."
-                : "\(count == 1 ? "1 change is" : "\(count) changes are") waiting to sync."
-        }
-        if !pendingEditConflicts.isEmpty {
-            let count = pendingEditConflicts.count
-            return count == 1
-                ? "1 change conflicts with an edit made elsewhere."
-                : "\(count) changes conflict with edits made elsewhere."
-        }
-        return nil
     }
 
     /// Whether edits go to the queue rather than straight to Google: offline,
@@ -1862,11 +1873,8 @@ final class AppState {
             }
         }
         // Debug "Force Offline": Google is not asked; the saved copy stays,
-        // with the strip a launch with no connection shows.
+        // with the status line a launch with no connection shows.
         if isPathForcedDown, !isDemoMode {
-            if let savedTasksDate {
-                errorMessage = Self.offlineMessage(savedAt: savedTasksDate, now: currentDate())
-            }
             return
         }
         if isMultiAccount {
@@ -2836,11 +2844,10 @@ final class AppState {
             case .networkError(let underlying):
                 // Later edits queue at once instead of waiting on a request
                 // that will fail too; a successful load clears this.
+                // Signed in, the status line says "Offline"; being offline
+                // is a state, not an error.
                 if isSignedIn, !isDemoMode {
                     lastRequestFailedOffline = true
-                }
-                if let savedTasksDate {
-                    errorMessage = Self.offlineMessage(savedAt: savedTasksDate, now: currentDate())
                 } else {
                     errorMessage = "Network error: \(underlying.localizedDescription)"
                 }
@@ -3148,16 +3155,6 @@ final class AppState {
     /// Awaits a debounced task cache save in flight (tests).
     func waitForTaskCacheSave() async {
         await taskCacheSaveTask?.value
-    }
-
-    /// The error strip text for a failed request while saved tasks are shown.
-    static func offlineMessage(savedAt: Date, now: Date, calendar: Calendar = .current) -> String {
-        let time = savedAt.formatted(date: .omitted, time: .shortened)
-        if calendar.isDate(savedAt, inSameDayAs: now) {
-            return "Offline. Showing tasks saved at \(time)."
-        }
-        let day = savedAt.formatted(date: .abbreviated, time: .omitted)
-        return "Offline. Showing tasks saved \(day), \(time)."
     }
 
     // MARK: - Offline edit queue
@@ -3535,6 +3532,9 @@ final class AppState {
         lastRequestFailedOffline = false
         pendingEditSyncProgress = nil
         replayServerTasks = [:]
+        if completed > 0, pendingEdits.isEmpty, pendingEditConflicts.isEmpty {
+            showSyncedConfirmation()
+        }
         if pendingSignOut != nil {
             await finishPendingSignOut()
             return
