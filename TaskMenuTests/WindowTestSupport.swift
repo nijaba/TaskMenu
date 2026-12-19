@@ -52,6 +52,29 @@ final class FakeActivationPolicy: ActivationPolicyControlling {
     }
 }
 
+/// Stands in for the window server: the test sets the front app's top
+/// window and calls `fire()` as macOS would on a change.
+@MainActor
+final class FakeFrontAppWindowProvider: FrontAppWindowProviding {
+    var frontWindow: NSRect?
+    private(set) var isObserving = false
+    private var onChange: (@MainActor () -> Void)?
+
+    func frontAppWindowFrame() -> NSRect? { frontWindow }
+
+    func startObserving(_ onChange: @escaping @MainActor () -> Void) {
+        isObserving = true
+        self.onChange = onChange
+    }
+
+    func stopObserving() {
+        isObserving = false
+        onChange = nil
+    }
+
+    func fire() { onChange?() }
+}
+
 /// Isolated defaults suite for one test.
 final class IsolatedDefaults {
     let suiteName = "dev.crazytan.TaskMenu.tests.window.\(UUID().uuidString)"

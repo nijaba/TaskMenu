@@ -705,7 +705,8 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
             contentSize: contentSize,
             // The menu bar app joins the Dock while the window is up;
             // `--testing-window` is a regular app throughout.
-            activationPolicy: TaskMenuApp.currentUIMode == .menuBar ? NSApp : nil
+            activationPolicy: TaskMenuApp.currentUIMode == .menuBar ? NSApp : nil,
+            frontWindowProvider: SystemFrontAppWindowProvider()
         )
         taskWindowController = controller
         return controller

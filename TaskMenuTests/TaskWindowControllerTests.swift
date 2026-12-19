@@ -42,6 +42,17 @@ final class TaskWindowControllerTests: XCTestCase {
         return controller
     }
 
+    private func makeController(state: AppState, frontWindows: FakeFrontAppWindowProvider) -> TaskWindowController {
+        let controller = TaskWindowController(
+            appState: state,
+            frameAutosaveName: nil,
+            contentSize: NSSize(width: 320, height: 480),
+            frontWindowProvider: frontWindows
+        )
+        controllers.append(controller)
+        return controller
+    }
+
     private func resize(_ controller: TaskWindowController, to size: NSSize) async {
         controller.window?.setContentSize(size)
         controller.window?.layoutIfNeeded()
@@ -173,6 +184,120 @@ final class TaskWindowControllerTests: XCTestCase {
         controller.show()
         controller.hide()
         XCTAssertEqual(controller.window?.isVisible, false)
+    }
+
+    // MARK: - Maximized windows of other apps
+
+    func testStepsBehindAMaximizedWindowOfTheAppInFrontAndFloatsAgainAfter() throws {
+        let frontWindows = FakeFrontAppWindowProvider()
+        let controller = makeController(
+            state: WindowTestSupport.makeState(userDefaults: isolated.defaults),
+            frontWindows: frontWindows
+        )
+        controller.show()
+        let panel = try XCTUnwrap(controller.window as? NSPanel)
+        let visible = try XCTUnwrap(panel.screen?.visibleFrame)
+        XCTAssertTrue(frontWindows.isObserving)
+        XCTAssertEqual(panel.level, .floating)
+
+        // Another app comes forward maximized: the window goes behind it.
+        frontWindows.frontWindow = visible
+        frontWindows.fire()
+        XCTAssertTrue(controller.isBehindMaximizedWindow)
+        XCTAssertEqual(panel.level, .normal)
+        XCTAssertFalse(panel.isFloatingPanel)
+        XCTAssertTrue(panel.isVisible)
+
+        // That window is made smaller (or TaskMenu comes forward): float again.
+        frontWindows.frontWindow = NSRect(x: visible.minX, y: visible.minY, width: visible.width / 2, height: visible.height)
+        frontWindows.fire()
+        XCTAssertFalse(controller.isBehindMaximizedWindow)
+        XCTAssertEqual(panel.level, .floating)
+
+        frontWindows.frontWindow = visible
+        frontWindows.fire()
+        frontWindows.frontWindow = nil
+        frontWindows.fire()
+        XCTAssertEqual(panel.level, .floating)
+    }
+
+    func testWithKeepOnTopOffNothingIsWatched() throws {
+        let state = WindowTestSupport.makeState(userDefaults: isolated.defaults)
+        state.windowKeepsOnTop = false
+        let frontWindows = FakeFrontAppWindowProvider()
+        let controller = makeController(state: state, frontWindows: frontWindows)
+        controller.show()
+        XCTAssertFalse(frontWindows.isObserving)
+        frontWindows.frontWindow = try XCTUnwrap(controller.window?.screen?.visibleFrame)
+        controller.refreshFrontWindowState()
+        XCTAssertFalse(controller.isBehindMaximizedWindow)
+        XCTAssertEqual(controller.window?.level, .normal)
+    }
+
+    func testHidingClosingOrTurningOffKeepOnTopStopsWatchingAndResets() async throws {
+        let state = WindowTestSupport.makeState(userDefaults: isolated.defaults)
+        let frontWindows = FakeFrontAppWindowProvider()
+        let controller = makeController(state: state, frontWindows: frontWindows)
+        XCTAssertFalse(frontWindows.isObserving, "Nothing is watched before the window shows")
+
+        controller.show()
+        frontWindows.frontWindow = try XCTUnwrap(controller.window?.screen?.visibleFrame)
+        frontWindows.fire()
+        XCTAssertTrue(controller.isBehindMaximizedWindow)
+
+        controller.hide()
+        XCTAssertFalse(frontWindows.isObserving)
+        XCTAssertFalse(controller.isBehindMaximizedWindow)
+        XCTAssertEqual(controller.window?.level, .floating)
+
+        controller.show()
+        XCTAssertTrue(controller.isBehindMaximizedWindow, "Showing checks the app in front at once")
+        state.windowKeepsOnTop = false
+        await WindowTestSupport.settle()
+        XCTAssertFalse(frontWindows.isObserving)
+        XCTAssertFalse(controller.isBehindMaximizedWindow)
+        XCTAssertEqual(controller.window?.level, .normal)
+
+        state.windowKeepsOnTop = true
+        await WindowTestSupport.settle()
+        XCTAssertTrue(frontWindows.isObserving)
+        controller.window?.performClose(nil)
+        XCTAssertFalse(frontWindows.isObserving)
+    }
+
+    func testOnlyANearlyFullScreenWindowCountsAsMaximized() {
+        let visible = NSRect(x: 0, y: 0, width: 1512, height: 944)
+        XCTAssertTrue(TaskWindowController.frontWindowFillsScreen(visible, visibleFrame: visible))
+        // Zoomed past the edges, or tiled with macOS's margins.
+        XCTAssertTrue(TaskWindowController.frontWindowFillsScreen(visible.insetBy(dx: -20, dy: -20), visibleFrame: visible))
+        XCTAssertTrue(TaskWindowController.frontWindowFillsScreen(visible.insetBy(dx: 8, dy: 8), visibleFrame: visible))
+        // Half-screen tile, a big but ordinary window, none, another screen.
+        XCTAssertFalse(TaskWindowController.frontWindowFillsScreen(
+            NSRect(x: 0, y: 0, width: 756, height: 944), visibleFrame: visible))
+        XCTAssertFalse(TaskWindowController.frontWindowFillsScreen(
+            NSRect(x: 100, y: 100, width: 1200, height: 700), visibleFrame: visible))
+        XCTAssertFalse(TaskWindowController.frontWindowFillsScreen(nil, visibleFrame: visible))
+        XCTAssertFalse(TaskWindowController.frontWindowFillsScreen(
+            NSRect(x: 1512, y: 0, width: 1920, height: 1080), visibleFrame: visible))
+    }
+
+    func testWindowServerBoundsBecomeAppKitFrames() {
+        // Top-left origin, y down, from the primary screen's top edge.
+        XCTAssertEqual(
+            SystemFrontAppWindowProvider.appKitFrame(
+                windowServerBounds: CGRect(x: 0, y: 25, width: 1512, height: 957),
+                primaryScreenHeight: 982
+            ),
+            NSRect(x: 0, y: 0, width: 1512, height: 957)
+        )
+        // A screen above the primary one has negative window-server y.
+        XCTAssertEqual(
+            SystemFrontAppWindowProvider.appKitFrame(
+                windowServerBounds: CGRect(x: 200, y: -1080, width: 1920, height: 1080),
+                primaryScreenHeight: 982
+            ),
+            NSRect(x: 200, y: 982, width: 1920, height: 1080)
+        )
     }
 
     // MARK: - Layout

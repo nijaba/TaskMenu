@@ -3,7 +3,8 @@ import AppKit
 /// The opt-in resizable task window, opened from the popover's "…" >
 /// Open in Window or the global shortcut. A panel so it can float above
 /// other apps without the app needing a Dock icon; it shows on every Space
-/// except other apps' full-screen ones,
+/// except other apps' full-screen ones, steps behind another app's
+/// maximized window while that app is in front,
 /// remembers its frame, and picks a layout tier from its size. The popover
 /// is unchanged and keeps working alongside it.
 @MainActor
@@ -20,6 +21,13 @@ final class TaskWindowController: NSWindowController {
     private let appStateObserver = TaskMenuAppStateObserver()
     /// nil in `--testing-window`, which is a regular app throughout.
     private let activationPolicy: (any ActivationPolicyControlling)?
+    /// nil in tests that don't exercise it: the window then always floats
+    /// while Keep on Top is on.
+    private let frontWindowProvider: (any FrontAppWindowProviding)?
+    private var isObservingFrontWindow = false
+    /// Keep on Top is on, but another app in front has a maximized window
+    /// on this window's screen, so the window waits behind it at normal level.
+    private(set) var isBehindMaximizedWindow = false
     /// The app launches menu-bar-only.
     private var appliedPolicy: NSApplication.ActivationPolicy = .accessory
     /// Runs when the window closes; `--window-size` quits with it.
@@ -38,10 +46,12 @@ final class TaskWindowController: NSWindowController {
         appState: AppState,
         frameAutosaveName: String? = TaskWindowController.defaultFrameAutosaveName,
         contentSize: NSSize? = nil,
-        activationPolicy: (any ActivationPolicyControlling)? = nil
+        activationPolicy: (any ActivationPolicyControlling)? = nil,
+        frontWindowProvider: (any FrontAppWindowProviding)? = nil
     ) {
         self.appState = appState
         self.activationPolicy = activationPolicy
+        self.frontWindowProvider = frontWindowProvider
         taskViewController = TaskPopoverViewController(
             appState: appState,
             host: .window,
@@ -87,6 +97,7 @@ final class TaskWindowController: NSWindowController {
         } onChange: { [weak self] in
             self?.applyKeepOnTop()
             self?.updateActivationPolicy()
+            self?.updateFrontWindowObservation()
         }
     }
 
@@ -102,6 +113,7 @@ final class TaskWindowController: NSWindowController {
         window?.makeKeyAndOrderFront(nil)
         updateActivationPolicy()
         NSApp.activate(ignoringOtherApps: true)
+        updateFrontWindowObservation()
     }
 
     /// The global shortcut: hides the window when it is in front and
@@ -109,6 +121,7 @@ final class TaskWindowController: NSWindowController {
     func hide() {
         window?.orderOut(nil)
         updateActivationPolicy()
+        updateFrontWindowObservation()
     }
 
     func toggleVisibility() {
@@ -134,8 +147,65 @@ final class TaskWindowController: NSWindowController {
 
     private func applyKeepOnTop() {
         guard let panel = window as? NSPanel else { return }
-        panel.isFloatingPanel = appState.windowKeepsOnTop
-        panel.level = appState.windowKeepsOnTop ? .floating : .normal
+        let floats = appState.windowKeepsOnTop && !isBehindMaximizedWindow
+        panel.isFloatingPanel = floats
+        panel.level = floats ? .floating : .normal
+    }
+
+    /// Watches the app in front only while the window is up and kept on top.
+    private func updateFrontWindowObservation(windowIsClosing: Bool = false) {
+        guard let frontWindowProvider else { return }
+        let shouldObserve = !windowIsClosing && appState.windowKeepsOnTop && window?.isVisible == true
+        if shouldObserve, !isObservingFrontWindow {
+            isObservingFrontWindow = true
+            frontWindowProvider.startObserving { [weak self] in
+                self?.refreshFrontWindowState()
+            }
+        } else if !shouldObserve, isObservingFrontWindow {
+            isObservingFrontWindow = false
+            frontWindowProvider.stopObserving()
+        }
+        refreshFrontWindowState()
+    }
+
+    /// Steps behind another app's maximized window, and floats again once
+    /// that window is gone, smaller, on another screen, or no longer in front.
+    func refreshFrontWindowState() {
+        guard let window else { return }
+        let isBehind: Bool
+        if isObservingFrontWindow, let visibleFrame = window.screen?.visibleFrame {
+            isBehind = Self.frontWindowFillsScreen(
+                frontWindowProvider?.frontAppWindowFrame(),
+                visibleFrame: visibleFrame
+            )
+        } else {
+            isBehind = false
+        }
+        guard isBehind != isBehindMaximizedWindow else { return }
+        isBehindMaximizedWindow = isBehind
+        applyKeepOnTop()
+        guard window.isVisible else { return }
+        if isBehind {
+            window.orderBack(nil)
+        } else {
+            window.orderFrontRegardless()
+        }
+    }
+}
+
+extension TaskWindowController {
+    /// Share of the screen's visible area a window must cover to count as
+    /// maximized; below 1 so the gaps macOS leaves around tiled ("Fill")
+    /// windows still count, well above a half-screen tile.
+    static let maximizedCoverage: CGFloat = 0.9
+
+    /// Whether `frontWindow` covers (nearly) all of the screen whose visible
+    /// area is `visibleFrame`.
+    static func frontWindowFillsScreen(_ frontWindow: NSRect?, visibleFrame: NSRect) -> Bool {
+        guard let frontWindow, visibleFrame.width > 0, visibleFrame.height > 0 else { return false }
+        let overlap = frontWindow.intersection(visibleFrame)
+        guard !overlap.isNull else { return false }
+        return overlap.width * overlap.height >= maximizedCoverage * visibleFrame.width * visibleFrame.height
     }
 }
 
@@ -195,6 +265,7 @@ extension TaskWindowController: NSWindowDelegate {
 
     func windowWillClose(_ notification: Notification) {
         updateActivationPolicy(windowIsClosing: true)
+        updateFrontWindowObservation(windowIsClosing: true)
         onClose?()
     }
 }
