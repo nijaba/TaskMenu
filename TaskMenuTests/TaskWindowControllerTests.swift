@@ -83,6 +83,9 @@ final class TaskWindowControllerTests: XCTestCase {
         XCTAssertTrue(panel.collectionBehavior.contains(.canJoinAllSpaces))
         // Every Space, but not over another app's full-screen window.
         XCTAssertFalse(panel.collectionBehavior.contains(.fullScreenAuxiliary))
+        // Without it, a window first shown while the app is menu-bar-only
+        // still lands on another app's full-screen Space, in front.
+        XCTAssertTrue(panel.collectionBehavior.contains(.fullScreenNone))
         XCTAssertEqual(panel.contentMinSize, NSSize(width: 160, height: 120))
         XCTAssertEqual(TaskWindowController.minimumContentSize, NSSize(width: 160, height: 120))
     }
