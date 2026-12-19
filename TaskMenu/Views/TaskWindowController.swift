@@ -73,8 +73,10 @@ final class TaskWindowController: NSWindowController {
         panel.becomesKeyOnlyIfNeeded = false
         panel.tabbingMode = .disallowed
         // Every Space, but not another app's full-screen Space:
-        // `.fullScreenAuxiliary` would put it over full-screen apps.
-        panel.collectionBehavior = [.canJoinAllSpaces]
+        // `.fullScreenAuxiliary` would put it over full-screen apps, and
+        // without `.fullScreenNone` a window first shown while the app is
+        // menu-bar-only still lands there, in front.
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenNone]
         panel.contentViewController = taskViewController
         panel.contentMinSize = Self.minimumContentSize
         panel.setContentSize(contentSize ?? Self.defaultContentSize)
