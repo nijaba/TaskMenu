@@ -152,6 +152,7 @@
 		B32A3A7CDC535B1C6FC58149 /* TaskWidgetSnapshotStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 972B748146757028469FF725 /* TaskWidgetSnapshotStore.swift */; };
 		B37B5F5EE1FEA0A42601AD3B /* PendingEditStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 422283FB4B2145D6C4BCCA83 /* PendingEditStoreTests.swift */; };
 		B4227F8E90C484F324C235C1 /* GitHubUpdateCheckerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C007468F67DCAC110FDF650 /* GitHubUpdateCheckerTests.swift */; };
+		B42DA9E3A811009D62081A25 /* FrontAppWindowProviding.swift in Sources */ = {isa = PBXBuildFile; fileRef = 88980BD3906E3C093A37494E /* FrontAppWindowProviding.swift */; };
 		B433C658377AD3F4763FED0A /* TaskListControlsAppKitViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2C84C4C64E2BF982920144CA /* TaskListControlsAppKitViews.swift */; };
 		B5B5007480282BD72B03AE6F /* PendingMarkerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 23F4E98DD803DBE92AE82B7B /* PendingMarkerTests.swift */; };
 		B61CD29234DA4B651035ADC6 /* SettingsAccountsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3E65D6F728019C5A7BDACFC /* SettingsAccountsTests.swift */; };
@@ -375,6 +376,7 @@
 		85062E7D51749F3ED4FD688D /* AppKitTaskUIHelpers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppKitTaskUIHelpers.swift; sourceTree = "<group>"; };
 		853ADF29EA8204138C7339D9 /* GlobalShortcutTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GlobalShortcutTests.swift; sourceTree = "<group>"; };
 		858CBCC3AB50BD354357FABD /* SavedViewSortExtrasTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SavedViewSortExtrasTests.swift; sourceTree = "<group>"; };
+		88980BD3906E3C093A37494E /* FrontAppWindowProviding.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FrontAppWindowProviding.swift; sourceTree = "<group>"; };
 		8AAC55266AD5B48E29DAACA8 /* TinyTierTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TinyTierTests.swift; sourceTree = "<group>"; };
 		8C8C52C19BDA6F8F2D3C638F /* AppIcon.svg */ = {isa = PBXFileReference; path = AppIcon.svg; sourceTree = "<group>"; };
 		8CAC99E99AA4AF44256C22B1 /* AccountAppearanceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountAppearanceTests.swift; sourceTree = "<group>"; };
@@ -525,6 +527,7 @@
 				A30E66C712466972C3FF196D /* ActivationPolicyControlling.swift */,
 				AF63E40796A8FC75FE2DFE46 /* DemoTasksAPI.swift */,
 				B39705E088F29F844C149617 /* DueDateNotificationService.swift */,
+				88980BD3906E3C093A37494E /* FrontAppWindowProviding.swift */,
 				3FC8DA7EF5FEF032B81469A3 /* GitHubUpdateChecker.swift */,
 				16DD1F978B33570AACB3D015 /* GlobalHotKeyService.swift */,
 				22BBBDC78573FEE9DAE9099D /* GoogleAccountKeychain.swift */,
@@ -887,6 +890,7 @@
 				4C4A40DBCD2948E2FC0F1F3A /* DateFormatting.swift in Sources */,
 				D97593DA719D2F2D6FDEEDE5 /* DemoTasksAPI.swift in Sources */,
 				B8593A4B6220752FE803BAF3 /* DueDateNotificationService.swift in Sources */,
+				B42DA9E3A811009D62081A25 /* FrontAppWindowProviding.swift in Sources */,
 				C4D74AEE4D4E0555EA0336A2 /* GitHubUpdateChecker.swift in Sources */,
 				A20F742E2CCD256AA91EC76F /* GlobalHotKeyService.swift in Sources */,
 				2B86FE139945B12F065E26ED /* GlobalShortcut.swift in Sources */,
