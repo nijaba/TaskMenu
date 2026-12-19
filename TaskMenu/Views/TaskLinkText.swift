@@ -236,12 +236,28 @@ extension TaskAppLinkConfirmation {
     @MainActor
     static func askWithAlert(_ confirmation: TaskAppLinkConfirmation) -> Bool {
         let alert = makeAlert(for: confirmation)
+        let cancel = alert.buttons.first
+        // Return is Cancel's key equivalent, so NSAlert no longer gives it
+        // Escape; catch Escape while the alert runs so it cancels too.
+        let monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            filterAlertKey(event) { cancel?.performClick(nil) }
+        }
+        defer { monitor.map(NSEvent.removeMonitor) }
         NSApp.activate()
         return alert.runModal() == .alertSecondButtonReturn
     }
 
+    /// Swallows Escape and calls `onEscape`; passes every other key through.
+    @MainActor
+    static func filterAlertKey(_ event: NSEvent, onEscape: () -> Void) -> NSEvent? {
+        guard event.type == .keyDown, event.keyCode == 53 else { return event }
+        onEscape()
+        return nil
+    }
+
     /// "Open this link in Claude?" with the full URL and the app's icon.
-    /// Cancel is the default button (Return cancels), so only
+    /// Cancel is the default button (Return cancels, and `askWithAlert` makes
+    /// Escape cancel too), so only
     /// a deliberate click on "Open in Claude" hands the link to the app.
     @MainActor
     static func makeAlert(for confirmation: TaskAppLinkConfirmation) -> NSAlert {

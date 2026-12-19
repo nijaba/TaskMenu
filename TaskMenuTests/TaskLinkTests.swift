@@ -437,6 +437,24 @@ final class TaskLinkTests: XCTestCase {
         XCTAssertEqual(alert.buttons.last?.keyEquivalent, "", "opening takes a click")
     }
 
+    @MainActor
+    func testEscapeCancelsTheConfirmationAndOtherKeysPassThrough() throws {
+        func key(_ characters: String, _ keyCode: UInt16) throws -> NSEvent {
+            try XCTUnwrap(NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0,
+                context: nil, characters: characters, charactersIgnoringModifiers: characters,
+                isARepeat: false, keyCode: keyCode
+            ))
+        }
+        var cancelled = 0
+        XCTAssertNil(TaskAppLinkConfirmation.filterAlertKey(try key("\u{1b}", 53)) { cancelled += 1 })
+        XCTAssertEqual(cancelled, 1, "Escape presses Cancel")
+
+        let returnKey = try key("\r", 36)
+        XCTAssertTrue(TaskAppLinkConfirmation.filterAlertKey(returnKey) { cancelled += 1 } === returnKey)
+        XCTAssertEqual(cancelled, 1, "Return is left to the default button (Cancel)")
+    }
+
     // MARK: - Helpers
 
     /// A one-row task list ("Docs https://example.com/a") hosted in a window,
