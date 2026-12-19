@@ -42,6 +42,7 @@
 - The sort button is highlighted and names the current sort in its tooltip whenever a list isn't in plain My order.
 
 ### Fixed
+- With Keep on Top on, the task window no longer covers another app's maximized window (zoomed with the green button, a title bar double-click, or tiled to Fill). While that app is in front, the window waits behind it; it floats again when you switch to another app, make that window smaller, or bring TaskMenu forward with the shortcut or a click.
 - Settings keeps its scroll position when you change a setting instead of jumping back to the top.
 - Links in task titles no longer block dragging a row by its link text, and double-clicking a link no longer opens the task editor.
 - Subtasks shown in a task's edit screen can now be edited: clicking one opens its own editor, and Back returns to the parent task (#15).
