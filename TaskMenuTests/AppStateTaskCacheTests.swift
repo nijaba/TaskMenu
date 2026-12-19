@@ -276,6 +276,38 @@ final class AppStateTaskCacheTests: XCTestCase {
     }
 
     // MARK: - Offline message
+
+    /// Renaming and deleting a list save the offline copy again, so the next
+    /// offline launch shows the new name and not the deleted list. The
+    /// deleted list is shown in no pane, so no reload saves it for them.
+    func testRenamingAndDeletingAListKeepTheSavedCopyInStep() async {
+        signIn()
+        api = SwitchableTasksAPI(
+            taskLists: [makeList("list1", "Inbox"), makeList("list2", "Work"), makeList("list3", "Errands")],
+            tasksByListID: [
+                "list1": [makeTask("t1", "Server task")],
+                "list3": [makeTask("e1", "Errand")],
+            ]
+        )
+        let state = makeState()
+        await state.loadTaskLists()
+        await state.selectList("list3")
+        await state.selectList("list1")
+        await waitUntil { self.cacheStore.snapshot?.tasksByListID["list3"] != nil }
+
+        let renamed = await state.renameTaskList("list2", to: "Projects")
+        let deleted = await state.deleteTaskList("list3")
+        XCTAssertTrue(renamed)
+        XCTAssertTrue(deleted)
+        await waitUntil { self.cacheStore.snapshot?.taskLists.map(\.id) == ["list1", "list2"] }
+
+        XCTAssertEqual(cacheStore.snapshot?.taskLists.map(\.title), ["Inbox", "Projects"])
+        XCTAssertNil(cacheStore.snapshot?.tasksByListID["list3"])
+
+        await api.setOffline(true)
+        let relaunched = makeState()
+        XCTAssertEqual(relaunched.taskLists.map(\.title), ["Inbox", "Projects"])
+    }
 }
 
 /// Records saves and clears without touching disk.
@@ -324,6 +356,19 @@ private actor SwitchableTasksAPI: TasksAPIProtocol {
         listTaskListsCallCount += 1
         try failIfOffline()
         return taskLists
+    }
+
+    func renameTaskList(listId: String, title: String) async throws -> TaskList {
+        try failIfOffline()
+        guard let index = taskLists.firstIndex(where: { $0.id == listId }) else { throw APIError.serverError(404, nil) }
+        taskLists[index].title = title
+        return taskLists[index]
+    }
+
+    func deleteTaskList(listId: String) async throws {
+        try failIfOffline()
+        taskLists.removeAll { $0.id == listId }
+        tasksByListID[listId] = nil
     }
 
     func createTaskList(title: String) async throws -> TaskList {

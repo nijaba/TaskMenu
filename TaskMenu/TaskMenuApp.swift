@@ -214,7 +214,7 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
         let userDefaults = UserDefaults(suiteName: suiteName) ?? .standard
         userDefaults.removePersistentDomain(forName: suiteName)
 
-        let isCapture = TaskMenuApp.captureScreen != nil
+        let isCapture = TaskMenuApp.captureScreen(arguments: arguments) != nil
         // `--offline` opens on the seeded lists as a saved task cache from 25
         // minutes ago, with every Google call failing as if there were no
         // connection, so the offline launch can be seen and captured.
@@ -830,6 +830,7 @@ private final class TestingWindowAccountProvider: GoogleAccountProviding {
 private struct NoOpDueDateNotificationService: DueDateNotificationServicing {
     func syncNotifications(for tasks: [TaskItem], in list: TaskList, accountName: String?) async {}
     func removeNotifications(forTaskIDs taskIDs: [String], inListID listID: String) async {}
+    func removeNotifications(forListID listID: String) async {}
     func removeAllNotifications() async {}
 }
 
@@ -964,6 +965,26 @@ private actor TestingWindowTasksAPI: TasksAPIProtocol {
         lists.append(list)
         tasksByListID[list.id] = []
         return list
+    }
+
+    func renameTaskList(listId: String, title: String) async throws -> TaskList {
+        guard let index = lists.firstIndex(where: { $0.id == listId }) else {
+            throw APIError.serverError(404, "List not found")
+        }
+        lists[index].title = title
+        return lists[index]
+    }
+
+    /// Refuses the first list the way Google refuses the default one.
+    func deleteTaskList(listId: String) async throws {
+        guard lists.first?.id != listId else {
+            throw APIError.serverError(400, "The default list can't be deleted")
+        }
+        guard lists.contains(where: { $0.id == listId }) else {
+            throw APIError.serverError(404, "List not found")
+        }
+        lists.removeAll { $0.id == listId }
+        tasksByListID[listId] = nil
     }
 
     func listTasks(listId: String, showCompleted: Bool, showHidden: Bool) async throws -> [TaskItem] {
@@ -1111,6 +1132,16 @@ private actor QueueTestingWindowTasksAPI: TasksAPIProtocol {
         return try await inner.createTaskList(title: title)
     }
 
+    func renameTaskList(listId: String, title: String) async throws -> TaskList {
+        try await write()
+        return try await inner.renameTaskList(listId: listId, title: title)
+    }
+
+    func deleteTaskList(listId: String) async throws {
+        try await write()
+        try await inner.deleteTaskList(listId: listId)
+    }
+
     func listTasks(listId: String, showCompleted: Bool, showHidden: Bool) async throws -> [TaskItem] {
         try checkOnline()
         return try await inner.listTasks(listId: listId, showCompleted: showCompleted, showHidden: showHidden).map(stamped)
@@ -1207,6 +1238,8 @@ private actor OfflineTestingWindowTasksAPI: TasksAPIProtocol {
 
     func listTaskLists() async throws -> [TaskList] { throw offline() }
     func createTaskList(title: String) async throws -> TaskList { throw offline() }
+    func renameTaskList(listId: String, title: String) async throws -> TaskList { throw offline() }
+    func deleteTaskList(listId: String) async throws { throw offline() }
     func listTasks(listId: String, showCompleted: Bool, showHidden: Bool) async throws -> [TaskItem] { throw offline() }
     func createTask(listId: String, title: String, notes: String?, due: String?, parentId: String?) async throws -> TaskItem {
         throw offline()

@@ -405,6 +405,8 @@ final class TaskWidgetSavedViewTests: XCTestCase {
             self.rejects = rejects
         }
         func listTaskLists() async throws -> [TaskList] { [] }
+        func renameTaskList(listId: String, title: String) async throws -> TaskList { throw URLError(.badServerResponse) }
+        func deleteTaskList(listId: String) async throws { throw URLError(.badServerResponse) }
         func createTaskList(title: String) async throws -> TaskList { throw URLError(.badServerResponse) }
         func listTasks(listId: String, showCompleted: Bool, showHidden: Bool) async throws -> [TaskItem] {
             fetched.append(listId)

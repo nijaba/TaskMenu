@@ -18,6 +18,13 @@ final class TaskListAppKitViewController: NSViewController {
     private var addingSubtaskParentID: String?
     /// Whether the header shows the inline new-list field instead of the picker.
     private var isComposingNewList = false
+    /// Whether the header shows the inline field renaming the pane's list.
+    private var isRenamingList = false
+    /// The list whose deletion the header is asking to confirm.
+    private var deleteConfirmation: TaskListDeletionSummary?
+    /// Set while the task count is fetched before asking, so a second
+    /// request does not start another fetch.
+    private var isFetchingDeletionSummary = false
 
     /// Tiny tier of the resizable window: no filter, no quick add, shorter
     /// rows. The popover never sets it.
@@ -167,7 +174,19 @@ final class TaskListAppKitViewController: NSViewController {
     private var listLeadingConstraint: NSLayoutConstraint?
     private var detailLeadingConstraint: NSLayoutConstraint?
     private var isTransitioningDetail = false
+    /// Whether to skip slide motion. Tests replace it; the app follows the
+    /// Reduce Motion accessibility setting.
+    var prefersReducedMotion: () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+    /// Dismissals asked for while a slide ran, run in order once it ends.
+    /// Each re-checks that its page is still the open one, so one whose
+    /// page has gone meanwhile does nothing.
+    private var pendingDismissals: [@MainActor () -> Void] = []
+    /// Internal (read-only) so tests can tell how many dismissals wait.
+    var pendingDismissalCount: Int { pendingDismissals.count }
     private var hasPresentedCaptureDetail = false
+    /// What had focus on the list page when the editor was pushed, given
+    /// focus back when the editor closes while focus is inside it.
+    private weak var listFocusBeforeDetail: NSView?
 
     /// How far the list page parallax-slides behind an incoming detail page.
     private static let listParallaxFactor: CGFloat = 0.3
@@ -233,6 +252,8 @@ final class TaskListAppKitViewController: NSViewController {
     override func viewDidDisappear() {
         super.viewDidDisappear()
         closeNewListComposer()
+        closeRenameField()
+        closeDeleteConfirmation()
     }
 
     private func configureControls() {
@@ -279,6 +300,26 @@ final class TaskListAppKitViewController: NSViewController {
         }
         headerView.onCancelNewList = { [weak self] in
             self?.closeNewListComposer()
+            self?.quickAddView.focusField()
+        }
+        headerView.onBeginRenameList = { [weak self] in
+            self?.openRenameField()
+        }
+        headerView.onCommitRenameList = { [weak self] title in
+            self?.commitRename(title: title)
+        }
+        headerView.onCancelRenameList = { [weak self] in
+            self?.closeRenameField()
+            self?.quickAddView.focusField()
+        }
+        headerView.onRequestDeleteList = { [weak self] in
+            self?.requestDeleteConfirmation()
+        }
+        headerView.onConfirmDeleteList = { [weak self] in
+            self?.confirmDelete()
+        }
+        headerView.onCancelDeleteList = { [weak self] in
+            self?.closeDeleteConfirmation()
             self?.quickAddView.focusField()
         }
         headerView.onSelectView = { [weak self] id in
@@ -762,12 +803,21 @@ final class TaskListAppKitViewController: NSViewController {
             closeAddSubtaskField()
             renderListContent()
         }
-        // Same for the header's new-list field.
+        // Same for the header's new-list and rename fields, and a pending
+        // delete question.
         closeNewListComposer()
+        closeRenameField()
+        closeDeleteConfirmation()
+        listFocusBeforeDetail = Self.focusedView(in: listPageView)
 
+        // Only the editor that is still on screen may close itself: a save
+        // landing after a newer editor opened must leave that one alone.
+        weak var openedDetail: TaskDetailAppKitViewController?
         let detail = TaskDetailAppKitViewController(appState: appState, pane: pane, task: task) { [weak self] in
-            self?.dismissTaskDetail()
+            guard let self, let openedDetail, self.detailPage === openedDetail else { return }
+            self.dismissTaskDetail()
         }
+        openedDetail = detail
         detail.onOpenSubtask = { [weak self] child in
             self?.presentSubtaskDetail(for: child)
         }
@@ -830,19 +880,30 @@ final class TaskListAppKitViewController: NSViewController {
                 self.detailLeadingConstraint?.constant = 0
                 self.listPageView.isHidden = true
                 self.isTransitioningDetail = false
+                self.runPendingDismissals()
             }
         })
     }
 
-    /// Pops the edit screen and slides the list page back into place.
+    /// Pops the edit screen and slides the list page back into place. A
+    /// save can land within a slide (demo mode, a fast response), so a pop
+    /// asked for meanwhile waits for the slide instead of being dropped,
+    /// which would leave the editor stuck in its closing state.
     private func dismissTaskDetail() {
-        guard let detail = detailPage, !isTransitioningDetail else { return }
+        guard let detail = detailPage else { return }
+        guard !isTransitioningDetail else {
+            pendingDismissals.append { [weak self, weak detail] in
+                guard let self, let detail, self.detailPage === detail else { return }
+                self.dismissTaskDetail()
+            }
+            return
+        }
 
         listPageView.isHidden = false
 
         guard shouldAnimateDetailTransition else {
             listLeadingConstraint?.constant = 0
-            removeDetail(detail)
+            finishDismissal(of: detail)
             return
         }
 
@@ -856,10 +917,49 @@ final class TaskListAppKitViewController: NSViewController {
         }, completionHandler: { [weak self] in
             Task { @MainActor in
                 guard let self else { return }
-                self.removeDetail(detail)
+                self.finishDismissal(of: detail)
                 self.isTransitioningDetail = false
+                self.runPendingDismissals()
             }
         })
+    }
+
+    /// Removes the popped page. Removing the focused editor would leave the
+    /// window itself as first responder, off the responder chain ⌘N/⌘F
+    /// travel, so focus goes back to the list. Judged once the slide ends,
+    /// so a click elsewhere meanwhile (the other pane, a field) stands.
+    private func finishDismissal(of detail: NSViewController) {
+        let hadFocus = detailPageView.map { Self.firstResponder(in: $0) } ?? false
+        removeDetail(detail)
+        if hadFocus {
+            restoreListFocus()
+        }
+    }
+
+    /// Back on the list page: what had focus before the push if it is still
+    /// there, else the rows (the quick-add field when the list is empty).
+    private func restoreListFocus() {
+        guard let window = view.window else { return }
+        if let previous = listFocusBeforeDetail,
+           previous.window === window,
+           previous.isDescendant(of: listPageView),
+           window.makeFirstResponder(previous) {
+            return
+        }
+        if let rows = contentView.rowsFocusView, window.makeFirstResponder(rows) {
+            return
+        }
+        quickAddView.focusField()
+    }
+
+    /// Runs the dismissals that waited for a slide. One that starts another
+    /// slide sends the rest back to wait for that one.
+    private func runPendingDismissals() {
+        let pending = pendingDismissals
+        pendingDismissals = []
+        for dismiss in pending {
+            dismiss()
+        }
     }
 
     /// Shows a subtask's editor in place of its parent's editor (#15). Back
@@ -916,12 +1016,21 @@ final class TaskListAppKitViewController: NSViewController {
     /// Whether keyboard focus is inside `container`, so Escape keeps reaching
     /// whichever editor is on screen after a subtask push or pop.
     private static func firstResponder(in container: NSView) -> Bool {
-        guard let responder = container.window?.firstResponder else { return false }
-        if let textView = responder as? NSTextView, textView.isFieldEditor,
-           let field = textView.delegate as? NSView {
-            return field.isDescendant(of: container)
+        focusedView(in: container) != nil
+    }
+
+    /// The view inside `container` with keyboard focus, if any; a field
+    /// being edited stands for its field editor.
+    private static func focusedView(in container: NSView) -> NSView? {
+        guard let responder = container.window?.firstResponder else { return nil }
+        let view: NSView?
+        if let textView = responder as? NSTextView, textView.isFieldEditor {
+            view = textView.delegate as? NSView
+        } else {
+            view = responder as? NSView
         }
-        return (responder as? NSView)?.isDescendant(of: container) ?? false
+        guard let view, view.isDescendant(of: container) else { return nil }
+        return view
     }
 
     private func removeDetail(_ detail: NSViewController) {
@@ -937,7 +1046,7 @@ final class TaskListAppKitViewController: NSViewController {
     private var shouldAnimateDetailTransition: Bool {
         view.window != nil
             && containerView.bounds.width > 0
-            && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            && !prefersReducedMotion()
     }
 
     private func configureContentView(_ contentView: TaskListContentView) {
@@ -1068,6 +1177,8 @@ final class TaskListAppKitViewController: NSViewController {
     /// action and its own, so a double fire must not re-render twice.
     private func openNewListComposer() {
         guard !isComposingNewList else { return }
+        isRenamingList = false
+        deleteConfirmation = nil
         isComposingNewList = true
         renderListScreen()
     }
@@ -1090,6 +1201,78 @@ final class TaskListAppKitViewController: NSViewController {
         let newListAccountID = headerView.newListAccountID
         Task { [appState, pane] in
             await appState.createTaskList(title: title, in: pane, accountID: newListAccountID)
+        }
+    }
+
+    // MARK: - Rename and Delete
+
+    private func openRenameField() {
+        guard !isRenamingList,
+              let listID = pane.selectedListId,
+              pane.selectedViewID == nil,
+              appState.canManageTaskList(listID)
+        else { return }
+        isComposingNewList = false
+        deleteConfirmation = nil
+        isRenamingList = true
+        renderListScreen()
+    }
+
+    private func closeRenameField() {
+        guard isRenamingList else { return }
+        isRenamingList = false
+        renderListScreen()
+    }
+
+    /// Closes the field at once; the picker shows the new name when Google
+    /// confirms it, and keeps the old one, with the error in the strip, when
+    /// it does not.
+    private func commitRename(title: String) {
+        guard let listID = pane.selectedListId else { return }
+        closeRenameField()
+        quickAddView.focusField()
+        Task { [appState] in
+            await appState.renameTaskList(listID, to: title)
+        }
+    }
+
+    /// Fetches the task count first, then asks in the header. The question
+    /// is dropped if the pane moved to another list meanwhile.
+    private func requestDeleteConfirmation() {
+        guard let listID = pane.selectedListId,
+              pane.selectedViewID == nil,
+              appState.canDeleteTaskList(listID),
+              !isFetchingDeletionSummary
+        else { return }
+        closeNewListComposer()
+        closeRenameField()
+        isFetchingDeletionSummary = true
+        Task { [weak self, appState] in
+            let summary = await appState.deletionSummary(forList: listID)
+            guard let self else { return }
+            isFetchingDeletionSummary = false
+            guard let summary, pane.selectedListId == listID, pane.selectedViewID == nil, detailPage == nil else { return }
+            deleteConfirmation = summary
+            renderListScreen()
+        }
+    }
+
+    private func closeDeleteConfirmation() {
+        guard deleteConfirmation != nil else { return }
+        deleteConfirmation = nil
+        renderListScreen()
+    }
+
+    /// Delete was clicked: the question goes away and the per-list UI resets
+    /// the way a list switch does; `AppState` moves the pane to the next list
+    /// once Google confirms.
+    private func confirmDelete() {
+        guard let summary = deleteConfirmation else { return }
+        closeDeleteConfirmation()
+        resetPerListUIState()
+        quickAddView.focusField()
+        Task { [appState] in
+            await appState.deleteTaskList(summary.listID)
         }
     }
 
@@ -1123,6 +1306,17 @@ final class TaskListAppKitViewController: NSViewController {
         presentTaskDetailForCaptureIfNeeded()
         let listTitle = appState.paneTitle(pane)
         let view = appState.savedView(in: pane)
+        // A list deleted or switched away from elsewhere (the other pane, a
+        // refresh), or a view picked, takes its pending rename or question
+        // with it.
+        if let deleteConfirmation, deleteConfirmation.listID != pane.selectedListId || view != nil {
+            self.deleteConfirmation = nil
+        }
+        if isRenamingList, appState.selectedList(in: pane) == nil || view != nil {
+            isRenamingList = false
+        }
+        // Lists only: a view's "…" menu has Edit View… and Delete View….
+        let manageableListID = view == nil ? pane.selectedListId : nil
         headerView.isSideBySideEnabled = appState.sideBySideListsEnabled
         #if DEBUG
         headerView.isForcingOffline = appState.forcesOffline
@@ -1149,7 +1343,12 @@ final class TaskListAppKitViewController: NSViewController {
             savedViews: appState.savedViews,
             selectedViewID: pane.selectedViewID,
             offersSavedViews: appState.isSignedIn,
-            paneAccount: appState.paneAccount(pane)
+            paneAccount: appState.paneAccount(pane),
+            isRenamingList: isRenamingList,
+            canRenameList: manageableListID.map(appState.canManageTaskList) ?? false,
+            canDeleteList: manageableListID.map(appState.canDeleteTaskList) ?? false,
+            isDefaultList: manageableListID.map(appState.isDefaultTaskList) ?? false,
+            deleteConfirmation: deleteConfirmation
         )
         if view != nil {
             quickAddView.titleForTarget = { [weak self] picked in
@@ -1190,6 +1389,8 @@ final class TaskListAppKitViewController: NSViewController {
     private func selectView(_ id: UUID) {
         guard id != pane.selectedViewID else { return }
         closeNewListComposer()
+        closeRenameField()
+        closeDeleteConfirmation()
         resetPerListUIState()
         Task { [appState, pane] in
             await appState.selectView(id, in: pane)
@@ -1203,7 +1404,10 @@ final class TaskListAppKitViewController: NSViewController {
     private func presentViewEditor(editing view: SavedView?) {
         guard detailPage == nil, !isTransitioningDetail else { return }
         closeNewListComposer()
+        closeRenameField()
+        closeDeleteConfirmation()
         closeAddSubtaskField()
+        listFocusBeforeDetail = Self.focusedView(in: listPageView)
         let editor = SavedViewEditorViewController(
             view: view,
             taskLists: appState.taskLists,
@@ -1243,6 +1447,8 @@ final class TaskListAppKitViewController: NSViewController {
     private func selectList(_ listID: String) {
         guard listID != pane.selectedListId || pane.selectedViewID != nil else { return }
         closeNewListComposer()
+        closeRenameField()
+        closeDeleteConfirmation()
         resetPerListUIState()
         Task { [appState, pane] in
             await appState.selectList(listID, in: pane)

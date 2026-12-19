@@ -31,6 +31,7 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
     }
 
     var onOpenTask: ((TaskItem) -> Void)?
+
     var onToggleTask: ((TaskItem) -> Void)?
     var onDeleteTask: ((TaskItem) -> Void)?
     /// Right-click "Move to <list>": (task, destination list ID).
@@ -97,6 +98,9 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
 
     private let scrollView = NSScrollView()
     private let outlineView = TaskListOutlineView()
+    /// The view that takes keyboard focus for the rows (arrow keys, Return),
+    /// or nil while the empty state replaces them.
+    var rowsFocusView: NSView? { scrollView.isHidden ? nil : outlineView }
     private let emptyStateContainer = NSView()
     private var nodes: [TaskOutlineNode] = []
     private var nodeByKey: [String: TaskOutlineNode] = [:]
@@ -1592,6 +1596,7 @@ private final class TaskOutlineTaskCellView: NSTableCellView {
     var onOpenLink: ((URL) -> Void)?
 
     private let entry: TaskListTaskEntry
+    private weak var checkButton: NSButton?
     private let isFlashing: Bool
     private let hasChildren: Bool
     private let isCollapsed: Bool
@@ -1670,6 +1675,7 @@ private final class TaskOutlineTaskCellView: NSTableCellView {
             self?.onToggle?()
         }
         checkButton.contentTintColor = entry.task.isCompleted ? .controlAccentColor : .secondaryLabelColor
+        self.checkButton = checkButton
         checkButton.refusesFirstResponder = true
         checkButton.usesPointingHandCursor = true
         NSLayoutConstraint.activate([

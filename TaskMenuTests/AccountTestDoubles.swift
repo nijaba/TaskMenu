@@ -31,6 +31,19 @@ actor AccountFakeTasksAPI: TasksAPIProtocol {
         return lists
     }
 
+    func renameTaskList(listId: String, title: String) async throws -> TaskList {
+        try record("renameTaskList \(listId)")
+        guard let index = lists.firstIndex(where: { $0.id == listId }) else { throw APIError.serverError(404, nil) }
+        lists[index].title = title
+        return lists[index]
+    }
+
+    func deleteTaskList(listId: String) async throws {
+        try record("deleteTaskList \(listId)")
+        lists.removeAll { $0.id == listId }
+        tasksByListID[listId] = nil
+    }
+
     func createTaskList(title: String) async throws -> TaskList {
         try record("createTaskList")
         nextID += 1

@@ -5,9 +5,16 @@ private enum TaskDetailViewMetrics {
     static let horizontalInset: CGFloat = 12
     static let subtaskRowHeight: CGFloat = 32
     static let maxVisibleSubtaskRows: CGFloat = 5
+    /// Rows the subtask list keeps when the editor runs short of height (a
+    /// wrapped title, the demo banner or error strip): it scrolls instead.
+    static let minVisibleSubtaskRows: CGFloat = 2
     static var subtaskScrollMaxHeight: CGFloat {
         subtaskRowHeight * maxVisibleSubtaskRows
     }
+    /// The subtask list's wanted height gives way below this, under the
+    /// buttons' compression resistance (750), so a tall title takes its
+    /// rows rather than squashing Delete Task out of the popover.
+    static let subtaskPreferredHeightPriority = NSLayoutConstraint.Priority(rawValue: 740)
     static var contentWidth: CGFloat {
         TaskMenuMetrics.popoverWidth - horizontalInset * 2
     }
@@ -32,8 +39,15 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
     private let backTitle: String?
     /// Set by the host to push a subtask's editor when a subtask row is clicked.
     var onOpenSubtask: ((TaskItem) -> Void)?
+    /// Set once Done, Delete or a list move has started: the editor closes
+    /// when that lands, so no subtask editor may open over it meanwhile.
+    private(set) var isClosing = false
+    /// Set when Return in the title started the save that closes the
+    /// editor. A subtask editor closed that way hands focus to its parent's
+    /// editor, not its title, so a held Return does not save the parent too.
+    private(set) var isClosingFromReturn = false
 
-    private let rootStack = NSStackView()
+    private let rootStack = TaskDetailRootView()
     /// Internal so tests can type into it before a save or move.
     let titleField = TaskTitleField()
     private let notesTextView = NSTextView()
@@ -49,10 +63,14 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
     let subtaskScrollView = NSScrollView()
     private let subtaskDocumentView = TaskDetailFlippedDocumentView()
     let subtaskListStack = NSStackView()
-    /// The fixed height in the popover; the five-row floor when filling.
+    /// The wanted height (up to five rows); filling, the five-row box.
     private var subtaskScrollHeightConstraint: NSLayoutConstraint?
     private var subtaskPreferredHeightConstraint: NSLayoutConstraint?
     private var subtaskMaximumHeightConstraint: NSLayoutConstraint?
+    /// The popover's floor (up to two rows) and cap, so a three-line title
+    /// shrinks the list instead of pushing Delete Task out of view.
+    private var subtaskScrollMinHeightConstraint: NSLayoutConstraint?
+    private var subtaskScrollMaxHeightConstraint: NSLayoutConstraint?
     private(set) var addSubtaskField: TaskMenuTextField?
     private(set) var addSubtaskRowView: NSView?
     private var addSubtaskFieldNeedsInitialFocus = false
@@ -295,9 +313,12 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         }
         stretchArrangedSubviewsIfFilling(of: stack)
 
-        NSLayoutConstraint.activate([
-            container.heightAnchor.constraint(greaterThanOrEqualToConstant: 386)
-        ])
+        // Fills the editor when nothing else sets its height. In the popover
+        // the pane's height wins, so a wrapped title or a strip above the
+        // list never pushes the footer out of view.
+        let minimumHeight = container.heightAnchor.constraint(greaterThanOrEqualToConstant: 386)
+        minimumHeight.priority = .defaultLow
+        minimumHeight.isActive = true
         return container
     }
 
@@ -416,6 +437,8 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         spacer.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
         spacer.translatesAutoresizingMaskIntoConstraints = false
         spacer.widthAnchor.constraint(equalToConstant: TaskDetailViewMetrics.contentWidth).isActive = true
+        // Short of height, the subtask list gives way, not this (it would go negative).
+        spacer.heightAnchor.constraint(greaterThanOrEqualToConstant: 0).isActive = true
         return spacer
     }
 
@@ -468,6 +491,7 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         let hasUnsavedEdits = edited.title != current.title
             || edited.notes != current.notes
             || edited.due != current.due
+        isClosing = true
         Task { [appState, pane, onDismiss] in
             if hasUnsavedEdits {
                 await appState.updateTask(edited, in: pane)
@@ -559,22 +583,39 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         if fillsAvailableSpace {
             // Never under the popover's five-row box, every row when there
             // is room (after the notes' eight lines), never taller than the rows.
+            // The five-row box gives way below the buttons' compression
+            // resistance, down to a required two rows that scroll, so a
+            // wrapped title never squashes Delete Task out of the popover.
+            let box = subtaskScrollView.heightAnchor.constraint(greaterThanOrEqualToConstant: TaskDetailViewMetrics.subtaskRowHeight)
+            box.priority = TaskDetailViewMetrics.subtaskPreferredHeightPriority
             let floor = subtaskScrollView.heightAnchor.constraint(greaterThanOrEqualToConstant: TaskDetailViewMetrics.subtaskRowHeight)
             let preferred = subtaskScrollView.heightAnchor.constraint(equalToConstant: TaskDetailViewMetrics.subtaskRowHeight)
             // Below the notes' eight lines and the window's stay-put priority.
             preferred.priority = NSLayoutConstraint.Priority(rawValue: 480)
             let ceiling = subtaskScrollView.heightAnchor.constraint(lessThanOrEqualToConstant: TaskDetailViewMetrics.subtaskRowHeight)
-            subtaskScrollHeightConstraint = floor
+            subtaskScrollHeightConstraint = box
+            subtaskScrollMinHeightConstraint = floor
             subtaskPreferredHeightConstraint = preferred
             subtaskMaximumHeightConstraint = ceiling
-            NSLayoutConstraint.activate([floor, preferred, ceiling])
+            NSLayoutConstraint.activate([box, floor, preferred, ceiling])
             return subtaskScrollView
         }
-        let heightConstraint = subtaskScrollView.heightAnchor.constraint(equalToConstant: TaskDetailViewMetrics.subtaskRowHeight)
+        // Up to five rows when there is room. The title grows to three lines
+        // and the panes can lose a strip's height, so the list may shrink to
+        // two rows and scroll, keeping the footer's Delete Task in view.
+        let rowHeight = TaskDetailViewMetrics.subtaskRowHeight
+        let heightConstraint = subtaskScrollView.heightAnchor.constraint(equalToConstant: rowHeight)
+        heightConstraint.priority = TaskDetailViewMetrics.subtaskPreferredHeightPriority
+        let minHeightConstraint = subtaskScrollView.heightAnchor.constraint(greaterThanOrEqualToConstant: rowHeight)
+        let maxHeightConstraint = subtaskScrollView.heightAnchor.constraint(lessThanOrEqualToConstant: rowHeight)
         subtaskScrollHeightConstraint = heightConstraint
+        subtaskScrollMinHeightConstraint = minHeightConstraint
+        subtaskScrollMaxHeightConstraint = maxHeightConstraint
         NSLayoutConstraint.activate([
             subtaskScrollView.widthAnchor.constraint(equalToConstant: TaskDetailViewMetrics.contentWidth),
-            heightConstraint
+            heightConstraint,
+            minHeightConstraint,
+            maxHeightConstraint
         ])
         return subtaskScrollView
     }
@@ -605,29 +646,39 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         let rowCount = max(subtaskListStack.arrangedSubviews.count, 1)
         let documentHeight = CGFloat(rowCount) * TaskDetailViewMetrics.subtaskRowHeight
         let fixedVisibleHeight = min(documentHeight, TaskDetailViewMetrics.subtaskScrollMaxHeight)
+        let minimumHeight = min(
+            documentHeight,
+            TaskDetailViewMetrics.subtaskRowHeight * TaskDetailViewMetrics.minVisibleSubtaskRows
+        )
+        // Filling, the visible height is only known after layout.
+        let visibleHeight = fillsAvailableSpace
+            ? max(subtaskScrollView.contentSize.height, fixedVisibleHeight)
+            : fixedVisibleHeight
 
         let previousOffset = subtaskScrollView.contentView.bounds.origin.y
+        // The list may be laid out shorter than it wants (see `subtaskSection`).
+        let shownHeight = subtaskScrollView.contentView.bounds.height
+        let clampHeight = shownHeight > 0 ? min(shownHeight, visibleHeight) : visibleHeight
 
         subtaskScrollHeightConstraint?.constant = fixedVisibleHeight
         subtaskPreferredHeightConstraint?.constant = documentHeight
         subtaskMaximumHeightConstraint?.constant = documentHeight
+        subtaskScrollMinHeightConstraint?.constant = minimumHeight
+        subtaskScrollMaxHeightConstraint?.constant = fixedVisibleHeight
         subtaskDocumentView.frame = NSRect(
             x: 0,
             y: 0,
             width: subtaskDocumentWidth,
             height: documentHeight
         )
-        // Filling, the visible height is only known after layout; the
-        // overlay scroller hides itself when every row fits.
-        let visibleHeight = fillsAvailableSpace
-            ? max(subtaskScrollView.contentSize.height, fixedVisibleHeight)
-            : fixedVisibleHeight
-        subtaskScrollView.hasVerticalScroller = fillsAvailableSpace || documentHeight > visibleHeight
+        // The overlay scroller hides itself (`autohidesScrollers`) whenever
+        // the rows fit the height the list was actually given.
+        subtaskScrollView.hasVerticalScroller = true
 
         let restoredOffset = TaskDetailEditing.clampedScrollOffset(
             previousOffset,
             documentHeight: documentHeight,
-            visibleHeight: visibleHeight
+            visibleHeight: clampHeight
         )
         subtaskScrollView.contentView.scroll(to: NSPoint(x: 0, y: restoredOffset))
         subtaskScrollView.reflectScrolledClipView(subtaskScrollView.contentView)
@@ -655,6 +706,7 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
     /// This editor stays alive underneath, so unsaved edits here survive the
     /// round trip.
     func openSubtask(_ child: TaskItem) {
+        guard !isClosing else { return }
         closeDueDateCalendar()
         onOpenSubtask?(child)
     }
@@ -943,7 +995,12 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         guard control === titleField else { return false }
         switch commandSelector {
         case #selector(NSResponder.insertNewline(_:)):
-            saveTask()
+            // A second Return (or a held key's repeat) while the save is in
+            // flight is swallowed rather than sent as a second save.
+            if !isClosing {
+                isClosingFromReturn = true
+                saveTask()
+            }
             return true
         case #selector(NSResponder.insertLineBreak(_:)),
              #selector(NSResponder.insertNewlineIgnoringFieldEditor(_:)),
@@ -954,17 +1011,23 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         }
     }
 
-    /// Internal so tests can save without clicking Done.
+    /// Internal so tests can save without clicking Done. Does nothing once
+    /// Done, Return, Delete or a move has started closing the editor, so a
+    /// second press never sends a second, out-of-order save.
     @objc func saveTask() {
+        guard !isClosing else { return }
         let updatedTask = editedTaskFromFields()
+        isClosing = true
         Task { [appState, pane, onDismiss] in
             await appState.updateTask(updatedTask, in: pane)
             onDismiss()
         }
     }
 
-    @objc private func deleteTask() {
+    /// Internal so tests can delete without clicking Delete.
+    @objc func deleteTask() {
         let task = task
+        isClosing = true
         Task { [appState, pane, onDismiss] in
             await appState.deleteTask(task, in: pane)
             onDismiss()
@@ -1026,6 +1089,13 @@ final class TaskDetailSubtaskRow: NSView {
 
     func performOpen() {
         onOpen()
+    }
+
+    /// VoiceOver's press (VO+Space) opens the subtask, like a click. The row
+    /// stays a group so VoiceOver still reaches its completion toggle.
+    override func accessibilityPerformPress() -> Bool {
+        performOpen()
+        return true
     }
 
     /// Clicks on the title or the empty space land on the row itself rather
@@ -1114,6 +1184,8 @@ final class TaskDetailSubtaskRow: NSView {
             )
             label.attributedStringValue = attributed
         }
+        // The row's label already names the subtask; don't read it twice.
+        label.setAccessibilityElement(false)
         stack.addArrangedSubview(label)
         stack.addArrangedSubview(TaskMenuAppKit.spacer())
 
@@ -1213,5 +1285,17 @@ enum TaskDetailEditing {
     ) -> CGFloat {
         let maxOffset = max(documentHeight - visibleHeight, 0)
         return min(max(offset, 0), maxOffset)
+    }
+}
+
+/// The editor's root view. A click on empty space takes focus here, off any
+/// field, so Escape still reaches the editor (its controller follows this
+/// view in the responder chain) and goes back.
+@MainActor
+final class TaskDetailRootView: NSStackView {
+    override var acceptsFirstResponder: Bool { true }
+
+    override func mouseDown(with event: NSEvent) {
+        window?.makeFirstResponder(self)
     }
 }

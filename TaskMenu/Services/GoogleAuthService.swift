@@ -234,7 +234,7 @@ final class GoogleAuthService: Sendable {
         legacyKeychain: any KeychainServiceProtocol = KeychainService(),
         migration: (any KeychainMigrationCoordinating)? = nil,
         accountMigration: (any AccountKeychainMigrating)? = nil,
-        session: URLSession = .shared,
+        session: URLSession = .googleAPI,
         webAuthenticator: (any WebAuthenticating)? = nil,
         now: @escaping @Sendable () -> Date = { Date() },
         startingLocation: GoogleCredentialLocation? = nil
@@ -705,7 +705,7 @@ extension GoogleAuthService: AccessTokenProviding {}
 /// than in `GoogleTasksAPI.swift` — which is shared with `TaskMenuWidget` —
 /// so that file never references the app-only `GoogleAuthService` type.
 extension GoogleTasksAPI {
-    init(authService: GoogleAuthService, session: URLSession = .shared, baseURL: String = SharedConstants.googleTasksBaseURL) {
+    init(authService: GoogleAuthService, session: URLSession = .googleAPI, baseURL: String = SharedConstants.googleTasksBaseURL) {
         self.init(tokenProvider: authService, session: session, baseURL: baseURL)
     }
 }

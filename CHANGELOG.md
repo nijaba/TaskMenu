@@ -7,6 +7,8 @@
 ## Unreleased
 
 ### Added
+
+- **Rename and delete task lists** from the "…" menu (from upstream #31). With several accounts each account's default list can't be deleted. Both wait until Google is reachable and no changes are waiting to sync; a view's "…" menu keeps Edit View… and Delete View… instead.
 - Several Google accounts at once. Settings > Accounts lists them; Add Account opens Google's account chooser, and each account can be removed, reordered by dragging, or made the default. Lists from every account appear together, grouped under each account's email in the list picker, and either pane can show a list from any account.
 - The menu bar count adds up every account, and due-date reminders come from every account (naming the account when there are several).
 - When one account's sign-in expires, only that account asks to sign in again; the others keep working.
@@ -42,6 +44,10 @@
 - The sort button is highlighted and names the current sort in its tooltip whenever a list isn't in plain My order.
 
 ### Fixed
+
+- After an editor closes, focus goes back to the list, so the arrow keys and typing work right away (from upstream).
+- A save that lands while the editor is sliding in no longer leaves it stuck open, and pressing Return again during a save no longer saves twice (from upstream).
+- The popover editor's subtask list shrinks to two rows when a long title wraps, keeping Delete Task in view (from upstream).
 - The task window no longer shows over another app's full-screen window (the green button in Chrome, for example) when opened from the menu bar, whether or not Keep on Top is on.
 - With Keep on Top on, the task window no longer covers another app's maximized window (zoomed with the green button, a title bar double-click, or tiled to Fill). While that app is in front, the window waits behind it; it floats again when you switch to another app, make that window smaller, or bring TaskMenu forward with the shortcut or a click.
 - Settings keeps its scroll position when you change a setting instead of jumping back to the top.

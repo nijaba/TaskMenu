@@ -160,6 +160,14 @@ private actor FailingTasksAPI: TasksAPIProtocol {
         try await wrapped.listTaskLists()
     }
 
+    func renameTaskList(listId: String, title: String) async throws -> TaskList {
+        try await wrapped.renameTaskList(listId: listId, title: title)
+    }
+
+    func deleteTaskList(listId: String) async throws {
+        try await wrapped.deleteTaskList(listId: listId)
+    }
+
     func createTaskList(title: String) async throws -> TaskList {
         try await wrapped.createTaskList(title: title)
     }

@@ -126,6 +126,19 @@ actor ServerTasksAPI: TasksAPIProtocol {
         return taskLists
     }
 
+    func renameTaskList(listId: String, title: String) async throws -> TaskList {
+        try await write("renameList \(listId) \(title)")
+        guard let index = taskLists.firstIndex(where: { $0.id == listId }) else { throw APIError.serverError(404, nil) }
+        taskLists[index].title = title
+        return taskLists[index]
+    }
+
+    func deleteTaskList(listId: String) async throws {
+        try await write("deleteList \(listId)")
+        taskLists.removeAll { $0.id == listId }
+        tasksByListID[listId] = nil
+    }
+
     func createTaskList(title: String) async throws -> TaskList {
         try await write("createList \(title)")
         let list = TaskList(id: "srv-list-\(nextID)", title: title, selfLink: nil, updated: nil)
