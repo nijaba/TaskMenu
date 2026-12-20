@@ -58,6 +58,16 @@ final class EditorPaneWidthTests: XCTestCase {
         view.convert(view.bounds, to: nil)
     }
 
+    /// Two lists and no editor pane: an opened task slides over its own list.
+    private static let twoListsWithoutEditor = WindowPaneLayout(root: .split(WindowPaneSplit(
+        axis: .horizontal,
+        children: [
+            .leaf(WindowPaneLeaf(paneID: .primary, role: .list)),
+            .leaf(WindowPaneLeaf(paneID: .secondary, role: .list))
+        ],
+        fractions: [0.5, 0.5]
+    )))
+
     private func firstOpenTask(in pane: TaskListPane, state: AppState) throws -> TaskItem {
         try XCTUnwrap(state.rootTasks(in: pane).first { !$0.isCompleted }, "the pane has an open task")
     }
@@ -88,9 +98,9 @@ final class EditorPaneWidthTests: XCTestCase {
     func testTheEditorInTheRightListStaysInTheRightHalf() async throws {
         let state = await WindowTestSupport.makeSignedInState(userDefaults: isolated.defaults)
         state.sideBySideListsEnabled = true
+        state.windowPaneLayout = Self.twoListsWithoutEditor
         await WindowTestSupport.settle()
         let controller = await makeWindow(state: state, size: NSSize(width: 901, height: 560))
-        XCTAssertEqual(controller.layoutTier, .twoLists)
         let content = try XCTUnwrap(controller.window?.contentViewController)
         let lists = WindowTestSupport.listControllers(in: content)
         XCTAssertEqual(lists.count, 2)
@@ -108,6 +118,7 @@ final class EditorPaneWidthTests: XCTestCase {
     func testTheEditorInTheLeftListStaysInTheLeftHalf() async throws {
         let state = await WindowTestSupport.makeSignedInState(userDefaults: isolated.defaults)
         state.sideBySideListsEnabled = true
+        state.windowPaneLayout = Self.twoListsWithoutEditor
         await WindowTestSupport.settle()
         let controller = await makeWindow(state: state, size: NSSize(width: 901, height: 560))
         let content = try XCTUnwrap(controller.window?.contentViewController)

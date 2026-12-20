@@ -515,7 +515,7 @@ final class TaskListAppKitViewController: NSViewController {
         if showsEditorBeside {
             buildEditorColumnIfNeeded()
         }
-        contentView.keepsSelectionWhenOpening = showsEditorBeside
+        contentView.keepsSelectionWhenOpening = showsEditorBeside || editorPane != nil
         editorColumn.isHidden = !showsEditorBeside
         editorDivider.isHidden = !showsEditorBeside
         applyEditorColumnWidth()
@@ -692,6 +692,12 @@ final class TaskListAppKitViewController: NSViewController {
             quickAddView.refreshPlaceholder()
         }
         updateEmbeddedEditor(for: tasks)
+        // A selection here takes the editor pane over; clearing it only
+        // empties the editor when the editor shows this pane's task.
+        if let editorPane, !tasks.isEmpty || editorPane.source === self {
+            if !tasks.isEmpty { onActivate?() }
+            editorPane.show(tasks, from: self)
+        }
     }
 
     private func setSelection(_ tasks: [TaskItem], completed: Bool) {
@@ -786,13 +792,57 @@ final class TaskListAppKitViewController: NSViewController {
 
     /// The window's own "…" items: Text Size, then whatever the host adds
     /// (the pane commands).
-    private func windowMenuExtraItems() -> [NSMenuItem] {
+    /// Internal so tests can read the window's "…" menu additions.
+    func windowMenuExtraItems() -> [NSMenuItem] {
         guard isInResizableWindow else { return [] }
         return [TaskWindowMenuItems.textSizeItem(appState: appState)] + (paneMenuItems?() ?? [])
     }
 
     /// Set by the window: the pane commands for this pane's "…" menu.
     var paneMenuItems: (() -> [NSMenuItem])?
+
+    // MARK: - Window Panes
+
+    var paneID: TaskListPaneID { pane.id }
+    var taskListPane: TaskListPane { pane }
+
+    /// The window's editor pane, when its layout has one: opening or
+    /// selecting a task shows it there instead of sliding an editor over
+    /// the list.
+    weak var editorPane: WindowEditorPaneViewController? {
+        didSet {
+            contentView.keepsSelectionWhenOpening = editorPane != nil || showsEditorBeside
+        }
+    }
+
+    /// A drag that starts on the header's empty space (window panes only).
+    var onBeginPaneDrag: ((NSEvent) -> Void)? {
+        didSet { headerView.onBeginPaneDrag = onBeginPaneDrag }
+    }
+
+    /// The header's two-lists button; the window hides it.
+    var showsLayoutButton = true {
+        didSet { headerView.showsLayoutButton = showsLayoutButton }
+    }
+
+    /// The selection changed or a task opened here (window panes: this
+    /// becomes the list the editor pane follows).
+    var onActivate: (() -> Void)?
+
+    /// The editor pane closed its task (Done, Delete, a move).
+    func clearSelectionAfterEditorClosed() {
+        contentView.selectTasks(withIDs: [])
+    }
+
+    /// ⌃⌥ + arrow landed here: focus the rows, or quick add when the list is empty.
+    func focusPane() {
+        guard let window = view.window else { return }
+        if let rows = contentView.rowsFocusView {
+            window.makeFirstResponder(rows)
+        } else if !isTiny {
+            quickAddView.focusField()
+        }
+    }
 
     // MARK: - Main Menu Actions
 
@@ -1081,7 +1131,10 @@ final class TaskListAppKitViewController: NSViewController {
         contentView.allowsMultipleSelection = isInResizableWindow
         contentView.onOpenTask = { [weak self] task in
             guard let self else { return }
-            if showsEditorBeside {
+            if let editorPane {
+                onActivate?()
+                editorPane.show([task], from: self)
+            } else if showsEditorBeside {
                 updateEmbeddedEditor(for: [task])
             } else {
                 presentTaskDetail(for: task)
@@ -1089,7 +1142,11 @@ final class TaskListAppKitViewController: NSViewController {
         }
         contentView.onActivateTask = { [weak self] task in
             guard let self else { return }
-            if showsEditorBeside {
+            if let editorPane {
+                onActivate?()
+                editorPane.show([task], from: self)
+                editorPane.focusTitleField()
+            } else if showsEditorBeside {
                 updateEmbeddedEditor(for: [task])
                 embeddedDetail?.focusTitleField()
             } else {

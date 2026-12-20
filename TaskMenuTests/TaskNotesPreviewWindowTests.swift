@@ -50,8 +50,16 @@ final class TaskNotesPreviewWindowTests: XCTestCase {
         await resize(controller, to: NSSize(width: 700, height: 500))
         XCTAssertEqual(WindowTestSupport.listControllers(in: content).map(\.notesPreviewLineLimit), [2])
 
-        state.sideBySideListsEnabled = true
-        await resize(controller, to: NSSize(width: 900, height: 500))
+        // Panes: each list pane by its own width (two lists of 600 pt).
+        state.windowPaneLayout = WindowPaneLayout(root: .split(WindowPaneSplit(
+            axis: .horizontal,
+            children: [
+                .leaf(WindowPaneLeaf(paneID: .primary, role: .list)),
+                .leaf(WindowPaneLeaf(paneID: .secondary, role: .list))
+            ],
+            fractions: [0.5, 0.5]
+        )))
+        await resize(controller, to: NSSize(width: 1201, height: 500))
         XCTAssertEqual(WindowTestSupport.listControllers(in: content).map(\.notesPreviewLineLimit), [3, 3])
     }
 
