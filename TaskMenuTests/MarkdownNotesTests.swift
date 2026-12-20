@@ -143,7 +143,16 @@ final class MarkdownNotesTests: XCTestCase {
             font: .systemFont(ofSize: 11.5),
             color: .secondaryLabelColor
         ))
-        XCTAssertEqual(preview.string, "Agenda \u{00B7} Owner: Sam \u{00B7} \u{2611} 1/3 done")
+        XCTAssertEqual(preview.string, "Agenda \u{00B7} Owner: Sam \u{00B7} \u{2713} 1/3 done")
+    }
+
+    func testPreviewShowsChecklistProgressWhereTheChecklistStarts() throws {
+        let preview = try XCTUnwrap(MarkdownNotesRenderer.preview(
+            "# Agenda\n- [x] Draft\n- [ ] Check\nSpec: doc\n- [ ] Ask",
+            font: .systemFont(ofSize: 11.5),
+            color: .secondaryLabelColor
+        ))
+        XCTAssertEqual(preview.string, "Agenda \u{00B7} \u{2713} 1/3 done \u{00B7} Spec: doc")
     }
 
     func testPreviewOfPlainNotesMatchesTheCollapsedPreview() throws {
@@ -292,6 +301,28 @@ final class MarkdownNotesTests: XCTestCase {
             try? await Task.sleep(nanoseconds: 10_000_000)
         }
         XCTAssertEqual(state.tasks.first?.notes, "- [x] Ship")
+    }
+
+    func testViewModeGrowsTheNotesBoxToFitAndEditKeepsIt() {
+        let (_, short) = makeEditor(notes: "One line")
+        XCTAssertEqual(short.notesHeightConstraint?.constant, 62)
+
+        let long = (1...6).map { "- [ ] Item \($0)" }.joined(separator: "\n")
+        let (_, editor) = makeEditor(notes: "# Agenda\n" + long)
+        let grown = editor.notesHeightConstraint?.constant ?? 0
+        XCTAssertGreaterThan(grown, 62)
+        XCTAssertLessThanOrEqual(grown, 200)
+
+        editor.setNotesMode(.edit, focus: false)
+        XCTAssertEqual(editor.notesHeightConstraint?.constant, grown)
+    }
+
+    func testAaMenuListsOnlyFormatsWithoutAButton() {
+        let (_, editor) = makeEditor(notes: "x")
+        XCTAssertEqual(
+            editor.formatMenu().items.map(\.title),
+            ["Heading", "Bullet List", "Numbered List", "Quote", "Link\u{2026}", "Code", "Strikethrough"]
+        )
     }
 
     func testMarkdownSettingDefaultsOnAndPersists() {

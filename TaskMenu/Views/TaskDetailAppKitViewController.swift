@@ -3,6 +3,10 @@ import AppKit
 @MainActor
 private enum TaskDetailViewMetrics {
     static let horizontalInset: CGFloat = 12
+    /// The notes box: its height in Edit and for short notes, and the most
+    /// View mode grows it to (#42).
+    static let notesMinHeight: CGFloat = 62
+    static let notesMaxHeight: CGFloat = 200
     static let subtaskRowHeight: CGFloat = 32
     static let maxVisibleSubtaskRows: CGFloat = 5
     /// Rows the subtask list keeps when the editor runs short of height (a
@@ -87,6 +91,8 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
     private weak var dueDateCalendarButton: NSButton?
     private var dueDateCalendarOverlay: NSView?
     private(set) weak var backButton: NSButton?
+    /// The notes box's wanted height; View mode fits it to the notes.
+    private(set) var notesHeightConstraint: NSLayoutConstraint?
     private let appStateObserver = TaskMenuAppStateObserver()
 
     var taskID: String { task.id }
@@ -252,8 +258,14 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         modeControl.setToolTip("Edit the notes as Markdown text", forSegment: 1)
         container.addSubview(modeControl)
         let center = modeControl.centerXAnchor.constraint(equalTo: container.centerXAnchor)
-        // A long list name in Back pushes the switch right rather than under it.
-        center.priority = .defaultHigh
+        // A long list name in Back pushes the switch right rather than under
+        // it. Below the window's own size priorities, so centering never
+        // widens the editor past the popover.
+        center.priority = .dragThatCannotResizeWindow
+        // Back gives way first: it truncates its list name to leave the
+        // switch centered in 320 pt.
+        backButton.widthAnchor.constraint(lessThanOrEqualToConstant: 84).isActive = true
+        backButton.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         let leading = modeControl.leadingAnchor.constraint(equalTo: backButton.trailingAnchor, constant: 8)
         NSLayoutConstraint.activate([
             modeControl.centerYAnchor.constraint(equalTo: stack.centerYAnchor),
@@ -284,34 +296,38 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
                 accessibilityDescription: label,
                 onPress: action
             )
-            button.contentTintColor = .secondaryLabelColor
+            button.contentTintColor = .labelColor
             button.widthAnchor.constraint(equalToConstant: 22).isActive = true
             stack.addArrangedSubview(button)
         }
+        // "Aa" with a small chevron: it opens a menu.
         let more = TaskMenuActionButton(
-            symbolName: "textformat",
-            pointSize: 12,
-            weight: .medium,
+            title: "Aa",
+            symbolName: "chevron.down",
+            pointSize: 7,
+            weight: .bold,
             accessibilityDescription: "More formatting"
         )
+        more.imagePosition = .imageTrailing
+        more.font = .systemFont(ofSize: 12, weight: .medium)
         more.onPress = { [weak self, weak more] in
             guard let self, let more else { return }
             self.formatMenu().popUp(positioning: nil, at: NSPoint(x: 0, y: more.bounds.maxY + 4), in: more)
         }
-        more.contentTintColor = .secondaryLabelColor
-        more.widthAnchor.constraint(equalToConstant: 24).isActive = true
+        more.contentTintColor = .labelColor
+        more.widthAnchor.constraint(equalToConstant: 32).isActive = true
         stack.addArrangedSubview(more)
         return stack
     }
 
-    /// The "Aa" menu: the formats without a button of their own.
+    /// The "Aa" menu: the formats without a button of their own (Checklist
+    /// has one).
     func formatMenu() -> NSMenu {
         let menu = NSMenu()
         let items: [(String, String, NSEvent.ModifierFlags, TaskDetailNotesFormat)] = [
             ("Heading", "", [], .line(.heading)),
-            ("Bulleted List", "", [], .line(.bullet)),
+            ("Bullet List", "", [], .line(.bullet)),
             ("Numbered List", "", [], .line(.numbered)),
-            ("Checklist", "", [], .line(.checklist)),
             ("Quote", "", [], .line(.quote)),
             ("Link…", "k", [.command], .link),
             ("Code", "", [], .code),
@@ -396,6 +412,27 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
             color: .labelColor
         ))
         notesPlaceholderLabel.isHidden = !notesSource.isEmpty
+        fitNotesHeightToRenderedText()
+    }
+
+    /// Grows the notes box to show the formatted notes without scrolling,
+    /// between `notesMinHeight` and `notesMaxHeight`. Edit mode keeps the
+    /// height View gave it, so switching modes doesn't make the editor jump.
+    private func fitNotesHeightToRenderedText() {
+        guard let storage = notesTextView.textStorage else { return }
+        let inset = notesTextView.textContainerInset
+        let padding = notesTextView.textContainer?.lineFragmentPadding ?? 5
+        // Bezel border (1 pt each side) and the text container's insets.
+        let textWidth = TaskDetailViewMetrics.contentWidth - 2 - inset.width * 2 - padding * 2
+        let bounds = storage.boundingRect(
+            with: NSSize(width: textWidth, height: .greatestFiniteMagnitude),
+            options: [.usesLineFragmentOrigin, .usesFontLeading]
+        )
+        let wanted = ceil(bounds.height) + inset.height * 2 + 2
+        notesHeightConstraint?.constant = min(
+            max(wanted, TaskDetailViewMetrics.notesMinHeight),
+            TaskDetailViewMetrics.notesMaxHeight
+        )
     }
 
     /// The notes as they would be saved, whichever mode shows them.
@@ -564,10 +601,18 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
             notesPlaceholderLabel.topAnchor.constraint(equalTo: notesTextView.topAnchor, constant: 5)
         ])
 
+        // View mode grows the box to fit the formatted notes, up to
+        // `notesMaxHeight`; it gives way before Delete Task does but after
+        // the subtask list's preferred height (740).
+        let height = scrollView.heightAnchor.constraint(equalToConstant: TaskDetailViewMetrics.notesMinHeight)
+        height.priority = NSLayoutConstraint.Priority(rawValue: 745)
         NSLayoutConstraint.activate([
             scrollView.widthAnchor.constraint(equalToConstant: TaskDetailViewMetrics.contentWidth),
-            scrollView.heightAnchor.constraint(equalToConstant: 62)
+            scrollView.heightAnchor.constraint(greaterThanOrEqualToConstant: TaskDetailViewMetrics.notesMinHeight),
+            scrollView.heightAnchor.constraint(lessThanOrEqualToConstant: TaskDetailViewMetrics.notesMaxHeight),
+            height
         ])
+        notesHeightConstraint = height
         return scrollView
     }
 

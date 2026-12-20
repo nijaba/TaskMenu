@@ -668,7 +668,7 @@ enum MarkdownNotesRenderer {
     }
 
     /// The list row's one-line preview: markers removed, bold and italic
-    /// kept, lines joined with " · ", and checklists summed up as "☑ 1/3".
+    /// kept, lines joined with " · ", and checklists summed up as "✓ 1/3 done" where the checklist starts.
     /// No links: the row label does not open them.
     static func preview(
         _ source: String,
@@ -684,12 +684,23 @@ enum MarkdownNotesRenderer {
         // Plain text lines run together with spaces, as without Markdown;
         // a dot separates headings, list items, and quotes.
         var previousWasText = false
+        var progressShown = false
         for line in MarkdownNotesParser.lines(in: source) {
             guard output.length < limit else { break }
             var lineAttributes = attributes
             var isText = false
             switch line.kind {
-            case .blank, .fence, .rule, .task:
+            case .task:
+                // The checklist's progress goes where its first item is, so
+                // it stays visible in a one-line row.
+                guard !progressShown else { continue }
+                progressShown = true
+                let progress = MarkdownNotesParser.checklistProgress(in: source)
+                if output.length > 0 { output.append(separator) }
+                output.append(NSAttributedString(string: checklistProgressText(progress), attributes: attributes))
+                previousWasText = false
+                continue
+            case .blank, .fence, .rule:
                 continue
             case .heading:
                 lineAttributes[.font] = NSFontManager.shared.convert(font, toHaveTrait: .boldFontMask)
@@ -714,15 +725,14 @@ enum MarkdownNotesRenderer {
             previousWasText = isText
         }
 
-        let progress = MarkdownNotesParser.checklistProgress(in: source)
-        if progress.total > 0 {
-            if output.length > 0 { output.append(separator) }
-            output.append(NSAttributedString(
-                string: "\u{2611} \(progress.done)/\(progress.total) done",
-                attributes: attributes
-            ))
-        }
         return output.length > 0 ? output : nil
+    }
+
+    /// "✓ 1/3 done". A check mark from the system font: "☑" made the whole
+    /// preview line draw without the list's vibrancy, so it looked dimmer
+    /// than other rows' previews in dark mode.
+    static func checklistProgressText(_ progress: (done: Int, total: Int)) -> String {
+        "\u{2713} \(progress.done)/\(progress.total) done"
     }
 
     private static func collapseWhitespace(in string: NSMutableAttributedString) {
