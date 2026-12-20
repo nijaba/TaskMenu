@@ -67,6 +67,14 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
     /// Internal so tests can switch modes and inspect the header.
     private(set) var notesModeControl: NSSegmentedControl?
     private(set) var formatButtons: NSStackView?
+    /// Heading, Bullet List, Link and Code: shown as buttons only when the
+    /// header has room for the whole set (a wide editor pane); otherwise
+    /// they stay in the "Aa" menu.
+    private var wideFormatButtons: [NSView] = []
+    /// Whether the header shows every format button rather than B, I,
+    /// checklist and "Aa" (#42). Follows the header's width.
+    private(set) var showsAllFormatButtons = false
+    private weak var doneButton: NSButton?
     private var notesModeCenterConstraint: NSLayoutConstraint?
     private var notesModeLeadingConstraint: NSLayoutConstraint?
     private var backButtonTitle = ""
@@ -307,7 +315,10 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
     }
 
     private func header() -> NSView {
-        let container = NSView()
+        let container = TaskDetailHeaderView()
+        container.onLayout = { [weak self] width in
+            self?.fitFormatButtons(toHeaderWidth: width)
+        }
         container.translatesAutoresizingMaskIntoConstraints = false
 
         let stack = NSStackView()
@@ -339,6 +350,7 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         doneButton.bezelStyle = .rounded
         doneButton.controlSize = .small
         stack.addArrangedSubview(doneButton)
+        self.doneButton = doneButton
 
         backButtonTitle = backButton.title
 
@@ -402,12 +414,17 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         stack.orientation = .horizontal
         stack.alignment = .centerY
         stack.spacing = 2
-        let buttons: [(String, String, () -> Void)] = [
-            ("bold", "Bold (⌘B)", { [weak self] in self?.applyNotesFormat(.bold) }),
-            ("italic", "Italic (⌘I)", { [weak self] in self?.applyNotesFormat(.italic) }),
-            ("checklist", "Checklist", { [weak self] in self?.applyNotesFormat(.line(.checklist)) })
+        // The Bool marks the buttons shown only when the header is wide.
+        let buttons: [(String, String, Bool, () -> Void)] = [
+            ("bold", "Bold (⌘B)", false, { [weak self] in self?.applyNotesFormat(.bold) }),
+            ("italic", "Italic (⌘I)", false, { [weak self] in self?.applyNotesFormat(.italic) }),
+            ("textformat.size", "Heading", true, { [weak self] in self?.applyNotesFormat(.line(.heading)) }),
+            ("list.bullet", "Bullet List", true, { [weak self] in self?.applyNotesFormat(.line(.bullet)) }),
+            ("checklist", "Checklist", false, { [weak self] in self?.applyNotesFormat(.line(.checklist)) }),
+            ("link", "Link (⌘K)", true, { [weak self] in self?.applyNotesFormat(.link) }),
+            ("chevron.left.forwardslash.chevron.right", "Code", true, { [weak self] in self?.applyNotesFormat(.code) })
         ]
-        for (symbol, label, action) in buttons {
+        for (symbol, label, wideOnly, action) in buttons {
             let button = TaskMenuActionButton(
                 symbolName: symbol,
                 pointSize: 12,
@@ -416,8 +433,13 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
                 onPress: action
             )
             button.contentTintColor = .labelColor
+            button.toolTip = label
             button.widthAnchor.constraint(equalToConstant: 22).isActive = true
             stack.addArrangedSubview(button)
+            if wideOnly {
+                button.isHidden = true
+                wideFormatButtons.append(button)
+            }
         }
         // "Aa" with a small chevron: it opens a menu.
         let more = TaskMenuActionButton(
@@ -439,10 +461,35 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         return stack
     }
 
+    /// Room the whole button set needs beyond the narrow one: four more
+    /// 22 pt buttons and their 2 pt spacing.
+    static let wideFormatButtonsExtraWidth: CGFloat = 4 * (22 + 2)
+
+    /// Shows the whole format set when the header has room for it next to
+    /// Back, View / Edit and Done; B, I, checklist and "Aa" otherwise.
+    /// Internal so tests can call it with a width.
+    func fitFormatButtons(toHeaderWidth width: CGFloat) {
+        guard let formatButtons, let modeControl = notesModeControl else { return }
+        let backWidth = (backButton?.isHidden ?? true) ? 0 : (backButton?.fittingSize.width ?? 0) + 8
+        let doneWidth = doneButton?.fittingSize.width ?? 50
+        let narrowFormatsWidth = showsAllFormatButtons
+            ? formatButtons.fittingSize.width - Self.wideFormatButtonsExtraWidth
+            : formatButtons.fittingSize.width
+        // Header insets (10 + 10) and the 8 pt gaps between the groups.
+        let needed = 20 + backWidth + modeControl.fittingSize.width + 8
+            + narrowFormatsWidth + Self.wideFormatButtonsExtraWidth + 8 + doneWidth
+        let showsAll = width >= needed
+        guard showsAll != showsAllFormatButtons else { return }
+        showsAllFormatButtons = showsAll
+        wideFormatButtons.forEach { $0.isHidden = !showsAll }
+    }
+
     /// The "Aa" menu: the formats without a button of their own (Checklist
-    /// has one).
+    /// always has one; Heading, Bullet List, Link and Code when the header
+    /// is wide).
     func formatMenu() -> NSMenu {
         let menu = NSMenu()
+        let buttonFormats: Set<String> = showsAllFormatButtons ? ["Heading", "Bullet List", "Link…", "Code"] : []
         let items: [(String, String, NSEvent.ModifierFlags, TaskDetailNotesFormat)] = [
             ("Heading", "", [], .line(.heading)),
             ("Bullet List", "", [], .line(.bullet)),
@@ -452,7 +499,7 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
             ("Code", "", [], .code),
             ("Strikethrough", "x", [.command, .shift], .strikethrough)
         ]
-        for (title, key, modifiers, format) in items {
+        for (title, key, modifiers, format) in items where !buttonFormats.contains(title) {
             let item = NSMenuItem(title: title, action: #selector(formatMenuItemChosen(_:)), keyEquivalent: key)
             item.keyEquivalentModifierMask = modifiers
             item.target = self
@@ -1723,5 +1770,16 @@ final class MarkdownNotesTextView: NSTextView {
             return true
         }
         return super.performKeyEquivalent(with: event)
+    }
+}
+
+/// The editor's header row; reports its width after each layout so the
+/// format buttons can fit it.
+final class TaskDetailHeaderView: NSView {
+    var onLayout: ((CGFloat) -> Void)?
+
+    override func layout() {
+        super.layout()
+        onLayout?(bounds.width)
     }
 }

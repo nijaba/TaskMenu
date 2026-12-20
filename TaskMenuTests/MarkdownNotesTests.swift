@@ -317,6 +317,27 @@ final class MarkdownNotesTests: XCTestCase {
         XCTAssertEqual(editor.notesHeightConstraint?.constant, grown)
     }
 
+    func testAWideHeaderShowsEveryFormatButtonAndTrimsTheAaMenu() throws {
+        let (_, editor) = makeEditor(notes: "x")
+        editor.setNotesMode(.edit, focus: false)
+        let buttons = try XCTUnwrap(editor.formatButtons)
+        let visible = { buttons.arrangedSubviews.filter { !$0.isHidden }.compactMap { $0.accessibilityLabel() ?? ($0 as? NSButton)?.title } }
+
+        editor.fitFormatButtons(toHeaderWidth: 320)
+        XCTAssertFalse(editor.showsAllFormatButtons, "the 320 pt popover keeps the short set")
+        XCTAssertEqual(visible().count, 4)
+
+        editor.fitFormatButtons(toHeaderWidth: 600)
+        XCTAssertTrue(editor.showsAllFormatButtons)
+        XCTAssertEqual(visible().count, 8)
+        XCTAssertEqual(editor.formatMenu().items.map(\.title), ["Numbered List", "Quote", "Strikethrough"])
+
+        editor.fitFormatButtons(toHeaderWidth: 330)
+        XCTAssertFalse(editor.showsAllFormatButtons)
+        XCTAssertEqual(visible().count, 4)
+        XCTAssertEqual(editor.formatMenu().items.count, 7)
+    }
+
     func testAaMenuListsOnlyFormatsWithoutAButton() {
         let (_, editor) = makeEditor(notes: "x")
         XCTAssertEqual(
