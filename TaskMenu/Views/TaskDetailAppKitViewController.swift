@@ -62,8 +62,6 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
     /// Internal so tests can switch modes and inspect the header.
     private(set) var notesModeControl: NSSegmentedControl?
     private(set) var formatButtons: NSStackView?
-    private var notesModeCenterConstraint: NSLayoutConstraint?
-    private var notesModeLeadingConstraint: NSLayoutConstraint?
     private var backButtonTitle = ""
     private var defaultLinkTextAttributes: [NSAttributedString.Key: Any] = [:]
     private let notesPlaceholderLabel = TaskMenuAppKit.label(
@@ -237,12 +235,14 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
             return container
         }
 
-        // The View / Edit switch takes the title's place (#42). In Edit the
-        // formatting buttons sit between it and Done, so it moves left and
-        // Back shrinks to its arrow to make room in the 320 pt popover.
-        let formatButtons = makeFormatButtons()
-        stack.insertArrangedSubview(formatButtons, at: stack.arrangedSubviews.count - 1)
-        self.formatButtons = formatButtons
+        // The View / Edit switch takes the title's place (#42), right after
+        // Back, and stays put in both modes: the formatting buttons appear
+        // to its right in Edit. Back is its arrow alone (the list or parent
+        // name is its tooltip) so all of it fits the 320 pt popover.
+        backButton.title = ""
+        backButton.imagePosition = .imageOnly
+        backButton.toolTip = backButtonTitle
+        backButton.setAccessibilityLabel("Back to \(backButtonTitle)")
 
         let modeControl = NSSegmentedControl(
             labels: ["View", "Edit"],
@@ -252,29 +252,15 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         )
         modeControl.controlSize = .small
         modeControl.segmentStyle = .rounded
-        modeControl.translatesAutoresizingMaskIntoConstraints = false
         modeControl.setAccessibilityLabel("Notes mode")
         modeControl.setToolTip("Show the notes formatted", forSegment: 0)
         modeControl.setToolTip("Edit the notes as Markdown text", forSegment: 1)
-        container.addSubview(modeControl)
-        let center = modeControl.centerXAnchor.constraint(equalTo: container.centerXAnchor)
-        // A long list name in Back pushes the switch right rather than under
-        // it. Below the window's own size priorities, so centering never
-        // widens the editor past the popover.
-        center.priority = .dragThatCannotResizeWindow
-        // Back gives way first: it truncates its list name to leave the
-        // switch centered in 320 pt.
-        backButton.widthAnchor.constraint(lessThanOrEqualToConstant: 84).isActive = true
-        backButton.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        let leading = modeControl.leadingAnchor.constraint(equalTo: backButton.trailingAnchor, constant: 8)
-        NSLayoutConstraint.activate([
-            modeControl.centerYAnchor.constraint(equalTo: stack.centerYAnchor),
-            modeControl.leadingAnchor.constraint(greaterThanOrEqualTo: backButton.trailingAnchor, constant: 8),
-            center
-        ])
+        stack.insertArrangedSubview(modeControl, at: 1)
+
+        let formatButtons = makeFormatButtons()
+        stack.insertArrangedSubview(formatButtons, at: stack.arrangedSubviews.count - 1)
+        self.formatButtons = formatButtons
         notesModeControl = modeControl
-        notesModeCenterConstraint = center
-        notesModeLeadingConstraint = leading
         return container
     }
 
@@ -362,13 +348,6 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         notesMode = mode
         notesModeControl?.selectedSegment = mode == .view ? 0 : 1
         formatButtons?.isHidden = mode == .view
-        if formatsMarkdown, let backButton {
-            backButton.title = mode == .view ? backButtonTitle : ""
-            backButton.imagePosition = mode == .view ? .imageLeading : .imageOnly
-            backButton.toolTip = mode == .view ? nil : backButtonTitle
-        }
-        notesModeCenterConstraint?.isActive = mode == .view
-        notesModeLeadingConstraint?.isActive = mode == .edit
 
         // Undo history belongs to the raw text; the formatted copy is not an edit.
         notesTextView.undoManager?.removeAllActions(withTarget: notesTextView)
