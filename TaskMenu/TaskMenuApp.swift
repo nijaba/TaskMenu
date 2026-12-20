@@ -317,6 +317,13 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
         if arguments.contains("--side-by-side") {
             state.sideBySideListsEnabled = true
         }
+        // `--text-size <percent>` (e.g. 150) starts the window at that text
+        // size, snapped to the nearest step, for screenshots.
+        if let flagIndex = arguments.firstIndex(of: "--text-size"),
+           arguments.indices.contains(flagIndex + 1),
+           let percent = Double(arguments[flagIndex + 1]) {
+            state.windowTextScale = WindowTextScale.snapped(percent / 100)
+        }
         // `--list <id>` switches to that seeded list (e.g. `seeded-due-dates`)
         // once the first load lands, so screenshots need no clicking, and
         // `--secondary-list <id>` does the same for the second pane. The
