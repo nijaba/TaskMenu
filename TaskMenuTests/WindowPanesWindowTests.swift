@@ -91,6 +91,35 @@ final class WindowPanesWindowTests: XCTestCase {
         XCTAssertNil(list.detailController, "no editor slides over the list")
     }
 
+    /// One header row (#42): the editor pane's own row shows View / Edit,
+    /// the formatting buttons and Done in place of "Editor", and the editor
+    /// adds no header of its own under it.
+    func testTheEditorPaneHeaderHoldsTheEditorControls() async throws {
+        let state = await WindowTestSupport.makeSignedInState(userDefaults: isolated.defaults)
+        let content = try await showWindow(state: state, size: NSSize(width: 800, height: 600))
+        let list = try XCTUnwrap(WindowTestSupport.listControllers(in: content).first)
+        let editor = try XCTUnwrap(editorPane(in: content))
+        let paneHeader = try XCTUnwrap(editor.view.firstDescendant(of: WindowEditorPaneHeaderView.self))
+        XCTAssertNil(paneHeader.editorControls)
+
+        let task = try XCTUnwrap(state.primaryPane.tasks.first { !$0.isCompleted && $0.parent == nil })
+        list.selectTasks(withIDs: [task.id])
+        await settle(content)
+        let detail = try XCTUnwrap(editor.detail)
+        let controls = try XCTUnwrap(paneHeader.editorControls)
+        XCTAssertTrue(controls === detail.headerView)
+        XCTAssertFalse(controls.isDescendant(of: detail.view), "no second header row in the editor")
+        let modeControl = try XCTUnwrap(detail.notesModeControl)
+        XCTAssertTrue(modeControl.isDescendant(of: paneHeader))
+        XCTAssertTrue(try XCTUnwrap(detail.formatButtons).isDescendant(of: paneHeader))
+        XCTAssertNotNil(paneHeader.firstDescendant(of: NSButton.self) { $0.title == "Done" })
+        XCTAssertLessThanOrEqual(modeControl.frame.height, paneHeader.bounds.height)
+
+        list.selectTasks(withIDs: [])
+        await settle(content)
+        XCTAssertNil(paneHeader.editorControls, "\"Editor\" comes back with the placeholder")
+    }
+
     func testWithoutAnEditorPaneTheListOpensTheEditorItself() async throws {
         let state = await WindowTestSupport.makeSignedInState(userDefaults: isolated.defaults)
         state.splitWindowPane(.primary, toward: .right)
@@ -134,5 +163,15 @@ final class WindowPanesWindowTests: XCTestCase {
         for title in ["Text Size", "Split Right", "Split Down", "Move Pane", "Show as Editor", "Close Pane"] {
             XCTAssertTrue(titles.contains(title), "missing \(title)")
         }
+    }
+}
+
+private extension NSView {
+    func firstDescendant<T: NSView>(of type: T.Type, where matches: (T) -> Bool = { _ in true }) -> T? {
+        for subview in subviews {
+            if let match = subview as? T, matches(match) { return match }
+            if let match = subview.firstDescendant(of: type, where: matches) { return match }
+        }
+        return nil
     }
 }

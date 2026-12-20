@@ -370,12 +370,16 @@ final class WindowEditorPaneViewController: NSViewController {
             }
             detail.hidesBackButton = true
             detail.fillsAvailableSpace = true
+            detail.hostsHeaderElsewhere = true
             detail.textScale = textScale
             detail.titleField.maximumLines = 5
             addChild(detail)
             detail.view.translatesAutoresizingMaskIntoConstraints = false
             body.addSubview(detail.view)
             TaskMenuAppKit.pin(detail.view, to: body)
+            // View / Edit, the formatting buttons and Done go in the pane's
+            // own header row, in place of "Editor" (#42).
+            header.setEditorControls(detail.headerView)
             self.detail = detail
             detailPaneID = list.paneID
             placeholder.isHidden = true
@@ -400,6 +404,7 @@ final class WindowEditorPaneViewController: NSViewController {
         if saving { detail.saveIfEdited() }
         detail.view.removeFromSuperview()
         detail.removeFromParent()
+        header.setEditorControls(nil)
         self.detail = nil
         detailPaneID = nil
         placeholder.isHidden = false
@@ -428,9 +433,27 @@ final class WindowEditorPaneHeaderView: NSView {
         accessibilityDescription: "Editor pane actions"
     )
 
+    private let title = TaskMenuAppKit.label("Editor", font: .systemFont(ofSize: 14, weight: .semibold))
+    /// The shown editor's header controls, between the pane's left edge and
+    /// "…"; "Editor" shows while there are none.
+    private(set) var editorControls: NSView?
+
+    func setEditorControls(_ controls: NSView?) {
+        editorControls?.removeFromSuperview()
+        editorControls = controls
+        title.isHidden = controls != nil
+        guard let controls else { return }
+        controls.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(controls)
+        NSLayoutConstraint.activate([
+            controls.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 2),
+            controls.trailingAnchor.constraint(equalTo: moreButton.leadingAnchor, constant: -2),
+            controls.centerYAnchor.constraint(equalTo: centerYAnchor)
+        ])
+    }
+
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
-        let title = TaskMenuAppKit.label("Editor", font: .systemFont(ofSize: 14, weight: .semibold))
         let stack = NSStackView(views: [title, TaskMenuAppKit.spacer(), moreButton])
         stack.orientation = .horizontal
         stack.alignment = .centerY

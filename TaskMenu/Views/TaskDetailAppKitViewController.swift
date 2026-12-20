@@ -116,6 +116,13 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
     /// the remaining height. The popover keeps the fixed 320 pt layout.
     /// Set before the view loads.
     var fillsAvailableSpace = false
+    /// Set by a host with a header row of its own (the window's editor
+    /// pane): the editor's header (Back, View / Edit, the formatting buttons
+    /// and Done) is then not added above the editor, and the host shows
+    /// `headerView` in its own row instead, so there is one header.
+    var hostsHeaderElsewhere = false
+    /// The editor's header row, built with the view.
+    private(set) var headerView: NSView?
     /// The resizable window's text size: the title, notes, labels and
     /// subtask rows grow with it. 1 in the popover. A change after the view
     /// loads re-sizes the title, notes and subtask rows in place.
@@ -200,8 +207,12 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         rootStack.translatesAutoresizingMaskIntoConstraints = false
         view = rootStack
 
-        rootStack.addArrangedSubview(header())
-        rootStack.addArrangedSubview(TaskMenuAppKit.separator())
+        let header = header()
+        headerView = header
+        if !hostsHeaderElsewhere {
+            rootStack.addArrangedSubview(header)
+            rootStack.addArrangedSubview(TaskMenuAppKit.separator())
+        }
         let content = content()
         rootStack.addArrangedSubview(content)
         rootStack.addArrangedSubview(footer())
