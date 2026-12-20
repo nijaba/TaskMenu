@@ -340,10 +340,117 @@ final class AppState {
     /// cache when shown again.
     let secondaryPane = TaskListPane(id: .secondary)
 
-    /// Panes the popover renders: the primary alone, or both while the
-    /// side-by-side layout is on.
+    /// The resizable window's extra list panes, made on first use and
+    /// restored from defaults like the two above.
+    @ObservationIgnored private var windowOnlyPanes: [TaskListPaneID: TaskListPane] = [:]
+
+    /// Panes that show tasks somewhere: the popover's (the primary alone, or
+    /// both while the side-by-side layout is on) and every list pane of the
+    /// resizable window's layout. Loads, refreshes and commits reach these.
     var visiblePanes: [TaskListPane] {
-        sideBySideListsEnabled ? [primaryPane, secondaryPane] : [primaryPane]
+        var panes = sideBySideListsEnabled ? [primaryPane, secondaryPane] : [primaryPane]
+        for pane in windowListPanes where !panes.contains(where: { $0 === pane }) {
+            panes.append(pane)
+        }
+        return panes
+    }
+
+    /// Every pane made so far, shown or not.
+    var allPanes: [TaskListPane] {
+        [primaryPane, secondaryPane] + windowOnlyPanes.keys.sorted { $0.rawValue < $1.rawValue }.compactMap { windowOnlyPanes[$0] }
+    }
+
+    /// The list pane with this id: the primary, the secondary, or a window
+    /// pane (made, and restored from defaults, the first time it is asked for).
+    func listPane(for id: TaskListPaneID) -> TaskListPane {
+        if id == .primary { return primaryPane }
+        if id == .secondary { return secondaryPane }
+        if let pane = windowOnlyPanes[id] { return pane }
+        let pane = TaskListPane(id: id)
+        Self.restorePaneState(pane, from: userDefaults)
+        windowOnlyPanes[id] = pane
+        return pane
+    }
+
+    /// The window layout's list panes, in layout order.
+    var windowListPanes: [TaskListPane] {
+        windowPaneLayout.listLeaves.map { listPane(for: $0.paneID) }
+    }
+
+    /// The resizable window's panes: splits, roles and shares. Persisted.
+    /// Change it through the `AppState+WindowPanes` methods, which keep its
+    /// rules and give new list panes a list.
+    var windowPaneLayout: WindowPaneLayout {
+        didSet {
+            guard windowPaneLayout != oldValue else { return }
+            if let data = try? JSONEncoder().encode(windowPaneLayout) {
+                userDefaults.set(data, forKey: Constants.UserDefaults.windowPaneLayoutKey)
+            }
+            if windowPaneLayout.leaf(activeWindowListPaneID)?.role != .list,
+               let first = windowPaneLayout.listLeaves.first {
+                activeWindowListPaneID = first.paneID
+            }
+        }
+    }
+
+    /// The window's list pane used last: the editor pane edits its
+    /// selection, and a window too small for every pane shows only it.
+    var activeWindowListPaneID: TaskListPaneID = .primary
+
+    /// Gives a window list pane a list when it has none (or its list is
+    /// gone): the one after `previousListID`'s, like the secondary pane.
+    /// Shows its cached tasks and starts a refresh.
+    func seedWindowListPane(_ pane: TaskListPane, after previousListID: String?, refreshing: Bool = true) {
+        guard isSignedIn, !taskLists.isEmpty, pane.selectedViewID == nil else { return }
+        if let id = pane.selectedListId, taskLists.contains(where: { $0.id == id }) { return }
+        setSelectedList(TaskListPane.defaultSecondaryListID(in: taskLists, after: previousListID), in: pane)
+        if let listId = pane.selectedListId {
+            showCachedTasks(of: listId, in: pane)
+            if refreshing {
+                Task { [weak self] in await self?.refreshTasks(in: pane) }
+            }
+        } else {
+            pane.tasks = []
+        }
+    }
+
+    /// A closed window pane's stored list, sort and filter go with it.
+    func forgetWindowPane(_ id: TaskListPaneID) {
+        guard id != .primary, id != .secondary else { return }
+        windowOnlyPanes[id] = nil
+        for key in [Self.sortOrderKey(for: id), Self.sortReversedKey(for: id), Self.selectedListIdKey(for: id)] {
+            userDefaults.removeObject(forKey: key)
+        }
+    }
+
+    private static func loadWindowPaneLayout(
+        from userDefaults: UserDefaults,
+        sideBySide: Bool,
+        editorFraction: Double
+    ) -> WindowPaneLayout {
+        if let data = userDefaults.data(forKey: Constants.UserDefaults.windowPaneLayoutKey),
+           let layout = try? JSONDecoder().decode(WindowPaneLayout.self, from: data),
+           layout.isValid {
+            return layout
+        }
+        // First launch with panes: the layout the window had before them.
+        return .initial(sideBySide: sideBySide, editorFraction: editorFraction)
+    }
+
+    /// Reads a pane's sort and list from defaults. Static so `init` can use it.
+    private static func restorePaneState(_ pane: TaskListPane, from userDefaults: UserDefaults) {
+        // An unknown stored value falls back to the default rather than crashing.
+        pane.sortOrder = userDefaults.string(forKey: sortOrderKey(for: pane.id))
+            .flatMap(TaskSortOrder.init(rawValue:)) ?? .myOrder
+        pane.isSortReversed = userDefaults.bool(forKey: sortReversedKey(for: pane.id))
+        // Restored, not selected: `loadTaskLists` drops the id if the list
+        // is gone by the time the account's lists come back.
+        let stored = userDefaults.string(forKey: selectedListIdKey(for: pane.id))
+        if let stored, stored.hasPrefix(viewSelectionPrefix) {
+            pane.selectedViewID = UUID(uuidString: String(stored.dropFirst(viewSelectionPrefix.count)))
+        } else {
+            pane.selectedListId = stored.map { parsePersistedListSelection($0).listID }
+        }
     }
 
     /// Uses a solid popover surface for easier reading over other windows.
@@ -362,6 +469,37 @@ final class AppState {
         didSet {
             userDefaults.set(windowEditorFraction, forKey: Constants.UserDefaults.windowEditorFractionKey)
         }
+    }
+
+    /// Text size of the resizable window's task rows and editor, as a scale
+    /// of the normal size (one of `WindowTextScale.steps`). Persisted; the
+    /// popover always uses the normal size.
+    var windowTextScale: Double {
+        didSet {
+            userDefaults.set(windowTextScale, forKey: Constants.UserDefaults.windowTextScaleKey)
+        }
+    }
+
+    var canIncreaseWindowTextSize: Bool { WindowTextScale.bigger(than: windowTextScale) != nil }
+    var canDecreaseWindowTextSize: Bool { WindowTextScale.smaller(than: windowTextScale) != nil }
+    var isWindowTextSizeDefault: Bool { windowTextScale == WindowTextScale.defaultScale }
+
+    /// ⌘+: one step bigger; nothing at the largest size.
+    func increaseWindowTextSize() {
+        guard let next = WindowTextScale.bigger(than: windowTextScale) else { return }
+        windowTextScale = next
+    }
+
+    /// ⌘−: one step smaller; nothing at the smallest size.
+    func decreaseWindowTextSize() {
+        guard let next = WindowTextScale.smaller(than: windowTextScale) else { return }
+        windowTextScale = next
+    }
+
+    /// ⌘0: back to the normal size.
+    func resetWindowTextSize() {
+        guard !isWindowTextSizeDefault else { return }
+        windowTextScale = WindowTextScale.defaultScale
     }
 
     /// The global show/hide-window shortcut; nil when the user cleared it.
@@ -490,7 +628,7 @@ final class AppState {
     func deleteView(_ id: UUID) {
         savedViews.removeAll { $0.id == id }
         persistSavedViews()
-        for pane in [primaryPane, secondaryPane] where pane.selectedViewID == id {
+        for pane in allPanes where pane.selectedViewID == id {
             let listID = pane.id == .primary
                 ? taskLists.first?.id
                 : TaskListPane.defaultSecondaryListID(in: taskLists, after: primaryPane.selectedListId)
@@ -716,7 +854,7 @@ final class AppState {
         if pane.taskLoadRequestID == requestID {
             pane.isLoading = false
         }
-        isLoading = primaryPane.isLoading || secondaryPane.isLoading
+        isLoading = allPanes.contains { $0.isLoading }
         guard pane.selectedViewID == viewID else { return }
         rebuildView(in: pane)
         await syncDueDateNotificationsIfNeeded()
@@ -826,6 +964,7 @@ final class AppState {
         switch paneID {
         case .primary: Constants.UserDefaults.taskSortOrderKey
         case .secondary: Constants.UserDefaults.secondaryTaskSortOrderKey
+        default: "\(Constants.UserDefaults.taskSortOrderKey).\(paneID.rawValue)"
         }
     }
 
@@ -833,6 +972,7 @@ final class AppState {
         switch paneID {
         case .primary: Constants.UserDefaults.taskSortReversedKey
         case .secondary: Constants.UserDefaults.secondaryTaskSortReversedKey
+        default: "\(Constants.UserDefaults.taskSortReversedKey).\(paneID.rawValue)"
         }
     }
 
@@ -840,6 +980,7 @@ final class AppState {
         switch paneID {
         case .primary: Constants.UserDefaults.primarySelectedListIdKey
         case .secondary: Constants.UserDefaults.secondarySelectedListIdKey
+        default: "windowPaneSelectedListId.\(paneID.rawValue)"
         }
     }
 
@@ -1208,17 +1349,7 @@ final class AppState {
         // Assigned to the panes directly: `setSortOrder` would write straight
         // back to defaults while restoring them.
         for pane in [primaryPane, secondaryPane] {
-            pane.sortOrder = userDefaults.string(forKey: Self.sortOrderKey(for: pane.id))
-                .flatMap(TaskSortOrder.init(rawValue:)) ?? .myOrder
-            pane.isSortReversed = userDefaults.bool(forKey: Self.sortReversedKey(for: pane.id))
-            // Restored, not selected: `loadTaskLists` drops the id if the list
-            // is gone by the time the account's lists come back.
-            let stored = userDefaults.string(forKey: Self.selectedListIdKey(for: pane.id))
-            if let stored, stored.hasPrefix(Self.viewSelectionPrefix) {
-                pane.selectedViewID = UUID(uuidString: String(stored.dropFirst(Self.viewSelectionPrefix.count)))
-            } else {
-                pane.selectedListId = stored.map { Self.parsePersistedListSelection($0).listID }
-            }
+            Self.restorePaneState(pane, from: userDefaults)
         }
         self.savedViews = SavedViewStore.load(from: userDefaults)
         self.menuBarCounterMode = userDefaults.string(forKey: Constants.UserDefaults.menuBarCounterModeKey)
@@ -1233,6 +1364,17 @@ final class AppState {
         self.windowEditorFraction = userDefaults.object(
             forKey: Constants.UserDefaults.windowEditorFractionKey
         ) as? Double ?? 0.5
+        let windowPaneLayout = Self.loadWindowPaneLayout(
+            from: userDefaults,
+            sideBySide: userDefaults.object(forKey: Constants.UserDefaults.sideBySideListsEnabledKey) as? Bool ?? false,
+            editorFraction: userDefaults.object(forKey: Constants.UserDefaults.windowEditorFractionKey) as? Double ?? 0.5
+        )
+        self.windowPaneLayout = windowPaneLayout
+        self.activeWindowListPaneID = windowPaneLayout.listLeaves.first?.paneID ?? .primary
+        self.windowTextScale = WindowTextScale.snapped(
+            userDefaults.object(forKey: Constants.UserDefaults.windowTextScaleKey) as? Double
+                ?? WindowTextScale.defaultScale
+        )
         self.globalShortcut = Self.loadGlobalShortcut(from: userDefaults)
                 self.accountProvider = accountProvider
         self.defaultAccountID = accountProvider?.defaultAccountID
@@ -1810,7 +1952,7 @@ final class AppState {
         isSignedIn = false
         googleAccountProfile = nil
         taskLists = []
-        for pane in [primaryPane, secondaryPane] {
+        for pane in allPanes {
             // Also drops the stored id: the next account must not open on a
             // list belonging to the one that just signed out.
             setSelectedList(nil, in: pane)
@@ -1919,7 +2061,7 @@ final class AppState {
     private func reconcilePaneSelections() {
         // A pane on a deleted view goes back to a list; one on a view
         // follows its lists (a whole account picks up new ones).
-        for pane in [primaryPane, secondaryPane] where pane.selectedViewID != nil {
+        for pane in allPanes where pane.selectedViewID != nil {
             if savedView(in: pane) == nil {
                 setSelectedList(nil, in: pane)
                 pane.tasks = []
@@ -1937,9 +2079,18 @@ final class AppState {
             showCachedTasks(of: first.id, in: primaryPane)
         }
         ensureSecondaryPaneSelection()
+        // The window's other list panes: a list that is gone is dropped and
+        // replaced like the secondary's. The visible-pane load fetches them.
+        for pane in windowListPanes where pane.id != .primary && pane.selectedViewID == nil {
+            if let id = pane.selectedListId, !knownListIDs.contains(id) {
+                setSelectedList(nil, in: pane)
+                pane.tasks = []
+            }
+            seedWindowListPane(pane, after: primaryPane.selectedListId, refreshing: false)
+        }
         // Selections stored before accounts (a plain list ID) are rewritten
         // with their account once the lists are known.
-        for pane in [primaryPane, secondaryPane] {
+        for pane in allPanes {
             guard let listId = pane.selectedListId, knownListIDs.contains(listId) else { continue }
             let value = Self.persistedListSelection(
                 listID: listId,
@@ -2196,7 +2347,7 @@ final class AppState {
         let nextListID = taskLists.isEmpty ? nil : taskLists[min(index, taskLists.count - 1)].id
 
         var listsToLoad: [(listID: String, pane: TaskListPane)] = []
-        for pane in [primaryPane, secondaryPane] where pane.selectedListId == listID {
+        for pane in allPanes where pane.selectedListId == listID {
             pane.taskLoadRequestID += 1
             pane.isLoading = false
             let isVisible = visiblePanes.contains { $0 === pane }
@@ -2210,7 +2361,7 @@ final class AppState {
                 pane.tasks = []
             }
         }
-        isLoading = primaryPane.isLoading || secondaryPane.isLoading
+        isLoading = allPanes.contains { $0.isLoading }
         // Views that include it show their other lists and a note.
         for pane in visiblePanes where pane.selectedViewID != nil {
             rebuildView(in: pane)
@@ -3326,7 +3477,7 @@ final class AppState {
               token.pane.taskLoadRequestID == token.requestID
         else { return }
         token.pane.isLoading = false
-        isLoading = primaryPane.isLoading || secondaryPane.isLoading
+        isLoading = allPanes.contains { $0.isLoading }
     }
 
     private func isCurrentTaskLoad(_ token: TaskLoadToken) -> Bool {
@@ -4009,7 +4160,7 @@ final class AppState {
         if let cached = taskCacheByListID.removeValue(forKey: temporaryID) {
             taskCacheByListID[list.id] = cached
         }
-        for pane in [primaryPane, secondaryPane] where pane.selectedListId == temporaryID {
+        for pane in allPanes where pane.selectedListId == temporaryID {
             setSelectedList(list.id, in: pane)
         }
         publishCatalogToWidget()

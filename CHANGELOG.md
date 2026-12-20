@@ -8,6 +8,9 @@
 
 ### Added
 
+- **Text size in the window.** ⌘+ (or ⌘=) makes the window's task rows and editor bigger, ⌘− smaller and ⌘0 goes back to normal, from 80% to 200%. The same commands are under "…" > Text Size and, when the window isn't kept on top, in the View menu. The size is remembered; the menu bar popover keeps its normal size.
+- **Panes in the window.** Any window bigger than Tiny is split into panes: task lists and at most one editor (at least one list stays). Each pane's "…" menu (and the View menu) offers Split Right ⌘D, Split Down ⇧⌘D, Move Pane, Show as Editor / Show as List and Close Pane ⌥⌘W; ⌃⌥ + arrow keys move between panes. Drag the line between two panes to resize both, or drag a pane by its header onto another pane's edge to dock it there. The editor pane edits the task selected in the list used last; with no editor pane, a list opens its editor over itself. A window too small for its panes shows the list used last, and the layout comes back when the window grows. The layout is remembered. The window no longer shows the two-lists button; "Show two lists side by side" now applies to the menu bar popover (a window that used it starts with two lists and the editor).
+
 - **Rename and delete task lists** from the "…" menu (from upstream #31). With several accounts each account's default list can't be deleted. Both wait until Google is reachable and no changes are waiting to sync; a view's "…" menu keeps Edit View… and Delete View… instead.
 - Several Google accounts at once. Settings > Accounts lists them; Add Account opens Google's account chooser, and each account can be removed, reordered by dragging, or made the default. Lists from every account appear together, grouped under each account's email in the list picker, and either pane can show a list from any account.
 - The menu bar count adds up every account, and due-date reminders come from every account (naming the account when there are several).

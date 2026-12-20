@@ -63,6 +63,10 @@ enum Constants {
         static let windowKeepsOnTopKey = "windowKeepsOnTop"
         /// Share of a wide window's width the task editor beside the list takes.
         static let windowEditorFractionKey = "windowEditorFraction"
+        /// Text size of the resizable window, a scale of the normal size.
+        static let windowTextScaleKey = "windowTextScale"
+        /// The resizable window's panes (`WindowPaneLayout`), JSON.
+        static let windowPaneLayoutKey = "windowPaneLayout"
         /// Global show/hide-window shortcut, JSON; an explicit nil means none.
         static let globalShortcutKey = "globalShortcut"
         /// Task rows show a preview of the notes.

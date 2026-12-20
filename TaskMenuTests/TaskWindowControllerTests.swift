@@ -339,10 +339,12 @@ final class TaskWindowControllerTests: XCTestCase {
         await resize(controller, to: NSSize(width: 520, height: 500))
         XCTAssertEqual(controller.layoutTier, .compact)
         let content = try XCTUnwrap(controller.window?.contentViewController)
-        XCTAssertEqual(WindowTestSupport.listControllers(in: content).map(\.showsEditorBeside), [false])
+        // Too narrow for list | editor (521 pt): one list, the editor slides over it.
+        XCTAssertEqual(WindowTestSupport.listControllers(in: content).count, 1)
+        XCTAssertTrue(content.children.allSatisfy { !($0 is WindowEditorPaneViewController) })
     }
 
-    func testWideShowsTheEditorBesideTheList() async throws {
+    func testWideShowsTheEditorPaneBesideTheList() async throws {
         let state = await WindowTestSupport.makeSignedInState(userDefaults: isolated.defaults)
         let controller = makeController(state: state)
         controller.show()
@@ -352,52 +354,45 @@ final class TaskWindowControllerTests: XCTestCase {
         let lists = WindowTestSupport.listControllers(in: content)
         XCTAssertEqual(lists.count, 1)
         XCTAssertEqual(lists.first?.isTiny, false)
-        XCTAssertEqual(lists.first?.showsEditorBeside, true)
-        XCTAssertEqual(lists.first?.view.frame.width, 700)
+        XCTAssertEqual(lists.first?.showsEditorBeside, false)
+        XCTAssertNotNil(lists.first?.editorPane)
+        XCTAssertEqual(lists.first?.view.frame.width ?? 0, 350, accuracy: 1)
 
         await resize(controller, to: NSSize(width: 400, height: 500))
-        XCTAssertEqual(WindowTestSupport.listControllers(in: content).map(\.showsEditorBeside), [false])
-        // The editor must not hold the window open at the wide width.
+        XCTAssertNil(WindowTestSupport.listControllers(in: content).first?.editorPane)
+        // The panes must not hold the window open at the wide width.
         XCTAssertEqual(content.view.frame.width, 400)
     }
 
-    /// Side by side needs the two-lists tier now; the wide tier shows the
-    /// editor instead. (In PR A: two panes from the wide tier up.)
-    func testSideBySideNeedsTheTwoListsTierAndNarrowerShowsOneList() async throws {
+    /// A window that had two lists side by side before panes starts with
+    /// list | list | editor.
+    func testSideBySideBecomesTwoListPanesAndTheEditor() async throws {
+        isolated.defaults.set(true, forKey: Constants.UserDefaults.sideBySideListsEnabledKey)
         let state = await WindowTestSupport.makeSignedInState(userDefaults: isolated.defaults)
-        state.sideBySideListsEnabled = true
-        await WindowTestSupport.settle()
+        XCTAssertEqual(state.windowPaneLayout.leaves.map(\.role), [.list, .list, .editor])
         let controller = makeController(state: state)
         controller.show()
         await resize(controller, to: NSSize(width: 1001, height: 600))
-        XCTAssertEqual(controller.layoutTier, .twoLists)
         let content = try XCTUnwrap(controller.window?.contentViewController)
-        let lists = WindowTestSupport.listControllers(in: content)
-        XCTAssertEqual(lists.count, 2)
-        XCTAssertEqual(lists.map(\.view.frame.width), [500, 500])
-        XCTAssertEqual(lists.map(\.showsEditorBeside), [false, false])
+        XCTAssertEqual(WindowTestSupport.listControllers(in: content).map(\.paneID), [.primary, .secondary])
 
         await resize(controller, to: NSSize(width: 700, height: 500))
-        XCTAssertEqual(controller.layoutTier, .wide)
-        XCTAssertEqual(WindowTestSupport.listControllers(in: content).map(\.showsEditorBeside), [true])
-
-        await resize(controller, to: NSSize(width: 520, height: 500))
-        XCTAssertEqual(controller.layoutTier, .compact)
-        XCTAssertEqual(WindowTestSupport.listControllers(in: content).count, 1)
+        XCTAssertEqual(WindowTestSupport.listControllers(in: content).count, 1, "too narrow for three panes")
 
         await resize(controller, to: NSSize(width: 200, height: 300))
         XCTAssertEqual(controller.layoutTier, .tiny)
         XCTAssertEqual(WindowTestSupport.listControllers(in: content).count, 1)
     }
 
-    func testTwoListsTierWithoutSideBySideIsWide() async throws {
+    func testTheWindowHeaderHasNoSplitButton() async throws {
         let state = await WindowTestSupport.makeSignedInState(userDefaults: isolated.defaults)
         let controller = makeController(state: state)
         controller.show()
-        await resize(controller, to: NSSize(width: 1000, height: 600))
-        XCTAssertEqual(controller.layoutTier, .twoLists)
-        let content = try XCTUnwrap(controller.window?.contentViewController)
-        XCTAssertEqual(WindowTestSupport.listControllers(in: content).map(\.showsEditorBeside), [true])
+        await resize(controller, to: NSSize(width: 700, height: 500))
+        let header = try header(in: controller)
+        XCTAssertFalse(header.showsLayoutButton)
+        let container = try XCTUnwrap(WindowTestSupport.view(identifier: "layoutButtonContainer", in: header))
+        XCTAssertTrue(container.isHidden)
     }
 
     // MARK: - "…" menu
