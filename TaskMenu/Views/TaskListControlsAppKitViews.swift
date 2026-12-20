@@ -716,6 +716,8 @@ final class TaskListHeaderView: NSView {
     var windowMenuItem: WindowMenuItem = .none
     var onOpenInWindow: (() -> Void)?
     var onToggleKeepOnTop: (() -> Void)?
+    /// In the window: Text Size and the pane commands, listed after Keep on Top.
+    var windowMenuExtraItems: (() -> [NSMenuItem])?
     /// Bulk items for the current multi-selection, listed first in "…".
     var selectionMenuItems: (() -> [NSMenuItem])?
     /// Tiny tier of the window: the list name, the open-task count and "…"
@@ -785,6 +787,10 @@ final class TaskListHeaderView: NSView {
             }
             item.state = isOn ? .on : .off
             menu.addItem(item)
+            let extras = windowMenuExtraItems?() ?? []
+            if !extras.isEmpty {
+                extras.forEach(menu.addItem)
+            }
             menu.addItem(.separator())
         }
 

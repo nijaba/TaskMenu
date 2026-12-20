@@ -45,6 +45,17 @@ final class TaskListAppKitViewController: NSViewController {
             renderListScreen()
         }
     }
+    /// The resizable window's text size (`AppState.windowTextScale`), applied
+    /// to the rows and every editor this pane shows. 1 in the popover.
+    var textScale: CGFloat = 1 {
+        didSet {
+            guard textScale != oldValue else { return }
+            contentView.textScale = textScale
+            embeddedDetail?.textScale = textScale
+            detailController?.textScale = textScale
+            subtaskDetailController?.textScale = textScale
+        }
+    }
     /// In the popover: what "…" > Open in Window does. Set before the view loads.
     var onOpenInWindow: (() -> Void)?
     /// Hosted by the resizable window, whose "…" menu offers Keep on Top.
@@ -280,6 +291,9 @@ final class TaskListAppKitViewController: NSViewController {
         }
         headerView.onToggleKeepOnTop = { [appState] in
             appState.windowKeepsOnTop.toggle()
+        }
+        headerView.windowMenuExtraItems = { [weak self] in
+            self?.windowMenuExtraItems() ?? []
         }
         headerView.selectionMenuItems = { [weak self] in
             self?.selectionMenuItems() ?? []
@@ -530,6 +544,7 @@ final class TaskListAppKitViewController: NSViewController {
             }
             detail.hidesBackButton = true
             detail.fillsAvailableSpace = true
+            detail.textScale = textScale
             // Wide windows have room for five title lines (#33).
             detail.titleField.maximumLines = 5
             addChild(detail)
@@ -769,6 +784,16 @@ final class TaskListAppKitViewController: NSViewController {
         updateSelectionActionBar()
     }
 
+    /// The window's own "…" items: Text Size, then whatever the host adds
+    /// (the pane commands).
+    private func windowMenuExtraItems() -> [NSMenuItem] {
+        guard isInResizableWindow else { return [] }
+        return [TaskWindowMenuItems.textSizeItem(appState: appState)] + (paneMenuItems?() ?? [])
+    }
+
+    /// Set by the window: the pane commands for this pane's "…" menu.
+    var paneMenuItems: (() -> [NSMenuItem])?
+
     // MARK: - Main Menu Actions
 
     /// ⌘N (File > New Task). Reached from the main menu through the responder
@@ -824,6 +849,7 @@ final class TaskListAppKitViewController: NSViewController {
         // Fills the pane: in the popover the spare height goes to the notes,
         // in the window the width too.
         detail.fillsAvailableSpace = true
+        detail.textScale = textScale
         pushPage(detail)
     }
 
@@ -986,6 +1012,7 @@ final class TaskListAppKitViewController: NSViewController {
         // Like its parent's: in the popover the spare height goes to the
         // notes, in the window the width too.
         subtaskDetail.fillsAvailableSpace = true
+        subtaskDetail.textScale = textScale
         addChild(subtaskDetail)
         subtaskDetailController = subtaskDetail
 
