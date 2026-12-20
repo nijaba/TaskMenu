@@ -145,6 +145,7 @@ private final class SettingsViewController: NSViewController {
             _ = appState.menuBarCounterMode
             _ = appState.sideBySideListsEnabled
             _ = appState.notesPreviewEnabled
+            _ = appState.markdownNotesEnabled
             _ = appState.reduceTransparency
             _ = appState.globalShortcut
             _ = appState.globalShortcutRefusal
@@ -295,6 +296,13 @@ private final class SettingsViewController: NSViewController {
                 isOn: appState.notesPreviewEnabled,
                 onChange: { [appState] isOn in
                     appState.notesPreviewEnabled = isOn
+                }
+            ),
+            switchRow(
+                title: "Format notes as Markdown",
+                isOn: appState.markdownNotesEnabled,
+                onChange: { [appState] isOn in
+                    appState.markdownNotesEnabled = isOn
                 }
             ),
             switchRow(

@@ -1561,6 +1561,7 @@ final class TaskListAppKitViewController: NSViewController {
             #endif
             _ = appState.windowKeepsOnTop
             _ = appState.notesPreviewEnabled
+            _ = appState.markdownNotesEnabled
         } onChange: { [weak self] in
             self?.renderListScreen()
         }

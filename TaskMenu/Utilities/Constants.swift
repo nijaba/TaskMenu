@@ -71,6 +71,7 @@ enum Constants {
         static let globalShortcutKey = "globalShortcut"
         /// Task rows show a preview of the notes.
         static let notesPreviewEnabledKey = "notesPreviewEnabled"
+        static let markdownNotesEnabledKey = "markdownNotesEnabled"
         /// Last list each pane showed, restored on launch when it still exists.
         static let primarySelectedListIdKey = "primarySelectedListId"
         static let secondarySelectedListIdKey = "secondarySelectedListId"

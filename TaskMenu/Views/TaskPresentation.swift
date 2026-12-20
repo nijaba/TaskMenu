@@ -106,15 +106,23 @@ enum TaskRowNotesPreviewLayout {
     /// 0, previews off), otherwise as many as the text needs at
     /// `availableWidth`, capped at `maxLines`. Without a width it is
     /// `maxLines`. Completed tasks keep theirs, dimmed.
+    @MainActor
     static func lineCount(
         for task: TaskItem,
         maxLines: Int,
         availableWidth: CGFloat? = nil,
-        scale: CGFloat = 1
+        scale: CGFloat = 1,
+        markdown: Bool = false
     ) -> Int {
         guard maxLines > 0, taskHasNotesPreview(task) else { return 0 }
+        // With Markdown on, the preview is the marker-free text (#42), and
+        // notes made only of markers (a rule, an empty code block) have none.
+        let markdownPreview = markdown
+            ? task.notes.flatMap { MarkdownNotesRenderer.preview($0, font: font(scale: scale), color: .secondaryLabelColor)?.string }
+            : nil
+        if markdown, markdownPreview == nil { return 0 }
         guard maxLines > 1, let availableWidth, availableWidth > 0,
-              let preview = taskNotesPreview(for: task)
+              let preview = markdownPreview ?? taskNotesPreview(for: task)
         else { return maxLines }
         let font = font(scale: scale)
         let bounds = (preview as NSString).boundingRect(

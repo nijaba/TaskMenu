@@ -156,6 +156,8 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
     /// Width the row heights were measured at; multi-line previews re-measure
     /// when it changes.
     private var measuredRowWidth: CGFloat = 0
+    /// Whether previews drop Markdown markers (#42).
+    private var formatsMarkdownPreviews = true
     /// Identifies the list/search/sort context of the last render; a context
     /// switch (different list, search keystroke, sort or reverse change)
     /// re-renders without row animations.
@@ -219,13 +221,14 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
         }
         viewListIDByTaskID = savedView == nil ? nil : pane.viewListIDByTaskID
         measuredRowWidth = outlineView.bounds.width
+        formatsMarkdownPreviews = appState.markdownNotesEnabled
 
         let viewKey = savedView.map { "\($0.id)|\($0.sort.rawValue)|\($0.isSortReversed)|\($0.showsCompleted)" } ?? ""
         notesPreviewMaxLines = appState.notesPreviewEnabled ? notesPreviewLineLimit : 0
         // The preview line count is in the key so turning previews on or off
         // reloads every row (and its height) instead of diffing; so is the
         // reverse flag, which reorders every root like a sort change does.
-        let contextKey = "\(pane.selectedListId ?? "")|\(viewKey)|\(pane.searchText)|\(pane.sortOrder.rawValue)|\(pane.isSortReversed)|\(notesPreviewMaxLines)"
+        let contextKey = "\(pane.selectedListId ?? "")|\(viewKey)|\(pane.searchText)|\(pane.sortOrder.rawValue)|\(pane.isSortReversed)|\(notesPreviewMaxLines)|\(formatsMarkdownPreviews)"
         let animated = hasRenderedOnce
             && contextKey == lastRenderContextKey
             && window != nil
@@ -929,7 +932,8 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
                 trailingInset: TaskListRowLayout.taskTrailingInset,
                 scale: textScale
             ),
-            scale: textScale
+            scale: textScale,
+            markdown: formatsMarkdownPreviews
         )
     }
 
@@ -1294,7 +1298,8 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
                 isCollapsed: collapsedTaskIDs.contains(entry.task.id),
                 isTiny: isTiny,
                 notesPreviewLines: isTiny ? 0 : notesPreviewLines(for: entry),
-                textScale: textScale
+                textScale: textScale,
+                formatsMarkdown: formatsMarkdownPreviews
             )
             row.onToggle = { [weak self] in
                 self?.onToggleTask?(entry.task)
@@ -1631,6 +1636,7 @@ private final class TaskOutlineTaskCellView: NSTableCellView {
     private let isTiny: Bool
     private let notesPreviewLines: Int
     private let textScale: CGFloat
+    private let formatsMarkdown: Bool
 
     init(
         entry: TaskListTaskEntry,
@@ -1639,9 +1645,11 @@ private final class TaskOutlineTaskCellView: NSTableCellView {
         isCollapsed: Bool,
         isTiny: Bool = false,
         notesPreviewLines: Int = 0,
-        textScale: CGFloat = 1
+        textScale: CGFloat = 1,
+        formatsMarkdown: Bool = false
     ) {
         self.textScale = textScale
+        self.formatsMarkdown = formatsMarkdown
         self.entry = entry
         self.isFlashing = isFlashing
         self.hasChildren = hasChildren
@@ -1674,7 +1682,7 @@ private final class TaskOutlineTaskCellView: NSTableCellView {
             bottom: (isTiny ? 2 : 5) * textScale,
             right: isTiny ? 8 : TaskListRowLayout.taskTrailingInset
         )
-        let preview = notesPreviewLines > 0 ? taskNotesPreview(for: entry.task) : nil
+        let preview = notesPreviewLines > 0 ? notesPreviewText() : nil
         if preview == nil {
             TaskMenuAppKit.pin(stack, to: self, insets: insets)
         } else {
@@ -1824,24 +1832,43 @@ private final class TaskOutlineTaskCellView: NSTableCellView {
 
     /// Grey notes under the title, dimmed further on completed tasks like
     /// their struck-through title. Hovering shows the notes in full.
+    /// The preview text: Markdown-formatted when that setting is on (#42),
+    /// otherwise the notes with whitespace collapsed.
+    private func notesPreviewText() -> NSAttributedString? {
+        let color: NSColor = entry.task.isCompleted ? .tertiaryLabelColor : .secondaryLabelColor
+        let font = TaskRowNotesPreviewLayout.font(scale: textScale)
+        if formatsMarkdown, let notes = entry.task.notes {
+            return MarkdownNotesRenderer.preview(notes, font: font, color: color)
+        }
+        return taskNotesPreview(for: entry.task).map {
+            NSAttributedString(string: $0, attributes: [.font: font, .foregroundColor: color])
+        }
+    }
+
     private func addNotesPreview(
-        _ text: String,
+        _ text: NSAttributedString,
         below titleLine: NSView,
         alignedWith title: NSView,
         trailingInset: CGFloat
     ) {
         let label = TaskMenuAppKit.label(
-            text,
+            text.string,
             font: TaskRowNotesPreviewLayout.font(scale: textScale),
             color: entry.task.isCompleted ? .tertiaryLabelColor : .secondaryLabelColor,
             lines: notesPreviewLines
         )
-        // Several lines wrap, and the last one ends with "…" when cut.
+        // The Markdown preview keeps its bold and italic runs; several lines
+        // wrap, and the last one ends with "…" when cut.
+        let styled = NSMutableAttributedString(attributedString: text)
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineBreakMode = notesPreviewLines > 1 ? .byWordWrapping : .byTruncatingTail
+        styled.addAttribute(.paragraphStyle, value: paragraph, range: NSRange(location: 0, length: styled.length))
+        label.attributedStringValue = styled
         label.cell?.truncatesLastVisibleLine = true
         label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         label.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
         label.toolTip = entry.task.notes?.trimmingCharacters(in: .whitespacesAndNewlines)
-        label.setAccessibilityLabel("Notes: \(text)")
+        label.setAccessibilityLabel("Notes: \(text.string)")
         addSubview(label)
         NSLayoutConstraint.activate([
             label.topAnchor.constraint(
