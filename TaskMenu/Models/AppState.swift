@@ -364,6 +364,37 @@ final class AppState {
         }
     }
 
+    /// Text size of the resizable window's task rows and editor, as a scale
+    /// of the normal size (one of `WindowTextScale.steps`). Persisted; the
+    /// popover always uses the normal size.
+    var windowTextScale: Double {
+        didSet {
+            userDefaults.set(windowTextScale, forKey: Constants.UserDefaults.windowTextScaleKey)
+        }
+    }
+
+    var canIncreaseWindowTextSize: Bool { WindowTextScale.bigger(than: windowTextScale) != nil }
+    var canDecreaseWindowTextSize: Bool { WindowTextScale.smaller(than: windowTextScale) != nil }
+    var isWindowTextSizeDefault: Bool { windowTextScale == WindowTextScale.defaultScale }
+
+    /// ⌘+: one step bigger; nothing at the largest size.
+    func increaseWindowTextSize() {
+        guard let next = WindowTextScale.bigger(than: windowTextScale) else { return }
+        windowTextScale = next
+    }
+
+    /// ⌘−: one step smaller; nothing at the smallest size.
+    func decreaseWindowTextSize() {
+        guard let next = WindowTextScale.smaller(than: windowTextScale) else { return }
+        windowTextScale = next
+    }
+
+    /// ⌘0: back to the normal size.
+    func resetWindowTextSize() {
+        guard !isWindowTextSizeDefault else { return }
+        windowTextScale = WindowTextScale.defaultScale
+    }
+
     /// The global show/hide-window shortcut; nil when the user cleared it.
     /// Persisted; ⌥⇧⌘T until the user picks another.
     private(set) var globalShortcut: GlobalShortcut?
@@ -1233,6 +1264,10 @@ final class AppState {
         self.windowEditorFraction = userDefaults.object(
             forKey: Constants.UserDefaults.windowEditorFractionKey
         ) as? Double ?? 0.5
+        self.windowTextScale = WindowTextScale.snapped(
+            userDefaults.object(forKey: Constants.UserDefaults.windowTextScaleKey) as? Double
+                ?? WindowTextScale.defaultScale
+        )
         self.globalShortcut = Self.loadGlobalShortcut(from: userDefaults)
                 self.accountProvider = accountProvider
         self.defaultAccountID = accountProvider?.defaultAccountID

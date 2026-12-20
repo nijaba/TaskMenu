@@ -94,6 +94,27 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
     /// the remaining height. The popover keeps the fixed 320 pt layout.
     /// Set before the view loads.
     var fillsAvailableSpace = false
+    /// The resizable window's text size: the title, notes, labels and
+    /// subtask rows grow with it. 1 in the popover. A change after the view
+    /// loads re-sizes the title, notes and subtask rows in place.
+    var textScale: CGFloat = 1 {
+        didSet {
+            guard textScale != oldValue, isViewLoaded else { return }
+            titleField.font = .systemFont(ofSize: 13 * textScale, weight: .medium)
+            notesTextView.font = .systemFont(ofSize: 13 * textScale)
+            notesPlaceholderLabel.font = .systemFont(ofSize: 13 * textScale)
+            renderSubtasks()
+        }
+    }
+
+    /// A subtask row's height at this editor's text size.
+    private var subtaskRowHeight: CGFloat {
+        (TaskDetailViewMetrics.subtaskRowHeight * textScale).rounded()
+    }
+
+    private var subtaskScrollMaxHeight: CGFloat {
+        subtaskRowHeight * TaskDetailViewMetrics.maxVisibleSubtaskRows
+    }
 
     /// Saves typed changes without leaving; used when the editor beside the
     /// list switches to another task or goes away. Does nothing when the
@@ -301,7 +322,7 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         if task.parent == nil {
             stack.addArrangedSubview(TaskMenuAppKit.label(
                 "Subtasks",
-                font: .boldSystemFont(ofSize: 11),
+                font: .boldSystemFont(ofSize: 11 * textScale),
                 color: .secondaryLabelColor
             ))
             stack.addArrangedSubview(subtaskSection())
@@ -325,7 +346,7 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
     private func configureTitleField() {
         titleField.stringValue = task.title
         titleField.placeholderString = "Title"
-        titleField.font = .systemFont(ofSize: 13, weight: .medium)
+        titleField.font = .systemFont(ofSize: 13 * textScale, weight: .medium)
         titleField.bezelStyle = .roundedBezel
         titleField.translatesAutoresizingMaskIntoConstraints = false
         titleField.delegate = self
@@ -344,7 +365,8 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         scrollView.drawsBackground = false
 
         notesTextView.string = task.notes ?? ""
-        notesTextView.font = .systemFont(ofSize: 13)
+        notesTextView.font = .systemFont(ofSize: 13 * textScale)
+        notesPlaceholderLabel.font = .systemFont(ofSize: 13 * textScale)
         notesTextView.textColor = .labelColor
         notesTextView.isRichText = false
         notesTextView.allowsUndo = true
@@ -415,7 +437,7 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         stack.spacing = 8
         stack.translatesAutoresizingMaskIntoConstraints = false
 
-        stack.addArrangedSubview(TaskMenuAppKit.label(label, font: .systemFont(ofSize: 13)))
+        stack.addArrangedSubview(TaskMenuAppKit.label(label, font: .systemFont(ofSize: 13 * textScale)))
         stack.addArrangedSubview(TaskMenuAppKit.spacer())
         stack.addArrangedSubview(control)
 
@@ -427,7 +449,7 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
             to: container,
             insets: NSEdgeInsets(top: 6, left: 10, bottom: 6, right: 10)
         )
-        container.heightAnchor.constraint(equalToConstant: 34).isActive = true
+        container.heightAnchor.constraint(equalToConstant: (34 * textScale).rounded()).isActive = true
         return container
     }
 
@@ -571,7 +593,7 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
             x: 0,
             y: 0,
             width: TaskDetailViewMetrics.contentWidth,
-            height: TaskDetailViewMetrics.subtaskRowHeight
+            height: subtaskRowHeight
         )
         subtaskListStack.orientation = .vertical
         subtaskListStack.alignment = fillsAvailableSpace ? .width : .leading
@@ -586,13 +608,13 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
             // The five-row box gives way below the buttons' compression
             // resistance, down to a required two rows that scroll, so a
             // wrapped title never squashes Delete Task out of the popover.
-            let box = subtaskScrollView.heightAnchor.constraint(greaterThanOrEqualToConstant: TaskDetailViewMetrics.subtaskRowHeight)
+            let box = subtaskScrollView.heightAnchor.constraint(greaterThanOrEqualToConstant: subtaskRowHeight)
             box.priority = TaskDetailViewMetrics.subtaskPreferredHeightPriority
-            let floor = subtaskScrollView.heightAnchor.constraint(greaterThanOrEqualToConstant: TaskDetailViewMetrics.subtaskRowHeight)
-            let preferred = subtaskScrollView.heightAnchor.constraint(equalToConstant: TaskDetailViewMetrics.subtaskRowHeight)
+            let floor = subtaskScrollView.heightAnchor.constraint(greaterThanOrEqualToConstant: subtaskRowHeight)
+            let preferred = subtaskScrollView.heightAnchor.constraint(equalToConstant: subtaskRowHeight)
             // Below the notes' eight lines and the window's stay-put priority.
             preferred.priority = NSLayoutConstraint.Priority(rawValue: 480)
-            let ceiling = subtaskScrollView.heightAnchor.constraint(lessThanOrEqualToConstant: TaskDetailViewMetrics.subtaskRowHeight)
+            let ceiling = subtaskScrollView.heightAnchor.constraint(lessThanOrEqualToConstant: subtaskRowHeight)
             subtaskScrollHeightConstraint = box
             subtaskScrollMinHeightConstraint = floor
             subtaskPreferredHeightConstraint = preferred
@@ -603,7 +625,7 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         // Up to five rows when there is room. The title grows to three lines
         // and the panes can lose a strip's height, so the list may shrink to
         // two rows and scroll, keeping the footer's Delete Task in view.
-        let rowHeight = TaskDetailViewMetrics.subtaskRowHeight
+        let rowHeight = subtaskRowHeight
         let heightConstraint = subtaskScrollView.heightAnchor.constraint(equalToConstant: rowHeight)
         heightConstraint.priority = TaskDetailViewMetrics.subtaskPreferredHeightPriority
         let minHeightConstraint = subtaskScrollView.heightAnchor.constraint(greaterThanOrEqualToConstant: rowHeight)
@@ -644,11 +666,11 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
 
     private func updateSubtaskScrollMetrics() {
         let rowCount = max(subtaskListStack.arrangedSubviews.count, 1)
-        let documentHeight = CGFloat(rowCount) * TaskDetailViewMetrics.subtaskRowHeight
-        let fixedVisibleHeight = min(documentHeight, TaskDetailViewMetrics.subtaskScrollMaxHeight)
+        let documentHeight = CGFloat(rowCount) * subtaskRowHeight
+        let fixedVisibleHeight = min(documentHeight, subtaskScrollMaxHeight)
         let minimumHeight = min(
             documentHeight,
-            TaskDetailViewMetrics.subtaskRowHeight * TaskDetailViewMetrics.minVisibleSubtaskRows
+            subtaskRowHeight * TaskDetailViewMetrics.minVisibleSubtaskRows
         )
         // Filling, the visible height is only known after layout.
         let visibleHeight = fillsAvailableSpace
@@ -691,7 +713,12 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
     }
 
     private func subtaskRow(for child: TaskItem) -> NSView {
-        let row = TaskDetailSubtaskRow(task: child, fixedWidth: !fillsAvailableSpace) { [weak self] in
+        let row = TaskDetailSubtaskRow(
+            task: child,
+            fixedWidth: !fillsAvailableSpace,
+            rowHeight: subtaskRowHeight,
+            textScale: textScale
+        ) { [weak self] in
             Task {
                 guard let self else { return }
                 await self.appState.toggleTask(child, in: self.pane)
@@ -821,7 +848,7 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
             to: container,
             insets: NSEdgeInsets(top: 5, left: 8, bottom: 5, right: 8)
         )
-        container.heightAnchor.constraint(equalToConstant: TaskDetailViewMetrics.subtaskRowHeight).isActive = true
+        container.heightAnchor.constraint(equalToConstant: subtaskRowHeight).isActive = true
         fixWidthUnlessFilling(container)
         return container
     }
@@ -1071,10 +1098,22 @@ final class TaskDetailSubtaskRow: NSView {
     private let onOpen: () -> Void
     private weak var toggle: NSButton?
 
-    init(task: TaskItem, fixedWidth: Bool, onToggle: @escaping () -> Void, onOpen: @escaping () -> Void) {
+    private let rowHeight: CGFloat
+    private let textScale: CGFloat
+
+    init(
+        task: TaskItem,
+        fixedWidth: Bool,
+        rowHeight: CGFloat = 32,
+        textScale: CGFloat = 1,
+        onToggle: @escaping () -> Void,
+        onOpen: @escaping () -> Void
+    ) {
         self.taskID = task.id
         self.title = task.title
         self.onOpen = onOpen
+        self.rowHeight = rowHeight
+        self.textScale = textScale
         super.init(frame: .zero)
         setup(task: task, onToggle: onToggle)
         if fixedWidth {
@@ -1137,7 +1176,7 @@ final class TaskDetailSubtaskRow: NSView {
                 return self != nil
             }
         ])
-        heightAnchor.constraint(equalToConstant: TaskDetailViewMetrics.subtaskRowHeight).isActive = true
+        heightAnchor.constraint(equalToConstant: rowHeight).isActive = true
 
         let stack = NSStackView()
         stack.orientation = .horizontal
@@ -1152,7 +1191,7 @@ final class TaskDetailSubtaskRow: NSView {
 
         let toggle = TaskMenuActionButton(
             symbolName: task.isCompleted ? "checkmark.circle.fill" : "circle",
-            pointSize: 16,
+            pointSize: 16 * textScale,
             accessibilityDescription: task.isCompleted ? "Mark incomplete" : "Mark complete",
             onPress: onToggle
         )
@@ -1160,14 +1199,14 @@ final class TaskDetailSubtaskRow: NSView {
         toggle.contentTintColor = task.isCompleted ? .controlAccentColor : .secondaryLabelColor
         toggle.usesPointingHandCursor = true
         NSLayoutConstraint.activate([
-            toggle.widthAnchor.constraint(equalToConstant: 22),
-            toggle.heightAnchor.constraint(equalToConstant: 22)
+            toggle.widthAnchor.constraint(equalToConstant: 22 * textScale),
+            toggle.heightAnchor.constraint(equalToConstant: 22 * textScale)
         ])
         stack.addArrangedSubview(toggle)
 
         let label = TaskMenuAppKit.label(
             task.title,
-            font: .systemFont(ofSize: 12.5),
+            font: .systemFont(ofSize: 12.5 * textScale),
             color: task.isCompleted ? .tertiaryLabelColor : .labelColor
         )
         if task.isCompleted {

@@ -97,18 +97,26 @@ enum TaskRowNotesPreviewLayout {
     static let titleOverlap: CGFloat = 3
     static let fontSize: CGFloat = 11.5
 
-    static var font: NSFont { .systemFont(ofSize: fontSize) }
+    static var font: NSFont { font(scale: 1) }
+
+    /// The preview font at the window's text size.
+    static func font(scale: CGFloat) -> NSFont { .systemFont(ofSize: fontSize * scale) }
 
     /// Preview lines the row shows: none without notes (or when `maxLines` is
     /// 0, previews off), otherwise as many as the text needs at
     /// `availableWidth`, capped at `maxLines`. Without a width it is
     /// `maxLines`. Completed tasks keep theirs, dimmed.
-    static func lineCount(for task: TaskItem, maxLines: Int, availableWidth: CGFloat? = nil) -> Int {
+    static func lineCount(
+        for task: TaskItem,
+        maxLines: Int,
+        availableWidth: CGFloat? = nil,
+        scale: CGFloat = 1
+    ) -> Int {
         guard maxLines > 0, taskHasNotesPreview(task) else { return 0 }
         guard maxLines > 1, let availableWidth, availableWidth > 0,
               let preview = taskNotesPreview(for: task)
         else { return maxLines }
-        let font = font
+        let font = font(scale: scale)
         let bounds = (preview as NSString).boundingRect(
             with: NSSize(width: availableWidth, height: .greatestFiniteMagnitude),
             options: [.usesLineFragmentOrigin, .usesFontLeading],
@@ -122,9 +130,19 @@ enum TaskRowNotesPreviewLayout {
 
     /// Width the preview text gets in a row at `indentLevel` of a list
     /// `rowWidth` wide: everything right of the completion circle.
-    static func textWidth(rowWidth: CGFloat, leadingInset: CGFloat, trailingInset: CGFloat) -> CGFloat {
-        rowWidth - leadingInset - textLeadingOffset - trailingInset - textFieldPadding
+    static func textWidth(
+        rowWidth: CGFloat,
+        leadingInset: CGFloat,
+        trailingInset: CGFloat,
+        scale: CGFloat = 1
+    ) -> CGFloat {
+        // Only the completion circle's slot grows with the text size.
+        let leadingOffset = textLeadingOffset + completionSlotWidth * (scale - 1)
+        return rowWidth - leadingInset - leadingOffset - trailingInset - textFieldPadding
     }
+
+    /// The completion circle's slot inside `textLeadingOffset`.
+    static let completionSlotWidth: CGFloat = 26
 
     /// The label's own inset on both sides of its text.
     static let textFieldPadding: CGFloat = 4
@@ -132,9 +150,10 @@ enum TaskRowNotesPreviewLayout {
     /// Disclosure slot, its spacing, the completion circle and its spacing.
     static let textLeadingOffset: CGFloat = 18 + 4 + 26 + 9
 
-    static func rowHeight(previewLines: Int) -> CGFloat {
-        guard previewLines > 0 else { return baseRowHeight }
-        return baseRowHeight - titleOverlap + CGFloat(previewLines) * lineHeight
+    static func rowHeight(previewLines: Int, scale: CGFloat = 1) -> CGFloat {
+        let base = (baseRowHeight * scale).rounded()
+        guard previewLines > 0 else { return base }
+        return (base + (CGFloat(previewLines) * lineHeight - titleOverlap) * scale).rounded()
     }
 }
 

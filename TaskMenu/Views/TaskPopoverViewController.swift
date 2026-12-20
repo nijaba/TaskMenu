@@ -36,6 +36,7 @@ final class TaskPopoverViewController: NSViewController {
     private var signInButton: NSButton?
     private var signInErrorLabel: NSTextField?
     private let appStateObserver = TaskMenuAppStateObserver()
+    private let textScaleObserver = TaskMenuAppStateObserver()
 
     init(
         appState: AppState,
@@ -113,6 +114,7 @@ final class TaskPopoverViewController: NSViewController {
         listControllers.forEach {
             $0.isTiny = layoutTier.isTiny
             $0.notesPreviewLineLimit = layoutTier.notesPreviewLines
+            $0.textScale = textScale
         }
         applyEditorBeside()
     }
@@ -237,6 +239,7 @@ final class TaskPopoverViewController: NSViewController {
                     controller.onOpenInWindow = onOpenInWindow
                 case .window:
                     controller.isInResizableWindow = true
+                    controller.textScale = textScale
                     controller.isTiny = layoutTier.isTiny
                     controller.notesPreviewLineLimit = layoutTier.notesPreviewLines
                     controller.showsEditorBeside = showsEditorBeside
@@ -711,7 +714,40 @@ final class TaskPopoverViewController: NSViewController {
         onRequestClose()
     }
 
+    /// The window's text size; the popover keeps the normal size.
+    private var textScale: CGFloat {
+        host == .window ? CGFloat(appState.windowTextScale) : 1
+    }
+
+    // MARK: - Text Size (View menu, ⌘+ ⌘− ⌘0)
+
+    @objc func increaseTextSize(_ sender: Any?) {
+        guard host == .window else { return }
+        appState.increaseWindowTextSize()
+    }
+
+    @objc func decreaseTextSize(_ sender: Any?) {
+        guard host == .window else { return }
+        appState.decreaseWindowTextSize()
+    }
+
+    @objc func resetTextSize(_ sender: Any?) {
+        guard host == .window else { return }
+        appState.resetWindowTextSize()
+    }
+
+    private func observeTextScale() {
+        guard host == .window else { return }
+        textScaleObserver.observe { [appState] in
+            _ = appState.windowTextScale
+        } onChange: { [weak self] in
+            guard let self else { return }
+            listControllers.forEach { $0.textScale = self.textScale }
+        }
+    }
+
     private func observeAppState() {
+        observeTextScale()
         appStateObserver.observe { [appState] in
             _ = appState.isShowingInitialTaskLoad
             _ = appState.isSignedIn
@@ -743,5 +779,22 @@ final class TaskPopoverViewController: NSViewController {
 
     @objc private func quit() {
         NSApplication.shared.terminate(nil)
+    }
+}
+
+extension TaskPopoverViewController: NSMenuItemValidation {
+    /// The text size commands work only in the resizable window, and each
+    /// greys out at its end of the range.
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        switch menuItem.action {
+        case #selector(increaseTextSize(_:)):
+            return host == .window && appState.canIncreaseWindowTextSize
+        case #selector(decreaseTextSize(_:)):
+            return host == .window && appState.canDecreaseWindowTextSize
+        case #selector(resetTextSize(_:)):
+            return host == .window && !appState.isWindowTextSizeDefault
+        default:
+            return true
+        }
     }
 }

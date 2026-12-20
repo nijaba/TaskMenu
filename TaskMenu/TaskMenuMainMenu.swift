@@ -41,6 +41,7 @@ enum TaskMenuMainMenu {
         ))
         mainMenu.addItem(topLevelItem(title: "File", submenu: makeFileMenu()))
         mainMenu.addItem(topLevelItem(title: "Edit", submenu: makeEditMenu()))
+        mainMenu.addItem(topLevelItem(title: "View", submenu: makeViewMenu()))
 
         return mainMenu
     }
@@ -114,6 +115,40 @@ enum TaskMenuMainMenu {
             keyEquivalent: "f"
         ))
 
+        return menu
+    }
+
+    /// Text size of the resizable window. The menu bar shows this menu only
+    /// while the window is up and not kept on top; the shortcuts work either
+    /// way, and the window's "…" menu lists the same commands. Validation
+    /// (`TaskPopoverViewController`) greys them out in the popover.
+    private static func makeViewMenu() -> NSMenu {
+        let menu = NSMenu(title: "View")
+        menu.addItem(firstResponderItem(
+            title: "Bigger",
+            action: #selector(TaskPopoverViewController.increaseTextSize(_:)),
+            keyEquivalent: "+"
+        ))
+        // ⌘= as well, as browsers do, so Bigger needs no Shift on layouts
+        // where + is a shifted key. Hidden, but its shortcut still matches.
+        let biggerWithoutShift = firstResponderItem(
+            title: "Bigger",
+            action: #selector(TaskPopoverViewController.increaseTextSize(_:)),
+            keyEquivalent: "="
+        )
+        biggerWithoutShift.isHidden = true
+        biggerWithoutShift.allowsKeyEquivalentWhenHidden = true
+        menu.addItem(biggerWithoutShift)
+        menu.addItem(firstResponderItem(
+            title: "Smaller",
+            action: #selector(TaskPopoverViewController.decreaseTextSize(_:)),
+            keyEquivalent: "-"
+        ))
+        menu.addItem(firstResponderItem(
+            title: "Default Size",
+            action: #selector(TaskPopoverViewController.resetTextSize(_:)),
+            keyEquivalent: "0"
+        ))
         return menu
     }
 

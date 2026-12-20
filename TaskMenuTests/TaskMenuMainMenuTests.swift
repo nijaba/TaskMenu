@@ -21,7 +21,7 @@ final class TaskMenuMainMenuTests: XCTestCase {
 
         // AppKit treats item 0 as the application menu, so anything placed
         // before it gets absorbed into it.
-        XCTAssertEqual(menu.items.map(\.title), [Self.fixtureName, "File", "Edit"])
+        XCTAssertEqual(menu.items.map(\.title), [Self.fixtureName, "File", "Edit", "View"])
         for item in menu.items {
             let submenu = try XCTUnwrap(item.submenu, "\(item.title) has no submenu")
             XCTAssertEqual(submenu.title, item.title)
@@ -122,7 +122,7 @@ final class TaskMenuMainMenuTests: XCTestCase {
         // Autoenabling is what routes each item through validation against the
         // current first responder, so Copy greys out with no selection and ⌘N/⌘F
         // grey out away from the task list page.
-        for title in ["File", "Edit"] {
+        for title in ["File", "Edit", "View"] {
             XCTAssertTrue(try submenu(title, in: menu).autoenablesItems, "\(title) must autoenable items")
         }
     }
@@ -140,6 +140,10 @@ final class TaskMenuMainMenuTests: XCTestCase {
             ("a", .command, "Select All"),
             ("f", .command, "Filter Tasks"),
             ("n", .command, "New Task"),
+            ("+", .command, "Bigger"),
+            ("=", .command, "Bigger"),
+            ("-", .command, "Smaller"),
+            ("0", .command, "Default Size"),
             (",", .command, "Settings…"),
             ("q", .command, "Quit \(Self.fixtureName)")
         ]
@@ -151,6 +155,22 @@ final class TaskMenuMainMenuTests: XCTestCase {
                 "\(key) + \(modifiers) must resolve to \(title)"
             )
         }
+    }
+
+    func testViewMenuListsTheTextSizeCommands() throws {
+        let view = try submenu("View", in: makeMenu())
+
+        XCTAssertEqual(
+            view.items.filter { !$0.isHidden }.map(\.title),
+            ["Bigger", "Smaller", "Default Size"]
+        )
+        let hidden = try XCTUnwrap(view.items.first(where: \.isHidden))
+        XCTAssertEqual(hidden.keyEquivalent, "=")
+        XCTAssertTrue(hidden.allowsKeyEquivalentWhenHidden)
+        XCTAssertEqual(
+            view.items.compactMap(\.action).map(NSStringFromSelector),
+            ["increaseTextSize:", "increaseTextSize:", "decreaseTextSize:", "resetTextSize:"]
+        )
     }
 
     func testDeleteHasNoKeyEquivalentSoBackspaceKeepsWorking() throws {
