@@ -149,7 +149,48 @@ enum TaskMenuMainMenu {
             action: #selector(TaskPopoverViewController.resetTextSize(_:)),
             keyEquivalent: "0"
         ))
+        menu.addItem(.separator())
+        // The window's panes: act on the pane with keyboard focus (or the
+        // list pane used last). Greyed out unless the pane layout shows.
+        menu.addItem(firstResponderItem(
+            title: "Split Right",
+            action: #selector(TaskPopoverViewController.splitPaneRight(_:)),
+            keyEquivalent: "d"
+        ))
+        menu.addItem(firstResponderItem(
+            title: "Split Down",
+            action: #selector(TaskPopoverViewController.splitPaneDown(_:)),
+            keyEquivalent: "d",
+            modifiers: [.command, .shift]
+        ))
+        menu.addItem(firstResponderItem(
+            title: "Close Pane",
+            action: #selector(TaskPopoverViewController.closeFocusedPane(_:)),
+            keyEquivalent: "w",
+            modifiers: [.command, .option]
+        ))
+        menu.addItem(.separator())
+        let focusItems: [(String, Selector, Int)] = [
+            ("Focus Pane on the Left", #selector(TaskPopoverViewController.focusPaneLeft(_:)), NSLeftArrowFunctionKey),
+            ("Focus Pane on the Right", #selector(TaskPopoverViewController.focusPaneRight(_:)), NSRightArrowFunctionKey),
+            ("Focus Pane Above", #selector(TaskPopoverViewController.focusPaneUp(_:)), NSUpArrowFunctionKey),
+            ("Focus Pane Below", #selector(TaskPopoverViewController.focusPaneDown(_:)), NSDownArrowFunctionKey)
+        ]
+        for (title, action, key) in focusItems {
+            menu.addItem(firstResponderItem(
+                title: title,
+                action: action,
+                keyEquivalent: arrowKeyEquivalent(key),
+                modifiers: [.control, .option]
+            ))
+        }
         return menu
+    }
+
+    /// The key-equivalent string of an arrow key.
+    static func arrowKeyEquivalent(_ functionKey: Int) -> String {
+        guard let scalar = UnicodeScalar(functionKey) else { return "" }
+        return String(Character(scalar))
     }
 
     /// `undo:` and `redo:` are AppKit action methods with no Swift-visible

@@ -316,6 +316,29 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
         // bootstrap (or demo entry) below picks the second pane's list.
         if arguments.contains("--side-by-side") {
             state.sideBySideListsEnabled = true
+            // The window's panes too: two lists, then the editor.
+            state.windowPaneLayout = .initial(sideBySide: true)
+        }
+        // `--panes column` starts the window with two lists stacked beside
+        // the editor, `--panes lists` with two lists and no editor pane.
+        if let flagIndex = arguments.firstIndex(of: "--panes"),
+           arguments.indices.contains(flagIndex + 1) {
+            let first = WindowPaneNode.leaf(WindowPaneLeaf(paneID: .primary, role: .list))
+            let second = WindowPaneNode.leaf(WindowPaneLeaf(paneID: .secondary, role: .list))
+            let editor = WindowPaneNode.leaf(WindowPaneLeaf(paneID: WindowPaneLayout.editorPaneID, role: .editor))
+            switch arguments[flagIndex + 1] {
+            case "column":
+                let column = WindowPaneNode.split(WindowPaneSplit(axis: .vertical, children: [first, second], fractions: [0.5, 0.5]))
+                state.windowPaneLayout = WindowPaneLayout(root: .split(WindowPaneSplit(
+                    axis: .horizontal, children: [column, editor], fractions: [0.45, 0.55]
+                )))
+            case "lists":
+                state.windowPaneLayout = WindowPaneLayout(root: .split(WindowPaneSplit(
+                    axis: .horizontal, children: [first, second], fractions: [0.5, 0.5]
+                )))
+            default:
+                break
+            }
         }
         // `--text-size <percent>` (e.g. 150) starts the window at that text
         // size, snapped to the nearest step, for screenshots.

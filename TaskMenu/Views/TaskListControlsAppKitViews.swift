@@ -315,9 +315,12 @@ final class TaskListHeaderView: NSView {
         stack.addArrangedSubview(openTaskCountLabel)
 
         stack.addArrangedSubview(TaskMenuAppKit.spacer())
+        let layoutButtonContainer = headerIconContainer(layoutButton)
+        layoutButtonContainer.identifier = NSUserInterfaceItemIdentifier("layoutButtonContainer")
+        self.layoutButtonContainer = layoutButtonContainer
         fullLayoutOnlyViews = [
             refreshControlContainer(),
-            headerIconContainer(layoutButton),
+            layoutButtonContainer,
             headerIconContainer(sortButton)
         ]
         fullLayoutOnlyViews.forEach(stack.addArrangedSubview)
@@ -714,6 +717,16 @@ final class TaskListHeaderView: NSView {
     }
 
     var windowMenuItem: WindowMenuItem = .none
+    /// The two-lists button. The resizable window hides it: its panes come
+    /// from the "…" menu instead.
+    var showsLayoutButton = true {
+        didSet { layoutButtonContainer?.isHidden = isTiny || !showsLayoutButton }
+    }
+    private var layoutButtonContainer: NSView?
+    /// In the window's pane layout: a drag that starts on the header's empty
+    /// space picks the pane up, to dock it beside another one.
+    var onBeginPaneDrag: ((NSEvent) -> Void)?
+    private var paneDragStart: NSPoint?
     var onOpenInWindow: (() -> Void)?
     var onToggleKeepOnTop: (() -> Void)?
     /// In the window: Text Size and the pane commands, listed after Keep on Top.
@@ -744,6 +757,7 @@ final class TaskListHeaderView: NSView {
 
     private func updateTinyLayout() {
         fullLayoutOnlyViews.forEach { $0.isHidden = isTiny }
+        layoutButtonContainer?.isHidden = isTiny || !showsLayoutButton
         openTaskCountLabel.isHidden = !isTiny
         openTaskCountLabel.font = .monospacedDigitSystemFont(ofSize: isTiny ? 11 : 12, weight: .medium)
         let insets = isTiny ? Self.tinyInsets : Self.fullInsets
@@ -752,6 +766,32 @@ final class TaskListHeaderView: NSView {
         listPopup.controlSize = isTiny ? .small : .regular
         listPopup.font = .systemFont(ofSize: isTiny ? 12 : 14)
         listPopup.attributedTitle = headerTitle(listTitle: lastListTitle)
+    }
+
+    // MARK: - Pane dragging
+
+    override func mouseDown(with event: NSEvent) {
+        guard onBeginPaneDrag != nil else {
+            super.mouseDown(with: event)
+            return
+        }
+        paneDragStart = event.locationInWindow
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard let start = paneDragStart, let onBeginPaneDrag else {
+            super.mouseDragged(with: event)
+            return
+        }
+        let location = event.locationInWindow
+        guard abs(location.x - start.x) > 4 || abs(location.y - start.y) > 4 else { return }
+        paneDragStart = nil
+        onBeginPaneDrag(event)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        paneDragStart = nil
+        super.mouseUp(with: event)
     }
 
     func overflowMenu() -> NSMenu {

@@ -161,7 +161,7 @@ final class TaskMenuMainMenuTests: XCTestCase {
         let view = try submenu("View", in: makeMenu())
 
         XCTAssertEqual(
-            view.items.filter { !$0.isHidden }.map(\.title),
+            view.items.filter { !$0.isHidden && !$0.isSeparatorItem }.map(\.title).prefix(3),
             ["Bigger", "Smaller", "Default Size"]
         )
         let hidden = try XCTUnwrap(view.items.first(where: \.isHidden))
@@ -169,8 +169,26 @@ final class TaskMenuMainMenuTests: XCTestCase {
         XCTAssertTrue(hidden.allowsKeyEquivalentWhenHidden)
         XCTAssertEqual(
             view.items.compactMap(\.action).map(NSStringFromSelector),
-            ["increaseTextSize:", "increaseTextSize:", "decreaseTextSize:", "resetTextSize:"]
+            ["increaseTextSize:", "increaseTextSize:", "decreaseTextSize:", "resetTextSize:",
+             "splitPaneRight:", "splitPaneDown:", "closeFocusedPane:",
+             "focusPaneLeft:", "focusPaneRight:", "focusPaneUp:", "focusPaneDown:"]
         )
+    }
+
+    func testPaneShortcuts() throws {
+        let view = try submenu("View", in: makeMenu())
+        let expected: [(String, String, NSEvent.ModifierFlags)] = [
+            ("Split Right", "d", .command),
+            ("Split Down", "d", [.command, .shift]),
+            ("Close Pane", "w", [.command, .option]),
+            ("Focus Pane on the Left", TaskMenuMainMenu.arrowKeyEquivalent(NSLeftArrowFunctionKey), [.control, .option]),
+            ("Focus Pane Below", TaskMenuMainMenu.arrowKeyEquivalent(NSDownArrowFunctionKey), [.control, .option])
+        ]
+        for (title, key, modifiers) in expected {
+            let item = try XCTUnwrap(view.item(withTitle: title), title)
+            XCTAssertEqual(item.keyEquivalent, key, title)
+            XCTAssertEqual(item.keyEquivalentModifierMask, modifiers, title)
+        }
     }
 
     func testDeleteHasNoKeyEquivalentSoBackspaceKeepsWorking() throws {
