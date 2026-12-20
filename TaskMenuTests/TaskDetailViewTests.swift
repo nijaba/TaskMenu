@@ -103,6 +103,12 @@ final class TaskDetailViewTests: XCTestCase {
         )
         _ = controller.view
 
+        // A subtask without notes opens in Edit, where the narrow header
+        // keeps only the chevron and names the parent in its tooltip.
+        XCTAssertEqual(controller.notesMode, .edit)
+        XCTAssertEqual(controller.backButton?.toolTip, "Parent")
+
+        controller.setNotesMode(.view, focus: false)
         XCTAssertEqual(controller.backButton?.title, "Parent")
     }
 
