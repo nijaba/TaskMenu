@@ -303,6 +303,28 @@ final class MarkdownNotesTests: XCTestCase {
         XCTAssertEqual(state.tasks.first?.notes, "- [x] Ship")
     }
 
+    /// The View / Edit switch sits right after Back's arrow and does not
+    /// move when the formatting buttons appear in Edit.
+    func testViewEditSwitchStaysInPlaceAcrossModes() throws {
+        let (_, editor) = makeEditor(notes: "**Bold**")
+        let window = NSWindow(contentViewController: editor)
+        window.setContentSize(NSSize(width: 320, height: 480))
+        window.layoutIfNeeded()
+        let control = try XCTUnwrap(editor.notesModeControl)
+        XCTAssertEqual(editor.notesMode, .view)
+        let viewFrame = control.convert(control.bounds, to: nil)
+
+        editor.setNotesMode(.edit, focus: false)
+        window.layoutIfNeeded()
+        let editFrame = control.convert(control.bounds, to: nil)
+        XCTAssertEqual(editFrame.minX, viewFrame.minX, accuracy: 0.5)
+        XCTAssertEqual(editFrame.width, viewFrame.width, accuracy: 0.5)
+        XCTAssertEqual(window.contentLayoutRect.width, 320, accuracy: 0.5, "Edit still fits the popover")
+        XCTAssertEqual(editor.backButton?.title, "")
+        XCTAssertNotNil(editor.backButton?.toolTip, "the arrow names where it goes back to")
+        window.orderOut(nil)
+    }
+
     func testViewModeGrowsTheNotesBoxToFitAndEditKeepsIt() {
         let (_, short) = makeEditor(notes: "One line")
         XCTAssertEqual(short.notesHeightConstraint?.constant, 62)

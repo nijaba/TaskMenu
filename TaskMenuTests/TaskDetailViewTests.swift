@@ -103,13 +103,15 @@ final class TaskDetailViewTests: XCTestCase {
         )
         _ = controller.view
 
-        // A subtask without notes opens in Edit, where the narrow header
-        // keeps only the chevron and names the parent in its tooltip.
+        // With Markdown on, Back is its arrow alone in both modes and names
+        // the parent in its tooltip, so the View / Edit switch never moves.
         XCTAssertEqual(controller.notesMode, .edit)
         XCTAssertEqual(controller.backButton?.toolTip, "Parent")
+        XCTAssertEqual(controller.backButton?.title, "")
 
         controller.setNotesMode(.view, focus: false)
-        XCTAssertEqual(controller.backButton?.title, "Parent")
+        XCTAssertEqual(controller.backButton?.toolTip, "Parent")
+        XCTAssertEqual(controller.backButton?.title, "")
     }
 
     @MainActor
