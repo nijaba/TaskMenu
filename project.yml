@@ -3,6 +3,7 @@ options:
   bundleIdPrefix: dev.crazytan
   deploymentTarget:
     macOS: "14.4"
+    iOS: "17.4"
   xcodeVersion: "26.4"
   generateEmptyDirectories: true
 
@@ -143,6 +144,178 @@ targets:
         BUNDLE_LOADER: "$(TEST_HOST)"
         TEST_HOST: "$(BUILT_PRODUCTS_DIR)/TaskMenu.app/Contents/MacOS/TaskMenu"
 
+  # The iPhone and iPad app. Its screens live in TaskMenuiOS; everything else
+  # is shared with the Mac app, file by file, so a Mac-only file never slips in.
+  TaskMenuiOS:
+    type: application
+    platform: iOS
+    sources:
+      - path: TaskMenuiOS
+        excludes: ["README.md", "Info.plist", "*.entitlements"]
+      - path: TaskMenu/Models/AccountAppearance.swift
+      - path: TaskMenu/Models/AppState+BulkActions.swift
+      - path: TaskMenu/Models/AppState+WindowPanes.swift
+      - path: TaskMenu/Models/AppState.swift
+      - path: TaskMenu/Models/GlobalShortcut.swift
+      - path: TaskMenu/Models/GoogleAccounts.swift
+      - path: TaskMenu/Models/MarkdownParsing.swift
+      - path: TaskMenu/Models/MenuBarCounter.swift
+      - path: TaskMenu/Models/PendingEditQueue.swift
+      - path: TaskMenu/Models/SavedView.swift
+      - path: TaskMenu/Models/SavedViewStore.swift
+      - path: TaskMenu/Models/SettingsTransfer.swift
+      - path: TaskMenu/Models/TaskItem.swift
+      - path: TaskMenu/Models/TaskList.swift
+      - path: TaskMenu/Models/TaskListDeletionSummary.swift
+      - path: TaskMenu/Models/TaskListPane.swift
+      - path: TaskMenu/Models/TaskMoveCommand.swift
+      - path: TaskMenu/Models/TaskOrdering.swift
+      - path: TaskMenu/Models/TaskSortOrder.swift
+      - path: TaskMenu/Models/WindowPaneLayout.swift
+      - path: TaskMenu/Models/WindowTextScale.swift
+      - path: TaskMenu/Services/AccessTokenProviding.swift
+      - path: TaskMenu/Services/AccountKeychainMigration.swift
+      - path: TaskMenu/Services/DemoTasksAPI.swift
+      - path: TaskMenu/Services/DueDateNotificationService.swift
+      - path: TaskMenu/Services/GitHubUpdateChecker.swift
+      - path: TaskMenu/Services/GlobalShortcutServices.swift
+      - path: TaskMenu/Services/GoogleAccountKeychain.swift
+      - path: TaskMenu/Services/GoogleAuthService.swift
+      - path: TaskMenu/Services/GoogleTasksAPI.swift
+      - path: TaskMenu/Services/GoogleTokenRefresher.swift
+      - path: TaskMenu/Services/KeychainGoogleAccountProvider.swift
+      - path: TaskMenu/Services/KeychainMigration.swift
+      - path: TaskMenu/Services/KeychainService.swift
+      - path: TaskMenu/Services/MetricKitService.swift
+      - path: TaskMenu/Services/NetworkPathMonitor.swift
+      - path: TaskMenu/Services/PendingEditStore.swift
+      - path: TaskMenu/Services/TaskCacheStore.swift
+      - path: TaskMenu/Services/TasksAPIProtocol.swift
+      - path: TaskMenu/Services/WidgetGoogleAccessTokenProvider.swift
+      - path: TaskMenu/TaskWidgetDeepLinkRouting.swift
+      - path: TaskMenu/Testing/TestingWindowFakes.swift
+      - path: TaskMenu/Utilities/Constants.swift
+      - path: TaskMenu/Utilities/DateFormatting.swift
+      - path: TaskMenu/Utilities/SharedConstants.swift
+      - path: TaskMenu/Views/PendingEditPresentation.swift
+      - path: TaskMenu/Views/TaskLayoutTier.swift
+      - path: TaskMenu/Views/TaskListManagementPresentation.swift
+      - path: TaskMenu/Views/TaskListPicker.swift
+      - path: TaskMenu/Views/TaskListSections.swift
+      - path: TaskMenu/WidgetSupport/TaskWidgetAccounts.swift
+      - path: TaskMenu/WidgetSupport/TaskWidgetChangeSignal.swift
+      - path: TaskMenu/WidgetSupport/TaskWidgetCompletionCoordinator.swift
+      - path: TaskMenu/WidgetSupport/TaskWidgetConstants.swift
+      - path: TaskMenu/WidgetSupport/TaskWidgetDeepLink.swift
+      - path: TaskMenu/WidgetSupport/TaskWidgetEntryContent.swift
+      - path: TaskMenu/WidgetSupport/TaskWidgetListCatalog.swift
+      - path: TaskMenu/WidgetSupport/TaskWidgetProjection.swift
+      - path: TaskMenu/WidgetSupport/TaskWidgetSavedViews.swift
+      - path: TaskMenu/WidgetSupport/TaskWidgetSnapshot.swift
+      - path: TaskMenu/WidgetSupport/TaskWidgetSnapshotPublisher.swift
+      - path: TaskMenu/WidgetSupport/TaskWidgetSnapshotStore.swift
+      - path: TaskMenu/WidgetSupport/TaskWidgetTimelineLoader.swift
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: "$(TASKMENU_IOS_BUNDLE_ID)"
+        # The shared tests import the app as `TaskMenu` on both platforms.
+        PRODUCT_MODULE_NAME: TaskMenu
+        MARKETING_VERSION: "1.0.0"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        CODE_SIGN_STYLE: Automatic
+        # iOS apps update through the App Store or TestFlight only, and the
+        # donation link is not allowed there either.
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) APP_STORE_BUILD"
+        KEYCHAIN_ACCESS_GROUP: "$(DEVELOPMENT_TEAM).$(TASKMENU_IOS_BUNDLE_ID).shared"
+    info:
+      path: TaskMenuiOS/Info.plist
+      properties:
+        CFBundleDisplayName: TaskMenu
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        ITSAppUsesNonExemptEncryption: false
+        LSApplicationCategoryType: public.app-category.productivity
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        GITCommitHash: "$(GIT_COMMIT_HASH)"
+        GOOGLE_CLIENT_ID: "$(GOOGLE_CLIENT_ID)"
+        GOOGLE_REDIRECT_SCHEME: "$(GOOGLE_REDIRECT_SCHEME)"
+        KEYCHAIN_ACCESS_GROUP: "$(KEYCHAIN_ACCESS_GROUP)"
+    entitlements:
+      path: TaskMenuiOS/TaskMenuiOS.entitlements
+      properties:
+        keychain-access-groups:
+          - "$(AppIdentifierPrefix)$(TASKMENU_IOS_BUNDLE_ID).shared"
+  TaskMenuiOSTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: TaskMenuiOSTests
+        excludes: ["README.md"]
+      - path: TaskMenuTests/AccountKeychainFixtures.swift
+      - path: TaskMenuTests/AccountKeychainMigrationTests.swift
+      - path: TaskMenuTests/AccountOfflineStoreTests.swift
+      - path: TaskMenuTests/AccountTestDoubles.swift
+      - path: TaskMenuTests/AppStateAccountsTests.swift
+      - path: TaskMenuTests/AppStateBehaviorTests.swift
+      - path: TaskMenuTests/AppStateMultiAccountOfflineTests.swift
+      - path: TaskMenuTests/AppStateOfflineEditTests.swift
+      - path: TaskMenuTests/AppStateReplayTests.swift
+      - path: TaskMenuTests/AppStateSignOutWithQueueTests.swift
+      - path: TaskMenuTests/AppStateTaskCacheTests.swift
+      - path: TaskMenuTests/AppStateTaskListManagementTests.swift
+      - path: TaskMenuTests/AppStateTests.swift
+      - path: TaskMenuTests/AppStateWidgetPublishingTests.swift
+      - path: TaskMenuTests/BulkMoveAcrossAccountsTests.swift
+      - path: TaskMenuTests/CompleteTaskIntentTests.swift
+      - path: TaskMenuTests/DateFormattingTests.swift
+      - path: TaskMenuTests/DemoModeTests.swift
+      - path: TaskMenuTests/DueDateNotificationServiceTests.swift
+      - path: TaskMenuTests/GoogleAccountKeychainTests.swift
+      - path: TaskMenuTests/GoogleAuthServiceAccountTests.swift
+      - path: TaskMenuTests/GoogleAuthServiceTests.swift
+      - path: TaskMenuTests/GoogleTasksAPIBehaviorTests.swift
+      - path: TaskMenuTests/GoogleTasksAPILiveTests.swift
+      - path: TaskMenuTests/GoogleTasksAPITests.swift
+      - path: TaskMenuTests/InMemoryKeychainService.swift
+      - path: TaskMenuTests/KeychainServiceTests.swift
+      - path: TaskMenuTests/MetricKitPayloadStoreTests.swift
+      - path: TaskMenuTests/MockURLProtocol.swift
+      - path: TaskMenuTests/OfflineEditTestSupport.swift
+      - path: TaskMenuTests/PendingEditPresentationTests.swift
+      - path: TaskMenuTests/PendingEditQueueTests.swift
+      - path: TaskMenuTests/PendingEditStoreTests.swift
+      - path: TaskMenuTests/SavedViewTests.swift
+      - path: TaskMenuTests/SearchFilterTests.swift
+      - path: TaskMenuTests/SideBySidePanesTests.swift
+      - path: TaskMenuTests/SystemNetworkPathMonitorTests.swift
+      - path: TaskMenuTests/TaskCacheStoreTests.swift
+      - path: TaskMenuTests/TaskItemModelTests.swift
+      - path: TaskMenuTests/TaskLayoutTierTests.swift
+      - path: TaskMenuTests/TaskListManagementAcrossAccountsTests.swift
+      - path: TaskMenuTests/TaskListPickerTests.swift
+      - path: TaskMenuTests/TaskWidgetAccountLookTests.swift
+      - path: TaskMenuTests/TaskWidgetDeepLinkRoutingTests.swift
+      - path: TaskMenuTests/TaskWidgetDeepLinkTests.swift
+      - path: TaskMenuTests/TaskWidgetProjectionTests.swift
+      - path: TaskMenuTests/TaskWidgetProviderTests.swift
+      - path: TaskMenuTests/TaskWidgetSavedViewTests.swift
+      - path: TaskMenuTests/TaskWidgetSnapshotStoreTests.swift
+      - path: TaskMenuTests/TestDueDateNotificationService.swift
+      - path: TaskMenuTests/WidgetAccountKeychainTests.swift
+      - path: TaskMenuTests/WidgetGoogleAccessTokenProviderTests.swift
+      - path: TaskMenuTests/WidgetKeychainMigrationTests.swift
+      - path: TaskMenuTests/WidgetMultiAccountTests.swift
+    dependencies:
+      - target: TaskMenuiOS
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: "$(TASKMENU_IOS_BUNDLE_ID)Tests"
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) APP_STORE_BUILD"
+
 schemes:
   TaskMenu:
     build:
@@ -187,3 +360,20 @@ schemes:
       config: AppStore
     archive:
       config: AppStore
+  TaskMenuiOS:
+    build:
+      preActions:
+        - script: |
+            "${SRCROOT}/scripts/stamp_build_metadata.sh" "${SRCROOT}"
+          name: Stamp build metadata
+          settingsTarget: TaskMenuiOS
+      targets:
+        TaskMenuiOS: all
+    run:
+      config: Debug
+    test:
+      config: Debug
+      targets:
+        - name: TaskMenuiOSTests
+    archive:
+      config: Release

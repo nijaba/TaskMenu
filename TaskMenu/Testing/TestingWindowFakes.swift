@@ -1,0 +1,378 @@
+import Foundation
+
+// In-memory stand-ins for `--testing-window` launches, shared by the Mac and
+// iOS apps. Nothing here touches the Keychain, the network or Google.
+
+/// Keychain stand-in for testing-window launches; data lives and dies with the process.
+final class TestingWindowKeychainService: KeychainServiceProtocol, @unchecked Sendable {
+    private let lock = NSLock()
+    private var storage: [String: Data] = [:]
+
+    func save(key: String, data: Data) throws {
+        lock.lock()
+        defer { lock.unlock() }
+        storage[key] = data
+    }
+
+    func save(key: String, string: String) throws {
+        try save(key: key, data: Data(string.utf8))
+    }
+
+    func read(key: String) throws -> Data? {
+        lock.lock()
+        defer { lock.unlock() }
+        return storage[key]
+    }
+
+    func readString(key: String) throws -> String? {
+        guard let data = try read(key: key) else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
+    func delete(key: String) throws {
+        lock.lock()
+        defer { lock.unlock() }
+        storage[key] = nil
+    }
+
+    func deleteAll() throws {
+        lock.lock()
+        defer { lock.unlock() }
+        storage = [:]
+    }
+}
+
+/// Accounts for `--testing-window --accounts 2`: order and default in
+/// memory, and Add Account adds a third fake account instead of opening
+/// Google.
+@MainActor
+final class TestingWindowAccountProvider: GoogleAccountProviding {
+    static let firstAccountID = "testing-account-1"
+    static let secondAccountID = "testing-account-2"
+    static let thirdAccountID = "testing-account-3"
+
+    var accountOrder = [firstAccountID, secondAccountID]
+    var defaultAccountID: String? = firstAccountID
+
+    func storedSessions(excluding accountID: String?) -> [GoogleAccountSession] { [] }
+
+    func signInAccount() async throws -> GoogleAccountSession {
+        if !accountOrder.contains(Self.thirdAccountID) {
+            accountOrder.append(Self.thirdAccountID)
+        }
+        return GoogleAccountSession(
+            accountID: Self.thirdAccountID,
+            email: "personal@example.com",
+            api: TestingWindowTasksAPI(thirdAccount: true)
+        )
+    }
+
+    func removeAccount(_ session: GoogleAccountSession) async -> Bool {
+        accountOrder.removeAll { $0 == session.accountID }
+        if defaultAccountID == session.accountID {
+            defaultAccountID = accountOrder.first
+        }
+        return true
+    }
+
+    func saveOrder(_ accountIDs: [String]) {
+        accountOrder = accountIDs
+    }
+
+    func setDefaultAccount(_ accountID: String) {
+        defaultAccountID = accountID
+    }
+}
+
+struct NoOpDueDateNotificationService: DueDateNotificationServicing {
+    func syncNotifications(for tasks: [TaskItem], in list: TaskList, accountName: String?) async {}
+    func removeNotifications(forTaskIDs taskIDs: [String], inListID listID: String) async {}
+    func removeNotifications(forListID listID: String) async {}
+    func removeAllNotifications() async {}
+}
+
+actor TestingWindowTasksAPI: TasksAPIProtocol {
+    static let seededLists = [
+        TaskList(id: "seeded-list", title: "Seeded Tasks", selfLink: nil, updated: nil),
+        TaskList(id: "seeded-due-dates", title: "Due Dates", selfLink: nil, updated: nil),
+        TaskList(id: "seeded-long-subtasks", title: "Long Subtasks", selfLink: nil, updated: nil),
+        TaskList(id: "seeded-empty", title: "Empty List", selfLink: nil, updated: nil)
+    ]
+    private var lists = TestingWindowTasksAPI.seededLists
+    private var tasksByListID: [String: [TaskItem]]
+
+    /// `secondAccount` seeds the other fake account of `--accounts 2`
+    /// instead, with list IDs of its own; `thirdAccount` the one Add Account
+    /// adds there.
+    init(secondAccount: Bool = false, thirdAccount: Bool = false) {
+        if thirdAccount {
+            lists = [TaskList(id: "personal-home", title: "Home", selfLink: nil, updated: nil)]
+        } else if secondAccount {
+            lists = [
+                TaskList(id: "work-projects", title: "Work Projects", selfLink: nil, updated: nil),
+                TaskList(id: "work-team", title: "Team", selfLink: nil, updated: nil)
+            ]
+        }
+        tasksByListID = Self.seededTasksByListID(secondAccount: secondAccount, thirdAccount: thirdAccount)
+    }
+
+    /// The seeded tasks, also used by `--offline` to fill the saved task cache.
+    static func seededTasksByListID(secondAccount: Bool = false, thirdAccount: Bool = false) -> [String: [TaskItem]] {
+        func dueString(daysFromToday offset: Int) -> String? {
+            guard let date = Calendar.current.date(byAdding: .day, value: offset, to: Date()) else { return nil }
+            return DateFormatting.formatGoogleTaskDueDate(date)
+        }
+
+        func task(
+            _ id: String,
+            _ title: String,
+            notes: String? = nil,
+            status: TaskItem.TaskStatus = .needsAction,
+            dueInDays: Int? = nil,
+            parent: String? = nil,
+            position: Int,
+            updatedHoursAgo: Int? = nil
+        ) -> TaskItem {
+            TaskItem(
+                id: id,
+                title: title,
+                notes: notes,
+                status: status,
+                due: dueInDays.flatMap { dueString(daysFromToday: $0) },
+                selfLink: nil,
+                parent: parent,
+                position: String(format: "%020d", position),
+                updated: updatedHoursAgo.map { hours in
+                    DateFormatting.formatRFC3339Timestamp(Date().addingTimeInterval(-Double(hours) * 3600))
+                }
+            )
+        }
+
+        let longSubtasks = (1...12).map { index in
+            task(
+                String(format: "long-child-%02d", index),
+                String(format: "Long edit subtask %02d", index),
+                status: index >= 9 ? .completed : .needsAction,
+                parent: "long-parent",
+                position: index - 1
+            )
+        }
+
+        if thirdAccount {
+            return [
+                "personal-home": [
+                    task("home-plants", "Water the plants", dueInDays: 1, position: 0),
+                    task("home-library", "Return library books", position: 1)
+                ]
+            ]
+        } else if secondAccount {
+            return [
+                "work-projects": [
+                    task("work-launch", "Prepare the launch review", dueInDays: 0, position: 0),
+                    task("work-launch-notes", "Collect notes from design", parent: "work-launch", position: 0),
+                    task("work-budget", "Send the budget draft", dueInDays: 2, position: 1),
+                    task("work-done", "Book the meeting room", status: .completed, position: 2)
+                ],
+                "work-team": [
+                    task("team-lunch", "Plan the team lunch", dueInDays: 5, position: 0),
+                    task("team-onboarding", "Update the onboarding guide", position: 1)
+                ]
+            ]
+        }
+
+        return [
+            "seeded-list": [
+                task("active-parent", "Active parent with subtasks", notes: "Notes preview: line breaks\ncollapse into spaces.", position: 0),
+                task("active-child", "Active subtask aligned left", notes: "Subtask notes line up with the subtask title.", parent: "active-parent", position: 0),
+                task("delete-target", "Right click delete target", position: 1),
+                task("active-standalone", "Another active task", position: 2),
+                task(
+                    "link-task",
+                    "Read https://developers.google.com/tasks before the sync",
+                    notes: "Reference: https://developers.google.com/tasks/reference/rest\nQuestions to support@example.com",
+                    position: 3
+                ),
+                task(
+                    "markdown-task",
+                    "Prepare launch review",
+                    notes: """
+                    # Agenda
+                    **Owner:** Sam, due _Friday_
+                    - [x] Draft the release notes
+                    - [ ] Check `v1.8` build
+                    - [ ] Ask design for screenshots
+                    Spec: [launch doc](https://example.com/launch)
+                    > Keep it under 30 minutes
+                    """,
+                    position: 4
+                ),
+                task("completed-root", "Completed root task", notes: "Completed notes are dimmed.", status: .completed, position: 5),
+                task("completed-child", "Completed subtask aligned left", status: .completed, parent: "active-parent", position: 1)
+            ],
+            "seeded-due-dates": [
+                task("due-parent", "Parent due tomorrow with dated subtasks", dueInDays: 1, position: 0, updatedHoursAgo: 30),
+                task("due-child-today", "Subtask due today", dueInDays: 0, parent: "due-parent", position: 0),
+                task("due-child-overdue", "Subtask overdue by two days", dueInDays: -2, parent: "due-parent", position: 1),
+                task("due-child-completed", "Completed subtask due yesterday", status: .completed, dueInDays: -1, parent: "due-parent", position: 2),
+                task("due-overdue", "Standalone overdue by a week", dueInDays: -7, position: 1, updatedHoursAgo: 200),
+                task("due-future", "Standalone due in two weeks", dueInDays: 14, position: 2, updatedHoursAgo: 2),
+                task("due-today", "Standalone due today", notes: "A long note that runs past the edge of the row, so the preview ends with an ellipsis in the popover and wraps onto more lines in a wide window.", dueInDays: 0, position: 3, updatedHoursAgo: 72),
+                task("due-none", "Standalone without a due date", position: 4, updatedHoursAgo: 9),
+                task("due-completed-root", "Completed root due last week", status: .completed, dueInDays: -7, position: 5, updatedHoursAgo: 400)
+            ],
+            "seeded-long-subtasks": [
+                task("long-parent", "Parent with 12 subtasks", position: 0)
+            ] + longSubtasks,
+            "seeded-empty": []
+        ]
+    }
+
+    func listTaskLists() async throws -> [TaskList] {
+        lists
+    }
+
+    func createTaskList(title: String) async throws -> TaskList {
+        let list = TaskList(id: "seeded-list-\(UUID().uuidString)", title: title, selfLink: nil, updated: nil)
+        lists.append(list)
+        tasksByListID[list.id] = []
+        return list
+    }
+
+    func renameTaskList(listId: String, title: String) async throws -> TaskList {
+        guard let index = lists.firstIndex(where: { $0.id == listId }) else {
+            throw APIError.serverError(404, "List not found")
+        }
+        lists[index].title = title
+        return lists[index]
+    }
+
+    /// Refuses the first list the way Google refuses the default one.
+    func deleteTaskList(listId: String) async throws {
+        guard lists.first?.id != listId else {
+            throw APIError.serverError(400, "The default list can't be deleted")
+        }
+        guard lists.contains(where: { $0.id == listId }) else {
+            throw APIError.serverError(404, "List not found")
+        }
+        lists.removeAll { $0.id == listId }
+        tasksByListID[listId] = nil
+    }
+
+    func listTasks(listId: String, showCompleted: Bool, showHidden: Bool) async throws -> [TaskItem] {
+        let tasks = tasksByListID[listId] ?? []
+        return showCompleted ? tasks : tasks.filter { !$0.isCompleted }
+    }
+
+    func createTask(listId: String, title: String, notes: String?, due: String?, parentId: String?) async throws -> TaskItem {
+        let task = TaskItem(
+            id: UUID().uuidString,
+            title: title,
+            notes: notes,
+            status: .needsAction,
+            due: due,
+            selfLink: nil,
+            parent: parentId,
+            position: nil,
+            updated: DateFormatting.formatRFC3339Timestamp(Date())
+        )
+        // Mirror the Tasks API: a task inserted without `previous` becomes the
+        // first sibling and the group is renumbered, so the position handed
+        // back collides with the one a client still holds for the former
+        // first sibling.
+        let tasks = tasksWithCreatedTask(task, in: tasksByListID[listId] ?? [])
+        tasksByListID[listId] = tasks
+        return tasks.first { $0.id == task.id } ?? task
+    }
+
+    func updateTask(listId: String, taskId: String, task: TaskItem) async throws -> TaskItem {
+        // Mirror the Tasks API, which stamps `updated` on every change, so the
+        // Last modified sort moves an edited task to the top.
+        let updated = TaskItem(
+            id: task.id,
+            title: task.title,
+            notes: task.notes,
+            status: task.status,
+            due: task.due,
+            selfLink: task.selfLink,
+            parent: task.parent,
+            position: task.position,
+            updated: DateFormatting.formatRFC3339Timestamp(Date())
+        )
+        if let index = tasksByListID[listId]?.firstIndex(where: { $0.id == taskId }) {
+            tasksByListID[listId]?[index] = updated
+        }
+        return updated
+    }
+
+    func deleteTask(listId: String, taskId: String) async throws {
+        let tasks = tasksByListID[listId] ?? []
+        let childIDs = tasks.filter { $0.parent == taskId }.map(\.id)
+        let removedIDs = Set([taskId] + childIDs)
+        tasksByListID[listId]?.removeAll { removedIDs.contains($0.id) }
+    }
+
+    func moveTask(
+        listId: String,
+        taskId: String,
+        parentId: String?,
+        previousTaskId: String?,
+        destinationListId: String?
+    ) async throws -> TaskItem {
+        if let destinationListId, destinationListId != listId {
+            // Cross-list move: the task tree lands first among the destination's roots.
+            guard let moved = tasksMovingTaskTree(
+                taskId,
+                from: tasksByListID[listId] ?? [],
+                to: tasksByListID[destinationListId] ?? [],
+                parentId: parentId,
+                previousTaskId: previousTaskId
+            ) else {
+                throw APIError.serverError(400, "Invalid move")
+            }
+            tasksByListID[listId] = moved.source
+            tasksByListID[destinationListId] = moved.destination
+            return moved.movedTask
+        }
+        guard let tasks = tasksByListID[listId],
+              let reordered = tasksReorderedAfterMove(
+                tasks,
+                movedTaskID: taskId,
+                newParentID: parentId,
+                previousTaskID: previousTaskId
+              ),
+              let movedTask = reordered.first(where: { $0.id == taskId })
+        else {
+            throw APIError.serverError(400, "Invalid move")
+        }
+        tasksByListID[listId] = reordered
+        return movedTask
+    }
+}
+
+/// `--testing-window --offline`: every call fails the way `GoogleTasksAPI`
+/// does with no connection.
+actor OfflineTestingWindowTasksAPI: TasksAPIProtocol {
+    private func offline() -> APIError {
+        .networkError(URLError(.notConnectedToInternet))
+    }
+
+    func listTaskLists() async throws -> [TaskList] { throw offline() }
+    func createTaskList(title: String) async throws -> TaskList { throw offline() }
+    func renameTaskList(listId: String, title: String) async throws -> TaskList { throw offline() }
+    func deleteTaskList(listId: String) async throws { throw offline() }
+    func listTasks(listId: String, showCompleted: Bool, showHidden: Bool) async throws -> [TaskItem] { throw offline() }
+    func createTask(listId: String, title: String, notes: String?, due: String?, parentId: String?) async throws -> TaskItem {
+        throw offline()
+    }
+    func updateTask(listId: String, taskId: String, task: TaskItem) async throws -> TaskItem { throw offline() }
+    func deleteTask(listId: String, taskId: String) async throws { throw offline() }
+    func moveTask(
+        listId: String,
+        taskId: String,
+        parentId: String?,
+        previousTaskId: String?,
+        destinationListId: String?
+    ) async throws -> TaskItem {
+        throw offline()
+    }
+}

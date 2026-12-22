@@ -4,10 +4,10 @@ Entry point for coding agents working on TaskMenu. Keep this file short and repo
 
 ## Project Snapshot
 
-- Native macOS menu bar app for Google Tasks.
+- Native macOS menu bar app for Google Tasks, and an iPhone/iPad app (SwiftUI, iOS 17.4+, read-only so far) that shares its models and services.
 - Swift 6, AppKit UI, macOS 14.4+, `@Observable`, strict concurrency.
 - XcodeGen build graph targeting Xcode 26.4 project settings: edit `project.yml`, then regenerate `TaskMenu.xcodeproj`.
-- Targets: `TaskMenu` and `TaskMenuTests`.
+- Targets: `TaskMenu`, `TaskMenuWidget` and `TaskMenuTests` (Mac); `TaskMenuiOS` and `TaskMenuiOSTests` (iOS). The iOS targets list each shared file by path in `project.yml`: a new file the iOS app needs has to be added there too, and a shared file must not import AppKit outside `#if os(macOS)`.
 - Configurations: `Debug`, `Release` (direct-download DMG), and `AppStore`. Only `AppStore` defines `APP_STORE_BUILD`, which compiles out the GitHub update checker and the donation link for App Review guidelines 2.4.5(vii) and 3.1.1. Changes near either feature must keep both variants building; see `docs/RELEASING.md`.
 - App shape: no Dock icon and no main app window; UI is presented from an AppKit status item popover.
 - External surface area: Google OAuth 2.0 with PKCE, Google Tasks REST API, Keychain token storage, UserNotifications for due-date reminders, GitHub release update checks, MetricKit payload persistence.
@@ -21,6 +21,8 @@ Entry point for coding agents working on TaskMenu. Keep this file short and repo
 - `TaskMenu/Utilities/README.md` - constants, OAuth config values, and date formatting expectations.
 - `TaskMenu/Resources/README.md` - Info.plist, entitlements, URL schemes, app icons, and generated asset notes.
 - `TaskMenuTests/README.md` - unit-test map, test doubles, and focused test selection.
+- `TaskMenuiOS/README.md` - the iPhone and iPad app: screens, launch, testing switches.
+- `TaskMenuiOSTests/README.md` - iOS tests and which Mac tests also run on iOS.
 - `AppStorePreviews/README.md` - generated marketing/App Store preview assets.
 
 ## Repo-Wide Rules
@@ -66,6 +68,9 @@ xcodebuild test -project TaskMenu.xcodeproj -scheme TaskMenu \
 xcodebuild build -project TaskMenu.xcodeproj -scheme "TaskMenu (App Store)" \
   -configuration AppStore \
   -destination "platform=macOS"
+
+xcodebuild test -project TaskMenu.xcodeproj -scheme TaskMenuiOS \
+  -destination "platform=iOS Simulator,name=iPhone 17"
 ```
 
 - When verifying a fix or new feature, run only the minimal relevant `-only-testing:` slice.
@@ -95,7 +100,7 @@ any issues early (e.g., macOS permission issues).
 
 To try offline mode on a real Google account without turning off Wi-Fi, use a Debug build: its "…" menu has a Force Offline item (`AppState.forcesOffline`, compiled only under `#if DEBUG`, not saved across launches). While it is checked TaskMenu treats the network path as down, so edits queue and nothing is sent; unchecking it acts like the connection returning, starts the sync and refreshes from Google. While it is checked, nothing is fetched from Google either. To try a launch with no connection, start a Debug build with `--force-offline` (for example `open TaskMenu.app --args --force-offline`): Force Offline is on before the first load, so the app opens on its saved copy. Release and AppStore builds do not contain either.
 - Take screenshots with `screencapture` to inspect rendering, then kill the process when done.
-- Fakes live at the bottom of `TaskMenu/TaskMenuApp.swift` (`TestingWindowTasksAPI` and friends); extend the seeded data there if a UI state you need is missing.
+- Fakes live in `TaskMenu/Testing/TestingWindowFakes.swift` (`TestingWindowTasksAPI` and friends, shared with the iOS app) and, for `--offline-queue`, at the bottom of `TaskMenu/TaskMenuApp.swift`; extend the seeded data there if a UI state you need is missing.
 
 ## Security And Privacy Reminders
 

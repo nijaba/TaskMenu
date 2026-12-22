@@ -182,6 +182,9 @@ final class AppState {
     /// data. While it is set, `bootstrapSignedInState()` and
     /// `refreshForMenuPresentation()` still load from Google.
     private(set) var savedTasksDate: Date?
+    /// When a list on screen last came back from Google; nil until the first
+    /// load lands and after signing out. The iOS app's "Updated" line.
+    private(set) var tasksUpdatedDate: Date?
 
     // MARK: Offline edit queue
 
@@ -1655,7 +1658,7 @@ final class AppState {
     /// sign-in without Google Tasks is refused, so say which box it needs.
     private static func addAccountFailureMessage(for error: Error) -> String {
         if case .missingTasksPermission = error as? GoogleAuthError {
-            return "That account didn't give TaskMenu access to Google Tasks. Click Add Account again "
+            return "That account didn't give TaskMenu access to Google Tasks. Choose Add Account again "
                 + "and, on Google's screen, tick the box that lets TaskMenu see and edit your tasks."
         }
         return "Adding the account failed: \(error.localizedDescription)"
@@ -1969,6 +1972,7 @@ final class AppState {
             // list belonging to the one that just signed out.
             setSelectedList(nil, in: pane)
             pane.tasks = []
+            pane.searchText = ""
             pane.isLoading = false
             pane.taskLoadRequestID += 1
         }
@@ -1977,6 +1981,7 @@ final class AppState {
         partiallyCachedListIDs = []
         taskStateGeneration += 1
         savedTasksDate = nil
+        tasksUpdatedDate = nil
         // A pending save would write the signed-out account's tasks back.
         taskCacheSaveTask?.cancel()
         taskCacheSaveTask = nil
@@ -2490,6 +2495,7 @@ final class AppState {
                 for pane in nowShowingPanes {
                     pane.tasks = fetched
                 }
+                tasksUpdatedDate = currentDate()
             } else if wasShown {
                 // Was shown when the request started but not any more; the
                 // list switch already loaded it through the foreground path.
@@ -2593,6 +2599,8 @@ final class AppState {
             // stale for the cache as well as the visible list; drop it. Every
             // token shares the generation captured before the request.
             guard tokens.first?.generation == taskStateGeneration else { return }
+            // Google answered, so an earlier failed request no longer means offline.
+            lastRequestFailedOffline = false
             cacheFetchedTasks(allTasks, for: listId, requestStartedAt: requestStartedAt)
             for token in tokens {
                 applyLoadedTasks(allTasks, for: token)
@@ -3514,6 +3522,7 @@ final class AppState {
     private func applyLoadedTasks(_ loadedTasks: [TaskItem], for token: TaskLoadToken) {
         guard isCurrentTaskLoad(token) else { return }
         token.pane.tasks = loadedTasks
+        tasksUpdatedDate = currentDate()
     }
 
     // MARK: - Saved task cache

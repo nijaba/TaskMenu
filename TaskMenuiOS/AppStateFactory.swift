@@ -1,0 +1,70 @@
+import Foundation
+
+/// Builds the one `AppState` of a launch.
+@MainActor
+enum AppStateFactory {
+    /// The real Keychain and Google. Reminders, the saved task cache and the
+    /// offline queue are not wired up on iOS yet, so nothing asks for
+    /// notification permission and TaskMenu saves no tasks on the device.
+    static func live(userDefaults: UserDefaults = .standard) -> AppState {
+        let state = AppState(
+            userDefaults: userDefaults,
+            dueDateNotificationService: NoOpDueDateNotificationService(),
+            accountProvider: KeychainGoogleAccountProvider()
+        )
+        countOpenTasks(in: state)
+        return state
+    }
+
+    /// Seeded fake lists, all in memory: no Keychain, no Google, no network.
+    static func testing(_ options: LaunchOptions) -> AppState {
+        let suiteName = "TaskMenu.TestingWindow"
+        let userDefaults = UserDefaults(suiteName: suiteName) ?? .standard
+        userDefaults.removePersistentDomain(forName: suiteName)
+
+        let api: any TasksAPIProtocol = options.isOffline ? OfflineTestingWindowTasksAPI() : TestingWindowTasksAPI()
+        let hasTwoAccounts = options.hasTwoAccounts && !options.isSignedOut && !options.isDemo
+        let state = AppState(
+            authService: GoogleAuthService(keychain: TestingWindowKeychainService(), legacyKeychain: nil),
+            api: api,
+            userDefaults: userDefaults,
+            dueDateNotificationService: NoOpDueDateNotificationService(),
+            updateChecker: DisabledUpdateChecker(),
+            widgetSnapshotPublisher: TaskWidgetSnapshotPublisher(store: TaskWidgetSnapshotStore(directoryURL: nil)),
+            accountProvider: hasTwoAccounts ? TestingWindowAccountProvider() : nil,
+            accountSessions: hasTwoAccounts
+                ? [
+                    GoogleAccountSession(
+                        accountID: TestingWindowAccountProvider.firstAccountID,
+                        email: "testing-window@example.com",
+                        api: api
+                    ),
+                    GoogleAccountSession(
+                        accountID: TestingWindowAccountProvider.secondAccountID,
+                        email: "work@example.com",
+                        api: options.isOffline
+                            ? OfflineTestingWindowTasksAPI() as any TasksAPIProtocol
+                            : TestingWindowTasksAPI(secondAccount: true)
+                    ),
+                ]
+                : [GoogleAccountSession(accountID: nil, email: "testing-window@example.com", api: api)]
+        )
+        // The session list above marks the app signed in.
+        state.isSignedIn = false
+        countOpenTasks(in: state)
+        if options.isSignedOut { return state }
+        if options.isDemo {
+            state.enterDemoMode()
+            return state
+        }
+        state.isSignedIn = true
+        state.googleAccountProfile = GoogleAccountProfile(email: "testing-window@example.com")
+        return state
+    }
+
+    /// The lists screen shows each list's open tasks. The sweep behind the
+    /// Mac's menu bar count fetches the lists that aren't on screen.
+    private static func countOpenTasks(in state: AppState) {
+        state.menuBarCounterMode = .openTasks
+    }
+}

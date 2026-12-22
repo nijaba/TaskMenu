@@ -1,0 +1,128 @@
+import SwiftUI
+
+struct SettingsScreen: View {
+    @Bindable var state: AppState
+    @Environment(\.dismiss) private var dismiss
+    @State private var confirmsSignOut = false
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                if state.isDemoMode {
+                    Section("Accounts") {
+                        Button("Exit the Demo") {
+                            dismiss()
+                            state.exitDemoMode()
+                        }
+                    }
+                } else {
+                    accountsSection
+                }
+                Section("Tasks") {
+                    Toggle("Show notes under tasks", isOn: $state.notesPreviewEnabled)
+                }
+                Section {
+                    if !state.isDemoMode {
+                        Button(state.hasMultipleAccounts ? "Sign Out of All Accounts" : "Sign Out", role: .destructive) {
+                            confirmsSignOut = true
+                        }
+                        .confirmationDialog("Sign out of TaskMenu?", isPresented: $confirmsSignOut, titleVisibility: .visible) {
+                            Button("Sign Out", role: .destructive) {
+                                dismiss()
+                                // An old error would show on the sign-in screen.
+                                state.errorMessage = nil
+                                state.signOut()
+                            }
+                        } message: {
+                            Text("Your tasks stay in Google Tasks.")
+                        }
+                    }
+                } footer: {
+                    Text("TaskMenu \(state.currentAppVersionDisplay)")
+                }
+            }
+            .navigationTitle("Settings")
+            .navigationBarTitleDisplayMode(.inline)
+            .navigationDestination(for: String.self) { AccountScreen(state: state, accountID: $0) }
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+            }
+        }
+    }
+
+    private var accountsSection: some View {
+        Section {
+            ForEach(state.accounts) { account in
+                NavigationLink(value: account.id) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(account.displayName)
+                        if account.needsSignIn {
+                            Text("Needs to sign in again").font(.footnote).foregroundStyle(.red)
+                        } else if account.isDefault {
+                            Text("Default").font(.footnote).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
+            Button("Add Account…") { Task { await state.addAccount() } }
+                .disabled(state.isAddingAccount)
+        } header: {
+            Text("Accounts")
+        } footer: {
+            if let error = state.accountErrorMessage { Text(error).foregroundStyle(.red) }
+        }
+    }
+}
+
+/// One account: make it the default, sign in again, or remove it.
+struct AccountScreen: View {
+    let state: AppState
+    let accountID: String
+    @Environment(\.dismiss) private var dismiss
+    @State private var confirmsRemoval = false
+
+    var body: some View {
+        Form {
+            if let account = state.accounts.first(where: { $0.id == accountID }) {
+                Section {
+                    LabeledContent("Google account", value: account.email ?? "Unknown")
+                    if account.needsSignIn {
+                        Button("Sign In Again…") { Task { await state.reauthenticateAccount(accountID) } }
+                            .disabled(state.isAddingAccount)
+                    }
+                } footer: {
+                    if let error = state.accountErrorMessage { Text(error).foregroundStyle(.red) }
+                }
+                if state.hasMultipleAccounts {
+                    Section {
+                        if account.isDefault {
+                            LabeledContent("Default account", value: "Yes")
+                        } else {
+                            Button("Make Default") { state.setDefaultAccount(accountID) }
+                        }
+                    }
+                    Section {
+                        Button("Remove Account", role: .destructive) { confirmsRemoval = true }
+                            .confirmationDialog(
+                                "Remove \(account.email ?? "this Google account")?",
+                                isPresented: $confirmsRemoval,
+                                titleVisibility: .visible
+                            ) {
+                                Button("Remove", role: .destructive) {
+                                    dismiss()
+                                    Task { await state.removeAccount(accountID) }
+                                }
+                            } message: {
+                                Text("""
+                                    TaskMenu signs this account out and revokes its access, which can also sign it \
+                                    out of TaskMenu on your other devices. Your other accounts stay.
+                                    """)
+                            }
+                    }
+                }
+            }
+        }
+        .navigationTitle(state.accounts.first { $0.id == accountID }?.displayName ?? "Account")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}

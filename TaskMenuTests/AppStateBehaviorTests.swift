@@ -305,6 +305,47 @@ final class AppStateBehaviorTests: XCTestCase {
         XCTAssertFalse(state.isLoading)
     }
 
+    /// Without a network monitor (iOS) nothing else would clear "Offline".
+    func testALoadedListEndsOffline() async {
+        state.isSignedIn = true
+        state.selectedListId = "list1"
+        state.taskLists = [TaskList(id: "list1", title: "Inbox", selfLink: nil, updated: nil)]
+        MockURLProtocol.requestHandler = { _ in throw URLError(.notConnectedToInternet) }
+        await state.refreshTasks()
+        XCTAssertTrue(state.isOffline)
+
+        stubResponse(json: #"{"items":[]}"#)
+        await state.refreshTasks()
+        XCTAssertFalse(state.isOffline)
+    }
+
+    /// The next account must not open filtered by the last one's search.
+    func testSignOutClearsTheSearch() {
+        state.isSignedIn = true
+        state.searchText = "milk"
+        state.signOut()
+        XCTAssertEqual(state.searchText, "")
+    }
+
+    /// The iOS app's "Updated" line: only a load that worked moves it.
+    func testTasksUpdatedDateFollowsSuccessfulLoadsAndSignOut() async {
+        state.isSignedIn = true
+        state.selectedListId = "list1"
+        state.taskLists = [TaskList(id: "list1", title: "Inbox", selfLink: nil, updated: nil)]
+        XCTAssertNil(state.tasksUpdatedDate)
+
+        stubResponse(statusCode: 500, json: "{}")
+        await state.refreshTasks()
+        XCTAssertNil(state.tasksUpdatedDate)
+
+        stubResponse(json: #"{"items":[]}"#)
+        await state.refreshTasks()
+        XCTAssertNotNil(state.tasksUpdatedDate)
+
+        state.signOut()
+        XCTAssertNil(state.tasksUpdatedDate)
+    }
+
     func testRefreshTasksGuardWithNoSelectedList() async {
         state.selectedListId = nil
 

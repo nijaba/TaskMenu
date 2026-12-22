@@ -36,3 +36,33 @@ jobs:
 
       - name: Test
         run: xcodebuild test -project TaskMenu.xcodeproj -scheme TaskMenu -destination "platform=macOS" CODE_SIGN_IDENTITY="" CODE_SIGNING_REQUIRED=NO CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM=""
+
+  build-and-test-ios:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Create Config.xcconfig with dummy values
+        run: |
+          cat > Config.xcconfig <<'EOF'
+          GOOGLE_CLIENT_ID = dummy-client-id.apps.googleusercontent.com
+          GOOGLE_REDIRECT_SCHEME = com.googleusercontent.apps.dummy-client-id
+          EOF
+
+      - name: Stamp build metadata
+        run: ./scripts/stamp_build_metadata.sh .
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Pick an iPhone simulator
+        run: |
+          udid="$(xcrun simctl list devices available | sed -nE 's/^ *iPhone.*\(([0-9A-F-]{36})\).*/\1/p' | head -1)"
+          test -n "$udid"
+          echo "SIMULATOR_UDID=$udid" >> "$GITHUB_ENV"
+
+      - name: Build and test
+        run: xcodebuild test -project TaskMenu.xcodeproj -scheme TaskMenuiOS -destination "id=$SIMULATOR_UDID"
