@@ -74,6 +74,7 @@ xcodebuild test -project TaskMenu.xcodeproj -scheme TaskMenuiOS \
 ```
 
 - When verifying a fix or new feature, run only the minimal relevant `-only-testing:` slice.
+- `scripts/test_in_vm.sh [-only-testing:…]` runs the Mac tests in a temporary virtual machine, so they do not take over the screen; see `scripts/README.md`.
 - OAuth-enabled app launches require a local `Config.xcconfig` copied from `Config.xcconfig.example` with `GOOGLE_CLIENT_ID` and `GOOGLE_REDIRECT_SCHEME`.
 
 ## UI Tasks (Agent Self-Verification)
