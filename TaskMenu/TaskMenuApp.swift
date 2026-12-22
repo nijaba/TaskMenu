@@ -180,7 +180,9 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
             taskCacheStore: FileTaskCacheStore(),
             pendingEditStore: FilePendingEditStore(),
             networkMonitor: SystemNetworkPathMonitor(),
-            accountProvider: KeychainGoogleAccountProvider()
+            accountProvider: KeychainGoogleAccountProvider(),
+            globalHotKeys: CarbonGlobalHotKeyService(),
+            systemShortcuts: CarbonSystemShortcuts()
         )
         #if DEBUG
         // Before the first load, so no request reaches Google.
@@ -298,7 +300,9 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
                         api: TestingWindowTasksAPI(secondAccount: true)
                     )
                 ]
-            }
+            },
+            globalHotKeys: CarbonGlobalHotKeyService(),
+            systemShortcuts: CarbonSystemShortcuts()
         )
         if let queueAPI, let queueNetwork {
             testingWindowNetworkToggle = TestingWindowNetworkToggle(api: queueAPI, monitor: queueNetwork)

@@ -1,14 +1,6 @@
 import AppKit
 import Carbon.HIToolbox
 
-/// Whether macOS itself uses a key combination. macOS takes its own
-/// shortcuts (⌃⌥Space switches input source) before any app sees them, even
-/// though `RegisterEventHotKey` reports success, so Settings refuses them.
-@MainActor
-protocol SystemShortcutChecking: AnyObject {
-    func isReservedBySystem(_ shortcut: GlobalShortcut) -> Bool
-}
-
 /// Reads the enabled system shortcuts with Carbon's `CopySymbolicHotKeys`
 /// (System Settings › Keyboard › Keyboard Shortcuts), plus a built-in list
 /// of common defaults in case that read returns nothing.

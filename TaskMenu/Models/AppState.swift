@@ -1323,8 +1323,8 @@ final class AppState {
         accountSessions: [GoogleAccountSession]? = nil,
         currentAppVersion: String = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.0",
         currentBuildCommit: String? = Bundle.main.infoDictionary?["GITCommitHash"] as? String,
-        globalHotKeys: any GlobalHotKeyRegistering = CarbonGlobalHotKeyService(),
-        systemShortcuts: any SystemShortcutChecking = CarbonSystemShortcuts()
+        globalHotKeys: any GlobalHotKeyRegistering = UnavailableGlobalHotKeys(),
+        systemShortcuts: any SystemShortcutChecking = NoSystemShortcuts()
     ) {
         self.globalHotKeys = globalHotKeys
         self.systemShortcuts = systemShortcuts
