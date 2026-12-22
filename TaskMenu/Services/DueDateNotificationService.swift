@@ -297,15 +297,15 @@ struct DueDateNotificationService: DueDateNotificationServicing, Sendable {
         saveScheduledRecord(scheduledRecord)
     }
 
-    /// Matches on the list's identifier prefix, which ends with a dot, so a
-    /// list whose id merely starts with `listID` keeps its reminders.
+    /// Whole IDs only, so a list whose id merely starts with `listID` keeps
+    /// its reminders.
     private func performRemoveNotifications(forListID listID: String) async {
-        let prefix = Self.identifierPrefix(forListID: listID)
+        let belongsToList: (String) -> Bool = { Self.target(ofIdentifier: $0)?.listID == listID }
         let pending = await center.pendingNotificationRequests()
             .map(\.identifier)
-            .filter { $0.hasPrefix(prefix) }
+            .filter(belongsToList)
         let delivered = await center.deliveredNotificationIdentifiers()
-            .filter { $0.hasPrefix(prefix) }
+            .filter(belongsToList)
         if !pending.isEmpty {
             await center.removePendingNotificationRequests(withIdentifiers: pending)
         }
@@ -314,7 +314,7 @@ struct DueDateNotificationService: DueDateNotificationServicing, Sendable {
         }
 
         var scheduledRecord = loadScheduledRecord()
-        scheduledRecord = scheduledRecord.filter { !$0.key.hasPrefix(prefix) }
+        scheduledRecord = scheduledRecord.filter { !belongsToList($0.key) }
         saveScheduledRecord(scheduledRecord)
     }
 
@@ -447,6 +447,19 @@ struct DueDateNotificationService: DueDateNotificationServicing, Sendable {
             forms.append(identifier(forTaskID: taskID, listID: list.id))
         }
         return forms
+    }
+
+    /// The task a reminder is about, from either form of its identifier.
+    /// Google's IDs have no dots.
+    static func target(ofIdentifier identifier: String) -> (listID: String, taskID: String)? {
+        let prefix = "\(Constants.Notifications.dueDateIdentifierPrefix)."
+        guard identifier.hasPrefix(prefix) else { return nil }
+        let parts = identifier.dropFirst(prefix.count).split(separator: ".").map(String.init)
+        switch parts.count {
+        case 2: return (parts[0], parts[1])
+        case 3: return (parts[1], parts[2])
+        default: return nil
+        }
     }
 
     static func identifierPrefixes(for list: TaskList) -> [String] {

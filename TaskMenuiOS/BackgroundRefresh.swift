@@ -1,0 +1,55 @@
+import BackgroundTasks
+import UIKit
+
+/// Refreshes while the app is not on screen, so tasks added elsewhere get
+/// their reminders. iOS picks the moment, from how often the app is used; it
+/// never runs one after the user closed the app in the app switcher.
+@MainActor
+enum BackgroundRefresh {
+    /// Listed in Info.plist (`BGTaskSchedulerPermittedIdentifiers`).
+    nonisolated static let identifier = (Bundle.main.bundleIdentifier ?? "dev.crazytan.TaskMenu.iOS") + ".refresh"
+    /// iOS waits at least this long, usually much longer.
+    static let interval: TimeInterval = 30 * 60
+
+    /// Replaces the request made before, if any.
+    static func schedule(for state: AppState) {
+        guard state.isSignedIn, !state.isDemoMode else { return }
+        let request = BGAppRefreshTaskRequest(identifier: identifier)
+        request.earliestBeginDate = Date(timeIntervalSinceNow: interval)
+        // Fails where the user turned Background App Refresh off.
+        try? BGTaskScheduler.shared.submit(request)
+    }
+
+    static func run(_ state: AppState) async {
+        schedule(for: state)
+        await untilCancelled { await state.refreshInBackground() }
+    }
+
+    /// iOS cancels the task when its time is up and stops an app that has not
+    /// returned soon after, so this does not wait for `work` to notice.
+    static func untilCancelled(_ work: @escaping @MainActor () async -> Void) async {
+        let (finished, signal) = AsyncStream.makeStream(of: Never.self)
+        let task = Task {
+            await work()
+            signal.finish()
+        }
+        for await _ in finished {}
+        task.cancel()
+    }
+
+    /// Leaving the app right after a change: iOS would suspend it before the
+    /// request to Google, or the save of the lists, is done.
+    static func finishRecentWork(for duration: Duration = .seconds(10)) {
+        var id = UIBackgroundTaskIdentifier.invalid
+        let end = {
+            guard id != .invalid else { return }
+            UIApplication.shared.endBackgroundTask(id)
+            id = .invalid
+        }
+        id = UIApplication.shared.beginBackgroundTask { end() }
+        Task {
+            try? await Task.sleep(for: duration)
+            end()
+        }
+    }
+}

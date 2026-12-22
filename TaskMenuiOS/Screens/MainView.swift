@@ -5,6 +5,7 @@ import SwiftUI
 struct MainView: View {
     let state: AppState
     let options: LaunchOptions
+    let reminderTaps: ReminderTaps
     @Environment(\.horizontalSizeClass) private var sizeClass
     /// The highlighted list or view. Nil on iPhone while the lists screen shows.
     @State private var selection: Selection?
@@ -13,9 +14,10 @@ struct MainView: View {
     @State private var requested: Selection?
     @State private var openTask = OpenTask()
 
-    init(state: AppState, options: LaunchOptions) {
+    init(state: AppState, options: LaunchOptions, reminderTaps: ReminderTaps) {
         self.state = state
         self.options = options
+        self.reminderTaps = reminderTaps
         _showsSettings = State(initialValue: options.opensSettings)
         _requested = State(initialValue: options.showsView
             ? .view(TestingWindowAccountProvider.seededView.id)
@@ -71,7 +73,11 @@ struct MainView: View {
         // A view can hide the open task, so `tasks` alone is not enough.
         .onChange(of: selectedTaskID.flatMap { state.openTask($0)?.task.id }) { followSelectedTask() }
         .onChange(of: sizeClass) { followSelection() }
-        .onChange(of: state.taskLists, initial: true) { openRequested() }
+        .onChange(of: state.taskLists, initial: true) {
+            openRequested()
+            openTappedReminder()
+        }
+        .onChange(of: reminderTaps.target) { openTappedReminder() }
     }
 
     private func followSelection() {
@@ -84,6 +90,22 @@ struct MainView: View {
         guard let id = selectedTaskID, state.selection != nil else { return }
         let currentID = state.openTask(id)?.task.id
         if currentID != id { selectedTaskID = currentID }
+    }
+
+    /// The task, in its own list. One that is done or gone by now opens just
+    /// the list.
+    private func openTappedReminder() {
+        guard let target = reminderTaps.target, !state.taskLists.isEmpty else { return }
+        reminderTaps.target = nil
+        guard state.taskLists.contains(where: { $0.id == target.listID }) else { return }
+        openTask.save?()
+        showsSettings = false
+        Task {
+            // First, so that following `selection` finds nothing to change.
+            await state.show(.list(target.listID))
+            selection = .list(target.listID)
+            selectedTaskID = state.openTask(target.taskID)?.task.id
+        }
     }
 
     private func openRequested() {

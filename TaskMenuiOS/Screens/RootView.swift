@@ -5,19 +5,24 @@ import SwiftUI
 struct RootView: View {
     let state: AppState
     let options: LaunchOptions
+    let reminderTaps: ReminderTaps
     @Environment(\.scenePhase) private var scenePhase
     @State private var needsRefresh = true
 
     var body: some View {
         Group {
             if state.isSignedIn {
-                MainView(state: state, options: options)
+                MainView(state: state, options: options, reminderTaps: reminderTaps)
             } else {
                 SignInView(state: state)
             }
         }
         .onChange(of: scenePhase, initial: true) { _, phase in
-            if phase == .background { needsRefresh = true }
+            if phase == .background {
+                needsRefresh = true
+                BackgroundRefresh.finishRecentWork()
+                BackgroundRefresh.schedule(for: state)
+            }
             refreshIfNeeded()
         }
         // A load the background interrupted may still be ending on return.

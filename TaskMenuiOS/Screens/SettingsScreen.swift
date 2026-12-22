@@ -1,9 +1,13 @@
 import SwiftUI
+import UserNotifications
 
 struct SettingsScreen: View {
     @Bindable var state: AppState
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
+    @Environment(\.scenePhase) private var scenePhase
     @State private var confirmsSignOut = false
+    @State private var notificationsAreOff = false
 
     var body: some View {
         NavigationStack {
@@ -22,6 +26,7 @@ struct SettingsScreen: View {
                     Toggle("Show notes under tasks", isOn: $state.notesPreviewEnabled)
                     Toggle("Format notes as Markdown", isOn: $state.markdownNotesEnabled)
                 }
+                if !state.isDemoMode { remindersSection }
                 Section {
                     if !state.isDemoMode {
                         Button(state.hasMultipleAccounts ? "Sign Out of All Accounts" : "Sign Out", role: .destructive) {
@@ -58,6 +63,26 @@ struct SettingsScreen: View {
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
             }
+        }
+    }
+
+    private var remindersSection: some View {
+        Section {
+            Toggle("Due date reminders", isOn: $state.dueDateNotificationsEnabled)
+            if state.dueDateNotificationsEnabled, notificationsAreOff {
+                Button("Allow Notifications in Settings…") {
+                    if let url = URL(string: UIApplication.openNotificationSettingsURLString) { openURL(url) }
+                }
+            }
+        } header: {
+            Text("Reminders")
+        } footer: {
+            Text("At 9:00 on the day a task is due.")
+        }
+        // Also when coming back from the Settings app.
+        .task(id: scenePhase) {
+            let settings = await UNUserNotificationCenter.current().notificationSettings()
+            notificationsAreOff = settings.authorizationStatus == .denied
         }
     }
 

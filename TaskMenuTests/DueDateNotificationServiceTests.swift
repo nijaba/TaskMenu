@@ -604,7 +604,8 @@ final class DueDateNotificationServiceTests: XCTestCase {
     func testRemoveNotificationsForListRemovesOnlyThatListsReminders() async {
         let deleted = [
             DueDateNotificationService.identifier(forTaskID: "a", listID: "list1"),
-            DueDateNotificationService.identifier(forTaskID: "b", listID: "list1")
+            DueDateNotificationService.identifier(forTaskID: "b", listID: "list1"),
+            DueDateNotificationService.identifier(forTaskID: "f", listID: "list1", accountID: "account")
         ]
         let kept = DueDateNotificationService.identifier(forTaskID: "c", listID: "list10")
         let deliveredDeleted = DueDateNotificationService.identifier(forTaskID: "d", listID: "list1")

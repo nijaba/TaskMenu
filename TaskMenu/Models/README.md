@@ -69,6 +69,8 @@ Models hold the app's main state container and Google Tasks data shapes. Keep th
 - Pane selections are stored as `accountID:listID` (`persistedListSelection`); a plain list ID stored before accounts is still read (`parsePersistedListSelection`) and rewritten with its account once the lists load (`reconcilePaneSelections`).
 - `menuBarPendingCount` already sums every known list, so with several accounts it is the sum across them; the background sweep fetches each list through its own account.
 - Reminders are synced per list as before; with two or more accounts the account's email is passed as `accountName` so the reminder text names it.
+- `remindsAboutEveryList` (set by the iOS app only) syncs reminders for every loaded list, also after the count sweep, and removes those of lists deleted elsewhere. Off, only the lists on screen are synced.
+- `refreshInBackground()` is the iOS background refresh: waiting edits, then the count sweep over every list, then the saved copy.
 
 ## Task Ordering And Search
 

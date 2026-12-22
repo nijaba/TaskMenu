@@ -8,11 +8,15 @@ struct LaunchOptions: Equatable {
     var isSignedOut = false
     /// `--demo`: straight into demo mode.
     var isDemo = false
-    /// `--offline`: every Google call fails like a lost connection.
+    /// `--offline`: every Google call fails like a lost connection. With one
+    /// account the app opens on tasks saved 25 minutes ago, with two on none.
     var isOffline = false
     /// `--conflict`: ends on a change to review, made offline to a task that
     /// also changed "on another device".
     var hasConflict = false
+    /// `--reminders`: real reminders for the seeded tasks, in the Simulator's
+    /// Notification Center.
+    var hasReminders = false
     /// `--accounts 2`: a second fake account, `work@example.com`.
     var hasTwoAccounts = false
     /// `--view`: two accounts, on a saved view across them.
@@ -37,6 +41,7 @@ extension LaunchOptions {
         isDemo = arguments.contains("--demo")
         isOffline = arguments.contains("--offline")
         hasConflict = arguments.contains("--conflict")
+        hasReminders = arguments.contains("--reminders")
         showsView = arguments.contains("--view")
         hasTwoAccounts = showsView || value(of: "--accounts") == "2"
         opensSettings = arguments.contains("--settings")

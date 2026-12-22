@@ -79,6 +79,7 @@ Services isolate external systems and side effects from views. Keep protocols na
 ## Notifications And Metrics
 
 - Due-date notifications are list-scoped using `DueDateNotificationService.identifier(forTaskID:listID:accountID:)`: `<prefix>.<accountID>.<listID>.<taskID>` for a list with an account, `<prefix>.<listID>.<taskID>` otherwise. A list with an account also owns the identifiers from before accounts: sync replaces such a pending reminder and treats a delivered or recorded one as already fired, and `removeNotifications(forTaskIDs:inListID:)` removes both forms.
+- `target(ofIdentifier:)` reads the list and task back from either form. `removeNotifications(forListID:)` uses it, so it also finds reminders with an account.
 - `syncNotifications(for:in:accountName:)` adds the account in parentheses to the reminder text when given; `AppState` gives it only with two or more accounts. The two-argument form passes nil.
 - Notification sync removes stale pending notifications for the active list; delivered notifications are removed only for tasks that are completed, gone, or no longer dated — never for still-incomplete overdue tasks. Sync work is serialized internally (FIFO), and at most 60 requests are scheduled per sync (soonest fire dates first) to stay under the system's 64-pending cap.
 - Reminder timing is 9 AM local time for future due dates, or an immediate short interval when today's 9 AM has passed.

@@ -1090,6 +1090,10 @@ final class AppState {
             }
         }
     }
+    /// Reminders for every loaded list, not only the ones on screen: iOS
+    /// suspends the app, and a reminder it did not schedule never comes.
+    /// Needs `menuBarCounterMode` on, whose sweep loads those lists.
+    @ObservationIgnored var remindsAboutEveryList = false
     var automaticUpdateChecksEnabled: Bool {
         didSet {
             userDefaults.set(
@@ -1959,7 +1963,10 @@ final class AppState {
         }
         // An account removed during the fetch must not come back.
         let present = Set(accountSessions.compactMap(\.accountID))
+        let expiredIDs = Set(expired.compactMap(\.0.accountID))
+        let previousLists = taskLists.filter { list in !(list.accountID.map(expiredIDs.contains) ?? false) }
         taskLists = lists.filter { $0.accountID.map(present.contains) ?? true }
+        removeReminders(ofListsGoneFrom: previousLists)
         for (session, error) in expired {
             expireAccount(session, error: error)
         }
@@ -2091,7 +2098,9 @@ final class AppState {
                     lists[index].accountID = accountID
                 }
             }
+            let previousLists = taskLists
             taskLists = lists
+            removeReminders(ofListsGoneFrom: previousLists)
             savedTasksDate = nil
             lastRequestFailedOffline = false
             reconcilePaneSelections()
@@ -2516,12 +2525,15 @@ final class AppState {
     /// since, and the generation is unchanged; then those panes' `tasks` and
     /// the cache entry are replaced. Fetches are sequential on purpose (small
     /// N, no request burst).
-    private func refreshMenuBarCounts(includingSelectedList: Bool) async {
+    /// Returns whether every list was fetched and stored.
+    @discardableResult
+    private func refreshMenuBarCounts(includingSelectedList: Bool) async -> Bool {
         // Fetched lists would overwrite queued edits shown in the caches.
-        guard pendingEdits.isEmpty, !isPathForcedDown else { return }
+        guard pendingEdits.isEmpty, !isPathForcedDown else { return false }
+        var storedCount = 0
         let listIDs = taskLists.map(\.id)
         for listID in listIDs {
-            guard isSignedIn, menuBarCounterMode != .off, !Task.isCancelled else { return }
+            guard isSignedIn, menuBarCounterMode != .off, !Task.isCancelled else { return false }
             let showingPanes = visiblePanes.filter { $0.selectedListId == listID }
             let wasShown = !showingPanes.isEmpty
             if wasShown && !includingSelectedList { continue }
@@ -2554,7 +2566,23 @@ final class AppState {
                 continue
             }
             cacheFetchedTasks(fetched, for: listID, requestStartedAt: requestStartedAt)
+            storedCount += 1
         }
+        if remindsAboutEveryList { await syncDueDateNotificationsIfNeeded() }
+        return storedCount == listIDs.count
+    }
+
+    /// While the app is not on screen: sends waiting edits, then fetches every
+    /// known list and updates its reminders. Shows no error and does not sign
+    /// out, like the count sweep; the next refresh on screen does. New lists
+    /// also wait for that one.
+    func refreshInBackground() async {
+        guard isSignedIn, !isDemoMode else { return }
+        if hasReplayableEdits { await syncPendingEdits() }
+        if await refreshMenuBarCounts(includingSelectedList: true), savedTasksDate != nil {
+            savedTasksDate = currentDate()
+        }
+        await waitForTaskCacheSave()
     }
 
     func refreshForMenuPresentation() async {
@@ -3483,6 +3511,8 @@ final class AppState {
         var targetListIDs: [String] = []
         if let listID {
             targetListIDs = [listID]
+        } else if remindsAboutEveryList {
+            targetListIDs = taskLists.map(\.id).filter { taskCacheByListID[$0] != nil }
         } else {
             for pane in visiblePanes {
                 if let id = pane.selectedListId, !targetListIDs.contains(id) {
@@ -3509,6 +3539,20 @@ final class AppState {
                 in: list,
                 accountName: accountName
             )
+        }
+    }
+
+    /// Lists deleted elsewhere are never synced again, so their reminders
+    /// would still come.
+    private func removeReminders(ofListsGoneFrom previousLists: [TaskList]) {
+        guard remindsAboutEveryList else { return }
+        let goneIDs = Set(previousLists.map(\.id)).subtracting(taskLists.map(\.id))
+        guard !goneIDs.isEmpty else { return }
+        let dueDateNotificationService = dueDateNotificationService
+        enqueueNotificationWork {
+            for listID in goneIDs {
+                await dueDateNotificationService.removeNotifications(forListID: listID)
+            }
         }
     }
 

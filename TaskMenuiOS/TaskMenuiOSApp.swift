@@ -1,14 +1,22 @@
 import SwiftUI
+import UserNotifications
 
 @main
 struct TaskMenuiOSApp: App {
     @State private var state: AppState
     private let options: LaunchOptions
     private let metricKitService: MetricKitService?
+    private let reminderTaps: ReminderTaps
+    /// The notification center does not keep its delegate alive.
+    private let reminderDelegate: ReminderDelegate
 
     init() {
         let options = LaunchOptions(arguments: CommandLine.arguments)
         self.options = options
+        reminderTaps = ReminderTaps()
+        reminderDelegate = ReminderDelegate(taps: reminderTaps)
+        // Set before launch ends, or the tap that launched the app is lost.
+        UNUserNotificationCenter.current().delegate = reminderDelegate
         // Unit tests run inside the app: they get the fakes too, signed out,
         // so a test run never reads the real Keychain or reaches Google.
         let isUnitTesting = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
@@ -25,7 +33,10 @@ struct TaskMenuiOSApp: App {
 
     var body: some Scene {
         WindowGroup {
-            RootView(state: state, options: options)
+            RootView(state: state, options: options, reminderTaps: reminderTaps)
+        }
+        .backgroundTask(.appRefresh(BackgroundRefresh.identifier)) { [state] in
+            await BackgroundRefresh.run(state)
         }
     }
 }
