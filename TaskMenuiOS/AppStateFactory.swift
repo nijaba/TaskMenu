@@ -3,13 +3,16 @@ import Foundation
 /// Builds the one `AppState` of a launch.
 @MainActor
 enum AppStateFactory {
-    /// The real Keychain and Google. Reminders, the saved task cache and the
-    /// offline queue are not wired up on iOS yet, so nothing asks for
-    /// notification permission and TaskMenu saves no tasks on the device.
+    /// The real Keychain and Google. Changes that have not reached Google are
+    /// saved on the device until they do. Reminders and the saved copy of the
+    /// lists are not wired up on iOS yet, so nothing asks for notification
+    /// permission.
     static func live(userDefaults: UserDefaults = .standard) -> AppState {
         let state = AppState(
             userDefaults: userDefaults,
             dueDateNotificationService: NoOpDueDateNotificationService(),
+            pendingEditStore: FilePendingEditStore(),
+            networkMonitor: SystemNetworkPathMonitor(),
             accountProvider: KeychainGoogleAccountProvider()
         )
         countOpenTasks(in: state)

@@ -26,15 +26,25 @@ struct SettingsScreen: View {
                         Button(state.hasMultipleAccounts ? "Sign Out of All Accounts" : "Sign Out", role: .destructive) {
                             confirmsSignOut = true
                         }
-                        .confirmationDialog("Sign out of TaskMenu?", isPresented: $confirmsSignOut, titleVisibility: .visible) {
-                            Button("Sign Out", role: .destructive) {
+                        .confirmationDialog(
+                            unsynced?.messageText ?? "Sign out of TaskMenu?",
+                            isPresented: $confirmsSignOut,
+                            titleVisibility: .visible
+                        ) {
+                            if let syncFirst = unsynced?.syncFirstTitle {
+                                Button(syncFirst) {
+                                    dismiss()
+                                    Task { await state.signOutAfterSync() }
+                                }
+                            }
+                            Button(unsynced?.discardTitle ?? "Sign Out", role: .destructive) {
                                 dismiss()
                                 // An old error would show on the sign-in screen.
                                 state.errorMessage = nil
                                 state.signOut()
                             }
                         } message: {
-                            Text("Your tasks stay in Google Tasks.")
+                            Text(unsynced?.informativeText ?? "Your tasks stay in Google Tasks.")
                         }
                     }
                 } footer: {
@@ -48,6 +58,16 @@ struct SettingsScreen: View {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
             }
         }
+    }
+
+    /// Signing out loses changes that never reached Google, so it says so.
+    private var unsynced: PendingEditPresentation.SignOutConfirmation? {
+        guard state.requiresSignOutConfirmation else { return nil }
+        return PendingEditPresentation.signOutConfirmation(
+            queuedCount: state.pendingEditCount,
+            conflictCount: state.pendingEditConflicts.count,
+            action: "Sign Out"
+        )
     }
 
     private var accountsSection: some View {
@@ -113,7 +133,10 @@ struct AccountScreen: View {
                                     Task { await state.removeAccount(accountID) }
                                 }
                             } message: {
-                                Text("""
+                                let warning = PendingEditPresentation.removeAccountWarning(
+                                    unsyncedCount: state.unsyncedChangeCount(forAccountID: accountID)
+                                )
+                                Text((warning.map { $0 + "\n" } ?? "") + """
                                     TaskMenu signs this account out and revokes its access, which can also sign it \
                                     out of TaskMenu on your other devices. Your other accounts stay.
                                     """)

@@ -232,6 +232,8 @@ targets:
       path: TaskMenuiOS/Info.plist
       properties:
         CFBundleDisplayName: TaskMenu
+        # The name in iOS's "Wants to Use google.com to Sign In" question.
+        CFBundleName: TaskMenu
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         ITSAppUsesNonExemptEncryption: false

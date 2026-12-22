@@ -1,9 +1,10 @@
 import SwiftUI
 
-/// The line at the bottom of both screens: an error, being offline, or when
-/// the tasks last came from Google.
+/// The line at the bottom of the screens: an error, changes waiting to sync,
+/// being offline, or when the tasks last came from Google.
 struct StatusFooter: View {
     let state: AppState
+    @State private var conflict: PendingEditConflict?
 
     var body: some View {
         Group {
@@ -16,7 +17,14 @@ struct StatusFooter: View {
                         .labelStyle(.iconOnly)
                 }
             } else if let line = state.statusLine() {
-                Text(line.text).foregroundStyle(.secondary)
+                HStack {
+                    Text(line.text).foregroundStyle(.secondary)
+                    switch line.action {
+                    case .review: Button("Review") { conflict = state.pendingEditConflicts.first }
+                    case .cancelSignOut: Button("Cancel") { state.cancelPendingSignOut() }
+                    case nil: EmptyView()
+                    }
+                }
             } else if !state.isDemoMode, let date = state.tasksUpdatedDate {
                 TimelineView(.everyMinute) { _ in
                     // The timeline's own date is the last whole minute, which
@@ -26,10 +34,46 @@ struct StatusFooter: View {
             }
         }
         .font(.footnote)
-        .padding(.horizontal, 20)
+        .padding(.horizontal, 16)
         .padding(.vertical, 10)
-        .frame(maxWidth: .infinity)
-        .background(.bar)
+        .background(.regularMaterial, in: .rect(cornerRadius: 20))
+        .padding(.horizontal, 20)
+        .padding(.bottom, 8)
+        .modifier(ConflictReview(state: state, conflict: $conflict))
+    }
+}
+
+/// Asks what to do with a change that clashes with one made elsewhere, then
+/// goes on to the next.
+private struct ConflictReview: ViewModifier {
+    let state: AppState
+    @Binding var conflict: PendingEditConflict?
+
+    func body(content: Content) -> some View {
+        let alert = conflict.map {
+            PendingEditPresentation.conflictAlert(for: $0, accountEmail: state.accountEmail(for: $0))
+        }
+        content.alert(
+            alert?.messageText ?? "",
+            isPresented: Binding { conflict != nil } set: { if !$0 { conflict = nil } },
+            presenting: conflict
+        ) { conflict in
+            if let keepMine = alert?.keepMineTitle {
+                Button(keepMine) { resolve(conflict, keepingMine: true) }
+            }
+            Button(alert?.keepGooglesTitle ?? "") { resolve(conflict, keepingMine: false) }
+            Button(alert?.laterTitle ?? "", role: .cancel) {}
+        } message: { _ in
+            Text(alert?.informativeText ?? "")
+        }
+    }
+
+    private func resolve(_ resolved: PendingEditConflict, keepingMine: Bool) {
+        Task {
+            await state.resolveConflict(resolved.id, keepingMine: keepingMine)
+            // Still first when keeping it failed: don't ask the same again.
+            if let next = state.pendingEditConflicts.first, next.id != resolved.id { conflict = next }
+        }
     }
 }
 

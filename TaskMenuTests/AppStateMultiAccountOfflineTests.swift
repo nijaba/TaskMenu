@@ -447,11 +447,11 @@ final class PendingEditAccountPresentationTests: XCTestCase {
         XCTAssertNil(PendingEditPresentation.removeAccountWarning(unsyncedCount: 0))
         XCTAssertEqual(
             PendingEditPresentation.removeAccountWarning(unsyncedCount: 1),
-            "1 change in this account hasn't reached Google Tasks yet and will be deleted from this Mac."
+            "1 change in this account hasn't reached Google Tasks yet and will be deleted from \(PendingEditPresentation.deviceName)."
         )
         XCTAssertEqual(
             PendingEditPresentation.removeAccountWarning(unsyncedCount: 3),
-            "3 changes in this account haven't reached Google Tasks yet and will be deleted from this Mac."
+            "3 changes in this account haven't reached Google Tasks yet and will be deleted from \(PendingEditPresentation.deviceName)."
         )
     }
 }

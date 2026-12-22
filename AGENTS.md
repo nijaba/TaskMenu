@@ -4,7 +4,7 @@ Entry point for coding agents working on TaskMenu. Keep this file short and repo
 
 ## Project Snapshot
 
-- Native macOS menu bar app for Google Tasks, and an iPhone/iPad app (SwiftUI, iOS 17.4+, read-only so far) that shares its models and services.
+- Native macOS menu bar app for Google Tasks, and an iPhone/iPad app (SwiftUI, iOS 17.4+; saved views, Markdown, the saved task cache, reminders and the widget are still to come) that shares its models and services.
 - Swift 6, AppKit UI, macOS 14.4+, `@Observable`, strict concurrency.
 - XcodeGen build graph targeting Xcode 26.4 project settings: edit `project.yml`, then regenerate `TaskMenu.xcodeproj`.
 - Targets: `TaskMenu`, `TaskMenuWidget` and `TaskMenuTests` (Mac); `TaskMenuiOS` and `TaskMenuiOSTests` (iOS). The iOS targets list each shared file by path in `project.yml`: a new file the iOS app needs has to be added there too, and a shared file must not import AppKit outside `#if os(macOS)`.
