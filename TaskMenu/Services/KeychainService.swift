@@ -66,6 +66,18 @@ struct KeychainService: KeychainServiceProtocol, Sendable {
     let accessGroup: String?
     private let testStore: TestKeychainStore?
 
+    /// Where the released pre-widget Mac app kept its sign-in, or nil where
+    /// that never existed. iOS has one Keychain: a store with no group there
+    /// also matches the shared group's items, so treating it as a legacy
+    /// copy to clean up would delete the current sign-in.
+    static var legacyLoginKeychain: KeychainService? {
+        #if os(macOS)
+        KeychainService()
+        #else
+        nil
+        #endif
+    }
+
     init(
         service: String = SharedConstants.Keychain.service,
         accessGroup: String? = nil,

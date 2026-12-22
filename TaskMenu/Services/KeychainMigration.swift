@@ -9,6 +9,9 @@ enum KeychainItemMigrationState: Sendable, Hashable {
     /// No shared access group is resolved (unsigned dev/CI build); migration
     /// is a safe no-op and the app keeps working exactly as it does today.
     case skippedNoSharedGroup
+    /// The platform has no legacy login keychain (iOS), so there is nothing
+    /// to migrate or clean up.
+    case skippedNoLegacyKeychain
     /// No legacy value existed for this key; nothing to do.
     case noLegacyValue
     /// The shared copy already existed (a prior run finished this key, or
@@ -63,18 +66,19 @@ struct KeychainMigration: KeychainMigrationCoordinating {
         SharedConstants.Keychain.accountProfileKey,
     ]
 
-    private let legacyKeychain: any KeychainServiceProtocol
+    private let legacyKeychain: (any KeychainServiceProtocol)?
     private let sharedKeychain: (any KeychainServiceProtocol)?
 
     /// - Parameters:
     ///   - legacyKeychain: The app's pre-widget storage location — today's
     ///     `KeychainService()` (file-based login keychain only, never an
-    ///     unqualified query across data-protection access groups).
+    ///     unqualified query across data-protection access groups), or `nil`
+    ///     where there is none (iOS), which also makes this a no-op.
     ///   - sharedKeychain: The shared access-group location, or `nil` when
     ///     `SharedConstants.keychainAccessGroup` did not resolve (unsigned
     ///     dev/CI build). `nil` makes `migrateIfNeeded()` a safe no-op that
     ///     never touches `legacyKeychain`.
-    init(legacyKeychain: any KeychainServiceProtocol, sharedKeychain: (any KeychainServiceProtocol)?) {
+    init(legacyKeychain: (any KeychainServiceProtocol)?, sharedKeychain: (any KeychainServiceProtocol)?) {
         self.legacyKeychain = legacyKeychain
         self.sharedKeychain = sharedKeychain
     }
@@ -85,16 +89,24 @@ struct KeychainMigration: KeychainMigrationCoordinating {
             return Dictionary(uniqueKeysWithValues: Self.knownKeys.map { ($0, .skippedNoSharedGroup) })
         }
 
+        guard let legacyKeychain else {
+            return Dictionary(uniqueKeysWithValues: Self.knownKeys.map { ($0, .skippedNoLegacyKeychain) })
+        }
+
         var results: [String: KeychainItemMigrationState] = [:]
         for key in Self.knownKeys {
-            results[key] = migrate(key: key, into: sharedKeychain)
+            results[key] = migrate(key: key, from: legacyKeychain, into: sharedKeychain)
         }
         return results
     }
 
     // MARK: - Private
 
-    private func migrate(key: String, into sharedKeychain: any KeychainServiceProtocol) -> KeychainItemMigrationState {
+    private func migrate(
+        key: String,
+        from legacyKeychain: any KeychainServiceProtocol,
+        into sharedKeychain: any KeychainServiceProtocol
+    ) -> KeychainItemMigrationState {
         // Once the shared location has an account index, its sign-ins live
         // under per-account keys (`AccountKeychainMigration`). A legacy item
         // can then only be stale: copying it to the unqualified shared key
