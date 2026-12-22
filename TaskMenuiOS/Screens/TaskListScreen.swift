@@ -8,13 +8,17 @@ struct TaskListScreen: View {
     @AppStorage("showsCompletedTasks") private var listsShowCompleted = true
     @State private var addsTask = false
     @State private var taskToDelete: TaskItem?
+    /// The rows as just dropped, for one update. The list shows that order by
+    /// itself and only leaves it when its data changes, so a refused drop
+    /// would stay on screen.
+    @State private var droppedRows: [TaskListTaskEntry]?
 
     var body: some View {
         let view = state.shownView
         let rows = TaskRows(state: state, showsCompleted: view?.showsCompleted ?? listsShowCompleted)
         List(selection: $selectedTaskID) {
             Section {
-                ForEach(rows.active, id: \.task.id) { row($0) }
+                ForEach(droppedRows ?? rows.active, id: \.task.id) { row($0) }
                     .onMove(perform: canDrag ? { move(rows.active, from: $0, to: $1) } : nil)
             } header: {
                 header.textCase(nil)
@@ -27,6 +31,7 @@ struct TaskListScreen: View {
         }
         // A middle column is plain by default.
         .listStyle(.insetGrouped)
+        .onChange(of: droppedRows?.map(\.task.id)) { withAnimation { droppedRows = nil } }
         .overlay { if rows.isEmpty { emptyState } }
         .refreshable { await state.refreshShownList() }
         .searchable(text: $state.searchText, prompt: view == nil ? "Search this list" : "Search this view")
@@ -145,6 +150,9 @@ struct TaskListScreen: View {
     private var canDrag: Bool { state.canReorderTasks && !state.isSearching }
 
     private func move(_ rows: [TaskListTaskEntry], from source: IndexSet, to offset: Int) {
+        var dropped = rows
+        dropped.move(fromOffsets: source, toOffset: offset)
+        droppedRows = dropped
         guard let source = source.first,
               let destination = taskDropDestination(
                 in: rows, from: source, to: offset,
