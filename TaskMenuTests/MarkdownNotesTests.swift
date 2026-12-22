@@ -83,6 +83,13 @@ final class MarkdownNotesTests: XCTestCase {
         XCTAssertEqual(spans("<mailto:a@example.com>").map(\.kind), [.link(URL(string: "mailto:a@example.com")!)])
     }
 
+    func testCodeInsideALinkAddressKeepsTheLinkAsText() {
+        let line = "[a](https://x.com/`b`)"
+        XCTAssertEqual(spans(line).map(\.kind), [.code])
+        let rendered = MarkdownNotesRenderer.render(line, font: .systemFont(ofSize: 13), color: .labelColor)
+        XCTAssertEqual(rendered.string, "[a](https://x.com/b)")
+    }
+
     func testRangesAreUTF16AroundEmojiAndAccents() {
         let text = "🎉 **déjà vu**"
         let bold = spans(text).first

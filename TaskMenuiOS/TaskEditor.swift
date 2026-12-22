@@ -25,6 +25,8 @@ final class TaskEditor {
         originalDueDate = task.dueDate
     }
 
+    var hasNotes: Bool { notes.contains { !$0.isWhitespace } }
+
     private var trimmedTitle: String { title.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     /// Takes over what a refresh brought, except in fields being edited.
@@ -57,6 +59,13 @@ final class TaskEditor {
         state.saveEdit(before: live ?? original, after: updated, listID: listID)
         original = updated
         originalDueDate = dueDate
+    }
+
+    /// Ticks or unticks the checklist box at `location` in the notes, and saves.
+    func toggleCheckbox(at location: Int, in state: AppState) {
+        guard let toggled = MarkdownEditing.toggleCheckbox(in: notes, boxLocation: location) else { return }
+        notes = toggled
+        save(in: state)
     }
 
     /// Saves a new subtask of the task, unless it is blank.

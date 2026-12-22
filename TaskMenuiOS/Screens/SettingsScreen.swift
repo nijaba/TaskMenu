@@ -20,6 +20,7 @@ struct SettingsScreen: View {
                 }
                 Section("Tasks") {
                     Toggle("Show notes under tasks", isOn: $state.notesPreviewEnabled)
+                    Toggle("Format notes as Markdown", isOn: $state.markdownNotesEnabled)
                 }
                 Section {
                     if !state.isDemoMode {

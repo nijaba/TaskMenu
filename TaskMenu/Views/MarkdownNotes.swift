@@ -190,91 +190,25 @@ enum MarkdownNotesRenderer {
         }
     }
 
-    /// The list row's one-line preview: markers removed, bold and italic
-    /// kept, lines joined with " · ", and checklists summed up as "✓ 1/3 done" where the checklist starts.
-    /// No links: the row label does not open them.
+    /// The list row's one-line preview, see `markdownNotesPreview`: bold and
+    /// italic kept, no links, since the row label does not open them.
     static func preview(
         _ source: String,
         font: NSFont,
         color: NSColor,
         limit: Int = taskNotesPreviewCharacterLimit
     ) -> NSAttributedString? {
-        let text = source as NSString
-        let output = NSMutableAttributedString()
         let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color]
-        let separator = NSAttributedString(string: " \u{00B7} ", attributes: attributes)
-
-        // Plain text lines run together with spaces, as without Markdown;
-        // a dot separates headings, list items, and quotes.
-        var previousWasText = false
-        var progressShown = false
-        for line in MarkdownNotesParser.lines(in: source) {
-            guard output.length < limit else { break }
+        return markdownNotesPreview(source, attributes: attributes, limit: limit) { text, range, isHeading in
             var lineAttributes = attributes
-            var isText = false
-            switch line.kind {
-            case .task:
-                // The checklist's progress goes where its first item is, so
-                // it stays visible in a one-line row.
-                guard !progressShown else { continue }
-                progressShown = true
-                let progress = MarkdownNotesParser.checklistProgress(in: source)
-                if output.length > 0 { output.append(separator) }
-                output.append(NSAttributedString(string: checklistProgressText(progress), attributes: attributes))
-                previousWasText = false
-                continue
-            case .blank, .fence, .rule:
-                continue
-            case .heading:
-                lineAttributes[.font] = NSFontManager.shared.convert(font, toHaveTrait: .boldFontMask)
-            case .paragraph, .code:
-                isText = true
-            case .bullet, .ordered, .quote:
-                break
-            }
-            let rendered = NSMutableAttributedString(attributedString: inline(text, line.contentRange, lineAttributes))
-            rendered.removeAttribute(.link, range: NSRange(location: 0, length: rendered.length))
-            rendered.removeAttribute(.underlineStyle, range: NSRange(location: 0, length: rendered.length))
-            rendered.removeAttribute(.backgroundColor, range: NSRange(location: 0, length: rendered.length))
-            rendered.addAttribute(.foregroundColor, value: color, range: NSRange(location: 0, length: rendered.length))
-            collapseWhitespace(in: rendered)
-            guard rendered.length > 0 else { continue }
-            if output.length > 0 {
-                output.append(isText && previousWasText
-                    ? NSAttributedString(string: " ", attributes: attributes)
-                    : separator)
-            }
-            output.append(rendered)
-            previousWasText = isText
-        }
-
-        return output.length > 0 ? output : nil
-    }
-
-    /// "✓ 1/3 done". A check mark from the system font: "☑" made the whole
-    /// preview line draw without the list's vibrancy, so it looked dimmer
-    /// than other rows' previews in dark mode.
-    static func checklistProgressText(_ progress: (done: Int, total: Int)) -> String {
-        "\u{2713} \(progress.done)/\(progress.total) done"
-    }
-
-    private static func collapseWhitespace(in string: NSMutableAttributedString) {
-        let ns = string.string as NSString
-        var index = ns.length - 1
-        var runEnd = -1
-        while index >= -1 {
-            let isSpace = index >= 0 && CharacterSet.whitespacesAndNewlines.contains(
-                Unicode.Scalar(ns.character(at: index)) ?? "a"
-            )
-            if isSpace {
-                if runEnd < 0 { runEnd = index }
-            } else if runEnd >= 0 {
-                let run = NSRange(location: index + 1, length: runEnd - index)
-                let atEdge = run.location == 0 || NSMaxRange(run) == ns.length
-                string.replaceCharacters(in: run, with: atEdge ? "" : " ")
-                runEnd = -1
-            }
-            index -= 1
+            if isHeading { lineAttributes[.font] = NSFontManager.shared.convert(font, toHaveTrait: .boldFontMask) }
+            let rendered = NSMutableAttributedString(attributedString: inline(text, range, lineAttributes))
+            let whole = NSRange(location: 0, length: rendered.length)
+            rendered.removeAttribute(.link, range: whole)
+            rendered.removeAttribute(.underlineStyle, range: whole)
+            rendered.removeAttribute(.backgroundColor, range: whole)
+            rendered.addAttribute(.foregroundColor, value: color, range: whole)
+            return rendered
         }
     }
 }

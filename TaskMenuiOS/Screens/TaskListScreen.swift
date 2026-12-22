@@ -94,6 +94,7 @@ struct TaskListScreen: View {
             TaskRowText(
                 task: task,
                 showsNotes: state.notesPreviewEnabled,
+                formatsNotes: state.markdownNotesEnabled,
                 isPending: state.isPending(taskID: task.id),
                 listTag: entry.listTag,
                 account: entry.account

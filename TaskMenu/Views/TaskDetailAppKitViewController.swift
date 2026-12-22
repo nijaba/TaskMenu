@@ -615,16 +615,7 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         }
         let text = notesTextView.string
         let selection = notesTextView.selectedRange()
-        let edit: MarkdownTextEdit
-        switch format {
-        case .bold: edit = MarkdownEditing.toggleWrap("**", in: text, selection: selection)
-        case .italic: edit = MarkdownEditing.toggleWrap("_", in: text, selection: selection)
-        case .strikethrough: edit = MarkdownEditing.toggleWrap("~~", in: text, selection: selection)
-        case .code: edit = MarkdownEditing.toggleWrap("`", in: text, selection: selection)
-        case .link: edit = MarkdownEditing.insertLink(in: text, selection: selection)
-        case .line(let prefix): edit = MarkdownEditing.toggleLinePrefix(prefix, in: text, selection: selection)
-        }
-        applyNotesEdit(edit)
+        applyNotesEdit(MarkdownEditing.edit(for: format, in: text, selection: selection))
     }
 
     /// Replaces text through the text view so the change is undoable and
@@ -1719,16 +1710,6 @@ final class TaskDetailRootView: NSStackView {
 enum TaskDetailNotesMode: Equatable, Sendable {
     case view
     case edit
-}
-
-/// A formatting command from the header buttons, the "Aa" menu, or a shortcut.
-enum TaskDetailNotesFormat: Equatable, Sendable {
-    case bold
-    case italic
-    case strikethrough
-    case code
-    case link
-    case line(MarkdownLinePrefix)
 }
 
 /// Carries a format through `NSMenuItem.representedObject`.
