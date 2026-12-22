@@ -38,6 +38,14 @@ final class AppStateGlobalShortcutTests: XCTestCase {
         XCTAssertEqual(makeState().globalShortcut, .defaultShortcut)
     }
 
+    /// The app hands `AppState` the real macOS checker, not a stand-in.
+    func testTheAppRefusesAShortcutMacOSUses() {
+        let state = TaskMenuAppDelegate.makeTestingWindowAppState(arguments: ["TaskMenu", "--testing-window"])
+        state.setGlobalShortcut(GlobalShortcut(keyCode: UInt16(kVK_Space), modifiers: [.control], keyLabel: "Space"))
+        XCTAssertEqual(state.globalShortcutRefusal, .usedByMacOS)
+        XCTAssertEqual(state.globalShortcut, .defaultShortcut)
+    }
+
     func testNothingIsRegisteredUntilActivated() {
         _ = makeState()
         XCTAssertTrue(hotKeys.registerCalls.isEmpty)

@@ -30,6 +30,27 @@ final class GlobalShortcutTests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode(GlobalShortcut.self, from: data), .defaultShortcut)
     }
 
+    /// The stored form is shared with other platforms and settings files, so
+    /// the raw modifier values must stay AppKit's.
+    func testStoredFormKeepsAppKitRawModifierValues() throws {
+        let raw: [(UInt, NSEvent.ModifierFlags)] = [
+            (1 << 17, .shift), (1 << 18, .control), (1 << 19, .option), (1 << 20, .command)
+        ]
+        for (value, flag) in raw {
+            XCTAssertEqual(GlobalShortcut(keyCode: 1, modifiers: flag, keyLabel: "S").modifierFlagsRawValue, value)
+        }
+        XCTAssertEqual(GlobalShortcut.defaultShortcut.modifierFlagsRawValue, 1 << 17 | 1 << 19 | 1 << 20)
+    }
+
+    func testRawModifiersMatchTheAppKitInitializerAndDropExtraFlags() {
+        let caps = NSEvent.ModifierFlags.capsLock.rawValue
+        let raw = NSEvent.ModifierFlags([.command, .shift]).rawValue | caps
+        XCTAssertEqual(
+            GlobalShortcut(keyCode: 1, modifierFlagsRawValue: raw, keyLabel: "S"),
+            GlobalShortcut(keyCode: 1, modifiers: [.command, .shift], keyLabel: "S")
+        )
+    }
+
     func testRecorderEscapeCancelsAndDeleteClears() {
         XCTAssertEqual(ShortcutRecorderInput.interpret(keyCode: UInt16(kVK_Escape), modifiers: [], characters: "\u{1b}"), .cancel)
         XCTAssertEqual(ShortcutRecorderInput.interpret(keyCode: UInt16(kVK_Delete), modifiers: [], characters: "\u{7f}"), .clear)
