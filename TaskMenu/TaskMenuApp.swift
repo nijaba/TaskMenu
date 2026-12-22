@@ -175,8 +175,13 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
         if TaskMenuApp.currentUIMode == .testingWindow {
             return Self.makeTestingWindowAppState()
         }
+        return Self.makeLiveAppState()
+    }()
 
+    /// The `AppState` of a normal launch, on the real stores and services.
+    static func makeLiveAppState(userDefaults: UserDefaults = .standard) -> AppState {
         let state = AppState(
+            userDefaults: userDefaults,
             taskCacheStore: FileTaskCacheStore(),
             pendingEditStore: FilePendingEditStore(),
             networkMonitor: SystemNetworkPathMonitor(),
@@ -191,7 +196,7 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
         }
         #endif
         return state
-    }()
+    }
 
     /// Builds a fully in-memory `AppState` for `--testing-window` launches:
     /// fake seeded tasks, no Keychain access, no Google credentials, no

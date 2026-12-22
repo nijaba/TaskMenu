@@ -1241,8 +1241,8 @@ final class AppState {
     private let userDefaults: UserDefaults
     private let dueDateNotificationService: any DueDateNotificationServicing
     private let updateChecker: any UpdateChecking
-    private let globalHotKeys: any GlobalHotKeyRegistering
-    private let systemShortcuts: any SystemShortcutChecking
+    let globalHotKeys: any GlobalHotKeyRegistering
+    let systemShortcuts: any SystemShortcutChecking
     /// Keeps the shared widget snapshot current. Every call site that
     /// touches it goes through `publishCatalogToWidget()`,
     /// `publishListToWidget(_:tasks:requestStartedAt:)`, or

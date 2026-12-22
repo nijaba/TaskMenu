@@ -740,7 +740,10 @@ private final class AuthenticationPresentationContextProvider: NSObject, ASWebAu
     }
     #else
     func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
-        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        // The set is unordered: with two iPad windows, take the active one.
+        let all = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let scenes = all.filter { $0.activationState == .foregroundActive }
+            + all.filter { $0.activationState != .foregroundActive }
         return scenes.compactMap(\.keyWindow).first ?? scenes.first.map(UIWindow.init(windowScene:)) ?? UIWindow()
     }
     #endif
