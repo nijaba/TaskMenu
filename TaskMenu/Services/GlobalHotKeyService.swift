@@ -1,16 +1,6 @@
 import AppKit
 import Carbon.HIToolbox
 
-/// Registers one system-wide hot key at a time.
-@MainActor
-protocol GlobalHotKeyRegistering: AnyObject {
-    /// Registers `shortcut`, replacing the current one only on success; on
-    /// failure (another app holds the combination) the current one stays
-    /// registered.
-    func register(_ shortcut: GlobalShortcut, onPress: @escaping @MainActor () -> Void) -> Bool
-    func unregister()
-}
-
 /// `RegisterEventHotKey` from Carbon: works in the sandbox and needs no
 /// Accessibility permission, unlike a global `NSEvent` monitor.
 @MainActor

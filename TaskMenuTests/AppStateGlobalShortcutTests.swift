@@ -38,6 +38,23 @@ final class AppStateGlobalShortcutTests: XCTestCase {
         XCTAssertEqual(makeState().globalShortcut, .defaultShortcut)
     }
 
+    /// `AppState` defaults to services that do nothing, so both ways the app
+    /// builds one must hand it the Carbon ones.
+    func testTheAppInjectsTheCarbonServices() {
+        let testing = TaskMenuAppDelegate.makeTestingWindowAppState(arguments: ["TaskMenu", "--testing-window"])
+        for state in [TaskMenuAppDelegate.makeLiveAppState(userDefaults: isolated.defaults), testing] {
+            XCTAssertTrue(state.globalHotKeys is CarbonGlobalHotKeyService)
+            XCTAssertTrue(state.systemShortcuts is CarbonSystemShortcuts)
+        }
+    }
+
+    func testTheAppRefusesAShortcutMacOSUses() {
+        let state = TaskMenuAppDelegate.makeTestingWindowAppState(arguments: ["TaskMenu", "--testing-window"])
+        state.setGlobalShortcut(GlobalShortcut(keyCode: UInt16(kVK_Space), modifiers: [.control], keyLabel: "Space"))
+        XCTAssertEqual(state.globalShortcutRefusal, .usedByMacOS)
+        XCTAssertEqual(state.globalShortcut, .defaultShortcut)
+    }
+
     func testNothingIsRegisteredUntilActivated() {
         _ = makeState()
         XCTAssertTrue(hotKeys.registerCalls.isEmpty)

@@ -40,7 +40,11 @@ struct TaskListWidgetView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .widgetURL(viewURL)
         .containerBackground(for: .widget) {
+            #if os(macOS)
             Color(nsColor: .windowBackgroundColor)
+            #else
+            Color(uiColor: .systemBackground)
+            #endif
         }
     }
 

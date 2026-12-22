@@ -1,4 +1,8 @@
+#if os(macOS)
 import AppKit
+#else
+import UIKit
+#endif
 import AuthenticationServices
 import CryptoKit
 import Foundation
@@ -177,8 +181,8 @@ final class GoogleAuthService: Sendable {
     /// The app's pre-widget storage location, only the file-based login
     /// keychain (no data-protection queries). Used as the migration source and,
     /// defensively, cleared alongside `keychain` on sign-out so an old
-    /// token can never resurrect a session.
-    private let legacyKeychain: any KeychainServiceProtocol
+    /// token can never resurrect a session. Nil where there is none (iOS).
+    private let legacyKeychain: (any KeychainServiceProtocol)?
     /// Per-account items and the account index in `keychain`.
     private let accounts: GoogleAccountKeychain
     private let accountMigration: any AccountKeychainMigrating
@@ -223,6 +227,7 @@ final class GoogleAuthService: Sendable {
     ///     uses the file-based login keychain when no group is resolved.
     ///   - legacyKeychain: The app's legacy (pre-widget) storage location,
     ///     used as the one-time migration source and cleared on sign-out.
+    ///     Nil, the default on iOS, skips both.
     ///   - migration: Override for tests. Defaults to a real
     ///     `KeychainMigration`, gated to a safe no-op whenever
     ///     `SharedConstants.keychainAccessGroup` is unresolved.
@@ -231,7 +236,7 @@ final class GoogleAuthService: Sendable {
     ///   - now: The clock for the account-ID lookup backoff.
     init(
         keychain: any KeychainServiceProtocol = KeychainService(accessGroup: SharedConstants.keychainAccessGroup),
-        legacyKeychain: any KeychainServiceProtocol = KeychainService(),
+        legacyKeychain: (any KeychainServiceProtocol)? = KeychainService.legacyLoginKeychain,
         migration: (any KeychainMigrationCoordinating)? = nil,
         accountMigration: (any AccountKeychainMigrating)? = nil,
         session: URLSession = .googleAPI,
@@ -367,7 +372,7 @@ final class GoogleAuthService: Sendable {
         if includingPendingSignIn {
             try? accounts.clear(.pending)
         }
-        try? legacyKeychain.deleteAll()
+        try? legacyKeychain?.deleteAll()
         credentialLocation = .pending
         nextAccountIDLookup = nil
     }
@@ -712,6 +717,7 @@ extension GoogleTasksAPI {
 
 @MainActor
 private final class AuthenticationPresentationContextProvider: NSObject, ASWebAuthenticationPresentationContextProviding {
+    #if os(macOS)
     private var fallbackWindow: NSWindow?
 
     func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
@@ -732,6 +738,15 @@ private final class AuthenticationPresentationContextProvider: NSObject, ASWebAu
         fallbackWindow = window
         return window
     }
+    #else
+    func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
+        // The set is unordered: with two iPad windows, take the active one.
+        let all = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let scenes = all.filter { $0.activationState == .foregroundActive }
+            + all.filter { $0.activationState != .foregroundActive }
+        return scenes.compactMap(\.keyWindow).first ?? scenes.first.map(UIWindow.init(windowScene:)) ?? UIWindow()
+    }
+    #endif
 }
 
 private func webAuthenticationError(from error: Error) -> Error {

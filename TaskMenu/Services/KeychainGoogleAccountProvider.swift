@@ -5,13 +5,13 @@ import Foundation
 @MainActor
 final class KeychainGoogleAccountProvider: GoogleAccountProviding {
     private let keychain: any KeychainServiceProtocol
-    private let legacyKeychain: any KeychainServiceProtocol
+    private let legacyKeychain: (any KeychainServiceProtocol)?
     private let session: URLSession
     private let webAuthenticator: (any WebAuthenticating)?
 
     init(
         keychain: any KeychainServiceProtocol = KeychainService(accessGroup: SharedConstants.keychainAccessGroup),
-        legacyKeychain: any KeychainServiceProtocol = KeychainService(),
+        legacyKeychain: (any KeychainServiceProtocol)? = KeychainService.legacyLoginKeychain,
         session: URLSession = .shared,
         webAuthenticator: (any WebAuthenticating)? = nil
     ) {
