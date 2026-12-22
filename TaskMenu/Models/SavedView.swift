@@ -63,6 +63,16 @@ extension SavedView {
     }
 }
 
+extension SavedView {
+    /// Swaps the temporary IDs of lists created offline for Google's.
+    mutating func replaceListIDs(_ newIDs: [String: String]) {
+        for index in members.indices {
+            members[index].listIDs = members[index].listIDs.map { newIDs[$0] ?? $0 }
+        }
+        defaultListID = defaultListID.map { newIDs[$0] ?? $0 }
+    }
+}
+
 /// What a saved view shows right now.
 struct SavedViewResolution: Equatable {
     var lists: [TaskList]
@@ -221,6 +231,11 @@ enum SavedViewDrop {
 enum SavedViewPresentation {
     static let pickerHeader = "Saved Views"
     static let newViewTitle = "New View…"
+    static let deleteDetail = "Only the view is deleted. Its lists and tasks stay as they are."
+
+    static func deleteTitle(_ view: SavedView) -> String {
+        "Delete the view “\(view.name)”?"
+    }
 
     /// "Projects · Work" with a short name, else "Projects · W" from the
     /// email; the bare list title when the view keeps to one account.
@@ -264,21 +279,30 @@ struct SavedViewDraft: Equatable {
     var searchText: String
     var showsCompleted: Bool
     var sort: SavedViewSort
+    var isSortReversed: Bool
     var defaultListID: String?
+    /// Accounts of the view with no lists right now (they have to sign in
+    /// again); kept as they are.
+    private let unloadedMembers: [SavedViewAccountMember]
     let taskLists: [TaskList]
     private(set) var wholeAccountIDs: Set<String?> = []
     private(set) var chosenListIDs: Set<String> = []
 
-    init(view: SavedView?, taskLists: [TaskList]) {
+    init(view: SavedView?, taskLists: [TaskList], knownAccountIDs: Set<String> = []) {
         name = view?.name ?? ""
         searchText = view?.searchText ?? ""
         showsCompleted = view?.showsCompleted ?? true
         sort = view?.sort ?? .byList
+        isSortReversed = view?.isSortReversed ?? false
         defaultListID = view?.defaultListID
+        unloadedMembers = (view?.members ?? []).filter { member in
+            guard let accountID = member.accountID, knownAccountIDs.contains(accountID) else { return false }
+            return !taskLists.contains { $0.accountID == accountID }
+        }
         self.taskLists = taskLists
         if let view {
             let known = Set(taskLists.map(\.id))
-            for member in view.members {
+            for member in view.members where !unloadedMembers.contains(member) {
                 if member.includesAllLists {
                     wholeAccountIDs.insert(member.accountID)
                 } else {
@@ -361,7 +385,8 @@ struct SavedViewDraft: Equatable {
     }
 
     var canSave: Bool {
-        !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !chosenLists.isEmpty
+        !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && !(chosenLists.isEmpty && unloadedMembers.isEmpty)
     }
 
     /// The view as edited. Accounts and lists that are gone are dropped.
@@ -377,11 +402,14 @@ struct SavedViewDraft: Equatable {
         return SavedView(
             id: id,
             name: name.trimmingCharacters(in: .whitespacesAndNewlines),
-            members: members,
+            members: members + unloadedMembers,
             searchText: searchText,
             showsCompleted: showsCompleted,
             sort: sort,
-            defaultListID: resolvedDefaultListID
+            // A default list that isn't loaded right now stays the default.
+            defaultListID: unloadedMembers.isEmpty || taskLists.contains { $0.id == defaultListID }
+                ? resolvedDefaultListID : defaultListID,
+            isSortReversed: isSortReversed
         )
     }
 }

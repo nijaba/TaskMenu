@@ -3,6 +3,14 @@ import XCTest
 
 @MainActor
 final class LaunchOptionsTests: XCTestCase {
+    @MainActor
+    func testConflictSwitchEndsOnAChangeToReview() async throws {
+        XCTAssertTrue(LaunchOptions(arguments: ["TaskMenu", "--testing-window", "--conflict"]).hasConflict)
+        let state = AppStateFactory.testing(LaunchOptions(isTesting: true, hasConflict: true))
+        for _ in 0..<500 where state.pendingEditConflicts.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(state.pendingEditConflicts.map(\.title), ["Edited offline"])
+    }
+
     func testSwitchesAreIgnoredWithoutTestingWindow() {
         XCTAssertEqual(LaunchOptions(arguments: ["TaskMenu", "--demo", "--accounts", "2"]), LaunchOptions())
     }

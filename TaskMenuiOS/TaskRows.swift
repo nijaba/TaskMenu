@@ -10,8 +10,12 @@ struct TaskRows {
     var isEmpty: Bool { active.isEmpty && completed.isEmpty }
 
     init(state: AppState, showsCompleted: Bool = true) {
+        let pane = state.primaryPane
         for task in TaskListPresentation.incompleteRootTasks(from: state) {
-            active.append(TaskListTaskEntry(task: task, indentLevel: 0, section: .active))
+            active.append(TaskListTaskEntry(
+                task: task, indentLevel: 0, section: .active,
+                listTag: state.listTag(for: task, in: pane), account: state.rowAccount(for: task, in: pane)
+            ))
             // A completed subtask stays under its open parent, after the open ones.
             let subtasks = TaskListPresentation.displaySubtasks(of: task.id, from: state)
             active += subtasksWithCompletedLast(subtasks).filter { showsCompleted || !$0.isCompleted }.map {
@@ -23,7 +27,11 @@ struct TaskRows {
         let sourceIDs = Set(source.map(\.id))
         completed = completedTasksForFinalSection(source).map { task in
             let isSubtask = task.parent.map(sourceIDs.contains) ?? false
-            return TaskListTaskEntry(task: task, indentLevel: isSubtask ? 1 : 0, section: .completed)
+            return TaskListTaskEntry(
+                task: task, indentLevel: isSubtask ? 1 : 0, section: .completed,
+                listTag: isSubtask ? nil : state.listTag(for: task, in: pane),
+                account: isSubtask ? nil : state.rowAccount(for: task, in: pane)
+            )
         }
     }
 }
@@ -33,11 +41,24 @@ enum EmptyTaskList: Equatable {
     case loading, noSearchResults, noTasks
     /// Never fetched, so whether it has tasks is not known.
     case notLoaded
+    /// A view with no lists left.
+    case noLists
+    /// A view of an account that has to sign in again, by its name.
+    case signInAgain(String)
 
     @MainActor
     static func reason(in state: AppState) -> EmptyTaskList {
         if state.primaryPane.isLoading { return .loading }
-        if state.selectedListId.flatMap(state.cachedTasks(forListID:)) == nil { return .notLoaded }
+        let listIDs = state.viewResolution(in: state.primaryPane)?.lists.map(\.id)
+            ?? [state.selectedListId].compactMap(\.self)
+        if listIDs.isEmpty {
+            guard let view = state.shownView else { return .notLoaded }
+            let expired = state.accounts.first { account in
+                account.needsSignIn && view.members.contains { $0.accountID == account.id }
+            }
+            return expired.map { .signInAgain($0.displayName) } ?? .noLists
+        }
+        if listIDs.contains(where: { state.cachedTasks(forListID: $0) == nil }) { return .notLoaded }
         return state.isSearching ? .noSearchResults : .noTasks
     }
 }

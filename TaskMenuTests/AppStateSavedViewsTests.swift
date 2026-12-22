@@ -396,6 +396,82 @@ final class AppStateSavedViewsTests: XCTestCase {
         XCTAssertEqual(state.primaryPane.selectedListId, "a1")
     }
 
+    func testAViewKeepsItsFilterAfterARelaunch() async {
+        var view = inboxAndWork()
+        view.searchText = "b1"
+        _ = await showing(view)
+
+        XCTAssertEqual(makeState().primaryPane.searchText, "b1")
+    }
+
+    func testAWindowPanesViewKeepsItsFilterAfterARelaunch() async throws {
+        var view = inboxAndWork()
+        view.searchText = "b1"
+        let state = await showing(view)
+        let paneID = TaskListPaneID(rawValue: "pane-test")
+        await state.selectView(view.id, in: state.listPane(for: paneID))
+
+        XCTAssertEqual(makeState().listPane(for: paneID).searchText, "b1")
+    }
+
+    /// Google had not said yet whose lists they are.
+    func testAViewMadeBeforeTheAccountWasKnownKeepsWorking() async {
+        let state = makeState(twoAccounts: false)
+        await state.loadTaskLists()
+        var view = inboxAndWork()
+        view.members = [SavedViewAccountMember(accountID: nil, includesAllLists: true, listIDs: [])]
+        state.saveView(view)
+        await state.selectView(view.id)
+        XCTAssertTrue(state.primaryPane.tasks.isEmpty)
+
+        await state.loadTaskLists()
+        XCTAssertEqual(state.savedViews.first?.members.first?.accountID, D.accountA)
+        XCTAssertTrue(state.primaryPane.tasks.contains { $0.id == "a1-t1" })
+    }
+
+    // MARK: Tasks the view hides
+
+    /// An open task's screen stays while the view hides the task.
+    func testAHiddenCompletedTaskCanBeTickedAndDeleted() async throws {
+        let state = await showing(inboxAndWork(showsCompleted: false))
+        let done = try XCTUnwrap(state.tasks(in: "a1").first { $0.id == "a1-done" })
+        XCTAssertFalse(state.primaryPane.tasks.contains { $0.id == done.id })
+
+        await state.toggleTask(done)
+        XCTAssertEqual(state.primaryPane.tasks.first { $0.id == done.id }?.isCompleted, false)
+
+        await state.toggleTask(done)
+        XCTAssertFalse(state.primaryPane.tasks.contains { $0.id == done.id })
+        await state.deleteTask(done)
+        XCTAssertFalse(state.tasks(in: "a1").contains { $0.id == done.id })
+    }
+
+    // MARK: Status
+
+    func testRefreshingAViewDatesItAndEndsOffline() async {
+        let state = await showing(inboxAndWork())
+        XCTAssertNotNil(state.tasksUpdatedDate)
+
+        await apiA.setOffline(true)
+        await state.refreshTasks()
+        XCTAssertTrue(state.isOffline)
+        await apiA.setOffline(false)
+        await state.refreshTasks()
+        XCTAssertFalse(state.isOffline)
+    }
+
+    // MARK: Open tasks
+
+    func testOpenTaskCountFollowsTheViewsFilter() async {
+        var view = inboxAndWork()
+        let state = await showing(view)
+        XCTAssertEqual(state.openTaskCount(of: view), 4)
+        view.searchText = "a1"
+        XCTAssertEqual(state.openTaskCount(of: view), 2)
+        view.members = [SavedViewAccountMember(accountID: D.accountA, includesAllLists: false, listIDs: [])]
+        XCTAssertEqual(state.openTaskCount(of: view), 0)
+    }
+
     func testEditingAViewUpdatesThePaneShowingIt() async {
         var view = inboxAndWork()
         let state = await showing(view)

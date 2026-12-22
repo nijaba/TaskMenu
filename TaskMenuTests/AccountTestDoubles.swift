@@ -15,6 +15,9 @@ actor AccountFakeTasksAPI: TasksAPIProtocol {
         self.tasksByListID = tasksByListID
     }
 
+    private var isOffline = false
+    func setOffline(_ value: Bool) { isOffline = value }
+
     func setRejectsAsUnauthorized(_ value: Bool) {
         rejectsAsUnauthorized = value
     }
@@ -23,6 +26,7 @@ actor AccountFakeTasksAPI: TasksAPIProtocol {
 
     private func record(_ call: String) throws {
         calls.append(call)
+        if isOffline { throw APIError.networkError(URLError(.notConnectedToInternet)) }
         if rejectsAsUnauthorized { throw APIError.unauthorized }
     }
 

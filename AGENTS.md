@@ -4,7 +4,7 @@ Entry point for coding agents working on TaskMenu. Keep this file short and repo
 
 ## Project Snapshot
 
-- Native macOS menu bar app for Google Tasks, and an iPhone/iPad app (SwiftUI, iOS 17.4+; saved views, Markdown, the saved task cache, reminders and the widget are still to come) that shares its models and services.
+- Native macOS menu bar app for Google Tasks, and an iPhone/iPad app (SwiftUI, iOS 17.4+; Markdown, the saved task cache, reminders and the widget are still to come) that shares its models and services.
 - Swift 6, AppKit UI, macOS 14.4+, `@Observable`, strict concurrency.
 - XcodeGen build graph targeting Xcode 26.4 project settings: edit `project.yml`, then regenerate `TaskMenu.xcodeproj`.
 - Targets: `TaskMenu`, `TaskMenuWidget` and `TaskMenuTests` (Mac); `TaskMenuiOS` and `TaskMenuiOSTests` (iOS). The iOS targets list each shared file by path in `project.yml`: a new file the iOS app needs has to be added there too, and a shared file must not import AppKit outside `#if os(macOS)`.
@@ -100,7 +100,7 @@ any issues early (e.g., macOS permission issues).
 
 To try offline mode on a real Google account without turning off Wi-Fi, use a Debug build: its "…" menu has a Force Offline item (`AppState.forcesOffline`, compiled only under `#if DEBUG`, not saved across launches). While it is checked TaskMenu treats the network path as down, so edits queue and nothing is sent; unchecking it acts like the connection returning, starts the sync and refreshes from Google. While it is checked, nothing is fetched from Google either. To try a launch with no connection, start a Debug build with `--force-offline` (for example `open TaskMenu.app --args --force-offline`): Force Offline is on before the first load, so the app opens on its saved copy. Release and AppStore builds do not contain either.
 - Take screenshots with `screencapture` to inspect rendering, then kill the process when done.
-- Fakes live in `TaskMenu/Testing/TestingWindowFakes.swift` (`TestingWindowTasksAPI` and friends, shared with the iOS app) and, for `--offline-queue`, at the bottom of `TaskMenu/TaskMenuApp.swift`; extend the seeded data there if a UI state you need is missing.
+- Fakes live in `TaskMenu/Testing/TestingWindowFakes.swift` (`TestingWindowTasksAPI` and friends, shared with the iOS app); the network switch of `--offline-queue` is at the bottom of `TaskMenu/TaskMenuApp.swift`; extend the seeded data there if a UI state you need is missing.
 
 ## Security And Privacy Reminders
 

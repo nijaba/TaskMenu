@@ -58,3 +58,41 @@ struct ListMenu: View {
         }
     }
 }
+
+/// The "…" menu of the shown saved view. Its settings belong to the view.
+struct ViewMenu: View {
+    let state: AppState
+    let view: SavedView
+    @State private var edits = false
+    @State private var confirmsDeletion = false
+
+    private var pane: TaskListPane { state.primaryPane }
+
+    var body: some View {
+        Menu("View Options", systemImage: "ellipsis") {
+            Picker("Sort by", selection: Binding { view.sort } set: { state.setViewSort($0, in: pane) }) {
+                ForEach(SavedViewSort.allCases, id: \.self) { Text($0.displayName).tag($0) }
+            }
+            .pickerStyle(.inline)
+            Section {
+                Toggle("Reverse order", isOn: Binding { view.isSortReversed } set: {
+                    state.setViewSortReversed($0, in: pane)
+                })
+                Toggle("Show completed", isOn: Binding { view.showsCompleted } set: {
+                    state.setViewShowsCompleted($0, in: pane)
+                })
+            }
+            Section {
+                Button("Edit View…") { edits = true }
+                Button("Delete View…", role: .destructive) { confirmsDeletion = true }
+            }
+        }
+        .sheet(isPresented: $edits) { ViewEditor(state: state, view: view) { _ in } }
+        .alert(SavedViewPresentation.deleteTitle(view), isPresented: $confirmsDeletion) {
+            Button("Cancel", role: .cancel) {}
+            Button("Delete View", role: .destructive) { state.deleteView(view.id) }
+        } message: {
+            Text(SavedViewPresentation.deleteDetail)
+        }
+    }
+}

@@ -1,22 +1,23 @@
 import SwiftUI
 
-/// One list's tasks.
+/// The tasks of one list or saved view.
 struct TaskListScreen: View {
     @Bindable var state: AppState
     let openTask: OpenTask
     @Binding var selectedTaskID: String?
-    @AppStorage("showsCompletedTasks") private var showsCompleted = true
+    @AppStorage("showsCompletedTasks") private var listsShowCompleted = true
     @State private var addsTask = false
     @State private var taskToDelete: TaskItem?
 
     var body: some View {
-        let rows = TaskRows(state: state, showsCompleted: showsCompleted)
+        let view = state.shownView
+        let rows = TaskRows(state: state, showsCompleted: view?.showsCompleted ?? listsShowCompleted)
         List(selection: $selectedTaskID) {
             Section {
                 ForEach(rows.active, id: \.task.id) { row($0) }
                     .onMove(perform: canDrag ? { move(rows.active, from: $0, to: $1) } : nil)
             } header: {
-                if let account = accountName { Text(account).textCase(nil) }
+                header.textCase(nil)
             }
             if !rows.completed.isEmpty {
                 Section("Completed · \(rows.completed.count)") {
@@ -28,10 +29,16 @@ struct TaskListScreen: View {
         .listStyle(.insetGrouped)
         .overlay { if rows.isEmpty { emptyState } }
         .refreshable { await state.refreshShownList() }
-        .searchable(text: $state.searchText, prompt: "Search this list")
-        .navigationTitle(state.selectedList?.title ?? "")
+        .searchable(text: $state.searchText, prompt: view == nil ? "Search this list" : "Search this view")
+        .navigationTitle(state.paneTitle(state.primaryPane))
         .toolbar {
-            ToolbarItem(placement: .primaryAction) { ListMenu(state: state, showsCompleted: $showsCompleted) }
+            ToolbarItem(placement: .primaryAction) {
+                if let view {
+                    ViewMenu(state: state, view: view)
+                } else {
+                    ListMenu(state: state, showsCompleted: $listsShowCompleted)
+                }
+            }
         }
         .safeAreaInset(edge: .bottom) {
             HStack(spacing: 0) {
@@ -44,6 +51,7 @@ struct TaskListScreen: View {
                 .buttonBorderShape(.circle)
                 .keyboardShortcut("n")
                 .accessibilityLabel("New Task")
+                .disabled(state.listsForNewTask.isEmpty)
                 .padding(.trailing, 20)
             }
         }
@@ -58,8 +66,18 @@ struct TaskListScreen: View {
         }
     }
 
-    private var accountName: String? {
-        state.paneAccount(state.primaryPane)?.displayName ?? state.accounts.first?.displayName
+    @ViewBuilder
+    private var header: some View {
+        if let summary = state.viewSummary {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(summary)
+                if let note = state.viewResolution(in: state.primaryPane)?.note {
+                    Text(note).font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+        } else if let account = state.paneAccount(state.primaryPane) ?? state.accounts.first {
+            Text(account.displayName)
+        }
     }
 
     // MARK: - Rows
@@ -71,7 +89,9 @@ struct TaskListScreen: View {
             TaskRowText(
                 task: task,
                 showsNotes: state.notesPreviewEnabled,
-                isPending: state.isPending(taskID: task.id)
+                isPending: state.isPending(taskID: task.id),
+                listTag: entry.listTag,
+                account: entry.account
             )
         }
         .padding(.leading, CGFloat(entry.indentLevel) * 28)
@@ -92,7 +112,8 @@ struct TaskListScreen: View {
 
     @ViewBuilder
     private func menu(for task: TaskItem) -> some View {
-        if canDrag {
+        // They work on one list's order, so not in a view.
+        if canDrag, state.shownView == nil {
             ForEach(TaskMoveCommand.allCases.filter { applies($0, to: task) }, id: \.self) { command in
                 Button(command.title) { Task { await state.moveTask(task, by: command) } }
             }
@@ -126,7 +147,9 @@ struct TaskListScreen: View {
     private func move(_ rows: [TaskListTaskEntry], from source: IndexSet, to offset: Int) {
         guard let source = source.first,
               let destination = taskDropDestination(
-                in: rows, from: source, to: offset, reversed: state.isTaskSortReversed
+                in: rows, from: source, to: offset,
+                reversed: state.shownView == nil && state.isTaskSortReversed,
+                listIDs: state.shownView == nil ? nil : state.primaryPane.viewListIDByTaskID
               )
         else { return }
         Task {
@@ -143,8 +166,17 @@ struct TaskListScreen: View {
             ContentUnavailableView.search(text: state.searchText)
         case .noTasks:
             ContentUnavailableView("No Tasks", systemImage: "checkmark.circle")
+        case .noLists:
+            ContentUnavailableView(
+                "No Lists", systemImage: "square.stack", description: Text("Pick lists in “…” > Edit View.")
+            )
+        case .signInAgain(let account):
+            ContentUnavailableView(
+                "Sign In Again", systemImage: "person.crop.circle.badge.exclamationmark",
+                description: Text("\(account) needs to sign in again. Open Settings.")
+            )
         case .notLoaded:
-            CantLoadView(title: "Can't Load This List") { await state.refreshShownList() }
+            CantLoadView(title: state.shownView == nil ? "Can't Load This List" : "Can't Load This View") { await state.refreshShownList() }
         }
     }
 }

@@ -10,8 +10,13 @@ struct LaunchOptions: Equatable {
     var isDemo = false
     /// `--offline`: every Google call fails like a lost connection.
     var isOffline = false
+    /// `--conflict`: ends on a change to review, made offline to a task that
+    /// also changed "on another device".
+    var hasConflict = false
     /// `--accounts 2`: a second fake account, `work@example.com`.
     var hasTwoAccounts = false
+    /// `--view`: two accounts, on a saved view across them.
+    var showsView = false
     /// `--settings`: opens Settings.
     var opensSettings = false
     /// `--list <id>`: opens that seeded list once the lists have loaded.
@@ -31,7 +36,9 @@ extension LaunchOptions {
         isSignedOut = arguments.contains("--signed-out")
         isDemo = arguments.contains("--demo")
         isOffline = arguments.contains("--offline")
-        hasTwoAccounts = value(of: "--accounts") == "2"
+        hasConflict = arguments.contains("--conflict")
+        showsView = arguments.contains("--view")
+        hasTwoAccounts = showsView || value(of: "--accounts") == "2"
         opensSettings = arguments.contains("--settings")
         listID = value(of: "--list")
     }

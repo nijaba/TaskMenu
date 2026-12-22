@@ -376,3 +376,121 @@ actor OfflineTestingWindowTasksAPI: TasksAPIProtocol {
         throw offline()
     }
 }
+
+/// `--testing-window --offline-queue`, and the iOS app's `--conflict`: the seeded fake behind a network
+/// switch. Writes take a moment so the sync progress bar can be seen, and
+/// every task carries an `updated` stamp so a change "on another device"
+/// is caught as a conflict.
+actor QueueTestingWindowTasksAPI: TasksAPIProtocol {
+    private let inner = TestingWindowTasksAPI()
+    private var isOffline = false
+    private var stamps: [String: String] = [:]
+    private var writeCount = 0
+    private static let seededStamp = "2026-01-01T00:00:00.000Z"
+
+    func setOffline(_ offline: Bool) {
+        isOffline = offline
+    }
+
+    func editElsewhere(taskID: String, in listID: String, title: String) async {
+        guard var task = try? await inner.listTasks(listId: listID, showCompleted: true, showHidden: true)
+            .first(where: { $0.id == taskID })
+        else { return }
+        task.title = title
+        _ = try? await inner.updateTask(listId: listID, taskId: taskID, task: task)
+        stamps[taskID] = "2026-01-02T00:00:00.000Z"
+    }
+
+    private func checkOnline() throws {
+        if isOffline { throw APIError.networkError(URLError(.notConnectedToInternet)) }
+    }
+
+    private func write() async throws {
+        try checkOnline()
+        try? await Task.sleep(for: .milliseconds(700))
+        try checkOnline()
+        writeCount += 1
+    }
+
+    private func stamped(_ task: TaskItem) -> TaskItem {
+        task.with(updated: .some(stamps[task.id] ?? Self.seededStamp))
+    }
+
+    private func restamp(_ task: TaskItem) -> TaskItem {
+        stamps[task.id] = String(format: "2026-01-03T00:00:%02d.000Z", writeCount % 60)
+        return stamped(task)
+    }
+
+    func listTaskLists() async throws -> [TaskList] {
+        try checkOnline()
+        return try await inner.listTaskLists()
+    }
+
+    func createTaskList(title: String) async throws -> TaskList {
+        try await write()
+        return try await inner.createTaskList(title: title)
+    }
+
+    func renameTaskList(listId: String, title: String) async throws -> TaskList {
+        try await write()
+        return try await inner.renameTaskList(listId: listId, title: title)
+    }
+
+    func deleteTaskList(listId: String) async throws {
+        try await write()
+        try await inner.deleteTaskList(listId: listId)
+    }
+
+    func listTasks(listId: String, showCompleted: Bool, showHidden: Bool) async throws -> [TaskItem] {
+        try checkOnline()
+        return try await inner.listTasks(listId: listId, showCompleted: showCompleted, showHidden: showHidden).map(stamped)
+    }
+
+    func createTask(listId: String, title: String, notes: String?, due: String?, parentId: String?) async throws -> TaskItem {
+        try await write()
+        return restamp(try await inner.createTask(listId: listId, title: title, notes: notes, due: due, parentId: parentId))
+    }
+
+    func updateTask(listId: String, taskId: String, task: TaskItem) async throws -> TaskItem {
+        try await write()
+        return restamp(try await inner.updateTask(listId: listId, taskId: taskId, task: task))
+    }
+
+    func deleteTask(listId: String, taskId: String) async throws {
+        try await write()
+        try await inner.deleteTask(listId: listId, taskId: taskId)
+    }
+
+    func moveTask(
+        listId: String,
+        taskId: String,
+        parentId: String?,
+        previousTaskId: String?,
+        destinationListId: String?
+    ) async throws -> TaskItem {
+        try await write()
+        return restamp(try await inner.moveTask(
+            listId: listId,
+            taskId: taskId,
+            parentId: parentId,
+            previousTaskId: previousTaskId,
+            destinationListId: destinationListId
+        ))
+    }
+}
+
+extension TestingWindowAccountProvider {
+    /// `--view`: one list of the first account and the whole second account.
+    static let seededView = SavedView(
+        id: UUID(),
+        name: "Due Dates and Work",
+        members: [
+            SavedViewAccountMember(accountID: firstAccountID, includesAllLists: false, listIDs: ["seeded-due-dates"]),
+            SavedViewAccountMember(accountID: secondAccountID, includesAllLists: true, listIDs: []),
+        ],
+        searchText: "",
+        showsCompleted: true,
+        sort: .byList,
+        defaultListID: "seeded-due-dates"
+    )
+}

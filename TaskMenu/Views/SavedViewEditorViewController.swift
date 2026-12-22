@@ -32,7 +32,7 @@ final class SavedViewEditorViewController: NSViewController {
         onCancel: @escaping () -> Void
     ) {
         editingID = view?.id
-        draft = SavedViewDraft(view: view, taskLists: taskLists)
+        draft = SavedViewDraft(view: view, taskLists: taskLists, knownAccountIDs: Set(accounts.map(\.id)))
         var emails: [String?: String] = [:]
         for account in accounts {
             emails[account.id] = account.email

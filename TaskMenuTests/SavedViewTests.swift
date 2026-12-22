@@ -287,6 +287,32 @@ final class SavedViewTests: XCTestCase {
         XCTAssertFalse(draft.canSave)
     }
 
+    func testEditingAViewKeepsItsReverseOrder() {
+        var view = SavedViewDraft(view: nil, taskLists: lists).makeView(id: UUID())
+        view.isSortReversed = true
+        XCTAssertTrue(SavedViewDraft(view: view, taskLists: lists).makeView(id: view.id).isSortReversed)
+    }
+
+    /// An account that has to sign in again has no lists meanwhile.
+    func testEditingAViewKeepsAnAccountWhoseListsAreNotLoaded() {
+        let away = SavedViewAccountMember(accountID: "away", includesAllLists: false, listIDs: ["x"])
+        var view = SavedViewDraft(view: nil, taskLists: lists).makeView(id: UUID())
+        view.members.append(away)
+        let edited = SavedViewDraft(view: view, taskLists: lists, knownAccountIDs: ["away"]).makeView(id: view.id)
+        XCTAssertEqual(edited.members, view.members)
+        let removed = SavedViewDraft(view: view, taskLists: lists).makeView(id: view.id)
+        XCTAssertFalse(removed.members.contains(away))
+    }
+
+    func testAListsRealIDReplacesItsTemporaryOne() {
+        var view = SavedViewDraft(view: nil, taskLists: lists).makeView(id: UUID())
+        view.members = [SavedViewAccountMember(accountID: nil, includesAllLists: false, listIDs: ["local-1", "b"])]
+        view.defaultListID = "local-1"
+        view.replaceListIDs(["local-1": "real"])
+        XCTAssertEqual(view.members[0].listIDs, ["real", "b"])
+        XCTAssertEqual(view.defaultListID, "real")
+    }
+
     func testTheDefaultListIsAChosenList() {
         var draft = SavedViewDraft(view: nil, taskLists: lists)
         draft.name = "Mine"
