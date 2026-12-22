@@ -55,6 +55,37 @@ final class PendingEditQueueTests: XCTestCase {
         XCTAssertTrue(queue.isEmpty)
     }
 
+    /// Folded into the request that is out, it would never be sent.
+    func testAnUpdateIsNotFoldedIntoTheEditBeingSent() throws {
+        var queue = PendingEditQueue()
+        let created = task("local-1", "Eggs", updated: nil)
+        queue.enqueue(.createTask(listID: "list1", task: created))
+        let creating = try XCTUnwrap(queue.edits.first).id
+        let first = renamed(created, "Six eggs")
+        let second = renamed(created, "Twelve eggs")
+        queue.enqueue(.update(listID: "list1", before: created, after: first), inFlightID: creating)
+        queue.enqueue(.update(listID: "list1", before: first, after: second), inFlightID: creating)
+        XCTAssertEqual(queue.edits.map(\.kind), [
+            .createTask(listID: "list1", task: created),
+            .update(listID: "list1", before: created, after: second),
+        ])
+
+        // The create failed for lack of a connection: the update stays last.
+        let third = renamed(created, "Eggs, organic")
+        queue.enqueue(.update(listID: "list1", before: second, after: third))
+        XCTAssertEqual(queue.edits.last?.kind, .update(listID: "list1", before: created, after: third))
+    }
+
+    func testDeletingATaskBeingCreatedIsQueued() throws {
+        var queue = PendingEditQueue()
+        let created = task("local-1", "Eggs", updated: nil)
+        queue.enqueue(.createTask(listID: "list1", task: created))
+        let creating = try XCTUnwrap(queue.edits.first).id
+        queue.enqueue(.delete(listID: "list1", task: created), inFlightID: creating)
+        XCTAssertEqual(queue.count, 2)
+        XCTAssertEqual(queue.edits.last?.kind, .delete(listID: "list1", task: created))
+    }
+
     func testDeletingAnOfflineParentAlsoDropsItsOfflineSubtasks() {
         var queue = PendingEditQueue()
         let parent = task("local-P", "Trip", updated: nil)

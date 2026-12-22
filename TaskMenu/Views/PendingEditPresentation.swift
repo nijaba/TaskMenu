@@ -4,6 +4,12 @@ import Foundation
 /// list, the conflict review alerts, and the sign-out confirmation. Kept
 /// free of AppKit so it can be tested.
 enum PendingEditPresentation {
+    #if os(macOS)
+    static let deviceName = "this Mac"
+    #else
+    static let deviceName = "this device"
+    #endif
+
     /// The marker on a task row, or a list in the picker, whose change has
     /// not reached Google yet.
     static let pendingMarkerSymbol = "clock.arrow.circlepath"
@@ -145,8 +151,8 @@ enum PendingEditPresentation {
     static func removeAccountWarning(unsyncedCount: Int) -> String? {
         switch unsyncedCount {
         case ..<1: nil
-        case 1: "1 change in this account hasn't reached Google Tasks yet and will be deleted from this Mac."
-        default: "\(unsyncedCount) changes in this account haven't reached Google Tasks yet and will be deleted from this Mac."
+        case 1: "1 change in this account hasn't reached Google Tasks yet and will be deleted from \(deviceName)."
+        default: "\(unsyncedCount) changes in this account haven't reached Google Tasks yet and will be deleted from \(deviceName)."
         }
     }
 
@@ -210,11 +216,11 @@ enum PendingEditPresentation {
         if queuedCount > 0 {
             syncFirstTitle = "Sync and \(action)"
             informative = (isOne ? "It hasn't" : "They haven't")
-                + " reached Google Tasks yet. \(syncFirstTitle ?? "") sends \(them) first; \(anyway) deletes \(them) from this Mac."
+                + " reached Google Tasks yet. \(syncFirstTitle ?? "") sends \(them) first; \(anyway) deletes \(them) from \(deviceName)."
         } else {
             syncFirstTitle = nil
             informative = (isOne ? "It conflicts" : "They conflict")
-                + " with edits made elsewhere. Review \(them) first, or \(anyway) to delete \(them) from this Mac."
+                + " with edits made elsewhere. Review \(them) first, or \(anyway) to delete \(them) from \(deviceName)."
         }
         return SignOutConfirmation(
             messageText: "\(phrase) and discard \(changes)?",

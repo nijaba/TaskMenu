@@ -7,6 +7,9 @@ struct ListsScreen: View {
     @Binding var showsSettings: Bool
     /// Off beside the task list on iPad, which has the same line.
     let showsStatus: Bool
+    @State private var addsList = false
+    @State private var newListTitle = ""
+    @State private var newListAccountID: String?
 
     var body: some View {
         List(selection: $selection) {
@@ -32,6 +35,14 @@ struct ListsScreen: View {
                     header(section)
                 }
             }
+            if !state.taskLists.isEmpty { newListButton }
+        }
+        .alert("New List", isPresented: $addsList) {
+            TextField("Name", text: $newListTitle)
+            Button("Cancel", role: .cancel) {}
+            Button("Create") {
+                Task { await state.createTaskList(title: newListTitle, accountID: newListAccountID) }
+            }
         }
         .overlay {
             if state.taskLists.isEmpty {
@@ -50,6 +61,28 @@ struct ListsScreen: View {
             }
         }
         .safeAreaInset(edge: .bottom) { if showsStatus { StatusFooter(state: state) } }
+    }
+
+    /// With several accounts it first asks which one gets the list.
+    @ViewBuilder
+    private var newListButton: some View {
+        if state.hasMultipleAccounts {
+            Menu {
+                ForEach(state.accounts.filter { !$0.needsSignIn }) { account in
+                    Button(account.displayName) { askForNewList(accountID: account.id) }
+                }
+            } label: {
+                Label("New List…", systemImage: "plus")
+            }
+        } else {
+            Button("New List…", systemImage: "plus") { askForNewList(accountID: nil) }
+        }
+    }
+
+    private func askForNewList(accountID: String?) {
+        newListAccountID = accountID
+        newListTitle = ""
+        addsList = true
     }
 
     private func row(_ list: TaskList) -> some View {

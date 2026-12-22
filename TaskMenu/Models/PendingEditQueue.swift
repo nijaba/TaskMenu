@@ -71,17 +71,19 @@ struct PendingEditQueue: Codable, Sendable, Equatable {
     ///   of it, and its offline-created subtasks. Deleting a task Google
     ///   knows replaces its queued updates and moves, and keeps Google's copy
     ///   as the base for the conflict check.
-    mutating func enqueue(_ kind: PendingEdit.Kind, id: UUID = UUID(), accountID: String? = nil) {
+    /// - The edit being sent right now (`inFlightID`) is left alone: Google
+    ///   gets it as it was, so a change folded into it would never be sent.
+    mutating func enqueue(
+        _ kind: PendingEdit.Kind,
+        id: UUID = UUID(),
+        accountID: String? = nil,
+        inFlightID: UUID? = nil
+    ) {
         switch kind {
         case let .update(listID, before, after):
-            if let createIndex = edits.lastIndex(where: { $0.createsTask(after.id) }),
-               case let .createTask(createListID, created) = edits[createIndex].kind {
-                var folded = after
-                folded.parent = created.parent
-                edits[createIndex].kind = .createTask(listID: createListID, task: folded)
-                return
-            }
-            if let updateIndex = edits.lastIndex(where: { $0.updatesTask(after.id) }),
+            // Updates first: one made while the create was being sent stays
+            // behind it, and is the newer of the two.
+            if let updateIndex = edits.lastIndex(where: { $0.id != inFlightID && $0.updatesTask(after.id) }),
                case let .update(_, firstBefore, _) = edits[updateIndex].kind {
                 if Self.hasSameFields(firstBefore, after) {
                     edits.remove(at: updateIndex)
@@ -90,11 +92,19 @@ struct PendingEditQueue: Codable, Sendable, Equatable {
                 }
                 return
             }
+            if let createIndex = edits.lastIndex(where: { $0.id != inFlightID && $0.createsTask(after.id) }),
+               case let .createTask(createListID, created) = edits[createIndex].kind {
+                var folded = after
+                folded.parent = created.parent
+                edits[createIndex].kind = .createTask(listID: createListID, task: folded)
+                return
+            }
             if Self.hasSameFields(before, after) { return }
             edits.append(PendingEdit(id: id, kind: kind, accountID: accountID))
         case let .delete(listID, task):
             let offlineIDs = offlineCreatedSubtree(of: task.id)
-            if offlineIDs.contains(task.id) {
+            let isBeingCreated = edits.contains { $0.id == inFlightID && $0.createsTask(task.id) }
+            if offlineIDs.contains(task.id), !isBeingCreated {
                 edits.removeAll { edit in offlineIDs.contains { edit.refersToTask($0) } }
                 return
             }
@@ -107,8 +117,9 @@ struct PendingEditQueue: Codable, Sendable, Equatable {
                 base = moved
             }
             edits.removeAll { edit in
-                edit.updatesTask(task.id) || edit.movesTask(task.id)
-                    || offlineIDs.contains { edit.refersToTask($0) }
+                edit.id != inFlightID
+                    && (edit.updatesTask(task.id) || edit.movesTask(task.id)
+                        || offlineIDs.contains { edit.refersToTask($0) })
             }
             edits.append(PendingEdit(id: id, kind: .delete(listID: listID, task: base), accountID: accountID))
         case .createList, .createTask, .move:

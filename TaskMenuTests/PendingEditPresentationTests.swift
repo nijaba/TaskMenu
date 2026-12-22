@@ -228,7 +228,7 @@ final class PendingEditPresentationTests: XCTestCase {
         XCTAssertEqual(one.messageText, "Sign out and discard 1 unsynced change?")
         XCTAssertEqual(
             one.informativeText,
-            "It hasn't reached Google Tasks yet. Sync and Sign Out sends it first; Sign Out Anyway deletes it from this Mac."
+            "It hasn't reached Google Tasks yet. Sync and Sign Out sends it first; Sign Out Anyway deletes it from \(PendingEditPresentation.deviceName)."
         )
         XCTAssertEqual(one.syncFirstTitle, "Sync and Sign Out")
         XCTAssertEqual(one.discardTitle, "Sign Out Anyway")
@@ -238,7 +238,7 @@ final class PendingEditPresentationTests: XCTestCase {
         XCTAssertEqual(three.messageText, "Disconnect and discard 3 unsynced changes?")
         XCTAssertEqual(
             three.informativeText,
-            "They haven't reached Google Tasks yet. Sync and Disconnect sends them first; Disconnect Anyway deletes them from this Mac."
+            "They haven't reached Google Tasks yet. Sync and Disconnect sends them first; Disconnect Anyway deletes them from \(PendingEditPresentation.deviceName)."
         )
         XCTAssertEqual(three.syncFirstTitle, "Sync and Disconnect")
         XCTAssertEqual(three.discardTitle, "Disconnect Anyway")
@@ -249,7 +249,7 @@ final class PendingEditPresentationTests: XCTestCase {
         XCTAssertEqual(conflictsOnly.messageText, "Sign out and discard 2 unsynced changes?")
         XCTAssertEqual(
             conflictsOnly.informativeText,
-            "They conflict with edits made elsewhere. Review them first, or Sign Out Anyway to delete them from this Mac."
+            "They conflict with edits made elsewhere. Review them first, or Sign Out Anyway to delete them from \(PendingEditPresentation.deviceName)."
         )
         XCTAssertNil(conflictsOnly.syncFirstTitle)
         XCTAssertEqual(conflictsOnly.discardTitle, "Sign Out Anyway")

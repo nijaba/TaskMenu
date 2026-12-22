@@ -8,7 +8,7 @@
 
 ### Added
 
-- **iPhone and iPad app (first step, source builds only).** Sign in with Google, add more accounts, browse every account's lists with their open-task counts, search, and read tasks with subtasks, notes and due dates. On iPad the lists stay in a sidebar beside the tasks. Read-only for now: adding and editing tasks, saved views, offline use, reminders and the widget come later. It shares its models and services with the Mac app, which works as before.
+- **iPhone and iPad app (source builds only so far).** Sign in with Google, add more accounts, browse every account's lists with their open-task counts, and search. Add, tick, edit and delete tasks and subtasks, set due dates, drag tasks into order, move them to another list of the same account, sort a list, and create, rename and delete lists. Changes made without a connection are kept on the device and sent when Google is back; Review settles one that clashes with an edit made elsewhere. On iPad the lists, the tasks and the open task sit side by side. Saved views, formatted notes, opening with your tasks when offline, reminders and the widget come later. It shares its models and services with the Mac app, which works as before.
 - **Text size in the window.** ⌘+ (or ⌘=) makes the window's task rows and editor bigger, ⌘− smaller and ⌘0 goes back to normal, from 80% to 200%. The same commands are under "…" > Text Size and, when the window isn't kept on top, in the View menu. The size is remembered; the menu bar popover keeps its normal size.
 - **Panes in the window.** Any window bigger than Tiny is split into panes: task lists and at most one editor (at least one list stays). Each pane's "…" menu (and the View menu) offers Split Right ⌘D, Split Down ⇧⌘D, Move Pane, Show as Editor / Show as List and Close Pane ⌥⌘W; ⌃⌥ + arrow keys move between panes. Drag the line between two panes to resize both, or drag a pane by its header onto another pane's edge to dock it there. The editor pane edits the task selected in the list used last; with no editor pane, a list opens its editor over itself. A window too small for its panes shows the list used last, and the layout comes back when the window grows. The layout is remembered. The window no longer shows the two-lists button; "Show two lists side by side" now applies to the menu bar popover (a window that used it starts with two lists and the editor).
 
@@ -50,6 +50,8 @@
 
 ### Fixed
 
+- A change made to a task at the very moment an earlier change to it was being sent is no longer lost, and a task deleted while it was being created stays deleted.
+- After working offline, an edit is no longer reported as a conflict when the task was only moved, not changed, on another device.
 - After an editor closes, focus goes back to the list, so the arrow keys and typing work right away (from upstream).
 - A save that lands while the editor is sliding in no longer leaves it stuck open, and pressing Return again during a save no longer saves twice (from upstream).
 - The popover editor's subtask list shrinks to two rows when a long title wraps, keeping Delete Task in view (from upstream).

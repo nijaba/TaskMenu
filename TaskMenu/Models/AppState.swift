@@ -1991,6 +1991,8 @@ final class AppState {
         sessionGeneration += 1
         pendingEditSyncTask?.cancel()
         pendingEdits = PendingEditQueue()
+        syncedTaskIDs = [:]
+        syncedListIDs = [:]
         pendingEditConflicts = []
         pendingEditSyncProgress = nil
         pendingSignOut = nil
@@ -2635,9 +2637,12 @@ final class AppState {
         return status == 404
     }
 
+    /// `notes` and `due` (Google's date format) go out with the new task.
     @discardableResult
     func addTask(
         title: String,
+        notes: String? = nil,
+        due: String? = nil,
         in pane: TaskListPane? = nil,
         toList overrideListID: String? = nil,
         selectedTaskIDs: [String] = []
@@ -2654,10 +2659,10 @@ final class AppState {
         }
         guard let listId = target else { return nil }
         if shouldQueueEdits {
-            return createTaskOffline(title: title, parentId: nil, in: listId)
+            return createTaskOffline(title: title, notes: notes, due: due, parentId: nil, in: listId)
         }
         do {
-            let task = try await api(forListID: listId).createTask(listId: listId, title: title)
+            let task = try await api(forListID: listId).createTask(listId: listId, title: title, notes: notes, due: due)
             guard isSignedIn else { return nil }
             commitTaskChange(to: listId) { tasks in
                 tasks.insert(task, at: 0)
@@ -2668,7 +2673,7 @@ final class AppState {
             guard isSignedIn else { return nil }
             if canQueue(after: error) {
                 markRequestFailedOffline()
-                return createTaskOffline(title: title, parentId: nil, in: listId)
+                return createTaskOffline(title: title, notes: notes, due: due, parentId: nil, in: listId)
             }
             handleError(error, listID: listId)
             return nil
@@ -2677,13 +2682,19 @@ final class AppState {
 
     /// Shows a task with a temporary id where Google would put it (first
     /// among its siblings) and queues its creation.
-    private func createTaskOffline(title: String, parentId: String?, in listId: String) -> TaskItem {
+    private func createTaskOffline(
+        title: String,
+        notes: String? = nil,
+        due: String? = nil,
+        parentId: String?,
+        in listId: String
+    ) -> TaskItem {
         let task = TaskItem(
             id: PendingEditQueue.makeTemporaryID(),
             title: title,
-            notes: nil,
+            notes: notes,
             status: .needsAction,
-            due: nil,
+            due: due,
             selfLink: nil,
             parent: parentId,
             position: nil,
@@ -2871,6 +2882,36 @@ final class AppState {
         }
         queueEdit(.update(listID: listId, before: before, after: task))
         await syncDueDateNotificationsIfNeeded()
+    }
+
+    /// Saves an edit from a screen that may be closing, so nothing can come
+    /// back to it: the edit is on disk when this returns and is then sent
+    /// like one made offline. If Google refuses it, or the task changed or
+    /// vanished there, it waits in Review. `before` is the task the edit was
+    /// made on.
+    func saveEdit(before: TaskItem, after: TaskItem, listID: String) {
+        guard isSignedIn, !PendingEditQueue.hasSameFields(before, after) else { return }
+        guard !isDemoMode else {
+            Task { await updateTask(after) }
+            return
+        }
+        commitTaskChange(to: listID) { tasks in
+            if let index = tasks.firstIndex(where: { $0.id == after.id }) {
+                tasks[index] = after
+            }
+        }
+        queueEdit(.update(listID: listID, before: before, after: after))
+        Task { await syncDueDateNotificationsIfNeeded() }
+    }
+
+    /// Adds a subtask the way `saveEdit` saves an edit.
+    func saveNewSubtask(title: String, parentID: String, listID: String) {
+        guard isSignedIn else { return }
+        guard !isDemoMode else {
+            Task { await addSubtask(title: title, parentId: parentID) }
+            return
+        }
+        _ = createTaskOffline(title: title, parentId: parentID, in: listID)
     }
 
     func deleteTask(_ task: TaskItem, in pane: TaskListPane? = nil) async {
@@ -3648,7 +3689,11 @@ final class AppState {
     /// wait still go through the queue, so Google gets them in order).
     private func queueEdit(_ kind: PendingEdit.Kind) {
         let listID = PendingEdit(kind: kind).listID
-        pendingEdits.enqueue(kind, accountID: offlineSession(forListID: listID)?.accountID)
+        pendingEdits.enqueue(
+            kind,
+            accountID: offlineSession(forListID: listID)?.accountID,
+            inFlightID: replayingEditID
+        )
         savePendingEdits()
         if isNetworkPathSatisfied, !lastRequestFailedOffline {
             startPendingEditSync()
@@ -3920,6 +3965,12 @@ final class AppState {
         }
     }
 
+    /// Google's IDs for the tasks created offline and sent since sign-in, by
+    /// their temporary ID, so an open editor can follow its task.
+    private(set) var syncedTaskIDs: [String: String] = [:]
+    /// The same for lists.
+    private(set) var syncedListIDs: [String: String] = [:]
+
     // MARK: - Offline edit replay
 
     /// Sends the queued edits to Google in order, checking each against
@@ -3952,6 +4003,8 @@ final class AppState {
             await self?.replayPendingEdits(generation: generation)
             guard let self, self.pendingEditSyncTaskID == taskID else { return }
             self.pendingEditSyncTask = nil
+            // Edits made while the replay was reloading.
+            if !self.isOffline { self.startPendingEditSync() }
         }
     }
 
@@ -3973,6 +4026,8 @@ final class AppState {
     /// check; tasks this replay wrote skip the check.
     private var replayServerTasks: [String: [TaskItem]] = [:]
     private var replayWrittenTaskIDs: Set<String> = []
+    /// The queued edit whose request is out.
+    private var replayingEditID: UUID?
 
     private func replayPendingEdits(generation: Int) async {
         replayServerTasks = [:]
@@ -3987,7 +4042,9 @@ final class AppState {
         // An account that must sign in again keeps its edits for later.
         while let edit = pendingEdits.edits.first(where: canReplay) {
             guard generation == sessionGeneration, !Task.isCancelled else { return }
+            replayingEditID = edit.id
             let outcome = await replay(edit, checkingConflicts: true)
+            if replayingEditID == edit.id { replayingEditID = nil }
             guard generation == sessionGeneration else { return }
             switch outcome {
             case .sent:
@@ -4056,7 +4113,11 @@ final class AppState {
                 }
             }
             if let serverTask = serverTasks.first(where: { $0.id == base.id }) {
-                if let baseUpdated = base.updated, let serverUpdated = serverTask.updated, serverUpdated != baseUpdated {
+                // A new stamp with the same content (a reorder, say) is
+                // nothing an edit of that content could overwrite.
+                let editsSameContent = edit.updatesTask(base.id) && PendingEditQueue.hasSameFields(base, serverTask)
+                if let baseUpdated = base.updated, let serverUpdated = serverTask.updated,
+                   serverUpdated != baseUpdated, !editsSameContent {
                     return .conflict(.changedElsewhere, serverTask: serverTask)
                 }
             } else {
@@ -4089,7 +4150,13 @@ final class AppState {
                 if task.isCompleted != created.isCompleted {
                     var after = created
                     after.isCompleted = task.isCompleted
-                    pendingEdits.replace(id: edit.id, with: .update(listID: listID, before: created, after: after))
+                    let completion = PendingEdit.Kind.update(listID: listID, before: created, after: after)
+                    if pendingEdits.edits.contains(where: { $0.id == edit.id }) {
+                        pendingEdits.replace(id: edit.id, with: completion)
+                    } else {
+                        // Recreated from Review, so never in the queue.
+                        pendingEdits.enqueue(completion, accountID: edit.accountID)
+                    }
                     return .continued
                 }
                 return .sent
@@ -4172,6 +4239,7 @@ final class AppState {
 
     /// Swaps a list's temporary id for Google's everywhere it is used.
     private func adoptCreatedList(temporaryID: String, list: TaskList) {
+        syncedListIDs[temporaryID] = list.id
         pendingEdits.replaceListID(temporaryID, with: list.id)
         if let index = taskLists.firstIndex(where: { $0.id == temporaryID }) {
             var list = list
@@ -4191,6 +4259,7 @@ final class AppState {
     /// Swaps a task's temporary id for Google's, in the queue, the list, and
     /// its subtasks' parent links.
     private func adoptCreatedTask(temporaryID: String, created: TaskItem, in listID: String) {
+        syncedTaskIDs[temporaryID] = created.id
         pendingEdits.replaceTaskID(temporaryID, with: created.id)
         pendingEdits.rebase(taskID: created.id, updated: created.updated)
         commitTaskChange(to: listID) { tasks in
