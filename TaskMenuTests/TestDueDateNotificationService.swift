@@ -33,6 +33,17 @@ actor TestDueDateNotificationService: DueDateNotificationServicing {
         eventLog.append("removeList")
     }
 
+    private(set) var removedAccountIDs: [String] = []
+    func removeNotifications(forAccountID accountID: String) async {
+        removedAccountIDs.append(accountID)
+        eventLog.append("removeAccount")
+    }
+
+    private(set) var replacedIDs: [String: String] = [:]
+    func replaceID(_ temporaryID: String, with id: String) async {
+        replacedIDs[temporaryID] = id
+    }
+
     func removeAllNotifications() async {
         removeAllCallCount += 1
         eventLog.append("removeAll")

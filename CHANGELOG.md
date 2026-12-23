@@ -50,6 +50,7 @@
 
 ### Fixed
 
+- Deleting a list or removing an account also removes its reminders, also when the account's sign-in had expired. A task added offline gets its reminder at once, and only one.
 - Saved views: a view's filter works again right after a relaunch; editing a view no longer drops its reverse order, or the lists of an account that isn't loaded at that moment; a view keeps a list created offline once Google gives it its real ID, and a task ticked there at that moment is saved; a view made before Google had identified the account keeps its lists; a view whose account has to sign in again can still be renamed; and refreshing a view updates its "Updated" time and ends the offline note.
 - A change made to a task at the very moment an earlier change to it was being sent is no longer lost, and a task deleted while it was being created stays deleted.
 - After working offline, an edit is no longer reported as a conflict when the task was only moved, not changed, on another device.

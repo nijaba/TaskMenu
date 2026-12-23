@@ -5,6 +5,7 @@ import UserNotifications
 struct TaskMenuiOSApp: App {
     @State private var state: AppState
     private let options: LaunchOptions
+    private let isLive: Bool
     private let metricKitService: MetricKitService?
     private let reminderTaps: ReminderTaps
     /// The notification center does not keep its delegate alive.
@@ -20,7 +21,8 @@ struct TaskMenuiOSApp: App {
         // Unit tests run inside the app: they get the fakes too, signed out,
         // so a test run never reads the real Keychain or reaches Google.
         let isUnitTesting = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
-        if isUnitTesting || options.isTesting {
+        isLive = !isUnitTesting && !options.isTesting
+        if !isLive {
             _state = State(initialValue: AppStateFactory.testing(isUnitTesting ? .unitTestHost : options))
             metricKitService = nil
         } else {
@@ -33,10 +35,21 @@ struct TaskMenuiOSApp: App {
 
     var body: some Scene {
         WindowGroup {
-            RootView(state: state, options: options, reminderTaps: reminderTaps)
+            RootView(state: state, options: options, reminderTaps: reminderTaps, checkSignIn: checkSignIn)
         }
         .backgroundTask(.appRefresh(BackgroundRefresh.identifier)) { [state] in
             await BackgroundRefresh.run(state)
+        }
+    }
+
+    private func checkSignIn() {
+        guard isLive, !state.isSignedIn, state.errorMessage == nil else { return }
+        // iOS can launch the app before the first unlock after a restart,
+        // when the Keychain and the saved tasks cannot be read yet.
+        if GoogleAuthService().isSignedIn {
+            state = AppStateFactory.live()
+        } else {
+            state.finishLostSignIn()
         }
     }
 }

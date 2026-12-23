@@ -20,6 +20,9 @@ final class ReminderTaps {
 
 /// What iOS asks about reminders: how to show one while the app is open, and
 /// what a tap does.
+///
+/// The completion handlers are called on the main thread, where UIKit wants
+/// them; the `async` versions of these methods may not do that.
 final class ReminderDelegate: NSObject, UNUserNotificationCenterDelegate {
     private let taps: ReminderTaps
 
@@ -30,16 +33,23 @@ final class ReminderDelegate: NSObject, UNUserNotificationCenterDelegate {
     /// the task is already on screen.
     func userNotificationCenter(
         _ center: UNUserNotificationCenter,
-        willPresent notification: UNNotification
-    ) async -> UNNotificationPresentationOptions {
-        notification.request.trigger is UNCalendarNotificationTrigger ? [.banner, .list, .sound] : [.list]
+        willPresent notification: UNNotification,
+        withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
+    ) {
+        completionHandler(
+            notification.request.trigger is UNCalendarNotificationTrigger ? [.banner, .list, .sound] : [.list]
+        )
     }
 
     func userNotificationCenter(
         _ center: UNUserNotificationCenter,
-        didReceive response: UNNotificationResponse
-    ) async {
-        guard response.actionIdentifier == UNNotificationDefaultActionIdentifier else { return }
-        await taps.open(identifier: response.notification.request.identifier)
+        didReceive response: UNNotificationResponse,
+        withCompletionHandler completionHandler: @escaping () -> Void
+    ) {
+        if response.actionIdentifier == UNNotificationDefaultActionIdentifier {
+            let identifier = response.notification.request.identifier
+            Task { @MainActor [taps] in taps.open(identifier: identifier) }
+        }
+        completionHandler()
     }
 }

@@ -100,11 +100,17 @@ struct MainView: View {
         guard state.taskLists.contains(where: { $0.id == target.listID }) else { return }
         openTask.save?()
         showsSettings = false
+        let list = Selection.list(target.listID)
+        // At once from the saved tasks. `AppState` goes first, so that
+        // following `selection` finds nothing to change.
+        state.searchText = ""
+        state.selectListWithoutRefresh(target.listID)
+        selection = list
+        selectedTaskID = state.openTask(target.taskID)?.task.id
         Task {
-            // First, so that following `selection` finds nothing to change.
-            await state.show(.list(target.listID))
-            selection = .list(target.listID)
-            selectedTaskID = state.openTask(target.taskID)?.task.id
+            await state.refreshTasks()
+            // Not known until now, unless the user went elsewhere meanwhile.
+            if selection == list, selectedTaskID == nil { selectedTaskID = state.openTask(target.taskID)?.task.id }
         }
     }
 

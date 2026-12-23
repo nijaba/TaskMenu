@@ -13,7 +13,9 @@ enum BackgroundRefresh {
 
     /// Replaces the request made before, if any.
     static func schedule(for state: AppState) {
-        guard state.isSignedIn, !state.isDemoMode else { return }
+        guard !state.isDemoMode else { return }
+        // Before the first unlock after a restart the sign-in cannot be read.
+        guard state.isSignedIn || !UIApplication.shared.isProtectedDataAvailable else { return }
         let request = BGAppRefreshTaskRequest(identifier: identifier)
         request.earliestBeginDate = Date(timeIntervalSinceNow: interval)
         // Fails where the user turned Background App Refresh off.

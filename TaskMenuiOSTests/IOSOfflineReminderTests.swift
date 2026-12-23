@@ -48,7 +48,10 @@ final class IOSOfflineReminderTests: XCTestCase {
     private func loadedState() async throws -> AppState {
         let state = try launch()
         await state.refreshEverything()
-        for _ in 0..<500 where state.isMenuBarCountSweepInFlight { try await Task.sleep(for: .milliseconds(10)) }
+        // The sweep in the background gets the lists off screen.
+        for _ in 0..<500 where !(await remindedLists().contains("work")) || state.isMenuBarCountSweepInFlight {
+            try await Task.sleep(for: .milliseconds(10))
+        }
         await state.waitForTaskCacheSave()
         return state
     }
@@ -104,7 +107,82 @@ final class IOSOfflineReminderTests: XCTestCase {
         XCTAssertEqual(taps.target, ReminderTaps.Target(listID: "l", taskID: "t"))
     }
 
+    func testATaskCreatedOfflineGetsAReminderAtOnce() async throws {
+        let state = try await loadedState()
+        await api.setOffline(true)
+        let created = await state.addTask(title: "Offline", notes: nil, due: Self.task("x").due)
+        let temporaryID = try XCTUnwrap(created?.id)
+        var reminded = false
+        for _ in 0..<500 where !reminded {
+            reminded = await reminders.syncCalls.last { $0.list.id == "home" }?.tasks.contains { $0.id == temporaryID } == true
+            if !reminded { try await Task.sleep(for: .milliseconds(10)) }
+        }
+        XCTAssertTrue(reminded)
+
+        await api.setOffline(false)
+        await state.syncPendingEdits()
+        await state.refreshEverything()
+        let replaced = await reminders.replacedIDs[temporaryID]
+        XCTAssertEqual(replaced, state.syncedTaskIDs[temporaryID])
+        XCTAssertNotNil(replaced)
+    }
+
+    /// An account that must sign in again has no lists here any more.
+    func testRemovingAnAccountRemovesAllItsReminders() async throws {
+        let other = AccountFakeTasksAPI(lists: [])
+        let state = AppState(
+            authService: GoogleAuthService(keychain: InMemoryKeychainService()),
+            api: api,
+            userDefaults: try XCTUnwrap(UserDefaults(suiteName: "IOSOfflineReminderTests")),
+            dueDateNotificationService: reminders,
+            accountSessions: [
+                GoogleAccountSession(accountID: "1", email: "you@example.com", api: api),
+                GoogleAccountSession(accountID: "2", email: "work@example.com", api: other),
+            ]
+        )
+        await other.setRejectsAsUnauthorized(true)
+        await state.refreshEverything()
+        await state.removeAccount("2")
+        let removed = await reminders.removedAccountIDs
+        XCTAssertEqual(removed, ["2"])
+    }
+
     // MARK: - Background refresh
+
+    /// iOS can end a refresh at any list; the ones before have their reminders.
+    func testAnInterruptedBackgroundRefreshKeepsWhatItLoaded() async throws {
+        _ = try await loadedState()
+        await api.stall(listID: "work")
+        let before = await reminders.syncCalls.count
+        let state = try launch()
+        let refresh = Task { await state.refreshInBackground() }
+        for _ in 0..<500 where await reminders.syncCalls.count == before { try await Task.sleep(for: .milliseconds(10)) }
+        refresh.cancel()
+        await refresh.value
+        let lists = await remindedLists(after: before)
+        XCTAssertEqual(lists, ["home"])
+    }
+
+    /// The refresh token was revoked, and iOS ended the app since.
+    func testALostSignInIsFinishedOnTheNextLaunch() async throws {
+        let keychain = InMemoryKeychainService()
+        try GoogleAccountKeychain(keychain: keychain).writeIndex(GoogleAccountIndex(
+            accountIDs: [AccountTestData.accountA], defaultAccountID: AccountTestData.accountA
+        ))
+        let cache = FileTaskCacheStore(directoryURL: directory)
+        let state = AppState(
+            authService: GoogleAuthService(keychain: keychain, legacyKeychain: nil),
+            userDefaults: try XCTUnwrap(UserDefaults(suiteName: "IOSOfflineReminderTests")),
+            dueDateNotificationService: reminders,
+            taskCacheStore: cache
+        )
+        XCTAssertFalse(state.isSignedIn)
+        state.finishLostSignIn()
+        XCTAssertEqual(state.errorMessage, "Session expired. Please sign in again.")
+        for _ in 0..<500 where await reminders.removeAllCallCount == 0 { try await Task.sleep(for: .milliseconds(10)) }
+        let removals = await reminders.removeAllCallCount
+        XCTAssertEqual(removals, 1)
+    }
 
     func testABackgroundLaunchFetchesNewTasksAndTheirReminders() async throws {
         _ = try await loadedState()

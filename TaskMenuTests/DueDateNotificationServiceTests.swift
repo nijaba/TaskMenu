@@ -627,6 +627,67 @@ final class DueDateNotificationServiceTests: XCTestCase {
         XCTAssertEqual(remaining, [kept])
     }
 
+    func testRemoveNotificationsForAccountRemovesOnlyThatAccountsReminders() async {
+        let deleted = DueDateNotificationService.identifier(forTaskID: "a", listID: "l", accountID: "1")
+        let kept = DueDateNotificationService.identifier(forTaskID: "a", listID: "l", accountID: "12")
+        let center = TestUserNotificationCenterClient(
+            authorizationStatus: .authorized,
+            pendingRequests: [deleted, kept].map { PendingNotificationRequestData(identifier: $0, trigger: nil) }
+        )
+        let service = DueDateNotificationService(center: center, defaults: makeDefaults())
+
+        await service.removeNotifications(forAccountID: "1")
+
+        let remaining = await center.pendingRequests().map(\.identifier)
+        XCTAssertEqual(remaining, [kept])
+    }
+
+    /// A task created offline keeps one reminder once it has its real ID.
+    func testARealIDDoesNotRemindTwice() async throws {
+        let calendar = Calendar.current
+        let noon = try XCTUnwrap(calendar.date(bySettingHour: 12, minute: 0, second: 0, of: Date()))
+        let list = TaskList(id: "list1", title: "Home", selfLink: nil, updated: nil, accountID: "1")
+        let center = TestUserNotificationCenterClient(authorizationStatus: .authorized)
+        let service = DueDateNotificationService(
+            center: center, calendar: calendar, now: { noon }, defaults: makeDefaults()
+        )
+        func tasks(_ prefix: String) -> [TaskItem] {
+            [0, 1].map { days in
+                makeTask(id: "\(prefix)-\(days)", title: "t", due: dueString(daysAfter: noon, days: days, calendar: calendar))
+            }
+        }
+        func identifier(_ taskID: String) -> String {
+            DueDateNotificationService.identifier(forTaskID: taskID, listID: "list1", accountID: "1")
+        }
+        await service.syncNotifications(for: tasks("local"), in: list, accountName: nil)
+        // Today's came at once.
+        await center.removePendingNotificationRequests(withIdentifiers: [identifier("local-0")])
+
+        await service.replaceID("local-0", with: "real-0")
+        await service.replaceID("local-1", with: "real-1")
+        await service.syncNotifications(for: tasks("real"), in: list, accountName: nil)
+
+        let pending = await center.pendingRequests().map(\.identifier)
+        XCTAssertEqual(pending, [identifier("real-1")])
+        let added = await center.addedRequests().map(\.identifier)
+        XCTAssertFalse(added.contains(identifier("real-0")))
+    }
+
+    /// A new iPhone set up from a backup has the record but not the requests.
+    func testAFutureReminderThatIsGoneIsScheduledAgain() async throws {
+        let list = TaskList(id: "list1", title: "Home", selfLink: nil, updated: nil)
+        let task = makeTask(id: "a", title: "t", due: dueString(daysAfter: Date(), days: 2, calendar: .current))
+        let center = TestUserNotificationCenterClient(authorizationStatus: .authorized)
+        let service = DueDateNotificationService(center: center, defaults: makeDefaults())
+        await service.syncNotifications(for: [task], in: list, accountName: nil)
+        await center.removeAllPendingNotificationRequests()
+
+        await service.syncNotifications(for: [task], in: list, accountName: nil)
+
+        let pending = await center.pendingRequests().count
+        XCTAssertEqual(pending, 1)
+    }
+
     private func makeDefaults(function: String = #function) -> UserDefaults {
         let suiteName = "DueDateNotificationServiceTests.\(function).\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suiteName)!

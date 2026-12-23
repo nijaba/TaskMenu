@@ -6,6 +6,8 @@ struct RootView: View {
     let state: AppState
     let options: LaunchOptions
     let reminderTaps: ReminderTaps
+    /// Runs each time the app comes on screen signed out.
+    let checkSignIn: () -> Void
     @Environment(\.scenePhase) private var scenePhase
     @State private var needsRefresh = true
 
@@ -23,6 +25,7 @@ struct RootView: View {
                 BackgroundRefresh.finishRecentWork()
                 BackgroundRefresh.schedule(for: state)
             }
+            if phase == .active, !state.isSignedIn { checkSignIn() }
             refreshIfNeeded()
         }
         // A load the background interrupted may still be ending on return.
