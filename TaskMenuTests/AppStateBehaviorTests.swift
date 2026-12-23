@@ -1203,6 +1203,7 @@ final class AppStateBehaviorTests: XCTestCase {
 
         await state.moveTask(task("a"), by: .down)
         await state.moveTask(task("d"), by: .top)
+        await waitUntil { !MockURLProtocol.requestLog.isEmpty }
         XCTAssertEqual(MockURLProtocol.requestLog.count, 1)
         XCTAssertTrue(MockURLProtocol.requestLog[0].url?.absoluteString.contains("/tasks/a/move") == true)
 

@@ -63,14 +63,16 @@ final class PendingEditQueueTests: XCTestCase {
         let creating = try XCTUnwrap(queue.edits.first).id
         let first = renamed(created, "Six eggs")
         let second = renamed(created, "Twelve eggs")
-        queue.enqueue(.update(listID: "list1", before: created, after: first), inFlightID: creating)
-        queue.enqueue(.update(listID: "list1", before: first, after: second), inFlightID: creating)
+        queue.enqueue(.update(listID: "list1", before: created, after: first), sending: creating)
+        queue.enqueue(.update(listID: "list1", before: first, after: second), sending: creating)
         XCTAssertEqual(queue.edits.map(\.kind), [
             .createTask(listID: "list1", task: created),
             .update(listID: "list1", before: created, after: second),
         ])
 
-        // The create failed for lack of a connection: the update stays last.
+        // The create failed for lack of a connection, but Google may have it:
+        // the update stays last.
+        queue.markSendAttempted(id: creating)
         let third = renamed(created, "Eggs, organic")
         queue.enqueue(.update(listID: "list1", before: second, after: third))
         XCTAssertEqual(queue.edits.last?.kind, .update(listID: "list1", before: created, after: third))
@@ -81,7 +83,7 @@ final class PendingEditQueueTests: XCTestCase {
         let created = task("local-1", "Eggs", updated: nil)
         queue.enqueue(.createTask(listID: "list1", task: created))
         let creating = try XCTUnwrap(queue.edits.first).id
-        queue.enqueue(.delete(listID: "list1", task: created), inFlightID: creating)
+        queue.enqueue(.delete(listID: "list1", task: created), sending: creating)
         XCTAssertEqual(queue.count, 2)
         XCTAssertEqual(queue.edits.last?.kind, .delete(listID: "list1", task: created))
     }
@@ -250,5 +252,34 @@ final class PendingEditQueueTests: XCTestCase {
         XCTAssertEqual(deletion.changeDescription, "Deleted")
         XCTAssertEqual(move.changeDescription, "Moved to another list")
         XCTAssertEqual(deletion.title, "Buy milk")
+    }
+
+    // MARK: - Deleting a new task others were placed after (second #30 review)
+
+    func testDeletingANewTaskKeepsTheReorderOfATaskPlacedAfterIt() {
+        var queue = PendingEditQueue()
+        let created = task("local-1", "Eggs", updated: nil)
+        let known = task("t1", "Buy milk")
+        queue.enqueue(.createTask(listID: "list1", task: created))
+        queue.enqueue(.move(listID: "list1", task: known, parentID: nil, previousID: "local-1", destinationListID: nil))
+        queue.enqueue(.delete(listID: "list1", task: created))
+
+        XCTAssertEqual(queue.edits.map(\.kind), [
+            .move(listID: "list1", task: known, parentID: nil, previousID: nil, destinationListID: nil),
+        ], "a new task comes first, so the one after it takes that place")
+    }
+
+    func testTheReorderKeptTakesThePlaceOfTheDeletedTask() {
+        var queue = PendingEditQueue()
+        let created = task("local-1", "Eggs", updated: nil)
+        let known = task("t1", "Buy milk")
+        queue.enqueue(.createTask(listID: "list1", task: created))
+        queue.enqueue(.move(listID: "list1", task: created, parentID: nil, previousID: "t3", destinationListID: nil))
+        queue.enqueue(.move(listID: "list1", task: known, parentID: nil, previousID: "local-1", destinationListID: nil))
+        queue.enqueue(.delete(listID: "list1", task: created))
+
+        XCTAssertEqual(queue.edits.map(\.kind), [
+            .move(listID: "list1", task: known, parentID: nil, previousID: "t3", destinationListID: nil),
+        ])
     }
 }

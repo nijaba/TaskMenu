@@ -26,12 +26,17 @@ struct PendingEditSnapshot: Codable, Sendable, Equatable {
 protocol PendingEditStoring: Sendable {
     func load() -> PendingEditSnapshot?
     func save(_ snapshot: PendingEditSnapshot)
+    /// Sign-out: removes everything saved, files set aside included.
     func clear()
+    func clearQueue()
     /// One account's file, named by its account ID (never its email);
     /// `nil` is the single file saved before accounts.
     func load(accountID: String?) -> PendingEditSnapshot?
     func save(_ snapshot: PendingEditSnapshot, accountID: String?)
     func clear(accountID: String?)
+    /// The queue was sent: removes the account's saved queue, but keeps
+    /// anything set aside because it could not be read.
+    func clearQueue(accountID: String?)
     /// Every account's file and the single file saved before accounts.
     func clearAll()
 }
@@ -42,6 +47,8 @@ extension PendingEditStoring {
     func load(accountID: String?) -> PendingEditSnapshot? { accountID == nil ? load() : nil }
     func save(_ snapshot: PendingEditSnapshot, accountID: String?) { if accountID == nil { save(snapshot) } }
     func clear(accountID: String?) { if accountID == nil { clear() } }
+    func clearQueue(accountID: String?) { if accountID == nil { clearQueue() } else { clear(accountID: accountID) } }
+    func clearQueue() { clear() }
     func clearAll() { clear() }
 }
 
@@ -54,9 +61,22 @@ struct NoOpPendingEditStore: PendingEditStoring {
 
 /// One JSON file in Application Support, not Caches: these are the user's
 /// unsent changes, and the system may purge Caches.
+///
+/// A file this version cannot read (damaged, or saved by a newer version
+/// with another schema) is never deleted: it is renamed to
+/// `PendingEdits-unreadable-<time>.json` beside it, so the edits it holds
+/// can still be recovered, and the app starts a new queue. Sign-out's
+/// `clear()` removes those files too.
 struct FilePendingEditStore: PendingEditStoring {
     static let baseName = "PendingEdits"
     static let fileName = "PendingEdits.json"
+    static let setAsidePrefix = "PendingEdits-unreadable-"
+    /// Files set aside from one account's queue name it.
+    private static let accountSetAsidePrefix = setAsidePrefix + "account-"
+
+    private static func setAsidePrefix(accountID: String?) -> String {
+        accountID.map { "\(accountSetAsidePrefix)\($0)-" } ?? setAsidePrefix
+    }
 
     /// The single file saved before accounts.
     let fileURL: URL
@@ -94,10 +114,29 @@ struct FilePendingEditStore: PendingEditStoring {
         guard let snapshot = try? JSONDecoder().decode(PendingEditSnapshot.self, from: data),
               snapshot.schemaVersion == PendingEditSnapshot.currentSchemaVersion
         else {
-            clear(accountID: accountID)
+            setAside(accountID: accountID)
             return nil
         }
         return snapshot
+    }
+
+    /// Moves the queue file out of the way, keeping its contents.
+    private func setAside(accountID: String?) {
+        guard let fileURL = fileURL(accountID: accountID) else { return }
+        let stamp = ISO8601DateFormatter().string(from: Date())
+            .replacingOccurrences(of: ":", with: "-")
+        let directory = fileURL.deletingLastPathComponent()
+        var destination = directory.appendingPathComponent("\(Self.setAsidePrefix(accountID: accountID))\(stamp).json")
+        var attempt = 1
+        while FileManager.default.fileExists(atPath: destination.path) {
+            attempt += 1
+            destination = directory.appendingPathComponent("\(Self.setAsidePrefix(accountID: accountID))\(stamp)-\(attempt).json")
+        }
+        do {
+            try FileManager.default.moveItem(at: fileURL, to: destination)
+        } catch {
+            // Left in place if it cannot be moved.
+        }
     }
 
     func save(_ snapshot: PendingEditSnapshot, accountID: String?) {
@@ -114,15 +153,32 @@ struct FilePendingEditStore: PendingEditStoring {
         }
     }
 
-    func clear(accountID: String?) {
+    func clearQueue() { clearQueue(accountID: nil) }
+
+    func clearQueue(accountID: String?) {
         guard let fileURL = fileURL(accountID: accountID) else { return }
         try? FileManager.default.removeItem(at: fileURL)
     }
 
+    func clear(accountID: String?) {
+        clearQueue(accountID: accountID)
+        guard fileURL(accountID: accountID) != nil else { return }
+        let prefix = Self.setAsidePrefix(accountID: accountID)
+        removeFiles { name in
+            name.hasPrefix(prefix) && (accountID != nil || !name.hasPrefix(Self.accountSetAsidePrefix))
+        }
+    }
+
     func clearAll() {
+        removeFiles { name in
+            name == Self.fileName || name.hasPrefix(Self.setAsidePrefix)
+                || (name.hasPrefix(Self.baseName + ".") && name.hasSuffix(".json"))
+        }
+    }
+
+    private func removeFiles(where matches: (String) -> Bool) {
         let names = (try? FileManager.default.contentsOfDirectory(atPath: directoryURL.path)) ?? []
-        for name in names where name == Self.fileName
-            || (name.hasPrefix(Self.baseName + ".") && name.hasSuffix(".json")) {
+        for name in names where matches(name) {
             try? FileManager.default.removeItem(at: directoryURL.appendingPathComponent(name))
         }
     }

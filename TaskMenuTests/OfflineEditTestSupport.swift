@@ -3,8 +3,9 @@ import XCTest
 
 /// A Google Tasks stand-in for the offline edit queue tests: it keeps server
 /// state, stamps `updated` on every write, records writes in order, and can
-/// go offline, fail one write, change a task "on another device", or pause
-/// before a write so a test can look at the replay mid-way.
+/// go offline, fail one write, change a task "on another device", pause
+/// before a write so a test can look at the replay mid-way, or apply a write
+/// and lose its reply.
 actor ServerTasksAPI: TasksAPIProtocol {
     static let baseUpdated = "2026-12-10T10:00:00.000Z"
     static let elsewhereUpdated = "2026-12-11T10:00:00.000Z"
@@ -18,8 +19,11 @@ actor ServerTasksAPI: TasksAPIProtocol {
     private(set) var writes: [String] = []
     private var failures: [String: Error] = [:]
     private var pauseBeforeWrite: Int?
+    private var pausedFetch: String?
     private var pausedContinuation: CheckedContinuation<Void, Never>?
     private(set) var isPaused = false
+    private var lostReplies: [String: Bool] = [:]
+    private var stampsMoves = false
 
     init(taskLists: [TaskList], tasksByListID: [String: [TaskItem]]) {
         self.taskLists = taskLists
@@ -40,6 +44,28 @@ actor ServerTasksAPI: TasksAPIProtocol {
     /// Suspends before the write numbered `index` (1-based) until `resume()`.
     func pause(beforeWrite index: Int) {
         pauseBeforeWrite = index
+    }
+
+    /// Suspends the next fetch of `listID`'s tasks, or of the lists when it is
+    /// nil, until `resume()`. The answer is what Google had before the pause.
+    func pauseFetch(ofList listID: String?) {
+        pausedFetch = listID ?? Self.listsFetch
+    }
+
+    /// The next write whose log line starts with `prefix` reaches Google, but
+    /// its reply is lost: the caller gets a network error. With `hanging`,
+    /// the reply waits for `resume()` first, as a request still in flight
+    /// when the app quits.
+    func loseReply(startingWith prefix: String, hanging: Bool = false) {
+        lostReplies[prefix] = hanging
+    }
+
+    /// Whether a move within a list gives the moved task a new `updated`
+    /// stamp. Google's doesn't (measured 2026-12-22: a reorder or nesting
+    /// changes only the etag), so the default keeps it. A move to another
+    /// list always restamps the whole moved tree, as Google does.
+    func setStampsMoves(_ stamps: Bool) {
+        stampsMoves = stamps
     }
 
     func resume() {
@@ -107,6 +133,17 @@ actor ServerTasksAPI: TasksAPIProtocol {
         }
     }
 
+    private static let listsFetch = "lists"
+
+    private func pauseIfAsked(fetching name: String) async {
+        guard pausedFetch == name else { return }
+        pausedFetch = nil
+        isPaused = true
+        await withCheckedContinuation { continuation in
+            pausedContinuation = continuation
+        }
+    }
+
     private func write(_ line: String) async throws {
         try failIfOffline()
         if let pauseBeforeWrite, pauseBeforeWrite == writes.count + 1 {
@@ -124,6 +161,26 @@ actor ServerTasksAPI: TasksAPIProtocol {
         writes.append(line)
     }
 
+    /// Called once a write is applied: throws when its reply is to be lost.
+    private func reply(to line: String) async throws {
+        guard let prefix = lostReplies.keys.first(where: { line.hasPrefix($0) }),
+              let hanging = lostReplies[prefix]
+        else { return }
+        lostReplies[prefix] = nil
+        if hanging {
+            isPaused = true
+            await withCheckedContinuation { continuation in
+                pausedContinuation = continuation
+            }
+        }
+        throw APIError.networkError(URLError(.networkConnectionLost))
+    }
+
+    private func restampedIfMoved(_ taskID: String, in tasks: [TaskItem]) -> [TaskItem] {
+        guard stampsMoves else { return tasks }
+        return tasks.map { $0.id == taskID ? Self.copy($0, updated: nextUpdated()) : $0 }
+    }
+
     private func nextUpdated() -> String {
         writeStamp += 1
         return String(format: "2026-12-12T10:%02d:00.000Z", writeStamp)
@@ -133,7 +190,9 @@ actor ServerTasksAPI: TasksAPIProtocol {
 
     func listTaskLists() async throws -> [TaskList] {
         try failIfOffline()
-        return taskLists
+        let answer = taskLists
+        await pauseIfAsked(fetching: Self.listsFetch)
+        return answer
     }
 
     func renameTaskList(listId: String, title: String) async throws -> TaskList {
@@ -155,6 +214,7 @@ actor ServerTasksAPI: TasksAPIProtocol {
         nextID += 1
         taskLists.append(list)
         tasksByListID[list.id] = []
+        try await reply(to: "createList \(title)")
         return list
     }
 
@@ -163,7 +223,9 @@ actor ServerTasksAPI: TasksAPIProtocol {
         guard taskLists.contains(where: { $0.id == listId }) else {
             throw APIError.serverError(404, nil)
         }
-        return tasksByListID[listId] ?? []
+        let answer = tasksByListID[listId] ?? []
+        await pauseIfAsked(fetching: listId)
+        return answer
     }
 
     func createTask(listId: String, title: String, notes: String?, due: String?, parentId: String?) async throws -> TaskItem {
@@ -184,6 +246,7 @@ actor ServerTasksAPI: TasksAPIProtocol {
         )
         nextID += 1
         tasksByListID[listId, default: []].insert(task, at: 0)
+        try await reply(to: "create \(listId) \(title)")
         return task
     }
 
@@ -206,6 +269,7 @@ actor ServerTasksAPI: TasksAPIProtocol {
         var stored = Self.copy(task, id: taskId, updated: nextUpdated())
         if !changesDeadline { stored.deadline = tasksByListID[listId]?[index].deadline }
         tasksByListID[listId]?[index] = stored
+        try await reply(to: "update \(taskId)")
         return stored
     }
 
@@ -243,8 +307,15 @@ actor ServerTasksAPI: TasksAPIProtocol {
                 previousTaskId: previousTaskId
             ) else { throw APIError.serverError(400, nil) }
             tasksByListID[listId] = result.source
-            tasksByListID[destinationListId] = result.destination
-            return result.movedTask
+            // Google gives the moved task and every subtask that moved with
+            // it one new `updated`; the reply carries only the task.
+            let stamp = nextUpdated()
+            let movedIDs = Set(taskIDsIncludingDescendants(of: taskId, in: result.destination))
+            tasksByListID[destinationListId] = result.destination.map {
+                movedIDs.contains($0.id) ? Self.copy($0, updated: stamp) : $0
+            }
+            try await reply(to: line)
+            return tasksByListID[destinationListId]?.first { $0.id == taskId } ?? result.movedTask
         }
         guard let reordered = tasksReorderedAfterMove(
             source,
@@ -252,8 +323,9 @@ actor ServerTasksAPI: TasksAPIProtocol {
             newParentID: parentId,
             previousTaskID: previousTaskId
         ) else { throw APIError.serverError(400, nil) }
-        tasksByListID[listId] = reordered
-        return reordered.first { $0.id == taskId } ?? source[0]
+        tasksByListID[listId] = restampedIfMoved(taskId, in: reordered)
+        try await reply(to: line)
+        return tasksByListID[listId]?.first { $0.id == taskId } ?? source[0]
     }
 }
 
@@ -371,17 +443,22 @@ class OfflineEditTestCase: XCTestCase {
         try? keychain.save(key: Constants.Keychain.expirationKey, string: futureExpiration)
     }
 
-    func makeState() -> AppState {
+    func makeState(
+        pendingEditStore: (any PendingEditStoring)? = nil,
+        notifications: TestDueDateNotificationService = TestDueDateNotificationService(),
+        currentDate: @escaping @Sendable () -> Date = { Date() }
+    ) -> AppState {
         AppState(
             authService: GoogleAuthService(keychain: keychain, session: MockURLProtocol.mockSession()),
             api: api,
             userDefaults: userDefaults,
-            dueDateNotificationService: TestDueDateNotificationService(),
+            dueDateNotificationService: notifications,
             updateChecker: DisabledUpdateChecker(),
             widgetSnapshotPublisher: NoOpTaskWidgetSnapshotPublisher(),
             taskCacheStore: cacheStore,
             taskCacheSaveDelay: .zero,
-            pendingEditStore: editStore,
+            currentDate: currentDate,
+            pendingEditStore: pendingEditStore ?? editStore,
             networkMonitor: monitor
         )
     }
