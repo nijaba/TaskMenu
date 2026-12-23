@@ -6,28 +6,15 @@ struct TaskDetailScreen: View {
     let state: AppState
     let task: TaskItem
     let listID: String
-    let openTask: OpenTask
     @Binding var selectedTaskID: String?
-    @State private var editor: TaskEditor
-    @State private var newSubtask = ""
+    @Bindable var draft: TaskDraft
+    /// Set where the open task can go below the list.
+    var isBelow: Binding<Bool>?
     @State private var confirmsDeletion = false
-    /// The notes as typed instead of formatted.
-    @State private var editsNotes: Bool
     @State private var focusesNotes = false
     @FocusState private var isAddingSubtask: Bool
-    @Environment(\.scenePhase) private var scenePhase
 
-    init(state: AppState, task: TaskItem, listID: String, openTask: OpenTask, selectedTaskID: Binding<String?>) {
-        self.state = state
-        self.openTask = openTask
-        self.task = task
-        self.listID = listID
-        _selectedTaskID = selectedTaskID
-        let editor = TaskEditor(task: task, listID: listID)
-        _editor = State(initialValue: editor)
-        // As on the Mac: notes open formatted, a task without any ready to type.
-        _editsNotes = State(initialValue: !editor.hasNotes)
-    }
+    private var editor: TaskEditor { draft.editor }
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -38,11 +25,12 @@ struct TaskDetailScreen: View {
     }
 
     private var form: some View {
-        Form {
+        @Bindable var editor = draft.editor
+        return Form {
             Section {
                 TextField("Title", text: $editor.title, axis: .vertical)
                     .font(.title2.bold())
-                if state.markdownNotesEnabled, !editsNotes {
+                if state.markdownNotesEnabled, !draft.editsNotes {
                     MarkdownNotesView(notes: editor.notes) { location in
                         editor.toggleCheckbox(at: location, in: state)
                     }
@@ -76,6 +64,14 @@ struct TaskDetailScreen: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             if state.markdownNotesEnabled { ToolbarItem(placement: .principal) { notesModePicker } }
+            if let isBelow {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button(
+                        isBelow.wrappedValue ? "Move Beside List" : "Move Below List",
+                        systemImage: isBelow.wrappedValue ? "rectangle.split.2x1" : "rectangle.split.1x2"
+                    ) { withAnimation { isBelow.wrappedValue.toggle() } }
+                }
+            }
             ToolbarItem(placement: .confirmationAction) {
                 Button("Done") {
                     save()
@@ -85,16 +81,16 @@ struct TaskDetailScreen: View {
         }
         .safeAreaInset(edge: .bottom) { if state.errorMessage != nil { StatusFooter(state: state) } }
         .onChange(of: task) { _, task in editor.follow(task) }
-        .onChange(of: scenePhase) { _, phase in if phase != .active { save() } }
-        .onAppear { openTask.save = save }
-        .onDisappear(perform: save)
+        // A field can still take over a correction as it goes away.
+        .onDisappear { if draft.isClosed { save() } }
+        .holdsLayout(while: confirmsDeletion)
     }
 
     private var notesModePicker: some View {
         Picker("Notes", selection: Binding(
-            get: { editsNotes },
+            get: { draft.editsNotes },
             set: { edits in
-                editsNotes = edits
+                draft.editsNotes = edits
                 focusesNotes = edits
             }
         )) {
@@ -106,9 +102,7 @@ struct TaskDetailScreen: View {
     }
 
     private func save() {
-        editor.save(in: state)
-        editor.addSubtask(newSubtask, in: state)
-        newSubtask = ""
+        draft.save(in: state)
     }
 
     private func valueRow(_ title: LocalizedStringKey, _ value: String) -> some View {
@@ -176,7 +170,7 @@ struct TaskDetailScreen: View {
             }
             HStack(spacing: 12) {
                 Image(systemName: "plus").foregroundStyle(.tint).accessibilityHidden(true)
-                TextField("Add subtask", text: $newSubtask)
+                TextField("Add subtask", text: $draft.newSubtask)
                     .focused($isAddingSubtask)
                     .submitLabel(.done)
                     .onSubmit(addSubtask)
@@ -185,9 +179,9 @@ struct TaskDetailScreen: View {
     }
 
     private func addSubtask() {
-        guard !newSubtask.isEmpty else { return }
-        editor.addSubtask(newSubtask, in: state)
-        newSubtask = ""
+        guard !draft.newSubtask.isEmpty else { return }
+        editor.addSubtask(draft.newSubtask, in: state)
+        draft.newSubtask = ""
         // Stays ready for the next one.
         isAddingSubtask = true
     }

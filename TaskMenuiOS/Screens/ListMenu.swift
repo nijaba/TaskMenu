@@ -41,6 +41,7 @@ struct ListMenu: View {
                 }
             }
         }
+        .holdsLayout(while: renames || deletion != nil)
         .alert("Rename List", isPresented: $renames, presenting: listToRename) { list in
             TextField("Name", text: $newTitle)
             Button("Cancel", role: .cancel) {}
@@ -87,6 +88,7 @@ struct ViewMenu: View {
                 Button("Delete View…", role: .destructive) { confirmsDeletion = true }
             }
         }
+        .holdsLayout(while: edits || confirmsDeletion)
         .sheet(isPresented: $edits) { ViewEditor(state: state, view: view) { _ in } }
         .alert(SavedViewPresentation.deleteTitle(view), isPresented: $confirmsDeletion) {
             Button("Cancel", role: .cancel) {}
