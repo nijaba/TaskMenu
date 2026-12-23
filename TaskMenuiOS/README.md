@@ -12,6 +12,7 @@ The iOS app target, in SwiftUI. It has only screens and launch code: `AppState`,
 - `LaunchOptions.swift` - the testing switches below.
 - `Selection.swift` - `Selection`: what the task side shows, a list or a saved view, and the lookups of the open task that work in both.
 - `ListSections.swift` - lists grouped by account, and each list's open-task count (from the background sweep behind the Mac's menu bar count, `menuBarCounterMode`).
+- `TickPause.swift` - keeps the rows of the task list still for half a second after a tap on a circle; a second tap in that time undoes the first.
 - `TaskRows.swift` - the rows of a task list, what an empty one says, the due-date label and the "Updated" text.
 - `TaskEditor.swift` - the fields of one open task and how they are saved, the open task's draft (`OpenTask`), and the quick due dates.
 - `MainLayout.swift` - which of the three layouts fits the window, the sizes of two panes (`PaneSplit`), and `LayoutHold`, which keeps the layout while a sheet is open.

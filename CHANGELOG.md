@@ -72,7 +72,7 @@
 
 ### Changed
 - Reordering (drag-and-drop and the new Move commands) also works when My order is reversed; up and down always follow the screen.
-- **Circles tick at once** — clicking a circle fills it right away, in the desktop widget and in the lists. In the lists the task then stays in place for half a second before it moves, and a second click in that time undoes it, subtasks included. If the change is refused, the circle opens again.
+- **Circles tick at once** — clicking a circle fills it right away, in the desktop widget and in the lists. In the lists the task then stays in place for half a second before it moves, and a second click in that time undoes it, subtasks included. If the change is refused, the circle opens again. The iPhone and iPad lists do the same.
 - A long task title wraps onto up to three lines in the task editor instead of scrolling sideways. Return in the title saves and closes the editor, and a pasted line break becomes a space.
 - In a wide window, the editor beside the list lets the title wrap onto up to five lines.
 - The sort button is highlighted and names the current sort in its tooltip whenever a list isn't in plain My order.

@@ -16,14 +16,16 @@ struct TaskListScreen: View {
     /// itself and only leaves it when its data changes, so a refused drop
     /// would stay on screen.
     @State private var droppedRows: [TaskListTaskEntry]?
+    @State private var tickPause = TickPause()
 
     var body: some View {
         let view = state.shownView
-        let rows = TaskRows(state: state, showsCompleted: view?.showsCompleted ?? listsShowCompleted)
+        let held = tickPause.rows(for: TickPause.Shown(state: state, showsCompleted: showsCompleted))
+        let rows = held ?? TaskRows(state: state, showsCompleted: showsCompleted)
         List(selection: $selectedTaskID) {
             Section {
                 ForEach(droppedRows ?? rows.active, id: \.task.id) { row($0) }
-                    .onMove(perform: canDrag ? { move(rows.active, from: $0, to: $1) } : nil)
+                    .onMove(perform: canDrag ? { move(rows.active, from: $0, to: $1, isHeld: held != nil) } : nil)
             } header: {
                 header.textCase(nil)
             }
@@ -82,6 +84,12 @@ struct TaskListScreen: View {
         }
     }
 
+    private var showsCompleted: Bool { state.shownView?.showsCompleted ?? listsShowCompleted }
+
+    private func toggle(_ task: TaskItem) {
+        tickPause.toggle(task, in: state, showsCompleted: showsCompleted)
+    }
+
     @ViewBuilder
     private var header: some View {
         if let summary = state.viewSummary {
@@ -101,7 +109,7 @@ struct TaskListScreen: View {
     private func row(_ entry: TaskListTaskEntry) -> some View {
         let task = entry.task
         return HStack(alignment: .firstTextBaseline, spacing: 12) {
-            TaskCheckbox(state: state, task: task)
+            TaskCheckbox(task: task) { toggle(task) }
             TaskRowText(
                 task: task,
                 showsNotes: state.notesPreviewEnabled,
@@ -115,7 +123,7 @@ struct TaskListScreen: View {
         .moveDisabled(task.isCompleted)
         .swipeActions(edge: .leading) {
             Button(task.isCompleted ? "Not Done" : "Done", systemImage: task.isCompleted ? "circle" : "checkmark") {
-                Task { await state.toggleTask(task) }
+                toggle(task)
             }
             .tint(.accentColor)
         }
@@ -161,11 +169,12 @@ struct TaskListScreen: View {
     /// Search hides rows, so a drop between two results has no clear place.
     private var canDrag: Bool { state.canReorderTasks && !state.isSearching }
 
-    private func move(_ rows: [TaskListTaskEntry], from source: IndexSet, to offset: Int) {
+    private func move(_ rows: [TaskListTaskEntry], from source: IndexSet, to offset: Int, isHeld: Bool) {
         var dropped = rows
         dropped.move(fromOffsets: source, toOffset: offset)
         droppedRows = dropped
-        guard let source = source.first,
+        // Held rows are not in their real places.
+        guard !isHeld, let source = source.first,
               let destination = taskDropDestination(
                 in: rows, from: source, to: offset,
                 reversed: state.shownView == nil && state.isTaskSortReversed,

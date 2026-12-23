@@ -159,7 +159,7 @@ struct TaskDetailScreen: View {
         Section("Subtasks") {
             ForEach(subtasksWithCompletedLast(state.subtasks(of: task.id, inList: listID))) { subtask in
                 HStack(alignment: .firstTextBaseline, spacing: 12) {
-                    TaskCheckbox(state: state, task: subtask)
+                    TaskCheckbox(task: subtask) { Task { await state.toggleTask(subtask) } }
                     Button { selectedTaskID = subtask.id } label: {
                         TaskRowText(task: subtask, showsNotes: false, isPending: state.isPending(taskID: subtask.id))
                             .frame(maxWidth: .infinity, alignment: .leading)

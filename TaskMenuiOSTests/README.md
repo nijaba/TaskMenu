@@ -4,6 +4,7 @@ Runs in the iOS Simulator, inside the app, which starts signed out on fakes whil
 
 - `IOSAppTests.swift` - launch switches, the testing states (two accounts, demo, offline, a conflict, Add Account), lists grouped by account, task rows and search, due-date and "Updated" labels.
 - `IOSTaskEditingTests.swift` - saving an open task (including refused, offline and after another list opened), adding with notes and a due date, drops (also within a saved view), due-date choices, hiding completed tasks.
+- `IOSTickPauseTests.swift` - a tap on a circle in the task list: ticked and sent at once, the row stays for a moment, a second tap undoes it, a refused change opens the circle again.
 - `IOSSavedViewTests.swift` - a saved view on the task side: its rows and count, switching to and from a list, searching, hidden tasks, new tasks, a view without lists or of an account that has to sign in again, demo mode, deleting it.
 - `IOSMarkdownNotesTests.swift` - Markdown notes: the formatted blocks, styles and links, the preview, the format buttons and Return in the notes field, ticking a box.
 - `IOSOfflineReminderTests.swift` - opening on saved tasks, reminders for every list, opening a reminder, the background refresh.

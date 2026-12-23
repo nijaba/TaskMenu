@@ -2,7 +2,7 @@ import XCTest
 @testable import TaskMenu
 
 /// A fake Google whose connection can be cut and whose writes can be refused.
-private actor SwitchableTasksAPI: TasksAPIProtocol {
+actor SwitchableGoogle: TasksAPIProtocol {
     enum Mode { case online, offline, refusing }
     private let google = TestingWindowTasksAPI()
     private var mode = Mode.online
@@ -84,12 +84,12 @@ private actor SwitchableTasksAPI: TasksAPIProtocol {
 @MainActor
 final class TaskEditorTests: XCTestCase {
     private let listID = "seeded-list"
-    private var api: SwitchableTasksAPI!
+    private var api: SwitchableGoogle!
     private var state: AppState!
     private var queueFile: InMemoryPendingEditStore!
 
     override func setUp() async throws {
-        api = SwitchableTasksAPI()
+        api = SwitchableGoogle()
         queueFile = InMemoryPendingEditStore()
         let suite = "TaskEditorTests"
         let userDefaults = try XCTUnwrap(UserDefaults(suiteName: suite))
