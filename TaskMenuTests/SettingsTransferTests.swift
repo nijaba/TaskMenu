@@ -233,9 +233,9 @@ final class SettingsTransferTests: XCTestCase {
         let preview = try SettingsTransfer.preview(file, against: store)
 
         XCTAssertEqual(preview.skipped, [
-            "accounts (unknown section)",
-            "views (unknown section)",
-            "app.fontSize (unknown setting)"
+            "app.fontSize (unknown setting)",
+            "accounts (not an object)",
+            "views (not a list)"
         ])
         XCTAssertEqual(preview.changes.map(\.setting), ["Reduce transparency"])
         SettingsTransfer.apply(preview, to: store)
@@ -345,7 +345,7 @@ final class SettingsTransferTests: XCTestCase {
             {"primarySortOrder": "myOrder", "menuBarCounter": "openTasks", "reduceTransparency": true,
              "dueDateNotifications": true, "primaryListId": "list-other", "fontSize": 3}
             """,
-            extra: #", "accounts": {}"#
+            extra: #", "window": {}"#
         )
 
         let preview = try SettingsTransfer.preview(file, against: makeStore())
@@ -355,7 +355,7 @@ final class SettingsTransferTests: XCTestCase {
         Will change: Show in menu bar: Due today → Open tasks
         Will change: Selected list: list-primary → list-other
         Will change: Due date notifications: Off → On
-        Skipped: accounts (unknown section)
+        Skipped: window (unknown section)
         Skipped: app.fontSize (unknown setting)
         """)
     }

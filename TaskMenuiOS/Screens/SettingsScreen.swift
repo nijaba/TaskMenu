@@ -8,6 +8,8 @@ struct SettingsScreen: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var confirmsSignOut = false
     @State private var notificationsAreOff = false
+    @State private var importsSettings = false
+    @State private var transferStatus: String?
 
     var body: some View {
         NavigationStack {
@@ -26,7 +28,10 @@ struct SettingsScreen: View {
                     Toggle("Show notes under tasks", isOn: $state.notesPreviewEnabled)
                     Toggle("Format notes as Markdown", isOn: $state.markdownNotesEnabled)
                 }
-                if !state.isDemoMode { remindersSection }
+                if !state.isDemoMode {
+                    remindersSection
+                    transferSection
+                }
                 Section {
                     if !state.isDemoMode {
                         Button(state.hasMultipleAccounts ? "Sign Out of All Accounts" : "Sign Out", role: .destructive) {
@@ -59,10 +64,34 @@ struct SettingsScreen: View {
             }
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
+            .sheet(isPresented: $importsSettings) {
+                SettingsImportScreen(state: state) { transferStatus = $0 }
+            }
             .navigationDestination(for: String.self) { AccountScreen(state: state, accountID: $0) }
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
             }
+        }
+    }
+
+    private var transferSection: some View {
+        Section {
+            // Not a share sheet: it offers no Copy for text, and import pastes.
+            Button("Copy Settings") {
+                UIPasteboard.general.string = state.exportSettingsText()
+                transferStatus = "Settings copied. Paste them in TaskMenu on another device."
+            }
+            Button("Import Settings…") {
+                transferStatus = nil
+                importsSettings = true
+            }
+        } header: {
+            Text("Export and Import")
+        } footer: {
+            Text(transferStatus ?? """
+                Your saved views, account names and settings as text, to use on another device. \
+                Tasks and sign-ins are not included.
+                """)
         }
     }
 

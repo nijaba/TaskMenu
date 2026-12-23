@@ -5627,8 +5627,14 @@ extension AppState: SettingsTransferStore {
             windowKeepsOnTop: windowKeepsOnTop,
             globalShortcut: globalShortcut.map(GlobalShortcutSetting.shortcut) ?? GlobalShortcutSetting.none,
             windowEditorFraction: windowEditorFraction,
-            notesPreviewEnabled: notesPreviewEnabled
+            notesPreviewEnabled: notesPreviewEnabled,
+            markdownNotesEnabled: markdownNotesEnabled,
+            windowTextScale: windowTextScale
         )
+        if !isDemoMode {
+            settings.accounts = accountAppearances.isEmpty ? nil : accountAppearances
+            settings.views = savedViews.isEmpty ? nil : savedViews
+        }
         #if !APP_STORE_BUILD
         settings.automaticUpdateChecks = automaticUpdateChecksEnabled
         #endif
@@ -5646,6 +5652,13 @@ extension AppState: SettingsTransferStore {
         if let value = settings.windowKeepsOnTop { windowKeepsOnTop = value }
         if let value = settings.windowEditorFraction { windowEditorFraction = value }
         if let value = settings.notesPreviewEnabled { notesPreviewEnabled = value }
+        if let value = settings.markdownNotesEnabled { markdownNotesEnabled = value }
+        if let value = settings.windowTextScale { windowTextScale = value }
+        if let value = settings.accounts {
+            accountAppearances.merge(value) { $1 }
+            AccountAppearanceStore.save(accountAppearances, to: userDefaults)
+        }
+        for view in settings.views ?? [] { saveView(view) }
         switch settings.globalShortcut {
         case .none?: setGlobalShortcut(nil)
         case let .shortcut(shortcut)?: setGlobalShortcut(shortcut)
@@ -5665,6 +5678,21 @@ extension AppState: SettingsTransferStore {
     func exportSettingsJSON(now: Date = Date()) -> String {
         SettingsTransfer.exportJSON(currentAppSettings, now: now)
     }
+
+    /// The same as text, one setting per line (see `SettingsText`).
+    func exportSettingsText(now: Date = Date()) -> String {
+        SettingsText.export(currentAppSettings, names: settingsNames, now: now)
+    }
+
+    var settingsNames: SettingsNames {
+        SettingsNames(
+            listTitles: Dictionary(taskLists.map { ($0.id, $0.title) }) { $1 },
+            accountNames: Dictionary(accounts.map { ($0.id, $0.displayName) }) { $1 },
+            listAccounts: Dictionary(taskLists.compactMap { list in list.accountID.map { (list.id, $0) } }) { $1 }
+        )
+    }
+
+    var takesAccountsAndViews: Bool { !isDemoMode }
 
     func previewSettingsImport(_ text: String) throws -> SettingsImportPreview {
         try SettingsTransfer.preview(text, against: self)

@@ -163,6 +163,7 @@ targets:
       - path: TaskMenu/Models/PendingEditQueue.swift
       - path: TaskMenu/Models/SavedView.swift
       - path: TaskMenu/Models/SavedViewStore.swift
+      - path: TaskMenu/Models/SettingsText.swift
       - path: TaskMenu/Models/SettingsTransfer.swift
       - path: TaskMenu/Models/TaskItem.swift
       - path: TaskMenu/Models/TaskList.swift
@@ -358,6 +359,7 @@ targets:
       - path: TaskMenuTests/PendingEditStoreTests.swift
       - path: TaskMenuTests/SavedViewTests.swift
       - path: TaskMenuTests/SearchFilterTests.swift
+      - path: TaskMenuTests/SettingsTextTests.swift
       - path: TaskMenuTests/SideBySidePanesTests.swift
       - path: TaskMenuTests/SystemNetworkPathMonitorTests.swift
       - path: TaskMenuTests/TaskCacheStoreTests.swift
