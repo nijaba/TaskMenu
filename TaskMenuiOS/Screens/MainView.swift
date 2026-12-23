@@ -1,18 +1,27 @@
 import SwiftUI
 
-/// Lists, tasks and the open task side by side on iPad; on iPhone the same
-/// split view collapses to the lists screen, which pushes the other two.
+/// Lists, tasks and the open task, laid out as `MainLayout` says.
 struct MainView: View {
     let state: AppState
     let options: LaunchOptions
     let reminderTaps: ReminderTaps
     @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @Environment(\.scenePhase) private var scenePhase
     /// The highlighted list or view. Nil on iPhone while the lists screen shows.
     @State private var selection: Selection?
     @State private var selectedTaskID: String?
     @State private var showsSettings = false
     @State private var requested: Selection?
+    @State private var requestedTaskID: String?
     @State private var openTask = OpenTask()
+    @State private var hold = LayoutHold()
+    /// The layout on screen; nil until the first one is chosen.
+    @State private var heldLayout: MainLayout?
+    @State private var compactColumn = NavigationSplitViewColumn.sidebar
+    @State private var windowSize = CGSize.zero
+    @State private var columnVisibility = NavigationSplitViewVisibility.automatic
+    @AppStorage("showsTaskBelowList") private var showsDetailBelow = false
 
     init(state: AppState, options: LaunchOptions, reminderTaps: ReminderTaps) {
         self.state = state
@@ -22,45 +31,51 @@ struct MainView: View {
         _requested = State(initialValue: options.showsView
             ? .view(TestingWindowAccountProvider.seededView.id)
             : options.listID.map(Selection.list))
+        _requestedTaskID = State(initialValue: options.taskID)
     }
 
     var body: some View {
-        NavigationSplitView {
-            ListsScreen(
-                state: state,
-                selection: $selection,
-                showsSettings: $showsSettings,
-                // With no list to show, the task side has no status line.
-                showsStatus: sizeClass != .regular || state.selection == nil
-            )
-        } content: {
-            if state.selection != nil {
-                TaskListScreen(state: state, openTask: openTask, selectedTaskID: $selectedTaskID)
-            } else if !state.isOffline, state.isLoading || state.isShowingInitialTaskLoad {
-                ProgressView()
-            } else if state.taskLists.isEmpty, state.isOffline || state.errorMessage != nil {
-                // The sidebar, which says it too, is hidden in portrait.
-                CantLoadView(title: "Can't Load Your Lists") { await state.refreshEverything() }
-            } else {
-                ContentUnavailableView("No List Selected", systemImage: "list.bullet")
-            }
-        } detail: {
-            if let selectedTaskID, let (task, listID) = state.openTask(selectedTaskID) {
-                TaskDetailScreen(
-                    state: state, task: task, listID: listID, openTask: openTask, selectedTaskID: $selectedTaskID
-                )
-                .id(state.firstID(ofTask: selectedTaskID))
-            } else {
-                ContentUnavailableView("No Task Selected", systemImage: "checkmark.circle")
+        // A container of its own: on a `Group` the modifiers below would go to
+        // each layout, and a change of layout would close the open task.
+        ZStack {
+            switch layout {
+            case .stack: stack
+            case .pair: pair
+            case .panes: panes
             }
         }
+        .environment(hold)
+        // Without the keyboard, which would make a window look wide.
+        .background {
+            GeometryReader { proxy in
+                Color.clear.onChange(of: proxy.size, initial: true) { _, size in windowSize = size }
+            }
+            .ignoresSafeArea()
+        }
+        .onChange(of: hasRoomForSidebar, initial: true) { _, hasRoom in
+            columnVisibility = hasRoom ? .all : .detailOnly
+        }
+        .onChange(of: scenePhase) { _, phase in if phase != .active { openTask.save(in: state) } }
+        .onChange(of: fittingLayout, initial: true) { adoptLayout() }
+        .onChange(of: hold.isHeld) { adoptLayout() }
+        .onChange(of: selectedTaskID.map(state.firstID(ofTask:))) { _, id in openTask.close(allBut: id, in: state) }
+        .onDisappear { openTask.close(allBut: nil, in: state) }
         .sheet(isPresented: $showsSettings) { SettingsScreen(state: state) }
         // Signing out there counts what is not saved yet.
-        .onChange(of: showsSettings) { _, isShown in if isShown { openTask.save?() } }
+        .onChange(of: showsSettings) { _, isShown in if isShown { openTask.save(in: state) } }
         .onChange(of: selection) { previous, selection in
-            guard let selection else { return }
+            guard let selection else {
+                // Back at the lists, also in one step from an open task.
+                if layout == .stack { selectedTaskID = nil }
+                return
+            }
+            // It covers most of a list that has the open task beside it.
+            if layout == .panes, !hasRoomForSidebar, !(isUpright && showsDetailBelow) {
+                columnVisibility = .detailOnly
+            }
             guard selection != state.selection else {
                 if previous == nil { state.resetSearch() }
+                openRequestedTask()
                 return
             }
             selectedTaskID = nil
@@ -69,10 +84,12 @@ struct MainView: View {
         // The list on screen can go away (deleted elsewhere, account removed);
         // `AppState` then moves to another one.
         .onChange(of: state.selection, initial: true) { followSelection() }
-        .onChange(of: state.tasks) { followSelectedTask() }
+        .onChange(of: state.tasks) {
+            followSelectedTask()
+            openRequestedTask()
+        }
         // A view can hide the open task, so `tasks` alone is not enough.
         .onChange(of: selectedTaskID.flatMap { state.openTask($0)?.task.id }) { followSelectedTask() }
-        .onChange(of: sizeClass) { followSelection() }
         .onChange(of: state.taskLists, initial: true) {
             openRequested()
             openTappedReminder()
@@ -80,8 +97,127 @@ struct MainView: View {
         .onChange(of: reminderTaps.target) { openTappedReminder() }
     }
 
+    // MARK: - Layouts
+
+    /// Collapses to the lists screen, which pushes the other two.
+    private var stack: some View {
+        NavigationSplitView(preferredCompactColumn: $compactColumn) {
+            lists
+        } content: {
+            tasks()
+        } detail: {
+            detail()
+        }
+    }
+
+    /// Two of the three; opening a task moves on to the second two.
+    private var pair: some View {
+        let showsTask = selectedTaskID != nil && state.selection != nil
+        return GeometryReader { proxy in
+            HStack(spacing: 0) {
+                if !showsTask {
+                    NavigationStack { lists }
+                        .frame(width: proxy.size.width * 0.42)
+                        .transition(.move(edge: .leading))
+                    Divider().ignoresSafeArea()
+                }
+                NavigationStack {
+                    tasks(showLists: showsTask ? { selectedTaskID = nil } : nil)
+                }
+                if showsTask {
+                    Divider().ignoresSafeArea()
+                    NavigationStack { detail() }
+                        .frame(width: proxy.size.width * 0.54)
+                        .transition(.move(edge: .trailing))
+                }
+            }
+            .animation(.default, value: showsTask)
+        }
+    }
+
+    private static let sidebarWidth: CGFloat = 300
+
+    private var isUpright: Bool { windowSize.height > windowSize.width }
+
+    private var hasRoomForSidebar: Bool {
+        MainLayout.hasRoomForSidebar(in: windowSize, sidebarWidth: Self.sidebarWidth)
+    }
+
+    private var panes: some View {
+        // The open task has its own bar only outside the split view: inside,
+        // the bars of both panes become one.
+        TaskPanes(
+            isDetailBelow: isUpright && showsDetailBelow,
+            showsDetail: !(isUpright && showsDetailBelow) || selectedTaskID != nil,
+            sidebarWidth: hasRoomForSidebar && columnVisibility != .detailOnly ? Self.sidebarWidth : 0
+        ) {
+            NavigationSplitView(columnVisibility: $columnVisibility) {
+                lists.navigationSplitViewColumnWidth(Self.sidebarWidth)
+            } detail: {
+                tasks(bottomGap: isUpright && showsDetailBelow && selectedTaskID != nil ? 14 : 0)
+            }
+        } detail: {
+            NavigationStack { detail(isBelow: isUpright ? $showsDetailBelow : nil) }
+        }
+    }
+
+    private var lists: some View {
+        ListsScreen(
+            state: state,
+            selection: $selection,
+            showsSettings: $showsSettings,
+            // With no list to show, the task side has no status line.
+            showsStatus: layout == .stack || state.selection == nil
+        )
+    }
+
+    @ViewBuilder
+    private func tasks(showLists: (() -> Void)? = nil, bottomGap: CGFloat = 0) -> some View {
+        if state.selection != nil {
+            TaskListScreen(
+                state: state, openTask: openTask, selectedTaskID: $selectedTaskID,
+                showLists: showLists, bottomGap: bottomGap
+            )
+        } else if !state.isOffline, state.isLoading || state.isShowingInitialTaskLoad {
+            ProgressView()
+        } else if state.taskLists.isEmpty, state.isOffline || state.errorMessage != nil {
+            // The sidebar, which says it too, is hidden in portrait.
+            CantLoadView(title: "Can't Load Your Lists") { await state.refreshEverything() }
+        } else {
+            ContentUnavailableView("No List Selected", systemImage: "list.bullet")
+        }
+    }
+
+    @ViewBuilder
+    private func detail(isBelow: Binding<Bool>? = nil) -> some View {
+        if let selectedTaskID, let (task, listID) = state.openTask(selectedTaskID) {
+            let id = state.firstID(ofTask: selectedTaskID)
+            TaskDetailScreen(
+                state: state, task: task, listID: listID, selectedTaskID: $selectedTaskID,
+                draft: openTask.draft(id, task: task, listID: listID), isBelow: isBelow
+            )
+            .id(id)
+        } else {
+            ContentUnavailableView("No Task Selected", systemImage: "checkmark.circle")
+        }
+    }
+
+    private var fittingLayout: MainLayout { MainLayout(horizontal: sizeClass, vertical: verticalSizeClass) }
+
+    private var layout: MainLayout { heldLayout ?? fittingLayout }
+
+    private func adoptLayout() {
+        guard !hold.isHeld, heldLayout != fittingLayout else { return }
+        // The new stack opens on the screen that was in use.
+        compactColumn = selectedTaskID != nil ? .detail : selection != nil ? .content : .sidebar
+        heldLayout = fittingLayout
+        followSelection()
+    }
+
+    // MARK: - Following the selection
+
     private func followSelection() {
-        guard sizeClass == .regular || selection != nil else { return }
+        guard layout != .stack || selection != nil else { return }
         selection = state.selection
     }
 
@@ -98,7 +234,7 @@ struct MainView: View {
         guard let target = reminderTaps.target, !state.taskLists.isEmpty else { return }
         reminderTaps.target = nil
         guard state.taskLists.contains(where: { $0.id == target.listID }) else { return }
-        openTask.save?()
+        openTask.save(in: state)
         showsSettings = false
         let list = Selection.list(target.listID)
         // At once from the saved tasks. `AppState` goes first, so that
@@ -112,6 +248,12 @@ struct MainView: View {
             // Not known until now, unless the user went elsewhere meanwhile.
             if selection == list, selectedTaskID == nil { selectedTaskID = state.openTask(target.taskID)?.task.id }
         }
+    }
+
+    private func openRequestedTask() {
+        guard let id = requestedTaskID, requested == nil, state.openTask(id) != nil else { return }
+        requestedTaskID = nil
+        selectedTaskID = id
     }
 
     private func openRequested() {

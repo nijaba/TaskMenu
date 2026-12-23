@@ -77,11 +77,57 @@ final class TaskEditor {
     }
 }
 
-/// What the open task's screen has not saved yet. Other screens save it before
-/// they move or delete tasks, or sign out.
+/// What the open task's screen shows and has not saved yet. Kept outside the
+/// screen, which is built anew when the device turns.
+@MainActor
+@Observable
+final class TaskDraft {
+    let editor: TaskEditor
+    var newSubtask = ""
+    /// The notes as typed instead of formatted.
+    var editsNotes: Bool
+    fileprivate(set) var isClosed = false
+
+    init(task: TaskItem, listID: String) {
+        editor = TaskEditor(task: task, listID: listID)
+        // As on the Mac: notes open formatted, a task without any ready to type.
+        editsNotes = !editor.hasNotes
+    }
+
+    func save(in state: AppState) {
+        editor.save(in: state)
+        editor.addSubtask(newSubtask, in: state)
+        newSubtask = ""
+    }
+}
+
+/// The draft of the open task. Other screens save it before they move or
+/// delete tasks, or sign out.
 @MainActor
 final class OpenTask {
-    var save: (() -> Void)?
+    private var drafts: [String: TaskDraft] = [:]
+
+    /// The same one until `close`. `id` is the first ID the task had.
+    func draft(_ id: String, task: TaskItem, listID: String) -> TaskDraft {
+        if let draft = drafts[id] { return draft }
+        let draft = TaskDraft(task: task, listID: listID)
+        drafts[id] = draft
+        return draft
+    }
+
+    func save(in state: AppState) {
+        for draft in drafts.values { draft.save(in: state) }
+    }
+
+    /// Saves and forgets every task but the one open now.
+    func close(allBut id: String?, in state: AppState) {
+        let closed = drafts.filter { $0.key != id }
+        drafts = drafts.filter { $0.key == id }
+        for draft in closed.values {
+            draft.isClosed = true
+            draft.save(in: state)
+        }
+    }
 }
 
 extension AppState {

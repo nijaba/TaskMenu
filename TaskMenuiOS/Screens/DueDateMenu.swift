@@ -19,6 +19,7 @@ struct DueDateMenu<Label: View>: View {
         } label: {
             label
         }
+        .holdsLayout(while: picksDate)
         .sheet(isPresented: $picksDate) { DatePickerSheet(date: $date) }
     }
 }

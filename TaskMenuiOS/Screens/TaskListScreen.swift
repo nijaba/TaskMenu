@@ -5,6 +5,10 @@ struct TaskListScreen: View {
     @Bindable var state: AppState
     let openTask: OpenTask
     @Binding var selectedTaskID: String?
+    /// Set where the lists are one step back, on an iPhone on its side.
+    var showLists: (() -> Void)?
+    /// Keeps the button at the bottom off a divider below it.
+    var bottomGap: CGFloat = 0
     @AppStorage("showsCompletedTasks") private var listsShowCompleted = true
     @State private var addsTask = false
     @State private var taskToDelete: TaskItem?
@@ -37,6 +41,11 @@ struct TaskListScreen: View {
         .searchable(text: $state.searchText, prompt: view == nil ? "Search this list" : "Search this view")
         .navigationTitle(state.paneTitle(state.primaryPane))
         .toolbar {
+            if let showLists {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("Lists", systemImage: "chevron.backward", action: showLists)
+                }
+            }
             ToolbarItem(placement: .primaryAction) {
                 if let view {
                     ViewMenu(state: state, view: view)
@@ -59,14 +68,16 @@ struct TaskListScreen: View {
                 .disabled(state.listsForNewTask.isEmpty)
                 .padding(.trailing, 20)
             }
+            .padding(.bottom, bottomGap)
         }
+        .holdsLayout(while: addsTask || taskToDelete != nil)
         .sheet(isPresented: $addsTask) { NewTaskSheet(state: state) }
         .deleteConfirmation(
             of: taskToDelete,
             isPresented: Binding { taskToDelete != nil } set: { if !$0 { taskToDelete = nil } }
         ) { [taskToDelete] in
             guard let taskToDelete else { return }
-            openTask.save?()
+            openTask.save(in: state)
             await state.deleteTask(taskToDelete)
         }
     }
@@ -129,7 +140,7 @@ struct TaskListScreen: View {
             Menu("Move to List", systemImage: "list.bullet") {
                 ForEach(destinations) { list in
                     Button(list.title) {
-                        openTask.save?()
+                        openTask.save(in: state)
                         Task { await state.moveTask(task, toList: list.id) }
                     }
                 }

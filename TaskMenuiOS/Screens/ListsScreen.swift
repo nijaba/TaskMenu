@@ -53,6 +53,7 @@ struct ListsScreen: View {
             }
             if !state.taskLists.isEmpty { newListButton }
         }
+        .holdsLayout(while: addsView || addsList)
         .sheet(isPresented: $addsView) {
             ViewEditor(state: state, view: nil) { selection = .view($0.id) }
         }
