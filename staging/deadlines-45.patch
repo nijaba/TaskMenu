@@ -1,4 +1,4 @@
-From dc505bedfc7e5628ba63904c0be996e00ac6c4c6 Mon Sep 17 00:00:00 2001
+From ec67ec74a146d4cf523154317843e98bfa6599b7 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Wed, 23 Dec 2026 08:52:55 +0000
 Subject: [PATCH] Show and edit task deadlines (#45)
@@ -32,7 +32,7 @@ Claude-Session: https://claude.ai/code/session_01WBAuryq7UcZf5aukcSms5L
  create mode 100644 TaskMenuTests/TaskDeadlineTests.swift
 
 diff --git a/AGENTS.md b/AGENTS.md
-index 08dd1f0..bfc87e7 100644
+index 08dd1f0..523bffd 100644
 --- a/AGENTS.md
 +++ b/AGENTS.md
 @@ -78,7 +78,7 @@ Remember to always run the full UI verification loop first before working on any
@@ -40,7 +40,7 @@ index 08dd1f0..bfc87e7 100644
  
  - The task UI opens in a regular window (signed-in state, seeded fake tasks) instead of the menu bar popover.
 -- Seeded data covers four lists: "Seeded Tasks" (subtasks, completed section, delete target, a title and notes with clickable links, notes previews on a parent, a subtask and a completed task, and "Prepare launch review" with Markdown notes: heading, bold, checklist, code, link, quote), "Due Dates" (overdue/today/tomorrow/future due dates on parents and subtasks, plus standalone due-today (with a note long enough to truncate) and undated roots so "Sort by" → "Due date" visibly reorders it), "Long Subtasks" (a parent with 12 subtasks for scroll behavior), and "Empty List" (empty state). Switch lists with the picker at the top.
-+- Seeded data covers four lists: "Seeded Tasks" (subtasks, completed section, delete target, a title and notes with clickable links, notes previews on a parent, a subtask and a completed task, and "Prepare launch review" with Markdown notes: heading, bold, checklist, code, link, quote), "Due Dates" (overdue/today/tomorrow/future due dates on parents and subtasks, plus standalone due-today (with a note long enough to truncate, plus tasks with a later, tomorrow, today, passed and only deadline, and one that refuses a deadline the way Google does for repeating tasks) and undated roots so "Sort by" → "Due date" visibly reorders it), "Long Subtasks" (a parent with 12 subtasks for scroll behavior), and "Empty List" (empty state). Switch lists with the picker at the top.
++- Seeded data covers four lists: "Seeded Tasks" (subtasks, completed section, delete target, a title and notes with clickable links, notes previews on a parent, a subtask and a completed task, and "Prepare launch review" with Markdown notes: heading, bold, checklist, code, link, quote), "Due Dates" (overdue/today/tomorrow/future due dates on parents and subtasks, plus standalone due-today (with a note long enough to truncate) and undated roots so "Sort by" → "Due date" visibly reorders it; also rows with a later, tomorrow, today, passed or only a deadline, and one that refuses a deadline the way Google does on repeating tasks), "Long Subtasks" (a parent with 12 subtasks for scroll behavior), and "Empty List" (empty state). Switch lists with the picker at the top.
  - Adding `--signed-out` starts on the sign-in screen instead of a seeded signed-in state, which is how to reach the "Explore the Demo" button and exercise demo mode.
  - Adding `--demo` opens directly in demo mode on the realistic sample lists (Today/Work/Personal). This is the state the App Store preview sources are captured from.
  - Adding `--side-by-side` starts with the two-pane layout on; `--secondary-list <id>` picks the right pane's seeded list.
