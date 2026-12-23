@@ -117,6 +117,7 @@ xcodebuild test -project TaskMenu.xcodeproj -scheme TaskMenu \
 ```
 
 - Use `-only-testing:` for the nearest suite first.
+- `scripts/test_in_vm.sh` runs the same tests in a temporary virtual machine, off your screen (see `scripts/README.md`).
 - Mark test classes `@MainActor` when they touch `AppState`, `GoogleAuthService`, AppKit, or other main-actor helpers.
 - Keychain tests must use unique service names or the in-memory XCTest path to avoid cross-test contamination.
 - The default widget publisher isolation test must pass with signed and unsigned hosts; a resolved App Group identifier is valid, but the publisher's store must remain container-less under XCTest.
