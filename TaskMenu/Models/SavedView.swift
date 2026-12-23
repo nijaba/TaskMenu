@@ -259,9 +259,9 @@ enum SavedViewPresentation {
             parts.append("\(missingListCount) lists in this view no longer exist.")
         }
         if missingAccountCount == 1 {
-            parts.append("1 account in this view was removed.")
+            parts.append("1 account in this view is not signed in here.")
         } else if missingAccountCount > 1 {
-            parts.append("\(missingAccountCount) accounts in this view were removed.")
+            parts.append("\(missingAccountCount) accounts in this view are not signed in here.")
         }
         return parts.isEmpty ? nil : parts.joined(separator: " ")
     }
@@ -282,13 +282,20 @@ struct SavedViewDraft: Equatable {
     var isSortReversed: Bool
     var defaultListID: String?
     /// Accounts of the view with no lists right now (they have to sign in
-    /// again); kept as they are.
+    /// again, or only other devices have them); kept as they are.
     private let unloadedMembers: [SavedViewAccountMember]
+    /// Lists of the accounts here that this device doesn't know, which
+    /// another device may have just made; kept with their account.
+    private var unknownListIDs: [String?: [String]] = [:]
+    /// Accounts of which only unknown lists were in the view.
+    private var accountsWithOnlyUnknownLists: Set<String?> = []
     let taskLists: [TaskList]
     private(set) var wholeAccountIDs: Set<String?> = []
     private(set) var chosenListIDs: Set<String> = []
 
-    init(view: SavedView?, taskLists: [TaskList], knownAccountIDs: Set<String> = []) {
+    /// `isShared`: other devices use the view too, so what this one can't
+    /// show isn't gone and stays in it.
+    init(view: SavedView?, taskLists: [TaskList], knownAccountIDs: Set<String> = [], isShared: Bool = false) {
         name = view?.name ?? ""
         searchText = view?.searchText ?? ""
         showsCompleted = view?.showsCompleted ?? true
@@ -296,7 +303,7 @@ struct SavedViewDraft: Equatable {
         isSortReversed = view?.isSortReversed ?? false
         defaultListID = view?.defaultListID
         unloadedMembers = (view?.members ?? []).filter { member in
-            guard let accountID = member.accountID, knownAccountIDs.contains(accountID) else { return false }
+            guard let accountID = member.accountID, isShared || knownAccountIDs.contains(accountID) else { return false }
             return !taskLists.contains { $0.accountID == accountID }
         }
         self.taskLists = taskLists
@@ -306,7 +313,13 @@ struct SavedViewDraft: Equatable {
                 if member.includesAllLists {
                     wholeAccountIDs.insert(member.accountID)
                 } else {
-                    chosenListIDs.formUnion(member.listIDs.filter(known.contains))
+                    let shown = member.listIDs.filter(known.contains)
+                    chosenListIDs.formUnion(shown)
+                    let unknown = isShared ? member.listIDs.filter { !known.contains($0) } : []
+                    if !unknown.isEmpty {
+                        unknownListIDs[member.accountID] = unknown
+                        if shown.isEmpty { accountsWithOnlyUnknownLists.insert(member.accountID) }
+                    }
                 }
             }
         } else {
@@ -386,7 +399,11 @@ struct SavedViewDraft: Equatable {
 
     var canSave: Bool {
         !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            && !(chosenLists.isEmpty && unloadedMembers.isEmpty)
+            && !(chosenLists.isEmpty && unloadedMembers.isEmpty && accountsWithOnlyUnknownLists.isEmpty)
+    }
+
+    private var isDefaultUnknown: Bool {
+        defaultListID.map { id in unknownListIDs.values.contains { $0.contains(id) } } ?? false
     }
 
     /// The view as edited. Accounts and lists that are gone are dropped.
@@ -395,7 +412,11 @@ struct SavedViewDraft: Equatable {
             if wholeAccountIDs.contains(accountID) {
                 return SavedViewAccountMember(accountID: accountID, includesAllLists: true, listIDs: [])
             }
-            let listIDs = lists(of: accountID).map(\.id).filter(chosenListIDs.contains)
+            var listIDs = lists(of: accountID).map(\.id).filter(chosenListIDs.contains)
+            // Unticking all of an account's lists removes the account.
+            if !listIDs.isEmpty || accountsWithOnlyUnknownLists.contains(accountID) {
+                listIDs += unknownListIDs[accountID] ?? []
+            }
             guard !listIDs.isEmpty else { return nil }
             return SavedViewAccountMember(accountID: accountID, includesAllLists: false, listIDs: listIDs)
         }
@@ -407,7 +428,7 @@ struct SavedViewDraft: Equatable {
             showsCompleted: showsCompleted,
             sort: sort,
             // A default list that isn't loaded right now stays the default.
-            defaultListID: unloadedMembers.isEmpty || taskLists.contains { $0.id == defaultListID }
+            defaultListID: (unloadedMembers.isEmpty && !isDefaultUnknown) || taskLists.contains { $0.id == defaultListID }
                 ? resolvedDefaultListID : defaultListID,
             isSortReversed: isSortReversed
         )

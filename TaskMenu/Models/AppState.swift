@@ -183,6 +183,8 @@ final class AppState {
     private(set) var isDemoMode = false
 
     var taskLists: [TaskList] = []
+    /// Shares settings between devices through a hidden Google Tasks list.
+    let settingsSync: SettingsSync
     var hasCompletedInitialTaskLoad = false
     /// When the lists and tasks on screen came from the saved task cache
     /// (`TaskCacheStoring`) at launch: the time that snapshot was saved.
@@ -1424,8 +1426,10 @@ final class AppState {
         currentAppVersion: String = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.0",
         currentBuildCommit: String? = Bundle.main.infoDictionary?["GITCommitHash"] as? String,
         globalHotKeys: any GlobalHotKeyRegistering = UnavailableGlobalHotKeys(),
-        systemShortcuts: any SystemShortcutChecking = NoSystemShortcuts()
+        systemShortcuts: any SystemShortcutChecking = NoSystemShortcuts(),
+        settingsSync: SettingsSync? = nil
     ) {
+        self.settingsSync = settingsSync ?? SettingsSync(userDefaults: userDefaults, now: currentDate)
         self.globalHotKeys = globalHotKeys
         self.systemShortcuts = systemShortcuts
         self.authService = authService
@@ -1522,6 +1526,8 @@ final class AppState {
             self?.networkPathChanged(isSatisfied: isSatisfied)
         }
         assignMissingAccountAppearances()
+        self.settingsSync.host = self
+        self.settingsSync.watchSettings()
     }
 
     /// The session for `authService` followed by every other stored account,
@@ -1821,6 +1827,8 @@ final class AppState {
         for id in widgetCompletionIDs { takenWidgetCompletions[id] = nil }
         widgetPendingCompletions.remove(ids: widgetCompletionIDs)
 
+        // Before its look goes, or the other devices would lose it too.
+        settingsSync.accountRemoved(accountID)
         let session = accountSessions.remove(at: index)
         accountAppearances[accountID] = nil
         AccountAppearanceStore.save(accountAppearances, to: userDefaults)
@@ -2045,7 +2053,8 @@ final class AppState {
             do {
                 let fetched = try await session.api.listTaskLists()
                 guard isSignedIn else { return }
-                lists += fetched.map { list in
+                let shown = settingsSync.hidingSettingsLists(fetched, accountID: session.accountID)
+                lists += shown.map { list in
                     var list = list
                     list.accountID = session.accountID
                     return list
@@ -2119,6 +2128,7 @@ final class AppState {
     private func clearSignedInState(unsyncedEdits: UnsyncedEditsOnSignOut) {
         discardPendingMoves()
         stopMenuBarCountRefresh()
+        settingsSync.sessionEnded()
         isSignedIn = false
         googleAccountProfile = nil
         taskLists = []
@@ -2220,6 +2230,7 @@ final class AppState {
             // Discard the response when the user signed out during the fetch
             // so stale lists cannot repopulate signed-out state.
             guard isSignedIn else { return }
+            if !isDemoMode { lists = settingsSync.hidingSettingsLists(lists, accountID: session?.accountID) }
             if let accountID = session?.accountID {
                 for index in lists.indices {
                     lists[index].accountID = accountID
@@ -2385,7 +2396,7 @@ final class AppState {
         guard !isDisconnecting else { return nil }
         let pane = pane ?? primaryPane
         let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedTitle.isEmpty, isSignedIn else { return nil }
+        guard !trimmedTitle.isEmpty, isSignedIn, acceptsListTitle(trimmedTitle) else { return nil }
         // The account asked for, else the one the pane shows, else the first.
         let targetSession: GoogleAccountSession? = isDemoMode ? nil
             : accountID.flatMap { id in accountSessions.first { $0.accountID == id } }
@@ -2424,6 +2435,13 @@ final class AppState {
             handleError(error, session: targetSession)
             return nil
         }
+    }
+
+    /// A list with the settings list's name would be hidden.
+    private func acceptsListTitle(_ title: String) -> Bool {
+        guard !isDemoMode, SettingsSync.isReserved(title: title) else { return true }
+        errorMessage = "\u{201C}\(title)\u{201D} is the name of TaskMenu\u{2019}s own settings list. Choose another name."
+        return false
     }
 
     /// Adds a list with a temporary id, selects it in `pane`, and queues its
@@ -2498,7 +2516,8 @@ final class AppState {
               !trimmedTitle.isEmpty,
               !taskListIDsBeingDeleted.contains(listID),
               let current = taskLists.first(where: { $0.id == listID }),
-              current.title != trimmedTitle
+              current.title != trimmedTitle,
+              acceptsListTitle(trimmedTitle)
         else { return false }
         do {
             let renamed = try await api(forListID: listID).renameTaskList(listId: listID, title: trimmedTitle)
@@ -2759,6 +2778,7 @@ final class AppState {
     func refreshInBackground() async {
         guard isSignedIn, !isDemoMode else { return }
         if hasReplayableEdits { await syncPendingEdits() }
+        await settingsSync.sync()
         if await refreshMenuBarCounts(includingSelectedList: true), savedTasksDate != nil {
             savedTasksDate = currentDate()
         }
@@ -2787,6 +2807,8 @@ final class AppState {
     /// the server for every visible pane, one request per distinct list
     /// (concurrently when the panes show different lists).
     func refreshTasks() async {
+        // Beside the tasks, which don't wait for it.
+        settingsSync.syncSoon()
         // A fetch would otherwise overwrite the unsent order with Google's.
         await flushPendingMoves()
         for pane in visiblePanes where pane.selectedViewID != nil {
@@ -4093,7 +4115,9 @@ final class AppState {
                 taskCacheStore.clear(accountID: session.accountID)
                 continue
             }
-            let accountLists = snapshot.taskLists.map { list in
+            // A copy saved by a version that didn't hide the settings list.
+            let savedLists = settingsSync.hidingSettingsLists(snapshot.taskLists, accountID: session.accountID)
+            let accountLists = savedLists.map { list in
                 var list = list
                 list.accountID = session.accountID ?? list.accountID
                 return list
@@ -4336,6 +4360,7 @@ final class AppState {
         // A new path is worth a try even if the last request failed.
         lastRequestFailedOffline = false
         startPendingEditSync()
+        settingsSync.syncSoon()
     }
 
     /// Saves each account's edits and conflicts to its own file (named by
@@ -5733,5 +5758,26 @@ extension AppState: SettingsTransferStore {
         Task { [weak self] in
             await self?.refreshTasks(in: pane)
         }
+    }
+}
+
+// MARK: - Settings sync
+
+extension AppState: SettingsSyncHost {
+    var canReachGoogleForSettings: Bool {
+        isSignedIn && !isDemoMode && !isDisconnecting && isNetworkPathSatisfied
+    }
+
+    func settingsSyncAPI(forAccountID accountID: String) -> (any TasksAPIProtocol)? {
+        guard !isDemoMode else { return nil }
+        return accountSessions.first { $0.accountID == accountID && !$0.needsSignIn }?.api
+    }
+
+    /// The accounts that can hold the settings list. The one that already
+    /// has it comes first, else the default account.
+    var settingsSyncAccounts: [GoogleAccount] {
+        let usable = accounts.filter { $0.id != GoogleAccount.pendingID && !$0.needsSignIn }
+        let preferred = usable.first { settingsSync.foundLists[$0.id]?.isEmpty == false } ?? usable.first { $0.isDefault }
+        return (preferred.map { [$0] } ?? []) + usable.filter { $0.id != preferred?.id }
     }
 }

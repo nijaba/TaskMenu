@@ -15,7 +15,8 @@ struct ViewEditor: View {
         self.state = state
         viewID = view?.id
         let original = SavedViewDraft(
-            view: view, taskLists: state.taskLists, knownAccountIDs: Set(state.accounts.map(\.id))
+            view: view, taskLists: state.taskLists, knownAccountIDs: Set(state.accounts.map(\.id)),
+            isShared: state.settingsSync.isOn
         )
         self.onSave = onSave
         _original = State(initialValue: original)

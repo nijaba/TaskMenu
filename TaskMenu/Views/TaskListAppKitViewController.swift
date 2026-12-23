@@ -1498,6 +1498,7 @@ final class TaskListAppKitViewController: NSViewController {
             view: view,
             taskLists: appState.taskLists,
             accounts: appState.accounts,
+            isShared: appState.settingsSync.isOn,
             onSave: { [weak self] saved in
                 guard let self else { return }
                 let isNew = !appState.savedViews.contains { $0.id == saved.id }

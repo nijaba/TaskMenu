@@ -58,5 +58,5 @@ xcrun simctl launch <udid> dev.crazytan.TaskMenu.iOS --testing-window --accounts
 - `--list <id>` opens a seeded list (`seeded-list`, `seeded-due-dates`, `seeded-long-subtasks`, `seeded-empty`, `work-projects`, `work-team`).
 - `--task <id>` opens a task of that list, such as `markdown-task` in `seeded-list`.
 - `--view` adds the second account and opens a saved view across both.
-- `--settings` opens Settings. `--offline` makes every Google call fail; with one account the app opens on tasks saved 25 minutes ago. `--reminders` schedules real reminders for the sample tasks. `--conflict` ends on a change to review.
+- `--settings` opens Settings. `--settings-sync` joins settings shared by "another device", with one mistyped line, on two accounts. `--offline` makes every Google call fail; with one account the app opens on tasks saved 25 minutes ago. `--reminders` schedules real reminders for the sample tasks. `--conflict` ends on a change to review.
 - The widget shows the same sample tasks until the next launch without `--testing-window`. Ticking one there does not change the app's samples, except with `--widget-offline`: then the widget has no connection, and the app takes the tick over when it opens.

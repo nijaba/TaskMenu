@@ -89,7 +89,7 @@ final class SavedViewTests: XCTestCase {
         XCTAssertEqual(resolution.missingAccountCount, 1)
         XCTAssertEqual(
             resolution.note,
-            "1 list in this view no longer exists. 1 account in this view was removed."
+            "1 list in this view no longer exists. 1 account in this view is not signed in here."
         )
     }
 
@@ -101,7 +101,7 @@ final class SavedViewTests: XCTestCase {
         )
         XCTAssertEqual(
             SavedViewPresentation.note(missingListCount: 0, missingAccountCount: 2),
-            "2 accounts in this view were removed."
+            "2 accounts in this view are not signed in here."
         )
     }
 
@@ -302,6 +302,23 @@ final class SavedViewTests: XCTestCase {
         XCTAssertEqual(edited.members, view.members)
         let removed = SavedViewDraft(view: view, taskLists: lists).makeView(id: view.id)
         XCTAssertFalse(removed.members.contains(away))
+    }
+
+    /// With the settings sync on, another device may have what this one lacks.
+    func testEditingASharedViewKeepsWhatThisDeviceLacks() {
+        let away = SavedViewAccountMember(accountID: "elsewhere", includesAllLists: true, listIDs: [])
+        let view = SavedView(
+            id: UUID(), name: "Mine", members: [some(D.accountA, ["a1", "new"]), away],
+            searchText: "", showsCompleted: false, sort: .dueDate, defaultListID: "new"
+        )
+        var draft = SavedViewDraft(view: view, taskLists: lists, isShared: true)
+        draft.name = "Renamed"
+        let edited = draft.makeView(id: view.id)
+        XCTAssertEqual(edited.members, view.members)
+        XCTAssertEqual(edited.defaultListID, "new")
+
+        draft.setAccount(D.accountA, included: false)
+        XCTAssertEqual(draft.makeView(id: view.id).members, [away])
     }
 
     func testAListsRealIDReplacesItsTemporaryOne() {
