@@ -15,7 +15,7 @@ Sorting, reminders, the menu bar count and the widget still follow the due date.
 ## How it works
 
 - `TaskItem.deadline` is optional, so tasks saved for offline use by earlier versions still load.
-- The deadline is sent only when the user changed it (`updateTask(…, changesDeadline:)`), so other edits can't erase one set elsewhere. Clearing sends an empty object.
+- The deadline is sent only when the user changed it (`updateTask(…, changesDeadline:)`), so other edits can't erase one set elsewhere. Clearing sends `null`: Google also accepts an empty object, but then keeps the deadline.
 - The editor's Due date, Deadline and List rows are 28 pt tall instead of 34, so Delete Task stays in view with a three-line title.
 - The two date rows share one new class, `TaskDetailDateField`, instead of a second copy of the due-date code.
 
@@ -31,7 +31,8 @@ Sorting, reminders, the menu bar count and the widget still follow the due date.
 ## Testing
 
 - New `TaskDeadlineTests`: decoding and incomplete deadlines, the day staying the same across time zones, every row case, and the editor (untouched, set, cleared, refused, refused while moving to another list). `GoogleTasksAPIBehaviorTests` checks the request body.
-- Full suite: 984 tests, 978 passed, 6 skipped (need live Google credentials or a signed build), 0 failed. Debug and App Store builds pass.
+- Full suite: 985 tests, 979 passed, 6 skipped (need live Google credentials or a signed build), 0 failed. Debug and App Store builds pass.
+- Against the real Google Tasks API, on a test list: set, change, a title-only edit (the deadline stays) and clear, each confirmed by a separate read. That was done in my fork's build, which sends the same request.
 - Checked in the testing window in light and dark, including a three-line title with five subtasks and the error strip showing. The "Due Dates" list has new sample rows, one of which refuses a deadline.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
