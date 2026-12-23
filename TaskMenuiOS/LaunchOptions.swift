@@ -25,6 +25,8 @@ struct LaunchOptions: Equatable {
     var opensSettings = false
     /// `--list <id>`: opens that seeded list once the lists have loaded.
     var listID: String?
+    /// `--task <id>`: opens that task of the list.
+    var taskID: String?
 
     static let unitTestHost = LaunchOptions(isTesting: true, isSignedOut: true)
 }
@@ -46,5 +48,6 @@ extension LaunchOptions {
         hasTwoAccounts = showsView || value(of: "--accounts") == "2"
         opensSettings = arguments.contains("--settings")
         listID = value(of: "--list")
+        taskID = value(of: "--task")
     }
 }

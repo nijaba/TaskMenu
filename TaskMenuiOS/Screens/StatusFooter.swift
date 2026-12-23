@@ -39,6 +39,7 @@ struct StatusFooter: View {
         .background(.regularMaterial, in: .rect(cornerRadius: 20))
         .padding(.horizontal, 20)
         .padding(.bottom, 8)
+        .holdsLayout(while: conflict != nil)
         .modifier(ConflictReview(state: state, conflict: $conflict))
     }
 }

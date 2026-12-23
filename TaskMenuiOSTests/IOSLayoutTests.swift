@@ -1,0 +1,112 @@
+import SwiftUI
+import XCTest
+@testable import TaskMenu
+
+final class MainLayoutTests: XCTestCase {
+    func testEachDeviceGetsItsLayout() {
+        XCTAssertEqual(MainLayout(horizontal: .compact, vertical: .regular), .stack, "iPhone upright, narrow iPad window")
+        XCTAssertEqual(MainLayout(horizontal: .compact, vertical: .compact), .pair, "iPhone on its side")
+        XCTAssertEqual(MainLayout(horizontal: .regular, vertical: .compact), .pair, "large iPhone on its side")
+        XCTAssertEqual(MainLayout(horizontal: .regular, vertical: .regular), .panes, "iPad")
+    }
+
+    func testDraggingTheDividerKeepsBothPanesUsable() {
+        let split = PaneSplit(length: 1000, minFirst: 280, minSecond: 320)
+        XCTAssertEqual(split.share(from: 0.4, draggedBy: 100), 0.5, accuracy: 0.001)
+        XCTAssertEqual(split.share(from: 0.4, draggedBy: -900), 0.28, accuracy: 0.001)
+        XCTAssertEqual(split.share(from: 0.4, draggedBy: 900), 0.68, accuracy: 0.001)
+    }
+
+    /// The share kept from a wide window can be too much for a narrow one.
+    func testADragStartsWhereTheDividerIs() {
+        let split = PaneSplit(length: 800, minFirst: 280, minSecond: 320)
+        XCTAssertEqual(split.firstLength(0.68), 480)
+        XCTAssertEqual(split.share(from: 0.68, draggedBy: -80), 0.5, accuracy: 0.001)
+    }
+
+    func testTheSidebarNeedsRoomBesideBothPanes() {
+        func hasRoom(_ width: CGFloat, _ height: CGFloat) -> Bool {
+            MainLayout.hasRoomForSidebar(in: CGSize(width: width, height: height), sidebarWidth: 300)
+        }
+        XCTAssertTrue(hasRoom(1180, 820))
+        XCTAssertFalse(hasRoom(820, 1180), "upright")
+        XCTAssertFalse(hasRoom(750, 650), "a small window")
+        XCTAssertFalse(hasRoom(1024, 1366), "upright, also when wide")
+    }
+
+    func testWithoutRoomForBothMinimumsThePanesShrinkAlike() {
+        let split = PaneSplit(length: 300, minFirst: 280, minSecond: 320)
+        XCTAssertEqual(split.firstLength(0.9), 140)
+        XCTAssertEqual(PaneSplit(length: 0, minFirst: 280, minSecond: 320).firstLength(0.5), 0)
+    }
+
+    @MainActor
+    func testTheLayoutWaitsForEverySheet() {
+        let hold = LayoutHold()
+        let first = UUID(), second = UUID()
+        hold.set(true, for: first)
+        hold.set(true, for: second)
+        hold.set(false, for: first)
+        XCTAssertTrue(hold.isHeld)
+        hold.set(false, for: second)
+        XCTAssertFalse(hold.isHeld)
+    }
+}
+
+/// What is typed in the open task when the device turns or it is closed.
+@MainActor
+final class OpenTaskTests: XCTestCase {
+    private var state: AppState!
+    private let listID = "seeded-list"
+
+    override func setUp() async throws {
+        state = AppStateFactory.testing(LaunchOptions(isTesting: true))
+        await state.loadTaskLists()
+    }
+
+    private func task(_ id: String) throws -> TaskItem {
+        try XCTUnwrap(state.tasks(in: listID).first { $0.id == id })
+    }
+
+    func testTheDraftStaysWhileTheTaskIsOpen() throws {
+        let openTask = OpenTask()
+        let task = try task("active-standalone")
+        let draft = openTask.draft(task.id, task: task, listID: listID)
+        draft.editor.title = "Typed"
+        draft.newSubtask = "Half a subt"
+
+        openTask.close(allBut: task.id, in: state)
+
+        XCTAssertTrue(openTask.draft(task.id, task: task, listID: listID) === draft)
+        XCTAssertEqual(draft.newSubtask, "Half a subt")
+        XCTAssertEqual(try self.task(task.id).title, task.title, "not saved yet")
+    }
+
+    func testClosingTheTaskSavesItOnce() throws {
+        let openTask = OpenTask()
+        let task = try task("active-standalone")
+        let draft = openTask.draft(task.id, task: task, listID: listID)
+        draft.editor.title = "Typed"
+        draft.newSubtask = "New subtask"
+
+        openTask.close(allBut: nil, in: state)
+        openTask.save(in: state)
+
+        XCTAssertEqual(try self.task(task.id).title, "Typed")
+        XCTAssertEqual(state.tasks(in: listID).filter { $0.title == "New subtask" }.count, 1)
+        XCTAssertTrue(draft.isClosed)
+        XCTAssertFalse(openTask.draft(task.id, task: task, listID: listID) === draft)
+    }
+
+    func testOpeningAnotherTaskSavesTheFirst() throws {
+        let openTask = OpenTask()
+        let first = try task("active-standalone"), second = try task("active-parent")
+        openTask.draft(first.id, task: first, listID: listID).editor.title = "Typed"
+        let draft = openTask.draft(second.id, task: second, listID: listID)
+
+        openTask.close(allBut: second.id, in: state)
+
+        XCTAssertEqual(try task(first.id).title, "Typed")
+        XCTAssertTrue(openTask.draft(second.id, task: second, listID: listID) === draft)
+    }
+}
