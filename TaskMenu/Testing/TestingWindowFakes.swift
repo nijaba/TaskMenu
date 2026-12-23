@@ -47,7 +47,7 @@ final class TestingWindowKeychainService: KeychainServiceProtocol, @unchecked Se
 /// Google.
 @MainActor
 final class TestingWindowAccountProvider: GoogleAccountProviding {
-    static let firstAccountID = "testing-account-1"
+    nonisolated static let firstAccountID = "testing-account-1"
     static let secondAccountID = "testing-account-2"
     static let thirdAccountID = "testing-account-3"
 
@@ -107,7 +107,8 @@ actor TestingWindowTasksAPI: TasksAPIProtocol {
     /// `secondAccount` seeds the other fake account of `--accounts 2`
     /// instead, with list IDs of its own; `thirdAccount` the one Add Account
     /// adds there.
-    init(secondAccount: Bool = false, thirdAccount: Bool = false) {
+    /// `syncedSettings` adds the settings list another device made (`--settings-sync`).
+    init(secondAccount: Bool = false, thirdAccount: Bool = false, syncedSettings: Bool = false) {
         if thirdAccount {
             lists = [TaskList(id: "personal-home", title: "Home", selfLink: nil, updated: nil)]
         } else if secondAccount {
@@ -117,6 +118,34 @@ actor TestingWindowTasksAPI: TasksAPIProtocol {
             ]
         }
         tasksByListID = Self.seededTasksByListID(secondAccount: secondAccount, thirdAccount: thirdAccount)
+        if syncedSettings {
+            lists.append(TaskList(id: Self.syncedSettingsListID, title: SettingsTransfer.formatName, selfLink: nil, updated: nil))
+            tasksByListID[Self.syncedSettingsListID] = Self.syncedSettings
+        }
+    }
+
+    private static let syncedSettingsListID = "seeded-settings"
+
+    /// With one mistake, so Settings shows how it is reported.
+    private static let syncedSettings: [TaskItem] = [
+        ("all", "Settings for all devices", "Show notes in the task list: off\nFormat notes as Markdown: perhaps"),
+        ("accounts", "Accounts", """
+        Account: \(TestingWindowAccountProvider.firstAccountID)
+        Name: Home
+        Color: #30D158
+        Icon: house
+        """),
+        ("view", "View: From another device", """
+        View: From another device
+        ID: 5EEDED00-0000-4000-8000-000000000002
+        Sort: Due date
+        List: Due Dates (id seeded-due-dates, account \(TestingWindowAccountProvider.firstAccountID))
+        """)
+    ].map { id, title, notes in
+        TaskItem(
+            id: "seeded-settings-\(id)", title: title, notes: notes, status: .needsAction, due: nil,
+            selfLink: nil, parent: nil, position: nil, updated: nil
+        )
     }
 
     /// The seeded tasks, also used by `--offline` to fill the saved task cache.

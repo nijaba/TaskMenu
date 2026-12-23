@@ -85,6 +85,10 @@ private final class SettingsViewController: NSViewController {
     /// The page's scroll view, replaced on every render; read before each
     /// rebuild to carry the scroll position over.
     private weak var scrollView: NSScrollView?
+    private let syncObserver = TaskMenuAppStateObserver()
+    /// Rebuilt alone when a sync starts or ends: a whole new page would take
+    /// the keyboard from an account's name field.
+    private let syncSection = NSStackView()
 
     #if !APP_STORE_BUILD
     private let coffeeURL = URL(string: "https://buymeacoffee.com/crazytan")!
@@ -123,6 +127,17 @@ private final class SettingsViewController: NSViewController {
         super.viewDidLoad()
         render()
         observeAppState()
+        syncObserver.observe { [sync = appState.settingsSync] in
+            _ = sync.record
+            _ = sync.isSyncing
+            _ = sync.problem
+            _ = sync.deleteError
+            _ = sync.mistakes
+            _ = sync.note
+            _ = sync.foundLists
+        } onChange: { [weak self] in
+            self?.renderSyncSection()
+        }
         refreshAccountProfile()
     }
 
@@ -252,6 +267,10 @@ private final class SettingsViewController: NSViewController {
         stack.addArrangedSubview(preferencesSection())
         stack.addArrangedSubview(updatesSection())
         stack.addArrangedSubview(accountSection())
+        if !appState.settingsSyncAccounts.isEmpty || appState.settingsSync.isOn {
+            renderSyncSection()
+            stack.addArrangedSubview(syncSection)
+        }
         #if !APP_STORE_BUILD
         stack.addArrangedSubview(communitySection())
         #endif
@@ -385,6 +404,79 @@ private final class SettingsViewController: NSViewController {
         container.addSubview(stack)
         TaskMenuAppKit.pin(stack, to: container, insets: NSEdgeInsets(top: 8, left: 12, bottom: 8, right: 12))
         return container
+    }
+
+    /// The settings sync: a switch, the account that holds the list when
+    /// there are several, how it is going, and deleting the list.
+    private func renderSyncSection() {
+        syncSection.orientation = .vertical
+        syncSection.alignment = .leading
+        syncSection.translatesAutoresizingMaskIntoConstraints = false
+        syncSection.arrangedSubviews.forEach { $0.removeFromSuperview() }
+
+        let sync = appState.settingsSync
+        let accounts = appState.settingsSyncAccounts
+        var rows = [
+            switchRow(title: "Sync settings between devices", isOn: sync.isOn) { [appState] isOn in
+                if isOn, let account = appState.settingsSyncAccounts.first {
+                    appState.settingsSync.turnOn(accountID: account.id)
+                } else {
+                    appState.settingsSync.turnOff()
+                }
+            }
+        ]
+        if sync.isOn, accounts.count > 1 {
+            rows.append(popUpRow(
+                title: "Keep them in",
+                options: accounts.map(\.displayName),
+                selectedIndex: accounts.firstIndex { $0.id == sync.accountID } ?? -1,
+                onChange: { index in
+                    guard accounts.indices.contains(index) else { return }
+                    sync.turnOn(accountID: accounts[index].id)
+                }
+            ))
+        }
+        let status = verticalStack(spacing: 4)
+        for (text, color) in [
+            (SettingsSyncPresentation.status(of: sync), NSColor.secondaryLabelColor),
+            (SettingsSyncPresentation.mistakes(of: sync), NSColor.systemRed)
+        ] {
+            guard let text else { continue }
+            let line = label(text, font: .callout, color: color, lines: 0)
+            line.preferredMaxLayoutWidth = SettingsLayout.contentWidth - 24
+            status.addArrangedSubview(line)
+        }
+        for account in accounts where SettingsSyncPresentation.canDeleteList(of: account.id, in: sync) {
+            let name = accounts.count > 1 ? " from \(account.displayName)" : ""
+            let button = actionButton(title: "Delete Synced Settings\(name)…", role: .destructive) { [weak self] _ in
+                self?.confirmDeleteSettingsList(accountID: account.id)
+            }
+            button.controlSize = .small
+            status.addArrangedSubview(button)
+        }
+        let container = NSView()
+        container.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(status)
+        TaskMenuAppKit.pin(status, to: container, insets: NSEdgeInsets(top: 8, left: 12, bottom: 8, right: 12))
+        rows.append(container)
+        syncSection.addArrangedSubview(section("Settings Sync", views: [groupBox(rows: rows)]))
+    }
+
+    private func confirmDeleteSettingsList(accountID: String) {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = SettingsSyncPresentation.deleteQuestion
+        alert.informativeText = SettingsSyncPresentation.deleteExplanation
+        alert.addButton(withTitle: "Delete")
+        alert.addButton(withTitle: "Cancel")
+        let delete: () -> Void = { [appState] in
+            Task { await appState.settingsSync.deleteList(accountID: accountID) }
+        }
+        if let window = view.window {
+            alert.beginSheetModal(for: window) { if $0 == .alertFirstButtonReturn { delete() } }
+        } else if alert.runModal() == .alertFirstButtonReturn {
+            delete()
+        }
     }
 
     private func exportSettings() {

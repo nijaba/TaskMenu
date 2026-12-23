@@ -1,0 +1,484 @@
+import CryptoKit
+import Foundation
+
+// What the settings sync compares and writes: the shared settings as single
+// values, the tasks ("pages") of the Google Tasks list that hold them, and
+// the merge of what this device last synced, what it has now and what the
+// list says. Pure logic: no network and no app state; `SettingsSync` runs it.
+
+/// Each shared setting under its key ("setting/windowKeepsOnTop",
+/// "account/<ID>/color", "view/<UUID>") as text two devices can compare.
+typealias SettingsSyncValues = [String: String]
+
+/// One task of the settings list.
+enum SettingsSyncPage: Hashable, Sendable {
+    case allDevices
+    case macs
+    case accounts
+    case view(UUID)
+
+    static let allDevicesKeys = ["notesPreviewEnabled", "markdownNotesEnabled"]
+    static let macKeys = [
+        "menuBarCounter", "reduceTransparency", "windowKeepsOnTop", "windowTextScale", "globalShortcut",
+        "automaticUpdateChecks"
+    ]
+
+    /// The page holding the value with that key.
+    init?(key: String) {
+        let parts = key.split(separator: "/", maxSplits: 1).map(String.init)
+        guard parts.count == 2 else { return nil }
+        switch parts[0] {
+        case "setting" where Self.allDevicesKeys.contains(parts[1]): self = .allDevices
+        case "setting" where Self.macKeys.contains(parts[1]): self = .macs
+        case "account": self = .accounts
+        case "view":
+            guard let id = UUID(uuidString: parts[1]) else { return nil }
+            self = .view(id)
+        default: return nil
+        }
+    }
+
+    /// Stable name, for what this device remembers about the page.
+    var id: String {
+        switch self {
+        case .allDevices: "all"
+        case .macs: "macs"
+        case .accounts: "accounts"
+        case .view(let id): "view/\(id.uuidString)"
+        }
+    }
+
+    /// The task's title; a view's is `View: <name>`.
+    var title: String {
+        switch self {
+        case .allDevices: "Settings for all devices"
+        case .macs: "Settings for Macs"
+        case .accounts: "Accounts"
+        case .view: "View"
+        }
+    }
+
+    /// Pages are written in this order; Google puts a new task on top.
+    var order: Int {
+        switch self {
+        case .view: 0
+        case .accounts: 1
+        case .macs: 2
+        case .allDevices: 3
+        }
+    }
+
+    fileprivate var settingKeys: [String] {
+        switch self {
+        case .allDevices: Self.allDevicesKeys
+        case .macs: Self.macKeys
+        case .accounts, .view: []
+        }
+    }
+}
+
+extension SettingsText {
+    // MARK: Settings as single values
+
+    /// The shared part of `settings`. A setting this build doesn't have is
+    /// left out, which leaves other devices' value alone.
+    static func syncValues(of settings: AppSettings, includingMacs: Bool) -> SettingsSyncValues {
+        let settings = settings.forTransfer
+        var values = SettingsSyncValues()
+        let keys = SettingsSyncPage.allDevicesKeys + (includingMacs ? SettingsSyncPage.macKeys : [])
+        for field in fields where keys.contains(field.key) {
+            values["setting/\(field.key)"] = field.write(settings, SettingsNames())
+        }
+        for (id, look) in settings.accounts ?? [:] {
+            values["account/\(id)/name"] = look.shortName ?? ""
+            values["account/\(id)/color"] = look.colorHex
+            values["account/\(id)/icon"] = AccountIcon.resolved(look.iconName)
+        }
+        for view in settings.views ?? [] {
+            values["view/\(view.id.uuidString)"] = encoded(view)
+        }
+        return values
+    }
+
+    static func settings(from values: SettingsSyncValues) -> AppSettings {
+        var settings = AppSettings()
+        var accounts: [String: AccountAppearance] = [:]
+        for (key, value) in values.sorted(by: { $0.key < $1.key }) {
+            switch SettingsSyncPage(key: key) {
+            case .allDevices, .macs:
+                _ = fields.first { "setting/\($0.key)" == key }?.read(value, &settings)
+            case .accounts:
+                let id = accountID(ofKey: key)
+                guard accounts[id] == nil, let color = values["account/\(id)/color"] else { continue }
+                let icon = values["account/\(id)/icon"]
+                accounts[id] = AccountAppearance(
+                    colorHex: color,
+                    shortName: values["account/\(id)/name"].flatMap(AccountShortName.normalized),
+                    iconName: icon == AccountIcon.defaultName ? nil : icon
+                )
+            case .view:
+                if let view = view(from: value) { settings.views = (settings.views ?? []) + [view] }
+            case nil:
+                break
+            }
+        }
+        settings.accounts = accounts.isEmpty ? nil : accounts
+        return settings
+    }
+
+    static func view(from value: String) -> SavedView? {
+        try? JSONDecoder().decode(SavedView.self, from: Data(value.utf8))
+    }
+
+    static func encoded(_ view: SavedView) -> String? {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        return (try? encoder.encode(view)).map { String(decoding: $0, as: UTF8.self) }
+    }
+
+    /// The ID in "account/<ID>/name"; IDs may hold a slash themselves.
+    fileprivate static func accountID(ofKey key: String) -> String {
+        let withoutField = key.lastIndex(of: "/").map { key[..<$0] } ?? key[...]
+        return String(withoutField.dropFirst("account/".count))
+    }
+}
+
+/// The settings list as read from Google.
+struct SettingsSyncRemote {
+    /// Only what could be read: a missing or mistyped line has no value.
+    var values = SettingsSyncValues()
+    var pages: [SettingsSyncPage: TaskItem] = [:]
+    /// Tasks that repeat another one's page, as two devices that start
+    /// together make them; the lowest task ID counts on every device.
+    var repeated: [(page: SettingsSyncPage, task: TaskItem, isSame: Bool)] = []
+    /// View pages without a readable `ID:` line; it is added.
+    var pagesWithoutID: Set<SettingsSyncPage> = []
+    /// Lines nobody could read, for Settings.
+    var mistakes: [String] = []
+
+    /// `lastGood` supplies what a view's or account's lines leave out.
+    init(
+        tasks: [TaskItem],
+        pageTaskIDs: [String: String],
+        lastGood: SettingsSyncValues,
+        names: SettingsNames,
+        includingMacs: Bool
+    ) {
+        let current = SettingsText.settings(from: lastGood)
+        for task in tasks.sorted(by: { $0.id < $1.id }) {
+            let notes = task.notes ?? ""
+            guard let (page, hasID) = Self.page(of: task, notes: notes, pageTaskIDs: pageTaskIDs),
+                  page != .macs || includingMacs
+            else { continue }
+            let (read, skipped) = Self.read(notes, page: page, current: current, names: names, lastGood: lastGood)
+            if pages[page] != nil {
+                let isSame = read.allSatisfy { values[$0.key] == $0.value }
+                repeated.append((page, task, isSame))
+                if case .view = page, !isSame {
+                    mistakes.append("\(Self.title(of: task)): same ID as another view (remove its ID line to keep both)")
+                }
+                continue
+            }
+            pages[page] = task
+            values.merge(read) { $1 }
+            if !hasID { pagesWithoutID.insert(page) }
+            mistakes += skipped.map { "\(Self.title(of: task)), \($0)" }
+        }
+    }
+
+    private static func title(of task: TaskItem) -> String {
+        SettingsText.quoted(task.title)
+    }
+
+    /// What a task holds: a view if its notes say so, else what this device
+    /// knows it as, its title, or the settings in it. Nil for a task someone
+    /// else put in the list, which is left alone.
+    private static func page(
+        of task: TaskItem, notes: String, pageTaskIDs: [String: String]
+    ) -> (SettingsSyncPage, hasID: Bool)? {
+        let lines = SettingsSyncNotes.lines(of: notes)
+        let known = pageTaskIDs.first { $0.value == task.id }?.key
+        let knownView = known.flatMap(SettingsSyncPage.init(key:))
+        if knownView != nil || lines.contains(where: { SettingsSyncNotes.name(of: $0) == "view" }) {
+            let id = lines.first { SettingsSyncNotes.name(of: $0) == "id" }
+                .flatMap { UUID(uuidString: SettingsText.unquoted(SettingsSyncNotes.value(of: $0))) }
+            if let id { return (.view(id), true) }
+            return (knownView ?? .view(stableID(for: task.id)), false)
+        }
+        let pages: [SettingsSyncPage] = [.allDevices, .macs, .accounts]
+        if let page = pages.first(where: { $0.id == known }) { return (page, true) }
+        if let page = pages.first(where: { SettingsText.folded($0.title) == SettingsText.folded(task.title) }) {
+            return (page, true)
+        }
+        let names = Set(lines.compactMap(SettingsSyncNotes.name(of:)))
+        if names.contains("account") { return (.accounts, true) }
+        return pages.first { page in
+            SettingsText.fields.contains { page.settingKeys.contains($0.key) && names.contains(SettingsText.folded($0.name)) }
+        }.map { ($0, true) }
+    }
+
+    /// The same on every device, so two that see a new view written by hand
+    /// at the same time don't make it two views.
+    private static func stableID(for taskID: String) -> UUID {
+        let hash = Array(SHA256.hash(data: Data(taskID.utf8)))
+        return UUID(uuid: (
+            hash[0], hash[1], hash[2], hash[3], hash[4], hash[5], hash[6], hash[7],
+            hash[8], hash[9], hash[10], hash[11], hash[12], hash[13], hash[14], hash[15]
+        ))
+    }
+
+    private static func read(
+        _ notes: String, page: SettingsSyncPage, current: AppSettings, names: SettingsNames, lastGood: SettingsSyncValues
+    ) -> (SettingsSyncValues, skipped: [String]) {
+        var viewID: UUID?
+        if case .view(let id) = page { viewID = id }
+        var (settings, skipped) = SettingsText.parsePage(
+            notes, keys: Set(page.settingKeys), current: current, names: names, viewID: viewID
+        )
+        guard let viewID else {
+            settings.views = nil
+            if page != .accounts { settings.accounts = nil }
+            return (SettingsText.syncValues(of: settings, includingMacs: true), skipped)
+        }
+        let key = "view/\(viewID.uuidString)"
+        if (settings.views ?? []).count > 1 { skipped.append("only one view per task is read") }
+        let value = SettingsText.syncValues(of: AppSettings(views: settings.views), includingMacs: false)[key]
+        guard let value = value ?? lastGood[key] else { return ([:], skipped) }
+        if settings.views == nil, !SettingsSyncNotes.lines(of: notes).contains(where: { SettingsSyncNotes.name(of: $0) == "view" }) {
+            skipped = ["its \u{201C}View: name\u{201D} line is missing"]
+        }
+        return ([key: value], skipped)
+    }
+}
+
+/// What to change here and in Google so both hold the same.
+struct SettingsSyncMerge {
+    /// Values this device takes from the list.
+    var toApply = SettingsSyncValues()
+    var viewsToDelete: [UUID] = []
+    /// Values the list takes from this device.
+    var toWrite = SettingsSyncValues()
+    /// Views deleted here, whose tasks go.
+    var pagesToDelete: [SettingsSyncPage] = []
+    /// Values both already hold, or will once `toApply` is applied.
+    var settled = SettingsSyncValues()
+    /// Views gone on both sides.
+    var forgotten: [String] = []
+
+    /// - `base`: what this device last synced; empty when it joins, and the
+    ///   list then wins where both have a value.
+    /// - `refused`: values this device kept although the list says otherwise
+    ///   (a shortcut another app holds); not changes made here.
+    init(base: SettingsSyncValues, local: SettingsSyncValues, remote: SettingsSyncRemote, refused: SettingsSyncValues) {
+        for key in Set(base.keys).union(local.keys).union(remote.values.keys) {
+            guard let page = SettingsSyncPage(key: key) else { continue }
+            let old = base[key], mine = local[key], theirs = remote.values[key]
+            let isKept = mine != nil && refused[key] == mine
+            let changedHere = mine != old && !isKept
+            let merged: String?
+
+            if case .view(let id) = page {
+                let hasPage = remote.pages[page] != nil
+                if old == nil {
+                    merged = theirs ?? mine
+                } else if mine == nil {
+                    // Deleted here, unless it was changed elsewhere since.
+                    merged = theirs == old ? nil : theirs
+                } else if !hasPage {
+                    // Deleted elsewhere, unless it was changed here since.
+                    merged = changedHere ? mine : nil
+                } else {
+                    merged = !changedHere ? theirs : theirs == old ? mine : Self.bothChanges(old, mine, theirs)
+                }
+                guard let merged else {
+                    if mine != nil { viewsToDelete.append(id) }
+                    if hasPage { pagesToDelete.append(page) } else { forgotten.append(key) }
+                    continue
+                }
+                if merged != mine { toApply[key] = merged }
+                if merged != theirs { toWrite[key] = merged } else { settled[key] = merged }
+                continue
+            }
+
+            // An account's look is kept for when the account is added here;
+            // any other value this build lacks is not its business.
+            guard mine != nil || page == .accounts else { continue }
+            if old == nil || mine == nil {
+                merged = theirs ?? old ?? mine
+            } else {
+                merged = changedHere ? mine : theirs ?? old
+            }
+            guard let merged else { continue }
+            if merged != mine, !(isKept && merged == old) { toApply[key] = merged }
+            // A line that is missing or mistyped stays so until its setting
+            // changes here; a device that joins doesn't fill it in, which
+            // would change the setting on the others.
+            let isLeftAlone = theirs == nil && remote.pages[page] != nil
+                && (merged == old || (old == nil && page != .accounts))
+            if merged != theirs, !isLeftAlone { toWrite[key] = merged } else { settled[key] = merged }
+        }
+    }
+}
+
+extension SettingsSyncMerge {
+    /// A view changed here and elsewhere: each part changed here, over what
+    /// the list has.
+    private static func bothChanges(_ old: String?, _ mine: String?, _ theirs: String?) -> String? {
+        guard let old = old.flatMap(SettingsText.view(from:)), let mine = mine.flatMap(SettingsText.view(from:)),
+              var merged = theirs.flatMap(SettingsText.view(from:))
+        else { return mine }
+        func take<Value: Equatable>(_ part: WritableKeyPath<SavedView, Value>) {
+            if mine[keyPath: part] != old[keyPath: part] { merged[keyPath: part] = mine[keyPath: part] }
+        }
+        take(\.name)
+        take(\.members)
+        take(\.searchText)
+        take(\.showsCompleted)
+        take(\.sort)
+        take(\.isSortReversed)
+        take(\.defaultListID)
+        return SettingsText.encoded(merged)
+    }
+}
+
+/// The notes of a settings task, changed line by line so that what people
+/// typed around a setting stays as it is.
+enum SettingsSyncNotes {
+    /// Google's limit for a task's notes.
+    static let maxLength = 8192
+
+    static func lines(of notes: String) -> [String] {
+        notes.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).map(String.init)
+    }
+
+    /// The part before the colon, folded; nil without one.
+    static func name(of line: String) -> String? {
+        line.firstIndex(of: ":").map { SettingsText.folded(String(line[..<$0])) }
+    }
+
+    static func value(of line: String) -> String {
+        line.firstIndex(of: ":")
+            .map { line[line.index(after: $0)...].trimmingCharacters(in: .whitespaces) } ?? ""
+    }
+
+    /// `page`'s title and notes with `changes` in them, or nil when they
+    /// don't fit a task. `read` is what the list has now.
+    static func write(
+        _ changes: SettingsSyncValues, to page: SettingsSyncPage, existing: TaskItem?, read: SettingsSyncValues,
+        names: SettingsNames
+    ) -> (title: String, notes: String)? {
+        var lines = Self.lines(of: existing?.notes ?? "")
+        var title = existing?.title ?? page.title
+        switch page {
+        case .allDevices, .macs:
+            for field in SettingsText.fields {
+                guard let value = changes["setting/\(field.key)"] else { continue }
+                set(field.name, value, in: &lines, range: lines.indices)
+            }
+        case .accounts:
+            for key in changes.keys.sorted(by: Self.accountOrder) {
+                guard let value = changes[key], let field = key.split(separator: "/").last else { continue }
+                let id = SettingsText.accountID(ofKey: key)
+                if block(ofAccount: id, in: lines) == nil {
+                    while lines.last?.trimmingCharacters(in: .whitespaces).isEmpty == true { lines.removeLast() }
+                    lines += (lines.isEmpty ? [] : [""]) + ["Account: \(id)"]
+                }
+                guard let range = block(ofAccount: id, in: lines) else { continue }
+                set(field.capitalized, value, in: &lines, range: range)
+            }
+        case .view(let id):
+            guard let value = changes["view/\(id.uuidString)"], let view = SettingsText.view(from: value) else { return nil }
+            title = "View: \(String(view.name.prefix(200)))"
+            if let before = read["view/\(id.uuidString)"].flatMap(SettingsText.view(from:)),
+               lines.contains(where: { name(of: $0) == "view" }) {
+                changeLines(from: before, to: view, names: names, in: &lines)
+                if length(lines) <= maxLength { break }
+            }
+            // Lines of a newer version stay, after the ones known here.
+            let unknown = lines.filter { line in
+                !line.trimmingCharacters(in: .whitespaces).isEmpty && !viewLines.contains(name(of: line) ?? "")
+            }
+            // List titles are only for people: long ones make room for lists.
+            for limit in [40, 12, 0] {
+                var short = names
+                short.listTitles = names.listTitles.mapValues { limit == 0 ? "List" : String($0.prefix(limit)) }
+                lines = SettingsText.lines(of: view, names: short) + unknown
+                if length(lines) <= maxLength { break }
+            }
+        }
+        guard length(lines) <= maxLength else { return nil }
+        return (title, joined(lines))
+    }
+
+    /// Changes only the lines of what differs, so a mistyped line, or a
+    /// newer version's value, stays until its own setting changes.
+    private static func changeLines(
+        from before: SavedView, to view: SavedView, names: SettingsNames, in lines: inout [String]
+    ) {
+        var names = names
+        names.listTitles = names.listTitles.mapValues { String($0.prefix(40)) }
+        let isList = { (line: String) in ["list", "all lists of account"].contains(name(of: line)) }
+        let old = SettingsText.lines(of: before, names: names), new = SettingsText.lines(of: view, names: names)
+        for line in new where !isList(line) && !old.contains(line) {
+            set(String(line.prefix { $0 != ":" }), value(of: line), in: &lines, range: lines.indices)
+        }
+        guard before.members != view.members else { return }
+        let start = lines.firstIndex(where: isList)
+        lines.removeAll(where: isList)
+        lines.insert(contentsOf: new.filter(isList), at: start ?? lines.endIndex)
+    }
+
+    /// The notes of a view written by hand, with its ID.
+    static func addingID(_ id: UUID, to notes: String) -> String {
+        var lines = Self.lines(of: notes)
+        let viewLine = lines.firstIndex { name(of: $0) == "view" }
+        if let index = lines.firstIndex(where: { name(of: $0) == "id" }) {
+            lines[index] = "ID: \(id.uuidString)"
+        } else {
+            lines.insert("ID: \(id.uuidString)", at: viewLine.map { $0 + 1 } ?? 0)
+        }
+        return joined(lines)
+    }
+
+    private static let viewLines: Set<String> = [
+        "view", "id", "sort", "reverse order", "show completed", "search", "list", "all lists of account",
+        "new tasks go to"
+    ]
+
+    private static func joined(_ lines: [String]) -> String {
+        lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static func length(_ lines: [String]) -> Int { joined(lines).utf16.count }
+
+    /// By account, then name, color, icon.
+    private static func accountOrder(_ a: String, _ b: String) -> Bool {
+        let fields = ["name", "color", "icon"]
+        let first = SettingsText.accountID(ofKey: a), second = SettingsText.accountID(ofKey: b)
+        if first != second { return first < second }
+        let rank = { (key: String) in fields.firstIndex { key.hasSuffix("/" + $0) } ?? 0 }
+        return rank(a) < rank(b)
+    }
+
+    /// Replaces the line that counts (the last with that name) or adds one.
+    private static func set(_ name: String, _ value: String, in lines: inout [String], range: Range<Int>) {
+        let line = "\(name): \(value)".trimmingCharacters(in: .whitespaces)
+        let isSame = { (other: String) in
+            let found = Self.name(of: other)
+            return found == SettingsText.folded(name) || (name == "Color" && found == "colour")
+        }
+        if let index = range.last(where: { isSame(lines[$0]) }) {
+            lines[index] = line
+            return
+        }
+        let last = range.last { !lines[$0].trimmingCharacters(in: .whitespaces).isEmpty }
+        lines.insert(line, at: last.map { $0 + 1 } ?? range.lowerBound)
+    }
+
+    /// The lines of an account, its `Account:` line included.
+    private static func block(ofAccount id: String, in lines: [String]) -> Range<Int>? {
+        guard let start = lines.lastIndex(where: { name(of: $0) == "account" && SettingsText.unquoted(value(of: $0)) == id }) else { return nil }
+        let end = lines[(start + 1)...].firstIndex { name(of: $0) == "account" } ?? lines.endIndex
+        return start..<end
+    }
+}

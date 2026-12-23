@@ -62,7 +62,7 @@ enum SettingsText {
             .joined(separator: "\n\n")
     }
 
-    private static func lines(of view: SavedView, names: SettingsNames) -> [String] {
+    static func lines(of view: SavedView, names: SettingsNames) -> [String] {
         var lines = [
             "View: \(oneLine(view.name))",
             "ID: \(view.id.uuidString)",
@@ -124,6 +124,23 @@ enum SettingsText {
         return SettingsImport(version: version, app: reader.settings, skipped: skipped)
     }
 
+    /// Reads one task of the synced settings list: the same lines without the
+    /// heading, counted from the first. Only settings whose key is in `keys`
+    /// belong there. `viewID` is for a view written without its ID line.
+    static func parsePage(
+        _ text: String, keys: Set<String>, current: AppSettings, names: SettingsNames, viewID: UUID?
+    ) -> (settings: AppSettings, skipped: [String]) {
+        var reader = Reader(current: current, names: names)
+        reader.hasHeader = true
+        reader.pageKeys = keys
+        reader.pageViewID = viewID
+        for (index, line) in text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).enumerated() {
+            reader.read(line.trimmingCharacters(in: .whitespaces), number: index + 1)
+        }
+        reader.finishBlock()
+        return (reader.settings, reader.skipped)
+    }
+
     private struct Reader {
         private enum Block {
             case settings
@@ -148,7 +165,10 @@ enum SettingsText {
         var settings = AppSettings()
         var version: Int?
         var skipped: [String] = []
-        private var hasHeader = false
+        var hasHeader = false
+        /// Set for a task of the synced settings list, which only holds these.
+        var pageKeys: Set<String>?
+        var pageViewID: UUID?
         private var block = Block.settings
 
         init(current: AppSettings, names: SettingsNames) {
@@ -173,7 +193,7 @@ enum SettingsText {
             switch key {
             case "account":
                 finishBlock()
-                startAccount(value, number: number)
+                startAccount(unquoted(value), number: number)
                 return
             case "view":
                 finishBlock()
@@ -228,6 +248,11 @@ enum SettingsText {
                 guard let field = SettingsText.fields.first(where: { folded($0.name) == key }) else {
                     return .unknown
                 }
+                if let pageKeys {
+                    guard pageKeys.contains(field.key) else { return .unknown }
+                    // Another device uses it; nothing is wrong with the line.
+                    if SettingsTransfer.unavailableNote(field.key) != nil { return .read }
+                }
                 if let note = SettingsTransfer.unavailableNote(field.key) { return .note(note) }
                 return field.read(value, &settings) ? .read : .invalid
             }
@@ -266,7 +291,7 @@ enum SettingsText {
         private func readView(_ key: String, _ value: String, into view: inout ViewBlock) -> LineResult {
             switch key {
             case "id":
-                guard let id = UUID(uuidString: value) else { return .invalid }
+                guard let id = UUID(uuidString: unquoted(value)) else { return .invalid }
                 view.id = id
             case "sort":
                 guard let sort = SavedViewSort.allCases.first(where: { folded($0.displayName) == folded(value) })
@@ -281,6 +306,7 @@ enum SettingsText {
             case "search":
                 view.changes.append { $0.searchText = value }
             case "all lists of account":
+                let value = unquoted(value)
                 let isNone = folded(value) == "none"
                 guard isNone || SettingsTransfer.identifier(value) != nil else { return .invalid }
                 let accountID = isNone ? nil : value
@@ -322,7 +348,8 @@ enum SettingsText {
             case let .view(block):
                 let known = (settings.views ?? []) + (current.views ?? [])
                 // A block written without its ID means the view of that name.
-                let existing = block.id.map { id in known.first { $0.id == id } }
+                let blockID = block.id ?? pageViewID
+                let existing = blockID.map { id in known.first { $0.id == id } }
                     ?? known.first { $0.name == block.name }
                     ?? known.first { folded($0.name) == folded(block.name) }
                 guard existing != nil || !block.members.isEmpty else {
@@ -330,7 +357,7 @@ enum SettingsText {
                     return
                 }
                 var view = existing ?? SavedView(
-                    id: block.id ?? UUID(), name: block.name, members: [], searchText: "",
+                    id: blockID ?? UUID(), name: block.name, members: [], searchText: "",
                     showsCompleted: false, sort: .dueDate, defaultListID: nil
                 )
                 view.name = block.name
@@ -424,7 +451,7 @@ enum SettingsText {
         Field(key: key, name: name, write: { settings, _ in
             get(settings).map { "\(Int(($0 * 100).rounded()))%" }
         }, read: { value, settings in
-            let digits = value.replacingOccurrences(of: "%", with: "").trimmingCharacters(in: .whitespaces)
+            let digits = unquoted(value).replacingOccurrences(of: "%", with: "").trimmingCharacters(in: .whitespaces)
             guard let number = Double(digits), let scale = valid(number / 100) else { return false }
             set(&settings, scale)
             return true
@@ -457,22 +484,28 @@ enum SettingsText {
         }
     }
 
+    /// Phones put curly quotes around things by themselves.
+    static func unquoted(_ text: String) -> String {
+        text.trimmingCharacters(in: CharacterSet(charactersIn: "\"'\u{201C}\u{201D}\u{2018}\u{2019}").union(.whitespaces))
+    }
+
     /// Lowercased with single spaces and without surrounding quotes, straight
     /// or curly.
-    private static func folded(_ text: String) -> String {
-        text.trimmingCharacters(in: CharacterSet(charactersIn: "\"'\u{201C}\u{201D}\u{2018}\u{2019}").union(.whitespaces))
+    static func folded(_ text: String) -> String {
+        unquoted(text)
             .lowercased()
             .split(whereSeparator: \.isWhitespace)
             .joined(separator: " ")
     }
 
-    private static func quoted(_ text: String) -> String {
+    static func quoted(_ text: String) -> String {
         "\u{201C}\(text.count > 40 ? String(text.prefix(40)) + "…" : text)\u{201D}"
     }
 
     /// Reads the IDs at the end of "Groceries (id abc, account 123)"; the
     /// title is only there to be read by people.
     private static func listReference(_ value: String) -> (id: String, accountID: String?)? {
+        let value = unquoted(value)
         guard value.hasSuffix(")"), let open = value.range(of: "(id ", options: [.backwards, .caseInsensitive])
         else { return nil }
         let parts = value[open.upperBound...].dropLast().components(separatedBy: ",")
@@ -497,6 +530,7 @@ enum SettingsText {
 
     private static func shortcut(from value: String) -> GlobalShortcutSetting? {
         if folded(value) == "none" { return GlobalShortcutSetting.none }
+        let value = unquoted(value)
         guard value.hasSuffix(")"), let open = value.range(of: "(key ", options: [.backwards, .caseInsensitive]),
               let keyCode = Int(value[open.upperBound...].dropLast().trimmingCharacters(in: .whitespaces))
         else { return nil }

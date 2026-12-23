@@ -227,6 +227,9 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
         // minutes ago, with every Google call failing as if there were no
         // connection, so the offline launch can be seen and captured.
         let isOffline = !isCapture && arguments.contains("--offline")
+        // `--settings-sync`: two accounts, joining the settings another
+        // device shares, with one line nobody can read.
+        let syncsSettings = !isCapture && !isOffline && arguments.contains("--settings-sync")
         // `--offline-queue` loads the seeded lists, then cuts the fake network
         // and makes three edits, so the queued-changes strip shows; the
         // window's Go Online button replays them with a visible delay.
@@ -258,12 +261,13 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
         let legacyKeychain = TestingWindowKeychainService()
         let api: any TasksAPIProtocol = isCapture
             ? DemoTasksAPI()
-            : (queueAPI ?? (isOffline ? OfflineTestingWindowTasksAPI() as any TasksAPIProtocol : TestingWindowTasksAPI()))
+            : (queueAPI ?? (isOffline ? OfflineTestingWindowTasksAPI()
+                as any TasksAPIProtocol : TestingWindowTasksAPI(syncedSettings: syncsSettings)))
         // `--accounts 2`: two fake signed-in accounts with lists of their own.
         // `--view` seeds a saved view across both fake accounts, so it
         // brings the second account with it.
         let seedsView = arguments.contains("--view")
-        let seedsTwoAccounts = (TaskMenuApp.testingAccountCount(arguments: arguments) == 2 || seedsView)
+        let seedsTwoAccounts = (TaskMenuApp.testingAccountCount(arguments: arguments) == 2 || seedsView || syncsSettings)
             && !isCapture
             && !arguments.contains("--signed-out")
             && !arguments.contains("--demo")
@@ -407,6 +411,9 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
         state.googleAccountProfile = GoogleAccountProfile(
             email: isCapture ? "you@example.com" : "testing-window@example.com"
         )
+        if syncsSettings, accountProvider != nil {
+            state.settingsSync.turnOn(accountID: TestingWindowAccountProvider.firstAccountID)
+        }
         if isOffline {
             // `init` restores only for a session that was already signed in.
             state.restoreSavedTasks()

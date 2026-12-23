@@ -24,6 +24,9 @@ struct LaunchOptions: Equatable {
     var hasTwoAccounts = false
     /// `--view`: two accounts, on a saved view across them.
     var showsView = false
+    /// `--settings-sync`: two accounts, joining the settings another device
+    /// shares, with one line nobody can read.
+    var syncsSettings = false
     /// `--settings`: opens Settings.
     var opensSettings = false
     /// `--list <id>`: opens that seeded list once the lists have loaded.
@@ -49,7 +52,8 @@ extension LaunchOptions {
         hasConflict = arguments.contains("--conflict")
         hasReminders = arguments.contains("--reminders")
         showsView = arguments.contains("--view")
-        hasTwoAccounts = showsView || value(of: "--accounts") == "2"
+        syncsSettings = arguments.contains("--settings-sync")
+        hasTwoAccounts = showsView || syncsSettings || value(of: "--accounts") == "2"
         opensSettings = arguments.contains("--settings")
         listID = value(of: "--list")
         taskID = value(of: "--task")

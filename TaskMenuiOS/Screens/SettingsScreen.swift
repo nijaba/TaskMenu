@@ -10,6 +10,7 @@ struct SettingsScreen: View {
     @State private var notificationsAreOff = false
     @State private var importsSettings = false
     @State private var transferStatus: String?
+    @State private var accountOfListToDelete: String?
 
     var body: some View {
         NavigationStack {
@@ -30,6 +31,7 @@ struct SettingsScreen: View {
                 }
                 if !state.isDemoMode {
                     remindersSection
+                    if !state.settingsSyncAccounts.isEmpty || state.settingsSync.isOn { syncSection }
                     transferSection
                 }
                 Section {
@@ -71,6 +73,56 @@ struct SettingsScreen: View {
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
             }
+        }
+    }
+
+    private var syncSection: some View {
+        let sync = state.settingsSync
+        let accounts = state.settingsSyncAccounts
+        return Section {
+            Toggle("Sync settings between devices", isOn: Binding {
+                sync.isOn
+            } set: { isOn in
+                if isOn, let account = accounts.first {
+                    sync.turnOn(accountID: account.id)
+                } else {
+                    sync.turnOff()
+                }
+            })
+            if sync.isOn, accounts.count > 1 {
+                Picker("Keep them in", selection: Binding {
+                    sync.accountID ?? ""
+                } set: {
+                    sync.turnOn(accountID: $0)
+                }) {
+                    ForEach(accounts) { Text($0.displayName).tag($0.id) }
+                }
+            }
+            ForEach(accounts.filter { SettingsSyncPresentation.canDeleteList(of: $0.id, in: sync) }) { account in
+                Button(
+                    accounts.count > 1 ? "Delete Synced Settings from \(account.displayName)" : "Delete Synced Settings",
+                    role: .destructive
+                ) { accountOfListToDelete = account.id }
+            }
+        } header: {
+            Text("Settings Sync")
+        } footer: {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(SettingsSyncPresentation.status(of: sync))
+                if let mistakes = SettingsSyncPresentation.mistakes(of: sync) {
+                    Text(mistakes).foregroundStyle(.red)
+                }
+            }
+        }
+        .confirmationDialog(
+            SettingsSyncPresentation.deleteQuestion,
+            isPresented: Binding { accountOfListToDelete != nil } set: { if !$0 { accountOfListToDelete = nil } },
+            titleVisibility: .visible,
+            presenting: accountOfListToDelete
+        ) { accountID in
+            Button("Delete", role: .destructive) { Task { await sync.deleteList(accountID: accountID) } }
+        } message: { _ in
+            Text(SettingsSyncPresentation.deleteExplanation)
         }
     }
 

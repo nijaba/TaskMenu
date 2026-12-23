@@ -1,0 +1,1007 @@
+@testable import TaskMenu
+import XCTest
+
+/// Google Tasks for the settings sync: one account that several devices
+/// use, answering 404 for what is gone.
+actor SettingsCloud: TasksAPIProtocol {
+    private(set) var lists = [TaskList(id: "a-default", title: "My Tasks", selfLink: nil, updated: nil)]
+    private var tasks: [String: [TaskItem]] = ["a-default": []]
+    private(set) var writes: [String] = []
+    private var nextID = 0
+    private var isOffline = false
+    private var writesLeft: Int?
+
+    func setOffline(_ value: Bool) { isOffline = value }
+    /// The connection drops after that many more writes.
+    func dropConnection(afterWrites count: Int?) { writesLeft = count }
+    func forgetWrites() { writes = [] }
+
+    private(set) var reads = 0
+    /// Requests wait until `resume()`.
+    private var isPaused = false
+    private var waiting: [CheckedContinuation<Void, Never>] = []
+    var isHoldingARequest: Bool { !waiting.isEmpty }
+    func pause() { isPaused = true }
+    func resume() {
+        isPaused = false
+        waiting.forEach { $0.resume() }
+        waiting = []
+    }
+    private func hold() async {
+        if isPaused { await withCheckedContinuation { waiting.append($0) } }
+    }
+    /// The next listings lack this task, as when Google lags.
+    private var unlisted: (title: String, times: Int)?
+    func leaveOut(_ title: String, times: Int) { unlisted = (title, times) }
+
+    private func read() throws {
+        reads += 1
+        if isOffline { throw APIError.networkError(URLError(.notConnectedToInternet)) }
+    }
+
+    private func write(_ name: String) throws {
+        try read()
+        if let left = writesLeft {
+            guard left > 0 else { throw APIError.networkError(URLError(.networkConnectionLost)) }
+            writesLeft = left - 1
+        }
+        writes.append(name)
+    }
+
+    private func newID(_ kind: String) -> String {
+        nextID += 1
+        return String(format: "%@-%03d", kind, nextID)
+    }
+
+    // By hand, in Google's own app.
+    var settingsLists: [TaskList] { lists.filter { $0.title == "TaskMenu settings" } }
+    var settingsTasks: [TaskItem] { settingsLists.first.flatMap { tasks[$0.id] } ?? [] }
+
+    func notes(_ title: String) -> String? { settingsTasks.first { $0.title == title }?.notes }
+
+    func edit(_ title: String, _ change: @Sendable (inout TaskItem) -> Void) {
+        guard let list = settingsLists.first?.id, let index = tasks[list]?.firstIndex(where: { $0.title == title })
+        else { return XCTFail("No task \(title)") }
+        change(&tasks[list]![index])
+    }
+
+    func replace(_ text: String, with new: String, in title: String) {
+        edit(title) { $0.notes = $0.notes?.replacingOccurrences(of: text, with: new) }
+    }
+
+    func remove(_ title: String) {
+        guard let list = settingsLists.first?.id else { return }
+        tasks[list]?.removeAll { $0.title == title }
+    }
+
+    func add(_ title: String, notes: String, id: String? = nil) {
+        guard let list = settingsLists.first?.id else { return }
+        tasks[list]?.insert(Self.task(id ?? newID("hand"), title, notes), at: 0)
+    }
+
+    func removeSettingsList() {
+        for list in settingsLists { tasks[list.id] = nil }
+        lists.removeAll { $0.title == "TaskMenu settings" }
+    }
+
+    func addList(_ id: String, title: String) {
+        lists.append(TaskList(id: id, title: title, selfLink: nil, updated: nil))
+        tasks[id] = []
+    }
+
+    func renameSettingsList(to title: String) {
+        guard let index = lists.firstIndex(where: { $0.title == "TaskMenu settings" }) else { return }
+        lists[index].title = title
+    }
+
+    private static func task(_ id: String, _ title: String, _ notes: String?) -> TaskItem {
+        TaskItem(
+            id: id, title: title, notes: notes, status: .needsAction, due: nil,
+            selfLink: nil, parent: nil, position: nil, updated: nil
+        )
+    }
+
+    // Google's side.
+    func listTaskLists() async throws -> [TaskList] {
+        try read()
+        return lists
+    }
+
+    func createTaskList(title: String) async throws -> TaskList {
+        try write("createList")
+        let list = TaskList(id: newID("list"), title: title, selfLink: nil, updated: nil)
+        lists.append(list)
+        tasks[list.id] = []
+        return list
+    }
+
+    func renameTaskList(listId: String, title: String) async throws -> TaskList {
+        try write("renameList")
+        guard let index = lists.firstIndex(where: { $0.id == listId }) else { throw APIError.serverError(404, nil) }
+        lists[index].title = title
+        return lists[index]
+    }
+
+    func deleteTaskList(listId: String) async throws {
+        try write("deleteList")
+        guard tasks[listId] != nil else { throw APIError.serverError(404, nil) }
+        lists.removeAll { $0.id == listId }
+        tasks[listId] = nil
+    }
+
+    func listTasks(listId: String, showCompleted: Bool, showHidden: Bool) async throws -> [TaskItem] {
+        try read()
+        guard let found = tasks[listId] else { throw APIError.serverError(404, nil) }
+        if let (title, times) = unlisted, times > 0, listId != "a-default" {
+            unlisted = (title, times - 1)
+            return found.filter { $0.title != title }
+        }
+        return found
+    }
+
+    func createTask(listId: String, title: String, notes: String?, due: String?, parentId: String?) async throws -> TaskItem {
+        await hold()
+        try write("create \(title)")
+        guard tasks[listId] != nil else { throw APIError.serverError(404, nil) }
+        XCTAssertLessThanOrEqual(notes?.utf16.count ?? 0, 8192)
+        let task = Self.task(newID("task"), title, notes)
+        tasks[listId]?.insert(task, at: 0)
+        return task
+    }
+
+    func updateTask(listId: String, taskId: String, task: TaskItem) async throws -> TaskItem {
+        try write("update \(task.title)")
+        guard let index = tasks[listId]?.firstIndex(where: { $0.id == taskId }) else { throw APIError.serverError(404, nil) }
+        XCTAssertLessThanOrEqual(task.notes?.utf16.count ?? 0, 8192)
+        tasks[listId]?[index] = task
+        return task
+    }
+
+    func deleteTask(listId: String, taskId: String) async throws {
+        try write("delete")
+        guard tasks[listId]?.contains(where: { $0.id == taskId }) == true else { throw APIError.serverError(404, nil) }
+        tasks[listId]?.removeAll { $0.id == taskId }
+    }
+
+    func moveTask(
+        listId: String, taskId: String, parentId: String?, previousTaskId: String?, destinationListId: String?
+    ) async throws -> TaskItem {
+        throw APIError.serverError(500, nil)
+    }
+}
+
+/// One device's settings, and its sync.
+@MainActor
+private final class Device: SettingsSyncHost {
+    var settings = AppSettings(
+        menuBarCounter: .off, dueDateNotifications: true, reduceTransparency: false, windowKeepsOnTop: true,
+        globalShortcut: GlobalShortcutSetting.none, notesPreviewEnabled: true, markdownNotesEnabled: true,
+        windowTextScale: 1
+    )
+    var settingsNames = SettingsNames()
+    var canReachGoogleForSettings = true
+    var hasAccount = true
+    /// Refuses every shortcut, as when another app holds it.
+    var refusesShortcuts = false
+    private(set) var appliedCount = 0
+    let sync: SettingsSync
+    private let cloud: SettingsCloud
+    private let suiteName = "SettingsSyncTests.\(UUID().uuidString)"
+
+    init(_ cloud: SettingsCloud, isMac: Bool = SettingsSync.isMac) {
+        self.cloud = cloud
+        sync = SettingsSync(
+            userDefaults: UserDefaults(suiteName: suiteName)!, saveDelay: .seconds(60), secondLookDelay: .zero, includesMacs: isMac,
+            now: { Date(timeIntervalSince1970: 1_800_000_000) }
+        )
+        sync.host = self
+    }
+
+    deinit { UserDefaults().removePersistentDomain(forName: suiteName) }
+
+    var currentAppSettings: AppSettings { settings }
+
+    func settingsSyncAPI(forAccountID accountID: String) -> (any TasksAPIProtocol)? { hasAccount ? cloud : nil }
+
+    func applyAppSettings(_ new: AppSettings) {
+        appliedCount += 1
+        for field in SettingsText.fields where !(field.key == "globalShortcut" && refusesShortcuts) {
+            if let value = field.write(new, SettingsNames()) { _ = field.read(value, &settings) }
+        }
+        settings.accounts = (settings.accounts ?? [:]).merging(new.accounts ?? [:]) { $1 }
+        for view in new.views ?? [] { save(view) }
+    }
+
+    func deleteView(_ id: UUID) { settings.views?.removeAll { $0.id == id } }
+
+    func save(_ view: SavedView) {
+        var views = settings.views ?? []
+        if let index = views.firstIndex(where: { $0.id == view.id }) { views[index] = view } else { views.append(view) }
+        settings.views = views
+    }
+
+    func change(_ name: String, _ change: (inout SavedView) -> Void) {
+        guard var view = view(name) else { return XCTFail("No view \(name)") }
+        change(&view)
+        save(view)
+    }
+
+    func view(_ name: String) -> SavedView? { settings.views?.first { $0.name == name } }
+    var viewNames: [String] { (settings.views ?? []).map(\.name).sorted() }
+
+    func turnOn() async {
+        sync.turnOn(accountID: "100")
+        await sync.sync()
+    }
+}
+
+@MainActor
+final class SettingsSyncTests: XCTestCase {
+    private var cloud: SettingsCloud!
+    private var mac: Device!
+    private var other: Device!
+
+    override func setUp() async throws {
+        cloud = SettingsCloud()
+        mac = Device(cloud)
+        other = Device(cloud)
+    }
+
+    private func view(_ name: String, lists: [String] = ["l1"]) -> SavedView {
+        SavedView(
+            id: UUID(), name: name, members: [.init(accountID: "100", includesAllLists: false, listIDs: lists)],
+            searchText: "", showsCompleted: false, sort: .dueDate, defaultListID: nil
+        )
+    }
+
+    private func bothOn() async {
+        await mac.turnOn()
+        await other.turnOn()
+        await mac.sync.sync()
+        XCTAssertNil(mac.sync.problem)
+        XCTAssertNil(other.sync.problem)
+    }
+
+    /// No device has anything left to say.
+    private func assertQuiet(file: StaticString = #filePath, line: UInt = #line) async {
+        await cloud.forgetWrites()
+        await mac.sync.sync()
+        await other.sync.sync()
+        let writes = await cloud.writes
+        XCTAssertEqual(writes, [], file: file, line: line)
+        XCTAssertFalse(mac.sync.hasChangesToSave, file: file, line: line)
+        XCTAssertFalse(other.sync.hasChangesToSave, file: file, line: line)
+    }
+
+    // MARK: Turning it on
+
+    func testOffByDefaultAsksGoogleNothing() async {
+        await mac.sync.sync()
+        XCTAssertFalse(mac.sync.isOn)
+        let reads = await cloud.reads
+        XCTAssertEqual(reads, 0)
+    }
+
+    func testJoiningTakesTheSettingsAndAddsItsOwnViews() async {
+        mac.save(view("Mac view"))
+        mac.settings.notesPreviewEnabled = false
+        mac.settings.accounts = ["100": AccountAppearance(colorHex: "#0A84FF", shortName: "Work")]
+        await mac.turnOn()
+        other.save(view("Other view"))
+        other.settings.accounts = [
+            "100": AccountAppearance(colorHex: "#FF9F0A"), "200": AccountAppearance(colorHex: "#30D158")
+        ]
+        await other.turnOn()
+        await mac.sync.sync()
+
+        XCTAssertEqual(other.settings.notesPreviewEnabled, false)
+        XCTAssertEqual(mac.viewNames, ["Mac view", "Other view"])
+        XCTAssertEqual(other.viewNames, ["Mac view", "Other view"])
+        XCTAssertEqual(other.settings.accounts?["100"]?.shortName, "Work")
+        XCTAssertEqual(mac.settings.accounts, other.settings.accounts)
+        await assertQuiet()
+    }
+
+    func testTwoDevicesThatStartedTogetherEndOnOneList() async {
+        mac.save(view("Mac view"))
+        await mac.turnOn()
+        // The other device made its own list at the same moment.
+        await cloud.renameSettingsList(to: "hidden for now")
+        other.save(view("Other view"))
+        await other.turnOn()
+        await cloud.renameSettingsList(to: "TaskMenu settings")
+        let before = await cloud.lists.count
+        XCTAssertEqual(before, 3)
+        await mac.sync.sync()
+        for _ in 0..<2 {
+            await other.sync.sync()
+            await mac.sync.sync()
+        }
+
+        let lists = await cloud.settingsLists
+        XCTAssertEqual(lists.count, 1)
+        XCTAssertEqual(mac.viewNames, ["Mac view", "Other view"])
+        XCTAssertEqual(other.viewNames, ["Mac view", "Other view"])
+        await assertQuiet()
+    }
+
+    // MARK: Changes
+
+    func testDifferentSettingsChangedOnTwoDevicesAreBothKept() async {
+        await bothOn()
+        mac.settings.notesPreviewEnabled = false
+        other.settings.markdownNotesEnabled = false
+        XCTAssertTrue(mac.sync.hasChangesToSave)
+        await mac.sync.sync()
+        await other.sync.sync()
+        await mac.sync.sync()
+
+        for device in [mac!, other!] {
+            XCTAssertEqual(device.settings.notesPreviewEnabled, false)
+            XCTAssertEqual(device.settings.markdownNotesEnabled, false)
+        }
+        await assertQuiet()
+    }
+
+    func testAnAccountsNameAndColorChangedApartAreBothKept() async {
+        mac.settings.accounts = ["100": AccountAppearance(colorHex: "#0A84FF", shortName: "Work", iconName: "star")]
+        await bothOn()
+        mac.settings.accounts?["100"]?.shortName = "Office"
+        other.settings.accounts?["100"]?.colorHex = "#FF9F0A"
+        await mac.sync.sync()
+        await other.sync.sync()
+        await mac.sync.sync()
+
+        let expected = AccountAppearance(colorHex: "#FF9F0A", shortName: "Office", iconName: "star")
+        XCTAssertEqual(mac.settings.accounts?["100"], expected)
+        XCTAssertEqual(other.settings.accounts?["100"], expected)
+        await assertQuiet()
+    }
+
+    func testAnAccountRemovedHereKeepsItsLookEverywhere() async {
+        mac.settings.accounts = ["100": .init(colorHex: "#0A84FF"), "200": .init(colorHex: "#FF9F0A", shortName: "Home")]
+        await bothOn()
+        other.settings.accounts?["200"] = nil
+        await other.sync.sync()
+        await mac.sync.sync()
+
+        XCTAssertEqual(mac.settings.accounts?["200"]?.shortName, "Home")
+        XCTAssertEqual(other.settings.accounts?["200"]?.shortName, "Home")
+    }
+
+    func testAPhoneThatStartsMakesNoTaskForMacs() async {
+        await Device(cloud, isMac: false).turnOn()
+        let titles = await cloud.settingsTasks.map(\.title)
+        XCTAssertEqual(titles, ["Settings for all devices"])
+    }
+
+    // MARK: Deletions
+
+    func testAViewDeletedOnOneDeviceGoesFromTheOther() async {
+        mac.save(view("Old"))
+        mac.save(view("Kept"))
+        await bothOn()
+        mac.settings.views?.removeAll { $0.name == "Old" }
+        await mac.sync.sync()
+        await other.sync.sync()
+
+        XCTAssertEqual(other.viewNames, ["Kept"])
+        let task = await cloud.notes("View: Old")
+        XCTAssertNil(task)
+        await assertQuiet()
+    }
+
+    func testAViewChangedAfterItWasDeletedElsewhereStays() async {
+        mac.save(view("One"))
+        mac.save(view("Two"))
+        await bothOn()
+        // Deleted here, changed there; the change arrives second, then first.
+        mac.settings.views?.removeAll { $0.name == "One" }
+        other.change("One") { $0.showsCompleted = true }
+        await mac.sync.sync()
+        await other.sync.sync()
+        await mac.sync.sync()
+        XCTAssertEqual(mac.view("One")?.showsCompleted, true)
+
+        mac.settings.views?.removeAll { $0.name == "Two" }
+        other.change("Two") { $0.sort = .title }
+        await other.sync.sync()
+        await mac.sync.sync()
+        XCTAssertEqual(mac.view("Two")?.sort, .title)
+        await assertQuiet()
+    }
+
+    func testAViewsTaskDeletedInGoogleDeletesTheView() async {
+        mac.save(view("Old"))
+        await bothOn()
+        await cloud.remove("View: Old")
+        await mac.sync.sync()
+        await other.sync.sync()
+
+        XCTAssertEqual(mac.viewNames, [])
+        XCTAssertEqual(other.viewNames, [])
+        await assertQuiet()
+    }
+
+    func testTheListDeletedInGoogleTurnsTheSyncOff() async {
+        mac.save(view("Kept"))
+        await bothOn()
+        await cloud.removeSettingsList()
+        await cloud.forgetWrites()
+        await mac.sync.sync()
+        await other.sync.sync()
+
+        for device in [mac!, other!] {
+            XCTAssertFalse(device.sync.isOn)
+            XCTAssertTrue(device.sync.note?.contains("was deleted") == true)
+            XCTAssertEqual(device.viewNames, ["Kept"])
+        }
+        let writes = await cloud.writes
+        XCTAssertEqual(writes, [])
+    }
+
+    func testDeletingTheListFromSettings() async {
+        mac.save(view("Kept"))
+        await bothOn()
+        let isDeleted = await mac.sync.deleteList(accountID: "100")
+
+        XCTAssertTrue(isDeleted)
+        XCTAssertFalse(mac.sync.isOn)
+        XCTAssertNil(mac.sync.note)
+        XCTAssertEqual(mac.viewNames, ["Kept"])
+        XCTAssertFalse(SettingsSyncPresentation.canDeleteList(of: "100", in: mac.sync))
+        let lists = await cloud.lists.map(\.title)
+        XCTAssertEqual(lists, ["My Tasks"])
+    }
+
+    func testTurningOffKeepsTheListAndTheSettings() async {
+        mac.save(view("Kept"))
+        await bothOn()
+        mac.sync.turnOff()
+        await mac.sync.sync()
+
+        let lists = await cloud.settingsLists
+        XCTAssertEqual(lists.count, 1)
+        XCTAssertEqual(mac.viewNames, ["Kept"])
+        XCTAssertTrue(SettingsSyncPresentation.canDeleteList(of: "100", in: mac.sync))
+    }
+
+    // MARK: No connection
+
+    func testChangesWaitForTheConnection() async {
+        await bothOn()
+        mac.canReachGoogleForSettings = false
+        mac.settings.notesPreviewEnabled = false
+        await mac.sync.sync()
+        XCTAssertEqual(mac.sync.problem, .waitingForConnection)
+
+        mac.canReachGoogleForSettings = true
+        await cloud.setOffline(true)
+        await mac.sync.sync()
+        XCTAssertEqual(mac.sync.problem, .waitingForConnection)
+        XCTAssertTrue(mac.sync.hasChangesToSave)
+
+        await cloud.setOffline(false)
+        await mac.sync.sync()
+        await other.sync.sync()
+        XCTAssertNil(mac.sync.problem)
+        XCTAssertEqual(other.settings.notesPreviewEnabled, false)
+    }
+
+    func testAConnectionLostHalfwayLeavesTheRestForLater() async {
+        for name in ["A", "B", "C"] { mac.save(view(name)) }
+        // The list and two of its tasks get there.
+        await cloud.dropConnection(afterWrites: 3)
+        await mac.turnOn()
+        XCTAssertEqual(mac.sync.problem, .waitingForConnection)
+        XCTAssertEqual(mac.viewNames, ["A", "B", "C"])
+
+        await cloud.dropConnection(afterWrites: nil)
+        await mac.sync.sync()
+        let titles = await cloud.settingsTasks.map(\.title)
+        XCTAssertEqual(titles.filter { $0.hasPrefix("View") }.sorted(), ["View: A", "View: B", "View: C"])
+        XCTAssertEqual(titles.count, SettingsSync.isMac ? 5 : 4)
+        await other.turnOn()
+        XCTAssertEqual(other.viewNames, ["A", "B", "C"])
+        await assertQuiet()
+    }
+
+    func testAnAccountThatNeedsToSignInWaits() async {
+        await bothOn()
+        mac.hasAccount = false
+        await mac.sync.sync()
+        XCTAssertEqual(mac.sync.problem, .accountUnavailable)
+        XCTAssertTrue(mac.sync.isOn)
+    }
+
+    // MARK: Edited by hand
+
+    func testAMistakeInAViewKeepsTheRestOfIt() async {
+        mac.save(view("Week", lists: ["l1", "l2"]))
+        await bothOn()
+        await cloud.replace("Sort: Due date", with: "Sort: Dew date", in: "View: Week")
+        await cloud.replace("Show completed: off", with: "Show completed: on", in: "View: Week")
+        await mac.sync.sync()
+
+        XCTAssertEqual(mac.view("Week")?.sort, .dueDate)
+        XCTAssertEqual(mac.view("Week")?.showsCompleted, true)
+        XCTAssertEqual(mac.view("Week")?.members.first?.listIDs, ["l1", "l2"])
+        XCTAssertEqual(mac.sync.mistakes.count, 1)
+    }
+
+    func testAViewWithoutItsFirstLineStays() async {
+        mac.save(view("Week"))
+        await bothOn()
+        await cloud.replace("View: Week\n", with: "", in: "View: Week")
+        await mac.sync.sync()
+        XCTAssertEqual(mac.viewNames, ["Week"])
+        XCTAssertEqual(mac.sync.mistakes, ["\u{201C}View: Week\u{201D}, its \u{201C}View: name\u{201D} line is missing"])
+    }
+
+    func testATickedTaskIsOpenedAgain() async {
+        mac.save(view("Week"))
+        await bothOn()
+        await cloud.edit("View: Week") { $0.status = .completed }
+        await cloud.edit("Settings for all devices") { $0.status = .completed }
+        await mac.sync.sync()
+
+        let tasks = await cloud.settingsTasks
+        XCTAssertTrue(tasks.allSatisfy { !$0.isCompleted })
+        XCTAssertEqual(mac.viewNames, ["Week"])
+        await assertQuiet()
+    }
+
+    func testAViewWrittenByHandGetsOneIDOnEveryDevice() async {
+        await bothOn()
+        await cloud.add("my new view", notes: "View: Errands\nSort: Title\nList: \u{201C}Shop (id l9, account 100)\u{201D}")
+        await mac.sync.sync()
+        await other.sync.sync()
+
+        XCTAssertEqual(mac.view("Errands")?.sort, .title)
+        XCTAssertEqual(mac.view("Errands")?.id, other.view("Errands")?.id)
+        XCTAssertEqual(mac.view("Errands")?.members.first?.listIDs, ["l9"])
+        let notes = await cloud.notes("my new view")
+        XCTAssertTrue(notes?.contains("ID: \(mac.view("Errands")!.id.uuidString)") == true)
+        await assertQuiet()
+    }
+
+    func testACopiedViewIsNamedAsAMistakeAndNothingIsDeleted() async {
+        mac.save(view("Week"))
+        await bothOn()
+        let notes = await cloud.notes("View: Week")!
+        let count = await cloud.settingsTasks.count
+        await cloud.add("copy", notes: notes.replacingOccurrences(of: "View: Week", with: "View: Copy"), id: "zzz")
+        await mac.sync.sync()
+
+        XCTAssertEqual(mac.viewNames, ["Week"])
+        XCTAssertTrue(mac.sync.mistakes.first?.contains("same ID") == true)
+        let newCount = await cloud.settingsTasks.count
+        XCTAssertEqual(newCount, count + 1)
+    }
+
+    func testSomeoneElsesTaskInTheListIsLeftAlone() async {
+        await bothOn()
+        await cloud.add("Buy milk", notes: "two liters")
+        await assertQuiet()
+        XCTAssertEqual(mac.sync.mistakes, [])
+    }
+
+    func testTwoPartsOfOneViewChangedApartAreBothKept() async {
+        mac.save(view("Week"))
+        await bothOn()
+        mac.change("Week") { $0.name = "This week" }
+        other.change("Week") { $0.sort = .title }
+        await mac.sync.sync()
+        await other.sync.sync()
+        await mac.sync.sync()
+        for device in [mac!, other!] {
+            XCTAssertEqual(device.viewNames, ["This week"])
+            XCTAssertEqual(device.view("This week")?.sort, .title)
+        }
+        await assertQuiet()
+    }
+
+    func testAnUnreadableLineOfAViewStaysWhenAnotherPartChanges() async {
+        mac.save(view("Week"))
+        await bothOn()
+        await cloud.replace("Sort: Due date", with: "Sort: Priority", in: "View: Week")
+        await mac.sync.sync()
+        mac.change("Week") { $0.showsCompleted = true }
+        await mac.sync.sync()
+        var notes = await cloud.notes("View: Week")
+        XCTAssertTrue(notes?.contains("Sort: Priority") == true)
+        XCTAssertTrue(notes?.contains("Show completed: on") == true)
+
+        mac.change("Week") {
+            $0.members = [.init(accountID: "100", includesAllLists: false, listIDs: ["l2", "l3"])]
+            $0.sort = .title
+        }
+        await mac.sync.sync()
+        await other.sync.sync()
+        notes = await cloud.notes("View: Week")
+        XCTAssertEqual(notes?.contains("Priority"), false)
+        XCTAssertEqual(other.view("Week"), mac.view("Week"))
+        await assertQuiet()
+    }
+
+    func testADeviceThatJoinsDoesNotFillInAMissingLine() async {
+        mac.settings.markdownNotesEnabled = false
+        await mac.turnOn()
+        await cloud.replace("\nFormat notes as Markdown: off", with: "", in: "Settings for all devices")
+        await mac.sync.sync()
+        await other.turnOn()
+        await mac.sync.sync()
+        XCTAssertEqual(mac.settings.markdownNotesEnabled, false)
+        await assertQuiet()
+    }
+
+    func testATaskGoogleDoesNotListYetIsNotADeletedView() async {
+        mac.save(view("Week"))
+        await mac.turnOn()
+        await cloud.leaveOut("View: Week", times: 1)
+        await mac.sync.sync()
+        XCTAssertEqual(mac.viewNames, ["Week"])
+        await assertQuiet()
+    }
+
+    func testAListWithOtherTasksIsNotDeleted() async {
+        await mac.turnOn()
+        await cloud.add("Buy milk", notes: "two liters")
+        let isDeleted = await mac.sync.deleteList(accountID: "100")
+        XCTAssertFalse(isDeleted)
+        XCTAssertTrue(mac.sync.isOn)
+        XCTAssertTrue(SettingsSyncPresentation.mistakes(of: mac.sync)?.contains("Not deleted") == true)
+        let lists = await cloud.settingsLists
+        XCTAssertEqual(lists.count, 1)
+    }
+
+    func testADeleteWithoutAConnectionSaysSo() async {
+        await mac.turnOn()
+        await cloud.setOffline(true)
+        let isDeleted = await mac.sync.deleteList(accountID: "100")
+        XCTAssertFalse(isDeleted)
+        XCTAssertTrue(SettingsSyncPresentation.mistakes(of: mac.sync)?.contains("not deleted") == true)
+    }
+
+    // MARK: Limits and the list's name
+
+    func testAViewOfAHundredListsFits() async {
+        let ids = (0..<100).map { String(format: "%03dMDk4NzY1NDMyMTAxMjM0NTY3ODk6MDow", $0) }
+        for id in ids { mac.settingsNames.listTitles[id] = String(repeating: "Long title ", count: 20) }
+        mac.save(view("Big", lists: ids))
+        await mac.turnOn()
+        await other.turnOn()
+        XCTAssertEqual(mac.sync.mistakes, [])
+        XCTAssertEqual(other.view("Big")?.members.first?.listIDs, ids)
+    }
+
+    func testAViewTooLongForATaskIsNamedAndStays() async {
+        mac.save(view("Huge", lists: (0..<400).map { "list-with-a-long-id-\($0)" }))
+        mac.save(view("Small"))
+        await mac.turnOn()
+        XCTAssertEqual(mac.viewNames, ["Huge", "Small"])
+        XCTAssertTrue(mac.sync.mistakes.first?.contains("\u{201C}Huge\u{201D} is too long") == true)
+        await other.turnOn()
+        XCTAssertEqual(other.viewNames, ["Small"])
+    }
+
+    func testTheListRenamedInGoogleGetsItsNameBack() async {
+        await bothOn()
+        await cloud.renameSettingsList(to: "Mine")
+        await mac.sync.sync()
+        let lists = await cloud.settingsLists
+        XCTAssertEqual(lists.count, 1)
+    }
+
+    func testTurningOffDuringASyncStopsIt() async {
+        for name in ["A", "B", "C"] { mac.save(view(name)) }
+        mac.sync.turnOn(accountID: "100")
+        await cloud.pause()
+        let run = Task { await mac.sync.sync() }
+        await wait { await self.cloud.isHoldingARequest }
+        mac.sync.turnOff()
+        await cloud.resume()
+        await run.value
+        try? await Task.sleep(for: .milliseconds(100))
+        // The request already sent, and none after it.
+        let count = await cloud.settingsTasks.count
+        XCTAssertEqual(count, 1)
+        XCTAssertFalse(mac.sync.isOn)
+        XCTAssertFalse(mac.sync.isSyncing)
+        XCTAssertNil(mac.sync.record)
+    }
+
+    // MARK: The running app
+
+    private func makeApp(_ defaults: UserDefaults, cache: any TaskCacheStoring = NoOpTaskCacheStore()) -> AppState {
+        AppState(
+            authService: GoogleAuthService(keychain: InMemoryKeychainService(), legacyKeychain: nil),
+            api: cloud,
+            userDefaults: defaults,
+            dueDateNotificationService: TestDueDateNotificationService(),
+            taskCacheStore: cache,
+            accountSessions: [GoogleAccountSession(accountID: "100", email: "first@example.com", api: cloud)],
+            settingsSync: SettingsSync(userDefaults: defaults, saveDelay: .milliseconds(10))
+        )
+    }
+
+    private func makeDefaults() -> UserDefaults {
+        let name = "SettingsSyncTests.app.\(UUID().uuidString)"
+        addTeardownBlock { UserDefaults().removePersistentDomain(forName: name) }
+        return UserDefaults(suiteName: name)!
+    }
+
+    private func wait(for condition: () async -> Bool, file: StaticString = #filePath, line: UInt = #line) async {
+        for _ in 0..<300 {
+            if await condition() { return }
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        XCTFail("Timed out", file: file, line: line)
+    }
+
+    func testTheAppHidesTheListWithTheSyncOnOrOff() async {
+        await mac.turnOn()
+        await cloud.addList("z-groceries", title: "Groceries")
+        let app = makeApp(makeDefaults())
+        await app.loadTaskLists()
+        XCTAssertEqual(app.taskLists.map(\.title), ["My Tasks", "Groceries"])
+        XCTAssertFalse(app.settingsSync.isOn)
+        XCTAssertEqual(app.settingsSyncAccounts.map(\.id), ["100"])
+
+        var everything = view("Everything")
+        everything.members = [.init(accountID: "100", includesAllLists: true, listIDs: [])]
+        app.saveView(everything)
+        await app.selectView(everything.id)
+        XCTAssertEqual(app.viewResolution(in: app.primaryPane)?.lists.map(\.title), ["My Tasks", "Groceries"])
+    }
+
+    func testTheAppHidesAListSavedByAnOlderVersion() {
+        let cache = InMemoryTaskCache(TaskCacheSnapshot(
+            accountEmail: nil, savedAt: Date(),
+            taskLists: ["My Tasks", "TaskMenu settings"].map { TaskList(id: $0, title: $0, selfLink: nil, updated: nil) },
+            tasksByListID: [:]
+        ))
+        XCTAssertEqual(makeApp(makeDefaults(), cache: cache).taskLists.map(\.title), ["My Tasks"])
+    }
+
+    func testAListCannotTakeTheName() async {
+        let app = makeApp(makeDefaults())
+        await app.loadTaskLists()
+        let made = await app.createTaskList(title: " TaskMenu settings ")
+        XCTAssertNil(made)
+        XCTAssertTrue(app.errorMessage?.contains("Choose another name") == true)
+        let count = await cloud.lists.count
+        XCTAssertEqual(count, 1)
+    }
+
+    func testAChangeInTheAppIsSavedByItselfAndReachesAnother() async {
+        let first = makeApp(makeDefaults()), second = makeApp(makeDefaults())
+        for app in [first, second] {
+            app.settingsSync.turnOn(accountID: "100")
+            await app.settingsSync.sync()
+        }
+        first.notesPreviewEnabled = false
+        first.saveView(view("Week"))
+        await wait { await self.cloud.notes("View: Week") != nil }
+        await wait { !first.settingsSync.hasChangesToSave }
+        // Again, to see that the app still watches after the first change.
+        first.setAccountShortName("Work", for: "100")
+        await wait { await self.cloud.notes("Accounts")?.contains("Name: Work") == true }
+
+        await second.refreshTasks()
+        await wait { second.savedViews.map(\.name) == ["Week"] }
+        XCTAssertFalse(second.notesPreviewEnabled)
+        XCTAssertEqual(second.accountAppearances["100"]?.shortName, "Work")
+    }
+
+    func testTheSyncGoesOnAfterARelaunch() async {
+        let defaults = makeDefaults()
+        let app = makeApp(defaults)
+        app.settingsSync.turnOn(accountID: "100")
+        await app.settingsSync.sync()
+        let relaunched = makeApp(defaults)
+        XCTAssertEqual(relaunched.settingsSync.record, app.settingsSync.record)
+        XCTAssertFalse(relaunched.settingsSync.hasChangesToSave)
+    }
+
+    func testSigningOutKeepsTheRecordForTheSameAccount() async {
+        let app = makeApp(makeDefaults())
+        app.settingsSync.turnOn(accountID: "100")
+        await app.settingsSync.sync()
+        app.signOut()
+        XCTAssertTrue(app.settingsSync.isOn)
+        await cloud.forgetWrites()
+        await app.settingsSync.sync()
+        let writes = await cloud.writes
+        XCTAssertEqual(writes, [])
+    }
+}
+
+private final class InMemoryTaskCache: TaskCacheStoring, @unchecked Sendable {
+    private let snapshot: TaskCacheSnapshot
+    init(_ snapshot: TaskCacheSnapshot) { self.snapshot = snapshot }
+    func load() -> TaskCacheSnapshot? { snapshot }
+    func save(_ snapshot: TaskCacheSnapshot) {}
+    func clear() {}
+    func load(accountID: String?) -> TaskCacheSnapshot? { snapshot }
+    func save(_ snapshot: TaskCacheSnapshot, accountID: String?) {}
+    func clear(accountID: String?) {}
+    func clearAll() {}
+}
+
+#if os(macOS)
+// The settings only Macs have.
+extension SettingsSyncTests {
+    func testTheFirstDeviceWritesItsSettingsAsText() async {
+        mac.save(view("This week"))
+        mac.settings.accounts = ["100": AccountAppearance(colorHex: "#0A84FF", shortName: "Work")]
+        await mac.turnOn()
+
+        let tasks = await cloud.settingsTasks
+        XCTAssertEqual(tasks.map(\.title), ["Settings for all devices", "Settings for Macs", "Accounts", "View: This week"])
+        XCTAssertTrue(tasks.allSatisfy { !$0.isCompleted && $0.due == nil })
+        XCTAssertEqual(tasks[0].notes, "Show notes in the task list: on\nFormat notes as Markdown: on")
+        XCTAssertEqual(tasks[1].notes, """
+        Show in menu bar: Off
+        Reduce transparency: off
+        Keep on Top: on
+        Text size: 100%
+        Window shortcut: none
+        """)
+        XCTAssertEqual(tasks[2].notes, "Account: 100\nName: Work\nColor: #0A84FF\nIcon: person")
+        XCTAssertEqual(mac.sync.record?.lastSync, Date(timeIntervalSince1970: 1_800_000_000))
+        await assertQuiet()
+    }
+
+    func testTheSameTaskMadeTwiceBecomesOne() async {
+        await mac.turnOn()
+        let notes = await cloud.notes("Settings for Macs")
+        // Made by another device, with an earlier ID.
+        await cloud.add("Settings for Macs", notes: notes!.replacingOccurrences(of: "100%", with: "115%"), id: "aaa")
+        await mac.sync.sync()
+
+        let titles = await cloud.settingsTasks.map(\.title)
+        XCTAssertEqual(titles.filter { $0 == "Settings for Macs" }.count, 1)
+        XCTAssertEqual(mac.settings.windowTextScale, 1.15)
+    }
+
+    func testTheSameSettingChangedTwiceKeepsTheLastSaved() async {
+        await bothOn()
+        mac.settings.windowTextScale = 1.15
+        other.settings.windowTextScale = 1.5
+        await mac.sync.sync()
+        await other.sync.sync()
+        await mac.sync.sync()
+
+        XCTAssertEqual(mac.settings.windowTextScale, 1.5)
+        XCTAssertEqual(other.settings.windowTextScale, 1.5)
+        await assertQuiet()
+    }
+
+    func testThePhoneLeavesTheMacsSettingsAlone() async {
+        let phone = Device(cloud, isMac: false)
+        mac.settings.windowTextScale = 1.5
+        await mac.turnOn()
+        await phone.turnOn()
+        phone.settings.notesPreviewEnabled = false
+        await phone.sync.sync()
+        await mac.sync.sync()
+
+        XCTAssertEqual(phone.settings.windowTextScale, 1)
+        XCTAssertEqual(mac.settings.windowTextScale, 1.5)
+        XCTAssertEqual(mac.settings.notesPreviewEnabled, false)
+    }
+
+    func testAShortcutAnotherAppHoldsIsSkippedAndNotSentBack() async {
+        await bothOn()
+        other.refusesShortcuts = true
+        let shortcut = GlobalShortcut.defaultShortcut
+        mac.settings.globalShortcut = .shortcut(shortcut)
+        await mac.sync.sync()
+        await other.sync.sync()
+        let applied = other.appliedCount
+        await other.sync.sync()
+        await mac.sync.sync()
+
+        XCTAssertEqual(other.settings.globalShortcut, GlobalShortcutSetting.none)
+        XCTAssertEqual(other.appliedCount, applied, "asked again for a refused shortcut")
+        XCTAssertEqual(mac.settings.globalShortcut, .shortcut(shortcut))
+        await assertQuiet()
+
+        // Another one set there, then cleared, is a change like any other.
+        other.refusesShortcuts = false
+        let second = GlobalShortcut(
+            keyCode: shortcut.keyCode + 1, modifierFlagsRawValue: shortcut.modifierFlagsRawValue, keyLabel: "Y"
+        )
+        other.settings.globalShortcut = .shortcut(second)
+        await other.sync.sync()
+        other.settings.globalShortcut = GlobalShortcutSetting.none
+        XCTAssertTrue(other.sync.hasChangesToSave)
+        await other.sync.sync()
+        await mac.sync.sync()
+        XCTAssertEqual(mac.settings.globalShortcut, GlobalShortcutSetting.none)
+    }
+
+    func testAnotherTaskDeletedInGoogleIsWrittenAgain() async {
+        mac.settings.windowTextScale = 1.5
+        await bothOn()
+        await cloud.remove("Settings for Macs")
+        await mac.sync.sync()
+        await other.sync.sync()
+
+        let notes = await cloud.notes("Settings for Macs")
+        XCTAssertTrue(notes?.contains("Text size: 150%") == true)
+        XCTAssertEqual(mac.settings.windowTextScale, 1.5)
+        await assertQuiet()
+    }
+
+    func testAHandEditReachesEveryDevice() async {
+        await bothOn()
+        await cloud.replace("Text size: 100%", with: "text  SIZE:\u{201C}115%\u{201D}", in: "Settings for Macs")
+        await mac.sync.sync()
+        await other.sync.sync()
+
+        XCTAssertEqual(mac.settings.windowTextScale, 1.15)
+        XCTAssertEqual(other.settings.windowTextScale, 1.15)
+        XCTAssertEqual(mac.sync.mistakes, [])
+        await assertQuiet()
+    }
+
+    func testAMistakeLeavesTheTextAndTheSettingAlone() async {
+        await bothOn()
+        await cloud.replace("Text size: 100%", with: "Text size: 11x%", in: "Settings for Macs")
+        await cloud.replace("Keep on Top: on", with: "Keep on Top: off", in: "Settings for Macs")
+        let text = await cloud.notes("Settings for Macs")
+        await mac.sync.sync()
+        await other.sync.sync()
+
+        XCTAssertEqual(mac.settings.windowTextScale, 1)
+        XCTAssertEqual(mac.settings.windowKeepsOnTop, false)
+        XCTAssertEqual(mac.sync.mistakes, [
+            "\u{201C}Settings for Macs\u{201D}, line 4: Text size (\u{201C}11x%\u{201D} is not a valid value)"
+        ])
+        var now = await cloud.notes("Settings for Macs")
+        XCTAssertEqual(now, text)
+
+        // Another setting's change leaves the mistake; its own corrects it.
+        mac.settings.reduceTransparency = true
+        await mac.sync.sync()
+        now = await cloud.notes("Settings for Macs")
+        XCTAssertTrue(now?.contains("Text size: 11x%") == true)
+        XCTAssertTrue(now?.contains("Reduce transparency: on") == true)
+        mac.settings.windowTextScale = 1.5
+        await mac.sync.sync()
+        now = await cloud.notes("Settings for Macs")
+        XCTAssertTrue(now?.contains("Text size: 150%") == true)
+        XCTAssertEqual(now?.contains("11x"), false)
+        await mac.sync.sync()
+        XCTAssertEqual(mac.sync.mistakes, [])
+    }
+
+    func testAMissingLineChangesNothing() async {
+        mac.settings.windowTextScale = 1.5
+        await bothOn()
+        await cloud.replace("Text size: 150%\n", with: "", in: "Settings for Macs")
+        await mac.sync.sync()
+        XCTAssertEqual(mac.settings.windowTextScale, 1.5)
+        await assertQuiet()
+    }
+
+    func testSettingsOfANewerVersionSurviveAChangeHere() async {
+        mac.save(view("Week"))
+        await bothOn()
+        await cloud.edit("Settings for Macs") { $0.notes! += "\nWindow glow: blue" }
+        await cloud.edit("View: Week") { $0.notes! += "\nGroup by: account" }
+        await mac.sync.sync()
+        mac.settings.windowKeepsOnTop = false
+        mac.change("Week") { $0.showsCompleted = true }
+        await mac.sync.sync()
+
+        let macs = await cloud.notes("Settings for Macs"), week = await cloud.notes("View: Week")
+        XCTAssertTrue(macs?.contains("Window glow: blue") == true)
+        XCTAssertTrue(macs?.contains("Keep on Top: off") == true)
+        XCTAssertTrue(week?.contains("Group by: account") == true)
+        XCTAssertTrue(week?.contains("Show completed: on") == true)
+    }
+}
+#endif

@@ -76,7 +76,7 @@ final class IOSSavedViewTests: XCTestCase {
         state.saveView(empty)
         XCTAssertEqual(EmptyTaskList.reason(in: state), .noLists)
         XCTAssertTrue(state.listsForNewTask.isEmpty)
-        XCTAssertEqual(state.viewResolution(in: state.primaryPane)?.note, "1 account in this view was removed.")
+        XCTAssertEqual(state.viewResolution(in: state.primaryPane)?.note, "1 account in this view is not signed in here.")
     }
 
     func testAViewOfAnExpiredAccountAsksToSignIn() async throws {

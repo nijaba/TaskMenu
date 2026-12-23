@@ -79,6 +79,11 @@ enum Constants {
         static let savedViewsKey = "savedViews"
         /// Each account's color and short name, keyed by account ID.
         static let accountAppearancesKey = "accountAppearances"
+        /// The settings sync's account, list and last synced values, JSON;
+        /// absent while it is off.
+        static let settingsSyncKey = "settingsSync"
+        /// Why the settings sync turned itself off, until it is turned on.
+        static let settingsSyncNoteKey = "settingsSyncNote"
     }
 
     enum Notifications {

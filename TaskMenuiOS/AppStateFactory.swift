@@ -34,7 +34,7 @@ enum AppStateFactory {
         } else if options.isOffline {
             OfflineTestingWindowTasksAPI()
         } else {
-            TestingWindowTasksAPI()
+            TestingWindowTasksAPI(syncedSettings: options.syncsSettings)
         }
         let taskCacheStore = FileTaskCacheStore(
             directoryURL: FileManager.default.temporaryDirectory
@@ -91,6 +91,9 @@ enum AppStateFactory {
             state.restoreSavedTasks()
         }
         if options.showsView, hasTwoAccounts { state.saveView(TestingWindowAccountProvider.seededView) }
+        if options.syncsSettings, hasTwoAccounts {
+            state.settingsSync.turnOn(accountID: TestingWindowAccountProvider.firstAccountID)
+        }
         if let queueAPI {
             Task { await makeConflict(in: state, api: queueAPI) }
         }
