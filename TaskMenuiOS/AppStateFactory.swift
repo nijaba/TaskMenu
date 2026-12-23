@@ -25,7 +25,14 @@ enum AppStateFactory {
         let userDefaults = UserDefaults(suiteName: suiteName) ?? .standard
         userDefaults.removePersistentDomain(forName: suiteName)
 
-        let api: any TasksAPIProtocol = options.isOffline ? OfflineTestingWindowTasksAPI() : TestingWindowTasksAPI()
+        let queueAPI = options.hasConflict ? QueueTestingWindowTasksAPI() : nil
+        let api: any TasksAPIProtocol = if let queueAPI {
+            queueAPI
+        } else if options.isOffline {
+            OfflineTestingWindowTasksAPI()
+        } else {
+            TestingWindowTasksAPI()
+        }
         let hasTwoAccounts = options.hasTwoAccounts && !options.isSignedOut && !options.isDemo
         let state = AppState(
             authService: GoogleAuthService(keychain: TestingWindowKeychainService(), legacyKeychain: nil),
@@ -62,7 +69,23 @@ enum AppStateFactory {
         }
         state.isSignedIn = true
         state.googleAccountProfile = GoogleAccountProfile(email: "testing-window@example.com")
+        if options.showsView, hasTwoAccounts { state.saveView(TestingWindowAccountProvider.seededView) }
+        if let queueAPI {
+            Task { await makeConflict(in: state, api: queueAPI) }
+        }
         return state
+    }
+
+    static func makeConflict(in state: AppState, api: QueueTestingWindowTasksAPI) async {
+        await state.loadTaskLists()
+        let taskID = "active-standalone"
+        guard var task = state.tasks.first(where: { $0.id == taskID }), let listID = state.selectedListId else { return }
+        await api.setOffline(true)
+        task.title = "Edited offline"
+        await state.updateTask(task)
+        await api.editElsewhere(taskID: taskID, in: listID, title: "Edited on another device")
+        await api.setOffline(false)
+        await state.syncPendingEdits()
     }
 
     /// The lists screen shows each list's open tasks. The sweep behind the

@@ -14,7 +14,11 @@ struct NewTaskSheet: View {
 
     init(state: AppState) {
         self.state = state
-        _listID = State(initialValue: state.selectedListId)
+        _listID = State(initialValue: Self.defaultListID(in: state))
+    }
+
+    private static func defaultListID(in state: AppState) -> String? {
+        state.selectedListId ?? state.addTarget(in: state.primaryPane, selectedTaskIDs: [])?.id
     }
 
     private var trimmedTitle: String { title.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -58,7 +62,7 @@ struct NewTaskSheet: View {
         // The picked list got its real ID from Google, or is gone.
         .onChange(of: state.taskLists) { _, lists in
             guard let id = listID, !lists.contains(where: { $0.id == id }) else { return }
-            listID = state.syncedListIDs[id] ?? state.selectedListId
+            listID = state.syncedListIDs[id] ?? Self.defaultListID(in: state)
         }
     }
 
@@ -66,7 +70,7 @@ struct NewTaskSheet: View {
         ScrollView(.horizontal) {
             HStack {
                 Menu {
-                    ForEach(ListSections.make(taskLists: state.taskLists, accounts: state.accounts)) { section in
+                    ForEach(ListSections.make(taskLists: state.listsForNewTask, accounts: state.accounts)) { section in
                         Picker(section.title ?? "List", selection: $listID) {
                             ForEach(section.lists) { Text($0.title).tag(Optional($0.id)) }
                         }

@@ -292,6 +292,52 @@ final class TaskEditorTests: XCTestCase {
         XCTAssertEqual(state.unsyncedChangeCount, 0)
     }
 
+    func testAViewFollowsAListCreatedOffline() async throws {
+        await api.setMode(.offline)
+        let created = await state.createTaskList(title: "Trip")
+        let list = try XCTUnwrap(created)
+        var draft = SavedViewDraft(view: nil, taskLists: state.taskLists)
+        draft.setAccount(nil, included: false)
+        draft.setList(list.id, included: true)
+        let view = draft.makeView(id: UUID())
+        state.saveView(view)
+        await api.setMode(.online)
+        await state.syncPendingEdits()
+
+        let realID = try XCTUnwrap(state.syncedListIDs[list.id])
+        XCTAssertEqual(state.savedViews.first?.members.first?.listIDs, [realID])
+        // Saved again by an editor opened before the sync.
+        state.saveView(view)
+        XCTAssertEqual(state.savedViews.first?.defaultListID, realID)
+    }
+
+    /// Its list was created offline and just got its real ID.
+    func testTickingInAViewWhileTheTaskIsBeingCreated() async throws {
+        await api.setMode(.offline)
+        let created = await state.createTaskList(title: "Trip")
+        let list = try XCTUnwrap(created)
+        let added = await state.addTask(title: "Pack", toList: list.id)
+        let taskID = try XCTUnwrap(added?.id)
+        var draft = SavedViewDraft(view: nil, taskLists: state.taskLists)
+        draft.name = "All"
+        let view = draft.makeView(id: UUID())
+        state.saveView(view)
+        await state.selectView(view.id)
+
+        await api.setMode(.online)
+        await api.holdWrites()
+        let sync = Task { [state] in await state?.syncPendingEdits() }
+        await api.waitForHeldWrite()
+        await state.toggleTask(try XCTUnwrap(state.tasks.first { $0.id == taskID }))
+        await api.releaseWrites()
+        await sync.value
+        await state.waitForPendingEditSync()
+
+        XCTAssertEqual(state.openTask(taskID)?.task.isCompleted, true)
+        XCTAssertEqual(state.unsyncedChangeCount, 0)
+        XCTAssertTrue(state.pendingEditConflicts.isEmpty)
+    }
+
     func testSavesATaskThatMovedToAnotherList() async throws {
         let editor = TaskEditor(task: try task("active-standalone"), listID: listID)
         editor.notes = "Typed"
@@ -406,6 +452,20 @@ final class TaskDropTests: XCTestCase {
         XCTAssertEqual(drop(1, 4), TaskMoveDestination(parentID: "A", previousTaskID: "A2"))
         XCTAssertEqual(drop(1, 5), TaskMoveDestination(parentID: "B", previousTaskID: nil))
         XCTAssertEqual(drop(1, 7), TaskMoveDestination(parentID: "C", previousTaskID: "C1"))
+    }
+
+    /// In a view, A and B are of one list, C of another.
+    func testInAViewATaskStaysInItsList() {
+        let listIDs = ["A": "x", "A1": "x", "A2": "x", "A3": "x", "B": "x", "C": "y", "C1": "y"]
+        func drop(_ source: Int, _ offset: Int) -> TaskMoveDestination? {
+            taskDropDestination(in: rows, from: source, to: offset, reversed: false, listIDs: listIDs)
+        }
+        XCTAssertEqual(drop(4, 0), TaskMoveDestination(parentID: nil, previousTaskID: nil))
+        XCTAssertEqual(drop(0, 5), TaskMoveDestination(parentID: nil, previousTaskID: "B"))
+        XCTAssertNil(drop(0, 7), "below another list's task")
+        XCTAssertNil(drop(5, 0), "above another list's task")
+        XCTAssertEqual(drop(1, 5), TaskMoveDestination(parentID: "B", previousTaskID: nil))
+        XCTAssertNil(drop(1, 6), "under another list's task")
     }
 
     func testDropsThatMakeNoSense() {

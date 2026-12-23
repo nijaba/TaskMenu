@@ -1519,8 +1519,8 @@ final class TaskListAppKitViewController: NSViewController {
     private func confirmDeleteView() {
         guard let view = appState.savedView(in: pane) else { return }
         let alert = NSAlert()
-        alert.messageText = "Delete the view \u{201C}\(view.name)\u{201D}?"
-        alert.informativeText = "Only the view is deleted. Its lists and tasks stay as they are."
+        alert.messageText = SavedViewPresentation.deleteTitle(view)
+        alert.informativeText = SavedViewPresentation.deleteDetail
         alert.addButton(withTitle: "Delete View")
         alert.addButton(withTitle: "Cancel")
         guard alert.runModal() == .alertFirstButtonReturn else { return }

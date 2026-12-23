@@ -27,6 +27,9 @@ struct TaskRowText: View {
     let task: TaskItem
     let showsNotes: Bool
     let isPending: Bool
+    /// In a saved view: the task's list, and its account when several mix.
+    var listTag: String?
+    var account: GoogleAccount?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
@@ -39,16 +42,12 @@ struct TaskRowText: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(2)
             }
-            if let due = DueLabel(task: task) {
-                HStack(spacing: 4) {
-                    Image(systemName: "calendar").accessibilityHidden(true)
-                    Text(due.text)
-                }
-                .font(.footnote)
-                .foregroundStyle(due.tone.color)
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(due.tone == .overdue ? "Overdue, \(due.text)" : "Due \(due.text)")
+            // Side by side, or stacked where that is too wide.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) { details }
+                VStack(alignment: .leading, spacing: 3) { details }
             }
+            .font(.footnote)
             if isPending {
                 Label(PendingEditPresentation.pendingMarkerLabel, systemImage: PendingEditPresentation.pendingMarkerSymbol)
                     .font(.footnote)
@@ -57,6 +56,38 @@ struct TaskRowText: View {
         }
         .accessibilityElement(children: .combine)
         .accessibilityValue(task.isCompleted ? "Completed" : "")
+    }
+
+    @ViewBuilder
+    private var details: some View {
+        if let due = DueLabel(task: task) {
+            HStack(spacing: 4) {
+                Image(systemName: "calendar").accessibilityHidden(true)
+                Text(due.text)
+            }
+            .foregroundStyle(due.tone.color)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(due.tone == .overdue ? "Overdue, \(due.text)" : "Due \(due.text)")
+        }
+        if let listTag {
+            HStack(spacing: 4) {
+                if let account { AccountIconImage(account: account) }
+                Text(listTag).foregroundStyle(.secondary)
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("List: \(listTag)")
+        }
+    }
+}
+
+/// An account's icon in its color.
+struct AccountIconImage: View {
+    let account: GoogleAccount
+
+    var body: some View {
+        Image(systemName: AccountIcon.resolved(account.iconName))
+            .foregroundStyle(account.colorHex.flatMap(Color.init(hex:)) ?? .secondary)
+            .accessibilityHidden(true)
     }
 }
 

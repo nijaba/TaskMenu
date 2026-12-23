@@ -5,6 +5,7 @@ import SwiftUI
 struct TaskDetailScreen: View {
     let state: AppState
     let task: TaskItem
+    let listID: String
     let openTask: OpenTask
     @Binding var selectedTaskID: String?
     @State private var editor: TaskEditor
@@ -17,6 +18,7 @@ struct TaskDetailScreen: View {
         self.state = state
         self.openTask = openTask
         self.task = task
+        self.listID = listID
         _selectedTaskID = selectedTaskID
         _editor = State(initialValue: TaskEditor(task: task, listID: listID))
     }
@@ -80,7 +82,7 @@ struct TaskDetailScreen: View {
     }
 
     private var parent: TaskItem? {
-        task.parent.flatMap { id in state.tasks(in: editor.listID).first { $0.id == id } }
+        task.parent.flatMap { id in state.tasks(in: listID).first { $0.id == id } }
     }
 
     private func parentRow(_ parent: TaskItem) -> some View {
@@ -95,7 +97,8 @@ struct TaskDetailScreen: View {
 
     @ViewBuilder
     private var listRow: some View {
-        let title = state.taskLists.first { $0.id == editor.listID }?.title ?? ""
+        let title = state.taskLists.first { $0.id == listID }
+            .map { state.title(of: $0, namesAccount: state.hasMultipleAccounts) } ?? ""
         let destinations = state.moveDestinationLists(for: task, in: state.primaryPane)
         if destinations.isEmpty {
             LabeledContent("List", value: title)
@@ -119,7 +122,7 @@ struct TaskDetailScreen: View {
 
     private var subtasksSection: some View {
         Section("Subtasks") {
-            ForEach(subtasksWithCompletedLast(state.subtasks(of: task.id))) { subtask in
+            ForEach(subtasksWithCompletedLast(state.subtasks(of: task.id, inList: listID))) { subtask in
                 HStack(alignment: .firstTextBaseline, spacing: 12) {
                     TaskCheckbox(state: state, task: subtask)
                     Button { selectedTaskID = subtask.id } label: {

@@ -1,12 +1,13 @@
 import SwiftUI
 
-/// Every account's lists, grouped by account.
+/// The saved views, then every account's lists, grouped by account.
 struct ListsScreen: View {
     let state: AppState
-    @Binding var selection: String?
+    @Binding var selection: Selection?
     @Binding var showsSettings: Bool
     /// Off beside the task list on iPad, which has the same line.
     let showsStatus: Bool
+    @State private var addsView = false
     @State private var addsList = false
     @State private var newListTitle = ""
     @State private var newListAccountID: String?
@@ -20,10 +21,25 @@ struct ListsScreen: View {
                     Text("You're looking at sample data. Nothing here is saved.")
                 }
             }
+            // Demo mode saves nothing, so it has no views either.
+            if !state.isDemoMode, !state.taskLists.isEmpty {
+                Section {
+                    ForEach(state.savedViews) { view in
+                        row(view.name, icon: "square.stack", count: state.openTaskCount(of: view), tag: .view(view.id))
+                    }
+                    Button(SavedViewPresentation.newViewTitle, systemImage: "plus") { addsView = true }
+                        .foregroundStyle(.tint)
+                } header: {
+                    Text(SavedViewPresentation.pickerHeader).textCase(nil)
+                }
+            }
             ForEach(ListSections.make(taskLists: state.taskLists, accounts: state.accounts)) { section in
                 Section {
                     ForEach(section.lists) { list in
-                        row(list)
+                        row(
+                            list.title, icon: "list.bullet",
+                            count: ListSections.openTaskCount(ofListID: list.id, in: state), tag: .list(list.id)
+                        )
                     }
                     if section.needsSignIn {
                         Button("Sign In Again…") {
@@ -36,6 +52,9 @@ struct ListsScreen: View {
                 }
             }
             if !state.taskLists.isEmpty { newListButton }
+        }
+        .sheet(isPresented: $addsView) {
+            ViewEditor(state: state, view: nil) { selection = .view($0.id) }
         }
         .alert("New List", isPresented: $addsList) {
             TextField("Name", text: $newListTitle)
@@ -76,6 +95,7 @@ struct ListsScreen: View {
             }
         } else {
             Button("New List…", systemImage: "plus") { askForNewList(accountID: nil) }
+                .foregroundStyle(.tint)
         }
     }
 
@@ -85,18 +105,17 @@ struct ListsScreen: View {
         addsList = true
     }
 
-    private func row(_ list: TaskList) -> some View {
-        let count = ListSections.openTaskCount(ofListID: list.id, in: state)
-        return Label {
-            Text(list.title)
+    private func row(_ title: String, icon: String, count: Int?, tag: Selection) -> some View {
+        Label {
+            Text(title)
         } icon: {
-            Image(systemName: "list.bullet")
-                .foregroundStyle(iconStyle(isSelected: selection == list.id))
+            Image(systemName: icon)
+                .foregroundStyle(iconStyle(isSelected: selection == tag))
         }
             .badge(count ?? 0)
-            .tag(list.id)
+            .tag(tag)
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel(list.title)
+            .accessibilityLabel(title)
             .accessibilityValue(count.map { "\($0) open" } ?? "")
             .accessibilityAddTraits(.isButton)
     }
