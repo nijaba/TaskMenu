@@ -74,7 +74,7 @@ security boundary and invariants agents must preserve.
   empty.
 - `TaskWidgetPendingCompletionStore.swift` - `TaskWidgetPendingCompletion`
   (list id, the minimized task as the widget saw it, including Google's
-  `updated` stamp, when it was queued, and the account key), the
+  `updated` stamp, when it was queued, the list's account ID and the account key), the
   `TaskWidgetPendingCompletionStoring` protocol `AppState` depends on (`read()`,
   `remove(ids:)`), its no-op default,
   and `TaskWidgetPendingCompletionStore`: the coordinated, atomically
@@ -83,13 +83,13 @@ security boundary and invariants agents must preserve.
   offline queue lives in its sandbox, out of the widget's reach, so this
   file is the hand-off: the app copies the entries into its queue, and
   removes each one only when Google has the completion or it was given up.
-  Until then the task stays hidden in the widget. `TaskWidgetAccountKey` is a
-  hash of the account's email, kept in the snapshot and copied into each
-  entry, so a completion never reaches another account and the address itself
-  is not in the App Group. Also owns `isOfflineError(_:)`, the same "worth queuing" rule as
+  Until then the task stays hidden in the widget. The account ID
+  (or, for a sign-in whose ID is not known yet, `TaskWidgetAccountKey`, a
+  hash of its email kept in the snapshot) keeps a completion from reaching
+  another account; the address itself is not in the App Group. Also owns `isOfflineError(_:)`, the same "worth queuing" rule as
   the app's queue. `TaskWidgetSnapshotStore.replaceList` leaves out tasks
   still waiting here, and `TaskWidgetTimelineLoader` leaves them out of the
-  live fetch it draws, so neither the widget nor the app's publish shows them
+  live fetch it draws, as `loadLiveView` does for a saved view, so neither the widget nor the app's publish shows them
   again before Google has them.
 - `TaskWidgetCompletionCoordinator.swift` - `TaskWidgetCompletionResult`
   (`success` / `partialFailure` / `transientFailure` / `queued` /
