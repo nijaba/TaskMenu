@@ -26,8 +26,8 @@ struct TaskAccountEntity: AppEntity {
 struct TaskAccountEntityQuery: EntityQuery {
     init() {}
 
-    private var keychain: KeychainService {
-        KeychainService(accessGroup: SharedConstants.keychainAccessGroup)
+    private var keychain: any KeychainServiceProtocol {
+        WidgetServices.keychain
     }
 
     func entities(for identifiers: [TaskAccountEntity.ID]) async throws -> [TaskAccountEntity] {
@@ -87,7 +87,7 @@ struct TaskListEntityQuery: EntityQuery {
     }
 
     private var defaultAccountID: String? {
-        TaskWidgetAccounts.defaultEntry(keychain: KeychainService(accessGroup: SharedConstants.keychainAccessGroup))?.id
+        TaskWidgetAccounts.defaultEntry(keychain: WidgetServices.keychain)?.id
     }
 
     /// Satisfies `EntityQuery`'s required no-argument initializer (used when
@@ -96,7 +96,7 @@ struct TaskListEntityQuery: EntityQuery {
     /// exactly that way too). Production always resolves the real App Group
     /// container via `TaskWidgetSnapshotStore()`'s own default init.
     init() {
-        self.store = TaskWidgetSnapshotStore()
+        self.store = WidgetServices.store
     }
 
     /// Test/injection initializer.
@@ -155,14 +155,14 @@ struct TaskWidgetSourceEntityQuery: EntityQuery {
 
     init() {}
 
-    private var store: TaskWidgetSnapshotStore { TaskWidgetSnapshotStore() }
+    private var store: TaskWidgetSnapshotStore { WidgetServices.store }
 
     private var accounts: [TaskWidgetAccountEntry] {
-        TaskWidgetAccounts.entries(keychain: KeychainService(accessGroup: SharedConstants.keychainAccessGroup))
+        TaskWidgetAccounts.entries(keychain: WidgetServices.keychain)
     }
 
     private var defaultAccountID: String? {
-        TaskWidgetAccounts.defaultEntry(keychain: KeychainService(accessGroup: SharedConstants.keychainAccessGroup))?.id
+        TaskWidgetAccounts.defaultEntry(keychain: WidgetServices.keychain)?.id
     }
 
     func entities(for identifiers: [TaskWidgetSourceEntity.ID]) async throws -> [TaskWidgetSourceEntity] {
@@ -254,7 +254,11 @@ enum TaskWidgetSortOrderOption: String, AppEnum {
 /// resolution, or if the snapshot has no lists at all) as `.noCache`.
 struct TaskListWidgetConfigurationIntent: WidgetConfigurationIntent {
     static let title: LocalizedStringResource = "Task List"
+    #if os(macOS)
     static let description = IntentDescription("Choose a saved view or a task list, and for a list its sort order, to show on your desktop.")
+    #else
+    static let description = IntentDescription("Choose a saved view or a task list, and for a list its sort order.")
+    #endif
 
     /// What the widget shows: a saved view or any account's list. `nil` for
     /// widgets added before it existed: they keep showing `list`.

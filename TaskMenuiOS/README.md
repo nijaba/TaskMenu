@@ -7,7 +7,8 @@ The iOS app target, in SwiftUI. It has only screens and launch code: `AppState`,
 - `TaskMenuiOSApp.swift` - `@main`; picks the live or the testing `AppState` and starts MetricKit.
 - `AppStateFactory.swift` - builds that `AppState`. Live uses the Keychain and Google, and saves the lists (`FileTaskCacheStore`) and the changes that have not reached Google (`FilePendingEditStore`). Testing is in memory, apart from a throwaway task cache.
 - `BackgroundRefresh.swift` - the refresh iOS runs while the app is not on screen, and the few extra seconds after leaving the app.
-- `Reminders.swift` - how a reminder shows while the app is open, and the tap that opens its task.
+- `Reminders.swift` - how a reminder shows while the app is open, and the tap on one.
+- `OpenRequests.swift` - what a tapped reminder or widget opens: a list or saved view, and maybe a task in it. While a sheet is open it waits until that closes.
 - `LaunchOptions.swift` - the testing switches below.
 - `Selection.swift` - `Selection`: what the task side shows, a list or a saved view, and the lookups of the open task that work in both.
 - `ListSections.swift` - lists grouped by account, and each list's open-task count (from the background sweep behind the Mac's menu bar count, `menuBarCounterMode`).
@@ -38,8 +39,10 @@ The iOS app target, in SwiftUI. It has only screens and launch code: `AppState`,
 - Pull to refresh runs its load in a separate task (`AppState.refreshEverything()`), because SwiftUI cancels its own when the view redraws.
 - Reminders cover every list (`AppState.remindsAboutEveryList`), not only the ones on screen as on the Mac: iOS suspends the app, so a reminder has to be scheduled before that. `DueDateNotificationService` keeps at most 60 scheduled, under iOS's limit of 64. iOS asks for permission once a task with a due date is loaded.
 - The background refresh (`AppState.refreshInBackground()`) sends waiting changes, fetches the known lists and updates their reminders and the saved copy. Its fetches show no error and sign nobody out; new lists wait for the next time the app is open. If Google refused the sign-in meanwhile and iOS ended the app, the next launch signs out (`AppState.finishLostSignIn()`). iOS decides when it runs, and never after the app was closed in the app switcher. The Simulator does not run it: on a device, pause in the debugger and enter `e -l objc -- (void)[[BGTaskScheduler sharedScheduler] _simulateLaunchForTaskWithIdentifier:@"<bundle ID>.refresh"]`.
+- The widget is the target `TaskMenuiOSWidget`: the code in `TaskMenuWidget`, with its own Info.plist and entitlements in `TaskMenuiOSWidget`. The app writes the snapshot it reads to the App Group, and takes over the tasks ticked in it without a connection (`AppState.importWidgetCompletions()`) when it comes on screen, when the widget signals a change and before a background refresh. Widget links reach `onOpenURL` without a registered URL scheme, so there is none.
+- A reminder of a task ticked in the widget stays scheduled until the app refreshes.
 - The target is compiled with `APP_STORE_BUILD`: no GitHub update check, no donation link.
-- The bundle ID is `TASKMENU_IOS_BUNDLE_ID` (`BuildConfig.xcconfig`); set your own in `Config.xcconfig` to run on a device. The Keychain group follows it. With no `DEVELOPMENT_TEAM` set, the app uses its own default Keychain group.
+- The bundle ID is `TASKMENU_IOS_BUNDLE_ID` (`BuildConfig.xcconfig`); set your own in `Config.xcconfig` to run on a device. The Keychain group and the App Group (`group.<bundle ID>`) follow it; the widget is `<bundle ID>.Widget`. With no `DEVELOPMENT_TEAM` set, the app uses its own default Keychain group, which the widget cannot read.
 
 ## Testing mode
 
@@ -55,3 +58,4 @@ xcrun simctl launch <udid> dev.crazytan.TaskMenu.iOS --testing-window --accounts
 - `--task <id>` opens a task of that list, such as `markdown-task` in `seeded-list`.
 - `--view` adds the second account and opens a saved view across both.
 - `--settings` opens Settings. `--offline` makes every Google call fail; with one account the app opens on tasks saved 25 minutes ago. `--reminders` schedules real reminders for the sample tasks. `--conflict` ends on a change to review.
+- The widget shows the same sample tasks until the next launch without `--testing-window`. Ticking one there does not change the app's samples, except with `--widget-offline`: then the widget has no connection, and the app takes the tick over when it opens.

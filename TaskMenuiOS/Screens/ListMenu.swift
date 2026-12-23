@@ -64,8 +64,9 @@ struct ListMenu: View {
 struct ViewMenu: View {
     let state: AppState
     let view: SavedView
-    @State private var edits = false
-    @State private var confirmsDeletion = false
+    /// The view being edited or deleted: the one on screen can change meanwhile.
+    @State private var viewToEdit: SavedView?
+    @State private var viewToDelete: SavedView?
 
     private var pane: TaskListPane { state.primaryPane }
 
@@ -84,16 +85,20 @@ struct ViewMenu: View {
                 })
             }
             Section {
-                Button("Edit View…") { edits = true }
-                Button("Delete View…", role: .destructive) { confirmsDeletion = true }
+                Button("Edit View…") { viewToEdit = view }
+                Button("Delete View…", role: .destructive) { viewToDelete = view }
             }
         }
-        .holdsLayout(while: edits || confirmsDeletion)
-        .sheet(isPresented: $edits) { ViewEditor(state: state, view: view) { _ in } }
-        .alert(SavedViewPresentation.deleteTitle(view), isPresented: $confirmsDeletion) {
+        .holdsLayout(while: viewToEdit != nil || viewToDelete != nil)
+        .sheet(item: $viewToEdit) { ViewEditor(state: state, view: $0) { _ in } }
+        .alert(
+            viewToDelete.map(SavedViewPresentation.deleteTitle) ?? "",
+            isPresented: Binding { viewToDelete != nil } set: { if !$0 { viewToDelete = nil } },
+            presenting: viewToDelete
+        ) { view in
             Button("Cancel", role: .cancel) {}
             Button("Delete View", role: .destructive) { state.deleteView(view.id) }
-        } message: {
+        } message: { _ in
             Text(SavedViewPresentation.deleteDetail)
         }
     }

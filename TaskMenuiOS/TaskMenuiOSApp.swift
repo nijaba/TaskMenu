@@ -7,15 +7,15 @@ struct TaskMenuiOSApp: App {
     private let options: LaunchOptions
     private let isLive: Bool
     private let metricKitService: MetricKitService?
-    private let reminderTaps: ReminderTaps
+    private let openRequests: OpenRequests
     /// The notification center does not keep its delegate alive.
     private let reminderDelegate: ReminderDelegate
 
     init() {
         let options = LaunchOptions(arguments: CommandLine.arguments)
         self.options = options
-        reminderTaps = ReminderTaps()
-        reminderDelegate = ReminderDelegate(taps: reminderTaps)
+        openRequests = OpenRequests()
+        reminderDelegate = ReminderDelegate(openRequests: openRequests)
         // Set before launch ends, or the tap that launched the app is lost.
         UNUserNotificationCenter.current().delegate = reminderDelegate
         // Unit tests run inside the app: they get the fakes too, signed out,
@@ -35,7 +35,7 @@ struct TaskMenuiOSApp: App {
 
     var body: some Scene {
         WindowGroup {
-            RootView(state: state, options: options, reminderTaps: reminderTaps, checkSignIn: checkSignIn)
+            RootView(state: state, options: options, openRequests: openRequests, checkSignIn: checkSignIn)
         }
         .backgroundTask(.appRefresh(BackgroundRefresh.identifier)) { [state] in
             await BackgroundRefresh.run(state)

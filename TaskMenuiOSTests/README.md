@@ -7,7 +7,8 @@ Runs in the iOS Simulator, inside the app, which starts signed out on fakes whil
 - `IOSSavedViewTests.swift` - a saved view on the task side: its rows and count, switching to and from a list, searching, hidden tasks, new tasks, a view without lists or of an account that has to sign in again, demo mode, deleting it.
 - `IOSMarkdownNotesTests.swift` - Markdown notes: the formatted blocks, styles and links, the preview, the format buttons and Return in the notes field, ticking a box.
 - `IOSOfflineReminderTests.swift` - opening on saved tasks, reminders for every list, opening a reminder, the background refresh.
+- `IOSWidgetTests.swift` - the widget's snapshot, links to a task, list or view, the Lock Screen counts, a task ticked offline, the widget's testing mode.
 - `IOSLayoutTests.swift` - the layout for each window, dragging the divider, waiting for sheets, and what is typed in the open task while the layout changes.
 - `IOSKeychainTests.swift` - a sign-in in the Simulator's real Keychain survives relaunches.
 
-The target also compiles the Mac tests of the shared code, listed one by one in `project.yml` under `TaskMenuiOSTests`. Left out: tests of AppKit views and windows, `GitHubUpdateCheckerTests` (not compiled on iOS) and `TaskWidgetIntentMetadataTests` (iOS has no widget yet).
+The target also compiles the Mac tests of the shared code, listed one by one in `project.yml` under `TaskMenuiOSTests`. Left out: tests of AppKit views and windows, and `GitHubUpdateCheckerTests` (not compiled on iOS).

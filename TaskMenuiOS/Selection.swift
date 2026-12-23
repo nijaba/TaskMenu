@@ -28,6 +28,15 @@ extension AppState {
         }
     }
 
+    /// With the tasks as last loaded.
+    func showSaved(_ selection: Selection) {
+        searchText = ""
+        switch selection {
+        case .list(let id): selectListWithoutRefresh(id)
+        case .view(let id): selectViewWithoutRefresh(id)
+        }
+    }
+
     /// The open task and its list, by the ID it was opened with.
     func openTask(_ id: String) -> (task: TaskItem, listID: String)? {
         let id = syncedTaskIDs[id] ?? id

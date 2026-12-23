@@ -23,12 +23,14 @@ security boundary and invariants agents must preserve.
 - `TaskWidgetProjection.swift` - open-task filtering, root ordering (reusing
   `tasksSorted(_:by:reversed:calendar:)`), direct-subtask flattening/indentation, row
   budgets, and `+N more` remainder counting.
-- `TaskWidgetDeepLink.swift` - strict `taskmenu://widget/list?id=...` and
-  `taskmenu://widget/view?id=...` construction and parsing only. It has no side effects and does not touch
+- `TaskWidgetDeepLink.swift` - strict `taskmenu://widget/list?id=...`,
+  `taskmenu://widget/view?id=...` and, for the iOS widget's rows,
+  `taskmenu://widget/task?id=...&in=<source>` construction and parsing only (the Mac app ignores task links). It has no side effects and does not touch
   `AppState`, `StatusBarController`, or `NSAppleEventManager` — app-side
   routing is owned elsewhere (see `AGENTS.md`'s target-membership notes).
 - `TaskWidgetChangeSignal.swift` - Darwin notification wrapper used after a
-  widget-originated mutation so a running TaskMenu process can reconcile.
+  widget-originated mutation so a running TaskMenu process can reconcile;
+  `changes()` is the stream the iOS app listens to.
 - `TaskWidgetSnapshotPublisher.swift` - `TaskWidgetSnapshotPublishing`, the
   narrow protocol `AppState` depends on to keep the shared snapshot current,
   plus `NoOpTaskWidgetSnapshotPublisher` (test/default-safe) and

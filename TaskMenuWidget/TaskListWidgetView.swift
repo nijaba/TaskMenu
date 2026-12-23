@@ -6,7 +6,8 @@ import WidgetKit
 /// `Toggle(isOn:intent:)`s (backed by `CompleteTaskIntent`) — no file, Keychain,
 /// or network access anywhere in this file. In a saved view's widget each
 /// circle completes the task in its own list, and a tap anywhere else opens
-/// TaskMenu on the view (`TaskWidgetDeepLink.url(forViewID:)`).
+/// TaskMenu on the view (`TaskWidgetDeepLink.url(forViewID:)`). On iOS each
+/// task opens itself, and the Lock Screen sizes are `LockScreenWidgetView`.
 struct TaskListWidgetView: View {
     let entry: TaskListWidgetEntry
 
@@ -23,7 +24,71 @@ struct TaskListWidgetView: View {
         entry.content.viewID.flatMap(TaskWidgetDeepLink.url(forViewID:))
     }
 
+    /// Where a tap outside every link goes.
+    private var widgetURL: URL? {
+        #if os(macOS)
+        viewURL
+        #else
+        // The small and the Lock Screen sizes have no links inside.
+        viewURL ?? deepLinkURL
+        #endif
+    }
+
+    /// The small size on iOS needs the width for the name.
+    private var showsListIcon: Bool {
+        #if os(macOS)
+        true
+        #else
+        entry.family != .systemSmall
+        #endif
+    }
+
+    /// Room for a finger, where the size has it.
+    private var rowSpacing: CGFloat {
+        #if os(macOS)
+        4
+        #else
+        entry.family == .systemSmall ? 4 : 8
+        #endif
+    }
+
+    private var headerCount: Int? {
+        #if os(macOS)
+        entry.content.taskCount
+        #else
+        entry.content.openTaskCount
+        #endif
+    }
+
+    private func rowURL(_ row: TaskWidgetProjectedRow) -> URL? {
+        #if os(macOS)
+        return deepLinkURL
+        #else
+        let source = entry.content.viewID.map(TaskWidgetSource.view) ?? entry.content.listID.map(TaskWidgetSource.list)
+        return source.flatMap { TaskWidgetDeepLink.url(forTaskID: row.task.id, in: $0) }
+        #endif
+    }
+
     var body: some View {
+        #if os(iOS)
+        // Hidden on a locked device when the user turned off showing data there.
+        Group {
+            switch entry.family {
+            case .accessoryInline, .accessoryCircular, .accessoryRectangular:
+                LockScreenWidgetView(content: entry.content, family: entry.family)
+                    .widgetURL(widgetURL)
+                    .containerBackground(for: .widget) {}
+            default:
+                homeScreen
+            }
+        }
+        .privacySensitive()
+        #else
+        homeScreen
+        #endif
+    }
+
+    private var homeScreen: some View {
         ViewThatFits(in: .vertical) {
             // Measure complete layouts, including due dates and the remainder
             // footer. A family row budget alone cannot predict their height.
@@ -38,7 +103,7 @@ struct TaskListWidgetView: View {
         }
         .padding(.vertical, 2)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .widgetURL(viewURL)
+        .widgetURL(widgetURL)
         .containerBackground(for: .widget) {
             #if os(macOS)
             Color(nsColor: .windowBackgroundColor)
@@ -77,7 +142,7 @@ struct TaskListWidgetView: View {
             HStack(spacing: 6) {
                 Text(title)
                     .lineLimit(1)
-                if let count = entry.content.taskCount {
+                if let count = headerCount {
                     Text("\(count)")
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(.secondary)
@@ -90,7 +155,7 @@ struct TaskListWidgetView: View {
             } else if let look = entry.content.accountLook, let rgb = look.rgb {
                 Image(systemName: look.iconName)
                     .foregroundStyle(Color(red: rgb.red, green: rgb.green, blue: rgb.blue))
-            } else {
+            } else if showsListIcon {
                 Image(systemName: "checklist")
             }
         }
@@ -151,10 +216,10 @@ struct TaskListWidgetView: View {
     }
 
     private func rows(_ projection: TaskWidgetProjectedList, visibleCount: Int) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: rowSpacing) {
             ForEach(projection.rows.prefix(visibleCount)) { row in
                 TaskListWidgetRowView(
-                    row: row, completion: entry.content.completionTarget(for: row), deepLinkURL: deepLinkURL
+                    row: row, completion: entry.content.completionTarget(for: row), deepLinkURL: rowURL(row)
                 )
             }
         }
@@ -175,6 +240,9 @@ struct TaskListWidgetView: View {
                         Text("+\(remainder) more")
                             .font(.system(size: 12))
                     }
+                    #if os(iOS)
+                    .foregroundStyle(.secondary)
+                    #endif
                     .accessibilityLabel("View \(remainder) more tasks in \(entry.content.listTitle ?? "this list") in TaskMenu")
                 } else {
                     Text("+\(remainder) more")
@@ -201,7 +269,7 @@ struct TaskListWidgetView: View {
 
 /// One task row: a leading `Toggle(isOn:intent:)` completion control that owns
 /// only its own hit region (never the whole row), and a `Link` over the task
-/// text/due badge. In a saved view's widget the text has no link of its own,
+/// text/due badge. In a saved view's widget on the Mac the text has no link of its own,
 /// and the row ends with the task's account icon when the view spans accounts.
 private struct TaskListWidgetRowView: View {
     let row: TaskWidgetProjectedRow
@@ -252,21 +320,16 @@ private struct TaskListWidgetRowView: View {
 
         if let deepLinkURL {
             Link(destination: deepLinkURL) { rowText }
+                #if os(iOS)
+                .foregroundStyle(.primary)
+                #endif
                 .accessibilityLabel(dueText.map { "\(row.task.title), \($0)" } ?? row.task.title)
         } else {
             rowText
         }
     }
 
-    private var dueText: String? {
-        switch row.dueTreatment {
-        case .undated: nil
-        case .overdue: "Overdue"
-        case .dueToday: "Today"
-        case .dueTomorrow: "Tomorrow"
-        case .dated(let date): DateFormatting.displayString(date)
-        }
-    }
+    private var dueText: String? { row.dueTreatment.text }
 
     private var dueColor: Color {
         switch row.dueTreatment {
@@ -278,13 +341,32 @@ private struct TaskListWidgetRowView: View {
     }
 }
 
+extension TaskWidgetDueTreatment {
+    var text: String? {
+        switch self {
+        case .undated: nil
+        case .overdue: "Overdue"
+        case .dueToday: "Today"
+        case .dueTomorrow: "Tomorrow"
+        case .dated(let date): DateFormatting.displayString(date)
+        }
+    }
+}
+
 /// The completion circle, filled with a tick when on, as in TaskMenu's lists.
 private struct CompletionCircleStyle: ToggleStyle {
     func makeBody(configuration: Configuration) -> some View {
         Image(systemName: configuration.isOn ? "checkmark.circle.fill" : "circle")
             .font(.system(size: 18))
             .foregroundStyle(configuration.isOn ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
+            #if os(macOS)
             .contentShape(Circle())
+            #else
+            // A bigger target for a finger, in the same place.
+            .padding(7)
+            .contentShape(.rect)
+            .padding(-7)
+            #endif
     }
 }
 
