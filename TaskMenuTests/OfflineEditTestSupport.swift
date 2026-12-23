@@ -91,6 +91,15 @@ actor ServerTasksAPI: TasksAPIProtocol {
         }
     }
 
+    /// Completes a task the way another device would.
+    func completeElsewhere(_ taskID: String, in listID: String) {
+        guard let index = tasksByListID[listID]?.firstIndex(where: { $0.id == taskID }),
+              var task = tasksByListID[listID]?[index]
+        else { return }
+        task.isCompleted = true
+        tasksByListID[listID]?[index] = Self.copy(task, updated: Self.elsewhereUpdated)
+    }
+
     /// Deletes a task the way another device would.
     func deleteElsewhere(_ taskID: String, in listID: String) {
         tasksByListID[listID]?.removeAll { $0.id == taskID }
@@ -288,6 +297,21 @@ actor ServerTasksAPI: TasksAPIProtocol {
         tasksByListID[listId]?.removeAll { removed.contains($0.id) }
     }
 
+    /// Status only, like `GoogleTasksAPI`: every other field, notes
+    /// included, stays as Google has it.
+    func setTaskCompleted(listId: String, taskId: String) async throws -> TaskItem {
+        try await write("complete \(taskId)")
+        guard let index = tasksByListID[listId]?.firstIndex(where: { $0.id == taskId }),
+              var stored = tasksByListID[listId]?[index]
+        else {
+            throw APIError.serverError(404, nil)
+        }
+        stored = Self.copy(stored, updated: nextUpdated())
+        stored.isCompleted = true
+        tasksByListID[listId]?[index] = stored
+        return stored
+    }
+
     func moveTask(
         listId: String,
         taskId: String,
@@ -422,6 +446,8 @@ class OfflineEditTestCase: XCTestCase {
         monitor = nil
         editStore = nil
         cacheStore = nil
+        widgetCompletions = nil
+        widgetPublisher = nil
     }
 
     static func list(_ id: String, _ title: String) -> TaskList {
@@ -449,6 +475,11 @@ class OfflineEditTestCase: XCTestCase {
         try? keychain.save(key: Constants.Keychain.expirationKey, string: futureExpiration)
     }
 
+    /// The widget's pending-completion file, when a test passes one.
+    var widgetCompletions: (any TaskWidgetPendingCompletionStoring)?
+    /// Records what the app publishes for the widget, when a test passes one.
+    var widgetPublisher: (any TaskWidgetSnapshotPublishing)?
+
     func makeState(
         pendingEditStore: (any PendingEditStoring)? = nil,
         notifications: TestDueDateNotificationService = TestDueDateNotificationService(),
@@ -460,11 +491,12 @@ class OfflineEditTestCase: XCTestCase {
             userDefaults: userDefaults,
             dueDateNotificationService: notifications,
             updateChecker: DisabledUpdateChecker(),
-            widgetSnapshotPublisher: NoOpTaskWidgetSnapshotPublisher(),
+            widgetSnapshotPublisher: widgetPublisher ?? NoOpTaskWidgetSnapshotPublisher(),
             taskCacheStore: cacheStore,
             taskCacheSaveDelay: .zero,
             currentDate: currentDate,
             pendingEditStore: pendingEditStore ?? editStore,
+            widgetPendingCompletions: widgetCompletions ?? NoOpTaskWidgetPendingCompletionStore(),
             networkMonitor: monitor
         )
     }

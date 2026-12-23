@@ -453,6 +453,33 @@ final class TaskWidgetSavedViewTests: XCTestCase {
         XCTAssertFalse(saved.contains("private"), "notes never reach the shared file")
     }
 
+    /// A task completed in the widget while offline stays out of the view
+    /// until TaskMenu has sent it.
+    func testAViewLeavesOutTasksWaitingToBeCompleted() async throws {
+        let store = TaskWidgetSnapshotStore(directoryURL: directory)
+        try store.write(makeSnapshot(views: [makeView(sort: .title)]))
+        try store.pendingCompletions.append([
+            TaskWidgetPendingCompletion(
+                listID: "a1", task: TaskWidgetTaskSnapshot(id: "a-done", title: "Done offline"), accountID: D.accountA
+            ),
+        ])
+        let fetched = ["a-done": "Done offline", "a-fresh": "Fresh from Google"].map { id, title in
+            TaskItem(
+                id: id, title: title, notes: nil, status: .needsAction, due: nil,
+                selfLink: nil, parent: nil, position: "001", updated: nil
+            )
+        }
+        let apiA = ListAPI(["a1": fetched])
+        let apiB = ListAPI([:], fails: true)
+        let shown = await TaskWidgetTimelineLoader.loadLiveView(
+            viewID: viewID, viewTitle: "Focus", store: store, keychain: InMemoryKeychainService(),
+            accountOrder: [D.accountA, D.accountB], defaultAccountID: D.accountA,
+            makeAPI: { accountID in accountID == D.accountB ? apiB : apiA },
+            rowBudget: 10, now: now, calendar: calendar
+        )
+        XCTAssertEqual(titles(shown), ["Fresh from Google", "Pay bills", "Water plants"])
+    }
+
     /// An account Google turns away is signed out of the widget, as a list
     /// widget does, and the view shows the other account's lists.
     func testARejectedAccountLeavesTheViewWithTheOthers() async throws {

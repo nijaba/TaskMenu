@@ -1349,6 +1349,13 @@ final class AppState {
     private let currentDate: @Sendable () -> Date
     /// Keeps `pendingEdits` and `pendingEditConflicts` across launches.
     private let pendingEditStore: any PendingEditStoring
+    /// Completions tapped in the widget while offline, waiting in the App
+    /// Group for this app to queue them (`importWidgetCompletions()`).
+    private let widgetPendingCompletions: any TaskWidgetPendingCompletionStoring
+    /// Widget completions taken into the queue, with the task each is for.
+    /// Their entries keep the task hidden in the widget until they are
+    /// settled (`savePendingEdits()`).
+    @ObservationIgnored private var takenWidgetCompletions: [UUID: TaskWidgetPendingCompletion] = [:]
     /// Reports network path changes; nil means "always online".
     private let networkMonitor: (any NetworkPathMonitoring)?
     /// Read by the app delegate's automatic-check loop to pace re-checks.
@@ -1402,6 +1409,7 @@ final class AppState {
         taskCacheSaveDelay: Duration = .seconds(1),
         currentDate: @escaping @Sendable () -> Date = { Date() },
         pendingEditStore: any PendingEditStoring = NoOpPendingEditStore(),
+        widgetPendingCompletions: any TaskWidgetPendingCompletionStoring = NoOpTaskWidgetPendingCompletionStore(),
         networkMonitor: (any NetworkPathMonitoring)? = nil,
         menuBarCountRefreshInterval: Duration = .seconds(5 * 60),
         accountProvider: (any GoogleAccountProviding)? = nil,
@@ -1425,6 +1433,7 @@ final class AppState {
         self.taskCacheSaveDelay = taskCacheSaveDelay
         self.currentDate = currentDate
         self.pendingEditStore = pendingEditStore
+        self.widgetPendingCompletions = widgetPendingCompletions
         self.networkMonitor = networkMonitor
         self.menuBarCountRefreshInterval = menuBarCountRefreshInterval
         self.currentAppVersion = currentAppVersion
@@ -1500,6 +1509,7 @@ final class AppState {
         if isSignedIn {
             restoreSavedTasks()
             restorePendingEdits()
+            importWidgetCompletions()
         }
         networkMonitor?.start { [weak self] isSatisfied in
             self?.networkPathChanged(isSatisfied: isSatisfied)
@@ -1605,12 +1615,13 @@ final class AppState {
             return
         }
 
+        let widgetCompletionIDs = widgetCompletionIDsOfSignOut()
         for session in accountSessions where session.auth !== authService {
             session.auth?.signOut()
         }
         authService.signOut(includingPendingSignIn: true)
         resetAccountSessions()
-        clearSignedInState(unsyncedEdits: .deleted)
+        clearSignedInState(unsyncedEdits: .deleted(widgetCompletionIDs: widgetCompletionIDs))
     }
 
     /// Back to the one session `authService` gives, signed out.
@@ -1659,6 +1670,7 @@ final class AppState {
         guard !isDisconnecting else { return }
         isDisconnecting = true
         var revocationSucceeded = true
+        let widgetCompletionIDs = widgetCompletionIDsOfSignOut()
         for session in accountSessions where session.auth !== authService {
             if let auth = session.auth, !(await auth.disconnect()) {
                 revocationSucceeded = false
@@ -1669,7 +1681,7 @@ final class AppState {
         }
         authService.signOut(includingPendingSignIn: true)
         resetAccountSessions()
-        clearSignedInState(unsyncedEdits: .deleted)
+        clearSignedInState(unsyncedEdits: .deleted(widgetCompletionIDs: widgetCompletionIDs))
         isDisconnecting = false
         if !revocationSucceeded {
             errorMessage = "Signed out, but Google revocation failed. "
@@ -1683,7 +1695,9 @@ final class AppState {
         await authService.refreshAccountProfile()
         guard generation == sessionGeneration, isSignedIn else { return }
         googleAccountProfile = authService.accountProfile
-        if claimKeptEdits() { startPendingEditSync() }
+        publishAccountKeyToWidget()
+        let hasClaimedEdits = claimKeptEdits()
+        if importWidgetCompletions() || hasClaimedEdits { startPendingEditSync() }
     }
 
     // MARK: - Accounts
@@ -1794,6 +1808,11 @@ final class AppState {
         pendingEditConflicts.removeAll { session(for: $0.edit) === leaving }
         pendingEditStore.clear(accountID: accountID)
         taskCacheStore.clear(accountID: accountID)
+        let widgetCompletionIDs = Set(
+            widgetPendingCompletions.read().filter { isCompletion($0, of: leaving) }.map(\.id)
+        )
+        for id in widgetCompletionIDs { takenWidgetCompletions[id] = nil }
+        widgetPendingCompletions.remove(ids: widgetCompletionIDs)
 
         let session = accountSessions.remove(at: index)
         accountAppearances[accountID] = nil
@@ -2081,7 +2100,8 @@ final class AppState {
 
     /// What a sign-out does with the edits Google has not received.
     private enum UnsyncedEditsOnSignOut {
-        case deleted
+        /// With them go these widget completions.
+        case deleted(widgetCompletionIDs: Set<UUID>)
         /// Kept for the same account's next sign-in: the caller saved each
         /// account's queue while the accounts were still known.
         case saved
@@ -2129,13 +2149,15 @@ final class AppState {
         pendingEditSyncProgress = nil
         pendingSignOut = nil
         lastRequestFailedOffline = false
-        if unsyncedEdits == .deleted {
+        if case .deleted(let widgetCompletionIDs) = unsyncedEdits {
             pendingEditStore.clearAll()
+            widgetPendingCompletions.remove(ids: widgetCompletionIDs)
             // Another account's stay: only its owner can decide about them.
             if !keptEdits.isEmpty { saveOnlyKeptEdits() }
         }
         keptEdits = []
         wroteSingleQueueFile = false
+        takenWidgetCompletions = [:]
         // Unconditional: sign-out, disconnect, and demo exit all funnel
         // through this method, and `isDemoMode` is always false by the time
         // this body runs (`exitDemoMode()` clears it before calling this),
@@ -2206,7 +2228,8 @@ final class AppState {
             reconcilePaneSelections()
             publishCatalogToWidget()
             scheduleTaskCacheSave()
-            if claimKeptEdits() || hasEditsToSend {
+            let hasClaimedEdits = claimKeptEdits()
+            if importWidgetCompletions() || hasClaimedEdits || hasEditsToSend {
                 startPendingEditSync()
                 return
             }
@@ -4184,23 +4207,27 @@ final class AppState {
             failedRequestOrders[edit.id] = failedRequest
             pendingEdits.insert(edit, at: index)
         } else {
-            let unchanged = pendingEdits.enqueue(
-                kind, accountID: accountID, sending: pendingEditInFlightID, attempted: attempted
-            )
-            if let unchanged, case let .update(listID, _, _) = kind {
-                // The changes cancelled out. The time this Mac stamped the
-                // task with goes too, or the next edit would look as if it
-                // was made on a copy Google never had.
-                commitTaskChange(to: listID) { tasks in
-                    if let index = tasks.firstIndex(where: { $0.id == unchanged.id }) {
-                        tasks[index] = tasks[index].with(updated: .some(unchanged.updated))
-                    }
-                }
-            }
+            enqueueAfterOthers(kind, accountID: accountID, attempted: attempted)
         }
         savePendingEdits()
         if isNetworkPathSatisfied, !lastRequestFailedOffline {
             startPendingEditSync()
+        }
+    }
+
+    /// Adds an edit, already on screen, behind those in the queue.
+    private func enqueueAfterOthers(_ kind: PendingEdit.Kind, accountID: String?, attempted: Bool = false) {
+        let unchanged = pendingEdits.enqueue(
+            kind, accountID: accountID, sending: pendingEditInFlightID, attempted: attempted
+        )
+        guard let unchanged, case let .update(listID, _, _) = kind else { return }
+        // The changes cancelled out. The time this Mac stamped the task with
+        // goes too, or the next edit would look as if it was made on a copy
+        // Google never had.
+        commitTaskChange(to: listID) { tasks in
+            if let index = tasks.firstIndex(where: { $0.id == unchanged.id }) {
+                tasks[index] = tasks[index].with(updated: .some(unchanged.updated))
+            }
         }
     }
 
@@ -4308,6 +4335,11 @@ final class AppState {
     /// its account ID), deleting the file of an account with none left.
     private func savePendingEdits() {
         guard isSignedIn, !isDemoMode else { return }
+        let settled = takenWidgetCompletions.filter { !awaitsCompletion($0.value.task.id) }
+        for id in settled.keys { takenWidgetCompletions[id] = nil }
+        // After the queue is saved: quitting in between leaves an entry too
+        // many, never a completion too few.
+        defer { showInWidgetAgain(settled) }
         // The single file holds the queue of a session whose account ID is
         // not known yet, and the edits kept from an expired one.
         let usesSingleFile = accountSessions.contains { $0.accountID == nil }
@@ -4323,7 +4355,9 @@ final class AppState {
                 accountEmail: offlineEmail(of: session),
                 queue: PendingEditQueue(edits: edits),
                 conflicts: conflicts,
-                kept: kept
+                kept: kept,
+                widgetCompletionIDs: takenWidgetCompletions.values
+                    .filter { isCompletion($0, of: session) }.map(\.id)
             ), accountID: session.accountID)
         }
         if !usesSingleFile, wroteSingleQueueFile {
@@ -4375,6 +4409,7 @@ final class AppState {
             edits: pendingEdits.edits + snapshot.queue.edits.map { tagged($0, for: session) }
         )
         pendingEditConflicts += snapshot.conflicts.map { tagged($0, for: session) }
+        takeBackWidgetCompletions(snapshot.widgetCompletionIDs)
     }
 
     private func tagged(_ edit: PendingEdit, for session: GoogleAccountSession) -> PendingEdit {
@@ -4416,7 +4451,8 @@ final class AppState {
             pendingEditStore.save(PendingEditSnapshot(
                 accountEmail: existing?.accountEmail ?? snapshot.accountEmail ?? offlineEmail(of: session),
                 queue: PendingEditQueue(edits: (existing?.queue.edits ?? []) + edits),
-                conflicts: (existing?.conflicts ?? []) + conflicts
+                conflicts: (existing?.conflicts ?? []) + conflicts,
+                widgetCompletionIDs: (existing?.widgetCompletionIDs ?? []) + (snapshot.widgetCompletionIDs ?? [])
             ), accountID: accountID)
         }
         if staying.isEmpty {
@@ -4484,6 +4520,194 @@ final class AppState {
 
     private var hasReplayableEdits: Bool { pendingEdits.edits.contains(where: canReplay) }
 
+    // MARK: - Widget completions made offline
+
+    /// Takes completions the widget saved while offline into the queue, and
+    /// shows them as completed. A task this app has loaded is queued as an
+    /// ordinary update (merging with any edit already queued for it). One it
+    /// has not, or that the widget saw in another version, is queued as a
+    /// status-only completion: the widget never has a task's notes, and the
+    /// app's own copy must not be sent over a change made elsewhere. Called
+    /// at launch and sign-in, once the lists are known, when the widget
+    /// signals a change, and before "Sync and Sign Out". Returns whether
+    /// there is something new to send.
+    @discardableResult
+    func importWidgetCompletions() -> Bool {
+        guard isSignedIn, !isDemoMode, !isDisconnecting else { return false }
+        // Those in `keptEdits` come back with them, once their account is known.
+        let keptIDs = Set(keptEdits.flatMap { $0.widgetCompletionIDs ?? [] })
+        let waiting = widgetPendingCompletions.read().filter {
+            takenWidgetCompletions[$0.id] == nil && !keptIDs.contains($0.id)
+        }
+        guard !waiting.isEmpty else { return false }
+        let modifiedAt = currentDate()
+        var foreign: Set<UUID> = []
+        var completedIDs: [String: [String]] = [:]
+        for completion in waiting {
+            let accountID: String?
+            switch owner(of: completion) {
+            case .session(let session): accountID = session.accountID
+            case .unknown: continue
+            case .otherAccount:
+                foreign.insert(completion.id)
+                continue
+            }
+            let listID = syncedListIDs[completion.listID] ?? completion.listID
+            let taskID = currentTaskID(completion.task.id)
+            // Settled at once by the save below when nothing gets queued.
+            takenWidgetCompletions[completion.id] = completion
+            let shown = visiblePanes.first(where: { $0.selectedListId == listID })?.tasks
+                ?? taskCacheByListID[listID]
+            if let original = shown?.first(where: { $0.id == taskID }) {
+                guard !original.isCompleted else { continue }
+                queueWidgetCompletion(completion.task, of: original, in: listID, accountID: accountID, at: modifiedAt)
+            } else if PendingEditQueue.isTemporaryID(taskID) || PendingEditQueue.isTemporaryID(listID) {
+                // Created offline and gone since: nothing to complete.
+                continue
+            } else {
+                enqueueAfterOthers(
+                    .complete(listID: listID, task: completion.task.taskItem(id: taskID)), accountID: accountID
+                )
+            }
+            completedIDs[listID, default: []].append(taskID)
+        }
+        savePendingEdits()
+        widgetPendingCompletions.remove(ids: foreign)
+        guard !completedIDs.isEmpty else { return false }
+        scheduleTaskCacheSave()
+        updateReminders(afterCompleting: completedIDs)
+        return hasReplayableEdits
+    }
+
+    /// Shows `original` completed and queues that. When the widget saw another
+    /// version, only the status is sent, checked against the newer of the two
+    /// copies.
+    private func queueWidgetCompletion(
+        _ seen: TaskWidgetTaskSnapshot,
+        of original: TaskItem,
+        in listID: String,
+        accountID: String?,
+        at modifiedAt: Date
+    ) {
+        var isAnotherVersion = false
+        var newest = original
+        if let seenAt = seen.updated, let shownAt = original.updated, seenAt != shownAt,
+           !pendingEdits.edits.contains(where: { $0.taskID == original.id }) {
+            isAnotherVersion = true
+            // Both are Google's stamps, in one format that sorts by time.
+            if seenAt > shownAt { newest = seen.taskItem(id: original.id) }
+        }
+        var completed = isAnotherVersion ? original : original.stampedAsModified(at: modifiedAt)
+        completed.isCompleted = true
+        commitTaskChange(to: listID) { tasks in
+            if let index = tasks.firstIndex(where: { $0.id == completed.id }) {
+                tasks[index] = completed
+            }
+        }
+        enqueueAfterOthers(
+            isAnotherVersion
+                ? .complete(listID: listID, task: newest)
+                : .update(listID: listID, before: original, after: completed),
+            accountID: accountID
+        )
+    }
+
+    private enum WidgetCompletionOwner {
+        case session(GoogleAccountSession)
+        /// Made for an account that is not signed in here; it waits for it.
+        case unknown
+        /// Made under another email than that of the one sign-in here.
+        case otherAccount
+    }
+
+    /// The account the widget saved `completion` for: by its ID, by the
+    /// account key of a sign-in without an ID, or, where those don't tell, by
+    /// the list, whose id belongs to one account.
+    private func owner(of completion: TaskWidgetPendingCompletion) -> WidgetCompletionOwner {
+        if let accountID = completion.accountID,
+           let session = accountSessions.first(where: { $0.accountID == accountID }) {
+            return .session(session)
+        }
+        if completion.accountID == nil, let key = completion.accountKey {
+            let keys = accountSessions.map { TaskWidgetAccountKey.make(email: offlineEmail(of: $0)) }
+            if let index = keys.firstIndex(of: key) { return .session(accountSessions[index]) }
+            if !keys.contains(nil) { return .otherAccount }
+        }
+        let listID = syncedListIDs[completion.listID] ?? completion.listID
+        guard taskLists.contains(where: { $0.id == listID }),
+              let session = offlineSession(forListID: listID)
+        else { return .unknown }
+        return .session(session)
+    }
+
+    private func isCompletion(_ completion: TaskWidgetPendingCompletion, of session: GoogleAccountSession) -> Bool {
+        if case .session(let owner) = owner(of: completion) { return owner === session }
+        return false
+    }
+
+    /// The widget completions that go when the user signs out of every
+    /// account: read before the sessions are gone. One for a sign-in that
+    /// can't be told stays, as its edits do.
+    private func widgetCompletionIDsOfSignOut() -> Set<UUID> {
+        let waiting = widgetPendingCompletions.read().filter { completion in
+            if completion.accountID != nil { return true }
+            if case .unknown = owner(of: completion) { return false }
+            return true
+        }
+        return Set(waiting.map(\.id)).union(takenWidgetCompletions.keys)
+    }
+
+    /// Notes completions an earlier launch or session took into its queue,
+    /// which is back.
+    private func takeBackWidgetCompletions(_ ids: [UUID]?) {
+        guard let ids, !ids.isEmpty else { return }
+        for completion in widgetPendingCompletions.read() where ids.contains(completion.id) {
+            takenWidgetCompletions[completion.id] = completion
+        }
+    }
+
+    /// Whether Google still has to get the completion of `taskID`: it is
+    /// queued or waits for review, and the task was not reopened since.
+    private func awaitsCompletion(_ taskID: String) -> Bool {
+        let id = currentTaskID(taskID)
+        if pendingEditConflicts.contains(where: { $0.edit.taskID == id }) { return true }
+        for edit in pendingEdits.edits.reversed() where edit.taskID == id {
+            switch edit.kind {
+            case let .createTask(_, task): return task.isCompleted
+            case let .update(_, _, after): return after.isCompleted
+            case .complete, .delete: return true
+            case .move, .createList: continue
+            }
+        }
+        return false
+    }
+
+    /// Stops hiding the tasks of `settled` completions in the widget, and
+    /// publishes their lists again: a task reopened here was left out.
+    private func showInWidgetAgain(_ settled: [UUID: TaskWidgetPendingCompletion]) {
+        guard !settled.isEmpty else { return }
+        widgetPendingCompletions.remove(ids: Set(settled.keys))
+        let taskIDs = Set(settled.values.map { currentTaskID($0.task.id) })
+        for listID in taskLists.map(\.id) where !partiallyCachedListIDs.contains(listID) {
+            let shown = tasks(in: listID)
+            if shown.contains(where: { taskIDs.contains($0.id) && !$0.isCompleted }) {
+                publishListToWidget(listID, tasks: shown)
+            }
+        }
+    }
+
+    /// Completed tasks need no reminder. Removed by id as well, for lists
+    /// not loaded, which a sync leaves alone.
+    private func updateReminders(afterCompleting taskIDsByListID: [String: [String]]) {
+        let service = dueDateNotificationService
+        enqueueNotificationWork { [weak self] in
+            for (listID, taskIDs) in taskIDsByListID {
+                await service.removeNotifications(forTaskIDs: taskIDs, inListID: listID)
+                await self?.performDueDateNotificationSync(forListID: listID)
+            }
+        }
+    }
+
     // MARK: - Pending markers
 
     /// Whether a queued edit still has to reach Google for this task: the
@@ -4496,6 +4720,7 @@ final class AppState {
             case let .createTask(_, task): task.id == taskID
             case let .update(_, _, after): after.id == taskID
             case let .move(_, task, _, _, _): task.id == taskID
+            case let .complete(_, task): task.id == taskID
             // A deleted task has no row; a list creation has no task.
             case .delete, .createList: false
             }
@@ -4521,6 +4746,8 @@ final class AppState {
     /// as a surprise at some later sync.
     func signOutAfterSync(disconnecting: Bool = false) async {
         let kind: PendingSignOut = disconnecting ? .disconnect : .signOut
+        // Completions the widget saved while offline are synced too.
+        importWidgetCompletions()
         guard isSignedIn, !isDemoMode else {
             await performSignOut(kind)
             return
@@ -4598,6 +4825,7 @@ final class AppState {
                 claimKeptEdits()
             }
         }
+        importWidgetCompletions()
         await loadTaskLists()
     }
 
@@ -4634,6 +4862,7 @@ final class AppState {
             pendingEditStore.clear(accountID: nil)
         }
         keptEdits = undecided
+        takeBackWidgetCompletions(claimed.flatMap { $0.widgetCompletionIDs ?? [] })
         let accountID = accountSessions.first?.accountID
         let edits = claimed.flatMap(\.queue.edits).map { edit in
             var edit = edit
@@ -4853,7 +5082,7 @@ final class AppState {
                     // Google may have applied this very edit before its
                     // reply was lost: then it is done, not a conflict.
                     if Self.hasApplied(edit, serverTask: serverTask, in: serverTasks) {
-                        recordWrite(serverTask)
+                        recordWrite(serverTask, by: edit)
                         return .sent
                     }
                     // A new stamp over the same fields is not a change this
@@ -4954,6 +5183,13 @@ final class AppState {
                 guard isSignedIn else { return .stopped }
                 return .sent
 
+            case let .complete(listID, task):
+                // Status only: the widget never had the task's notes.
+                let result = try await api.setTaskCompleted(listId: listID, taskId: task.id)
+                guard isSignedIn else { return .stopped }
+                recordWrite(result, by: edit)
+                return .sent
+
             case let .move(listID, task, parentID, previousID, destinationListID):
                 let result = try await api.moveTask(
                     listId: listID,
@@ -4973,7 +5209,8 @@ final class AppState {
                 return .sent
             }
         } catch {
-            if case APIError.serverError(404, _) = error, edit.updatesTask(edit.taskID ?? "") {
+            if case APIError.serverError(404, _) = error,
+               edit.updatesTask(edit.taskID ?? "") || edit.completesTask(edit.taskID ?? "") {
                 return .conflict(.deletedElsewhere, serverTask: nil)
             }
             if case APIError.serverError(400, _) = error, case let .update(_, _, after) = edit.kind,
@@ -5023,8 +5260,12 @@ final class AppState {
     /// fields for an update, the same place for a move within a list.
     private static func hasApplied(_ edit: PendingEdit, serverTask: TaskItem, in serverTasks: [TaskItem]) -> Bool {
         switch edit.kind {
-        case let .update(_, _, after):
-            return PendingEditQueue.hasSameFields(serverTask, after)
+        case let .update(_, before, after):
+            // Whatever else changed there, every field this edit changes
+            // already has its new value.
+            return PendingEditQueue.hasSameFields(serverTask, serverTask.applyingChanges(from: before, to: after))
+        case .complete:
+            return serverTask.isCompleted
         case let .move(_, _, parentID, previousID, nil):
             guard serverTask.parent == parentID else { return false }
             let siblings = serverTasks
@@ -5045,6 +5286,13 @@ final class AppState {
         switch edit.kind {
         case .update, .delete:
             return PendingEditQueue.hasSameFields(serverTask, base)
+        case .complete:
+            // The widget never has the notes or the deadline, and the
+            // completion leaves them.
+            var seen = base
+            seen.notes = serverTask.notes
+            seen.deadline = serverTask.deadline
+            return PendingEditQueue.hasSameFields(serverTask, seen)
         default:
             return false
         }
@@ -5097,6 +5345,24 @@ final class AppState {
         enqueueNotificationWork {
             await dueDateNotificationService.replaceID(temporaryID, with: id)
         }
+    }
+
+    /// As `recordWrite(_:)`, for `edit`, unless that would hide another
+    /// device's change from an edit queued after it. A widget completion may
+    /// have been made on a newer copy than the app's, and an edit that Google
+    /// already had may have come with other changes.
+    private func recordWrite(_ result: TaskItem, by edit: PendingEdit) {
+        if case let .complete(listID, seen) = edit.kind,
+           pendingEdits.edits.contains(where: { later in
+               later.id != edit.id && later.taskID == result.id
+                   && later.serverBase.map { $0.updated != seen.updated } == true
+           }) {
+            // Fetched before the completion.
+            replayServerTasks[listID] = nil
+            return
+        }
+        if case let .update(_, _, after) = edit.kind, !PendingEditQueue.hasSameFields(result, after) { return }
+        recordWrite(result)
     }
 
     /// Swaps a list's temporary id for Google's everywhere it is used.
@@ -5252,6 +5518,7 @@ final class AppState {
     /// lists cannot leak into a production widget snapshot.
     private func publishCatalogToWidget() {
         guard !isDemoMode else { return }
+        publishAccountKeyToWidget()
         widgetSnapshotPublisher.publishCatalog(
             authentication: isSignedIn ? .signedIn : .signedOut,
             lists: taskLists,
@@ -5259,6 +5526,15 @@ final class AppState {
         )
         publishAccountLooksToWidget(force: true)
         publishSavedViewsToWidget(force: true)
+    }
+
+    /// Lists name their account by its ID. Until it is known, the widget gets
+    /// a key made from the email instead.
+    private func publishAccountKeyToWidget() {
+        let session = accountSessions.first { $0.accountID == nil }
+        widgetSnapshotPublisher.setAccountKey(
+            TaskWidgetAccountKey.make(email: session.flatMap { offlineEmail(of: $0) })
+        )
     }
 
     /// The last looks handed to the widget, so unchanged ones are not

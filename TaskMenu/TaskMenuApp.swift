@@ -184,6 +184,7 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
             userDefaults: userDefaults,
             taskCacheStore: FileTaskCacheStore(),
             pendingEditStore: FilePendingEditStore(),
+            widgetPendingCompletions: TaskWidgetPendingCompletionStore(),
             networkMonitor: SystemNetworkPathMonitor(),
             accountProvider: KeychainGoogleAccountProvider(),
             globalHotKeys: CarbonGlobalHotKeyService(),
@@ -537,6 +538,9 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
             try? await Task.sleep(for: .milliseconds(500))
             guard !Task.isCancelled, let self else { return }
             guard self.appState.isSignedIn else { return }
+            // A completion the widget saved while offline joins the queue,
+            // which the refresh sends first.
+            self.appState.importWidgetCompletions()
             await self.appState.refreshTasks()
         }
     }

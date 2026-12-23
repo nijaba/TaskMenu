@@ -21,6 +21,10 @@ struct TaskWidgetSnapshot: Codable, Sendable, Equatable {
     var accountLooks: [TaskWidgetAccountLook]? = nil
     /// Saved views a widget can show; nil in snapshots written before them.
     var views: [TaskWidgetViewSnapshot]? = nil
+    /// Names a sign-in whose account ID is not known yet (`TaskWidgetAccountKey`),
+    /// copied to completions that have to wait. Nil once the lists carry an
+    /// `accountID`, or with no email known.
+    var accountKey: String?
 
     init(
         schemaVersion: Int = TaskWidgetConstants.currentSchemaVersion,
@@ -157,5 +161,22 @@ extension TaskWidgetSnapshot {
     func accountLook(for accountID: String?) -> TaskWidgetAccountLook? {
         guard let accountID else { return nil }
         return accountLooks?.first { $0.accountID == accountID }
+    }
+}
+
+extension TaskWidgetTaskSnapshot {
+    /// The task as far as the widget knows it: no notes.
+    func taskItem(id: String) -> TaskItem {
+        TaskItem(
+            id: id,
+            title: title,
+            notes: nil,
+            status: status,
+            due: due,
+            selfLink: nil,
+            parent: parent,
+            position: position,
+            updated: updated
+        )
     }
 }

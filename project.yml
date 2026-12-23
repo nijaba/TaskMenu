@@ -211,6 +211,7 @@ targets:
       - path: TaskMenu/WidgetSupport/TaskWidgetDeepLink.swift
       - path: TaskMenu/WidgetSupport/TaskWidgetEntryContent.swift
       - path: TaskMenu/WidgetSupport/TaskWidgetListCatalog.swift
+      - path: TaskMenu/WidgetSupport/TaskWidgetPendingCompletionStore.swift
       - path: TaskMenu/WidgetSupport/TaskWidgetProjection.swift
       - path: TaskMenu/WidgetSupport/TaskWidgetSavedViews.swift
       - path: TaskMenu/WidgetSupport/TaskWidgetSnapshot.swift
@@ -274,6 +275,7 @@ targets:
       - path: TaskMenuTests/AppStateTaskListManagementTests.swift
       - path: TaskMenuTests/AppStateTests.swift
       - path: TaskMenuTests/AppStateWidgetPublishingTests.swift
+      - path: TaskMenuTests/AppStateWidgetQueueTests.swift
       - path: TaskMenuTests/BulkMoveAcrossAccountsTests.swift
       - path: TaskMenuTests/CompleteTaskIntentTests.swift
       - path: TaskMenuTests/DateFormattingTests.swift

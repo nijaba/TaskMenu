@@ -287,9 +287,12 @@ extension TaskWidgetTimelineLoader {
             await withTaskGroup(of: (TaskWidgetListSnapshot, Fetch).self) { group in
                 for fetch in fetches {
                     group.addTask {
+                        // As in `loadLive`: read before and after the request.
+                        var waiting = store.pendingCompletions.pendingTaskIDs(inList: fetch.list.id)
                         do {
                             let tasks = try await fetch.api.listTasks(listId: fetch.list.id, showCompleted: false, showHidden: false)
-                            return (fetch.list, .tasks(minimize(tasks)))
+                            waiting.formUnion(store.pendingCompletions.pendingTaskIDs(inList: fetch.list.id))
+                            return (fetch.list, .tasks(minimize(tasks).filter { !waiting.contains($0.id) }))
                         } catch APIError.unauthorized {
                             return (fetch.list, .rejected)
                         } catch {

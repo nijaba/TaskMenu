@@ -15,6 +15,7 @@ final class AppStateMultiAccountOfflineTests: XCTestCase {
     private var monitor: FakeNetworkMonitor!
     private var cacheStore: AccountTaskCacheStoreDouble!
     private var editStore: AccountPendingEditStoreDouble!
+    private var widgetStore: TaskWidgetPendingCompletionStore!
     private var userDefaults: UserDefaults!
     private var userDefaultsSuiteName: String!
 
@@ -25,6 +26,8 @@ final class AppStateMultiAccountOfflineTests: XCTestCase {
         monitor = FakeNetworkMonitor()
         cacheStore = AccountTaskCacheStoreDouble()
         editStore = AccountPendingEditStoreDouble()
+        widgetStore = TaskWidgetPendingCompletionStore(directoryURL: FileManager.default.temporaryDirectory
+            .appendingPathComponent("AppStateMultiAccountOfflineTests-\(UUID().uuidString)"))
         apiA = ServerTasksAPI(
             taskLists: [T.list("a1", "Inbox")],
             tasksByListID: ["a1": [T.task("ta1", "Buy milk", position: 0), T.task("ta2", "Call Sam", position: 1)]]
@@ -39,6 +42,10 @@ final class AppStateMultiAccountOfflineTests: XCTestCase {
         if let userDefaultsSuiteName {
             userDefaults.removePersistentDomain(forName: userDefaultsSuiteName)
         }
+        if let directory = widgetStore?.directoryURL {
+            try? FileManager.default.removeItem(at: directory)
+        }
+        widgetStore = nil
         apiA = nil
         apiB = nil
     }
@@ -56,6 +63,7 @@ final class AppStateMultiAccountOfflineTests: XCTestCase {
             taskCacheStore: cacheStore,
             taskCacheSaveDelay: .zero,
             pendingEditStore: editStore,
+            widgetPendingCompletions: widgetStore,
             networkMonitor: monitor,
             accountProvider: provider ?? FakeGoogleAccountProvider(
                 accountOrder: [D.accountA, D.accountB], defaultAccountID: D.accountA
@@ -388,6 +396,87 @@ final class AppStateMultiAccountOfflineTests: XCTestCase {
         XCTAssertTrue(state.isSignedIn)
         XCTAssertNil(state.pendingSignOut)
         XCTAssertEqual(state.errorMessage, "Not signed out: 1 change waits for its account to sign in again.")
+    }
+
+    // MARK: Widget completions made offline
+
+    private func widgetTapsOffline(_ taskID: String, in listID: String, title: String, account: String?) throws {
+        try widgetStore.append([
+            TaskWidgetPendingCompletion(
+                listID: listID,
+                task: TaskWidgetTaskSnapshot(id: taskID, title: title, updated: ServerTasksAPI.baseUpdated),
+                accountID: account
+            ),
+        ])
+    }
+
+    func testAWidgetTapIsQueuedForAndSentByItsOwnAccount() async throws {
+        let state = await makeOfflineState()
+        try widgetTapsOffline("ta1", in: "a1", title: "Buy milk", account: D.accountA)
+        try widgetTapsOffline("tb1", in: "b1", title: "Write report", account: D.accountB)
+
+        state.importWidgetCompletions()
+
+        XCTAssertEqual(editStore.snapshots[D.accountA]?.queue.edits.map(\.taskID), ["ta1"])
+        XCTAssertEqual(editStore.snapshots[D.accountB]?.queue.edits.map(\.taskID), ["tb1"])
+        XCTAssertEqual(editStore.snapshots[D.accountA]?.widgetCompletionIDs?.count, 1)
+        XCTAssertEqual(editStore.snapshots[D.accountB]?.widgetCompletionIDs?.count, 1)
+
+        await goOnline(state)
+        let writesA = await apiA.writes
+        let writesB = await apiB.writes
+        XCTAssertEqual(writesA, ["update ta1 Buy milk completed"])
+        XCTAssertEqual(writesB, ["update tb1 Write report completed"])
+        XCTAssertEqual(widgetStore.read(), [])
+    }
+
+    func testWidgetTapsTakenByAnEarlierLaunchAreNotTakenTwice() async throws {
+        let state = await makeOfflineState()
+        try widgetTapsOffline("tb1", in: "b1", title: "Write report", account: D.accountB)
+        state.importWidgetCompletions()
+
+        let relaunched = makeState()
+
+        XCTAssertEqual(relaunched.pendingEditCount, 1)
+        await goOnline(relaunched)
+        let writesB = await apiB.writes
+        XCTAssertEqual(writesB.count, 1)
+        XCTAssertEqual(widgetStore.read(), [])
+    }
+
+    func testAWidgetTapOfAnAccountNotHereWaitsForIt() async throws {
+        let state = await makeOfflineState()
+        try widgetTapsOffline("tc1", in: "c1", title: "Theirs", account: "account-elsewhere")
+
+        state.importWidgetCompletions()
+        await goOnline(state)
+
+        XCTAssertEqual(state.pendingEditCount, 0)
+        XCTAssertEqual(widgetStore.read().map(\.task.id), ["tc1"])
+    }
+
+    func testRemovingAnAccountDropsOnlyItsWidgetTaps() async throws {
+        let state = await makeOfflineState()
+        try widgetTapsOffline("ta1", in: "a1", title: "Buy milk", account: D.accountA)
+        state.importWidgetCompletions()
+        // One taken into the queue, one not yet.
+        try widgetTapsOffline("tb1", in: "b1", title: "Write report", account: D.accountB)
+
+        await state.removeAccount(D.accountB)
+
+        XCTAssertEqual(widgetStore.read().map(\.task.id), ["ta1"])
+        XCTAssertEqual(state.pendingEditCount, 1)
+    }
+
+    func testSigningOutDropsEveryAccountsWidgetTaps() async throws {
+        let state = await makeOfflineState()
+        try widgetTapsOffline("ta1", in: "a1", title: "Buy milk", account: D.accountA)
+        state.importWidgetCompletions()
+        try widgetTapsOffline("tb1", in: "b1", title: "Write report", account: D.accountB)
+
+        state.signOut()
+
+        XCTAssertEqual(widgetStore.read(), [])
     }
 
     func testRemovingAnAccountDropsOnlyItsUnsyncedChanges() async throws {
