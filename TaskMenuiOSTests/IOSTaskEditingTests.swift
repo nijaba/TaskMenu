@@ -128,6 +128,19 @@ final class TaskEditorTests: XCTestCase {
         XCTAssertEqual(task.dueDate, today)
     }
 
+    /// There is no deadline screen on iOS yet; an edit must not lose one.
+    func testAnEditKeepsTheDeadline() async throws {
+        await state.selectList("seeded-due-dates")
+        let deadline = try XCTUnwrap(try task("deadline-only", in: "seeded-due-dates").deadline)
+        let editor = TaskEditor(task: try task("deadline-only", in: "seeded-due-dates"), listID: "seeded-due-dates")
+        editor.title = "Renamed"
+        editor.save(in: state)
+        await state.waitForPendingEditSync()
+        let task = try task("deadline-only", in: "seeded-due-dates")
+        XCTAssertEqual(task.title, "Renamed")
+        XCTAssertEqual(task.deadline, deadline)
+    }
+
     func testClearsNotesAndDueDate() async throws {
         await state.selectList("seeded-due-dates")
         let editor = TaskEditor(task: try task("due-today", in: "seeded-due-dates"), listID: "seeded-due-dates")

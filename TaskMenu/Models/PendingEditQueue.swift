@@ -130,6 +130,7 @@ struct PendingEditQueue: Codable, Sendable, Equatable {
     /// Whether two copies of a task agree on every field an update sends.
     static func hasSameFields(_ lhs: TaskItem, _ rhs: TaskItem) -> Bool {
         lhs.title == rhs.title && lhs.notes == rhs.notes && lhs.status == rhs.status && lhs.due == rhs.due
+            && lhs.deadline?.date == rhs.deadline?.date
     }
 
     /// `taskID` (when it was created offline) plus every task created offline
@@ -180,7 +181,8 @@ struct PendingEditQueue: Codable, Sendable, Equatable {
                 selfLink: task.selfLink,
                 parent: task.parent,
                 position: task.position,
-                updated: task.updated
+                updated: task.updated,
+                deadline: task.deadline
             )
             copy.parent = swap(task.parent)
             return copy
@@ -273,12 +275,21 @@ extension TaskItem {
             selfLink: selfLink,
             parent: parent ?? self.parent,
             position: position,
-            updated: updated ?? self.updated
+            updated: updated ?? self.updated,
+            deadline: deadline
         )
     }
 }
 
 extension PendingEdit {
+    /// Whether an update sets, moves or clears the deadline. Only then is it
+    /// sent: Google refuses one on repeating tasks. Edits queued before
+    /// TaskMenu knew about deadlines have none on either side.
+    var changesDeadline: Bool {
+        guard case let .update(_, before, after) = kind else { return false }
+        return before.deadline?.date != after.deadline?.date
+    }
+
     /// The task the edit acts on; nil for a list creation.
     var taskID: String? {
         switch kind {
@@ -392,6 +403,9 @@ struct PendingEditConflict: Codable, Sendable, Equatable, Identifiable {
             }
             if before.due != after.due {
                 parts.append(after.due == nil ? "Due date removed" : "Due date changed")
+            }
+            if before.deadline?.date != after.deadline?.date {
+                parts.append(after.deadline?.date == nil ? "Deadline removed" : "Deadline changed")
             }
             return parts.isEmpty ? "Edited" : parts.joined(separator: "; ")
         case .delete:

@@ -1396,11 +1396,12 @@ private final class TaskOutlineNode: NSObject {
             return "composer|\(parentID)|\(indentLevel)"
         case .task(let entry):
             let due = entry.task.due ?? ""
+            let deadline = entry.task.deadlineDate.map { "\($0.timeIntervalSinceReferenceDate)" } ?? ""
             // The raw notes, not the collapsed preview: the preview's tooltip
             // shows them with their line breaks, so an edit that only moves
             // line breaks still has to reload the row.
             let notes = entry.task.notes ?? ""
-            return "task|\(entry.task.title)|\(notes)|\(entry.task.isCompleted)|\(due)|\(entry.indentLevel)|\(entry.section)|\(children.isEmpty)|\(isCollapsed)|\(entry.isPending)|\(entry.listTag ?? "")|\(entry.account.map { "\($0.iconName ?? "")\($0.colorHex ?? "")" } ?? "")"
+            return "task|\(entry.task.title)|\(notes)|\(entry.task.isCompleted)|\(due)|\(deadline)|\(entry.indentLevel)|\(entry.section)|\(children.isEmpty)|\(isCollapsed)|\(entry.isPending)|\(entry.listTag ?? "")|\(entry.account.map { "\($0.iconName ?? "")\($0.colorHex ?? "")" } ?? "")"
         }
     }
 
@@ -1779,16 +1780,8 @@ private final class TaskOutlineTaskCellView: NSTableCellView {
             stack.addArrangedSubview(tag)
         }
 
-        if let dueDate = entry.task.dueDate {
-            if isTiny {
-                stack.addArrangedSubview(makeDueDot(for: dueDate))
-            } else {
-                stack.addArrangedSubview(TaskMenuAppKit.label(
-                    DateFormatting.relativeString(from: dueDate),
-                    font: .systemFont(ofSize: 11 * textScale),
-                    color: dueDateColor(dueDate)
-                ))
-            }
+        if let dates = TaskRowDateLabel(task: entry.task) {
+            stack.addArrangedSubview(isTiny ? tinyDateView(dates) : dateView(dates))
         }
 
         if entry.isPending {
@@ -1808,26 +1801,59 @@ private final class TaskOutlineTaskCellView: NSTableCellView {
         }
     }
 
-    /// The tiny tier's stand-in for the due-date text: a dot in the same
-    /// color, with the date as its tooltip and accessibility label.
-    private func makeDueDot(for dueDate: Date) -> NSView {
-        let relative = DateFormatting.relativeString(from: dueDate)
+    /// The tiny tier's stand-in for the date text: a dot in the due date's
+    /// color, a flag in the deadline's, or both. The tooltip has the dates.
+    private func tinyDateView(_ dates: TaskRowDateLabel) -> NSView {
+        let description = dates.fullDescription ?? dates.text
+        let spoken = dates.fullDescription?.replacingOccurrences(of: "\n", with: ", ") ?? "Due \(dates.text)"
+        var views: [NSView] = []
+        if let flagTone = dates.flagTone {
+            let flag = makeDeadlineFlag(tone: flagTone, pointSize: 8)
+            flag.toolTip = description
+            views.append(flag)
+        }
+        if !dates.showsDeadline {
+            let dot = makeDueDot(color: color(for: dates.tone))
+            dot.toolTip = description
+            views.append(dot)
+        }
+        // One of them speaks for both dates.
+        let speaker = views.last
+        speaker?.setAccessibilityElement(true)
+        speaker?.setAccessibilityRole(.image)
+        speaker?.setAccessibilityLabel(spoken)
+        if views.count == 1 { return views[0] }
+        let stack = NSStackView(views: views)
+        stack.orientation = .horizontal
+        stack.alignment = .centerY
+        stack.spacing = 3
+        stack.setHuggingPriority(.required, for: .horizontal)
+        return stack
+    }
+
+    private func makeDueDot(color: NSColor) -> NSView {
         let dot = NSView()
         dot.identifier = NSUserInterfaceItemIdentifier("dueDateDot")
         dot.translatesAutoresizingMaskIntoConstraints = false
         dot.wantsLayer = true
         dot.layer?.cornerRadius = TaskListRowLayout.dueDotSize / 2
-        dot.layer?.backgroundColor = dueDateColor(dueDate).cgColor
-        dot.toolTip = relative
-        dot.setAccessibilityElement(true)
-        dot.setAccessibilityRole(.image)
-        dot.setAccessibilityLabel("Due \(relative)")
+        dot.layer?.backgroundColor = color.cgColor
         NSLayoutConstraint.activate([
             dot.widthAnchor.constraint(equalToConstant: TaskListRowLayout.dueDotSize),
             dot.heightAnchor.constraint(equalToConstant: TaskListRowLayout.dueDotSize)
         ])
         return dot
+    }
 
+    private func makeDeadlineFlag(tone: TaskRowDateLabel.Tone, pointSize: CGFloat) -> NSImageView {
+        let flag = NSImageView()
+        flag.identifier = NSUserInterfaceItemIdentifier("deadlineFlag")
+        flag.image = NSImage(systemSymbolName: "flag.fill", accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: pointSize, weight: .regular))
+        flag.contentTintColor = color(for: tone)
+        flag.setAccessibilityElement(false)
+        flag.setContentCompressionResistancePriority(.required, for: .horizontal)
+        return flag
     }
 
     /// Grey notes under the title, dimmed further on completed tasks like
@@ -1912,13 +1938,46 @@ private final class TaskOutlineTaskCellView: NSTableCellView {
         return slot
     }
 
-    private func dueDateColor(_ date: Date) -> NSColor {
-        if Calendar.current.isDateInToday(date) {
-            return .controlAccentColor
-        } else if date < Calendar.current.startOfDay(for: Date()) {
-            return .systemRed
+    /// The row's date, after a flag when the task has a deadline.
+    private func dateView(_ dates: TaskRowDateLabel) -> NSView {
+        let label = TaskMenuAppKit.label(
+            dates.text,
+            font: .systemFont(ofSize: 11 * textScale),
+            color: color(for: dates.tone)
+        )
+        guard let flagTone = dates.flagTone else { return label }
+
+        // The label speaks for both dates.
+        let flag = makeDeadlineFlag(tone: flagTone, pointSize: 9 * textScale)
+        flag.toolTip = dates.fullDescription
+        label.toolTip = dates.fullDescription
+        label.setAccessibilityLabel(
+            dates.fullDescription?.replacingOccurrences(of: "\n", with: ", ")
+        )
+
+        let stack = NSStackView(views: [flag, label])
+        stack.orientation = .horizontal
+        stack.alignment = .centerY
+        stack.spacing = 3
+        // A long title is cut off before the date is.
+        stack.setHuggingPriority(.required, for: .horizontal)
+        return stack
+    }
+
+    private func color(for tone: TaskRowDateLabel.Tone) -> NSColor {
+        switch tone {
+        case .normal: .secondaryLabelColor
+        case .dueToday: .controlAccentColor
+        case .deadlineSoon: Self.deadlineSoonColor
+        case .overdue: .systemRed
         }
-        return .secondaryLabelColor
+    }
+
+    /// System orange is too pale for 11 pt text on a light background.
+    private static let deadlineSoonColor = NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+            ? .systemOrange
+            : NSColor(srgbRed: 0.72, green: 0.35, blue: 0, alpha: 1)
     }
 }
 

@@ -289,6 +289,7 @@ targets:
       - path: TaskMenuTests/KeychainServiceTests.swift
       - path: TaskMenuTests/MetricKitPayloadStoreTests.swift
       - path: TaskMenuTests/MockURLProtocol.swift
+      - path: TaskMenuTests/OfflineDeadlineTests.swift
       - path: TaskMenuTests/OfflineEditTestSupport.swift
       - path: TaskMenuTests/PendingEditPresentationTests.swift
       - path: TaskMenuTests/PendingEditQueueTests.swift

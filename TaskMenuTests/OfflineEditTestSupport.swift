@@ -56,6 +56,15 @@ actor ServerTasksAPI: TasksAPIProtocol {
         tasksByListID[listID]?[index] = Self.copy(task, title: title, updated: Self.elsewhereUpdated)
     }
 
+    /// Sets a deadline the way another device would.
+    func setDeadlineElsewhere(_ taskID: String, in listID: String, to deadline: TaskDeadline?, updated: String = elsewhereUpdated) {
+        guard let index = tasksByListID[listID]?.firstIndex(where: { $0.id == taskID }) else { return }
+        tasksByListID[listID]?[index].deadline = deadline
+        if let task = tasksByListID[listID]?[index] {
+            tasksByListID[listID]?[index] = Self.copy(task, updated: updated)
+        }
+    }
+
     /// Deletes a task the way another device would.
     func deleteElsewhere(_ taskID: String, in listID: String) {
         tasksByListID[listID]?.removeAll { $0.id == taskID }
@@ -87,7 +96,8 @@ actor ServerTasksAPI: TasksAPIProtocol {
             selfLink: task.selfLink,
             parent: parent ?? task.parent,
             position: task.position,
-            updated: updated
+            updated: updated,
+            deadline: task.deadline
         )
     }
 
@@ -178,11 +188,23 @@ actor ServerTasksAPI: TasksAPIProtocol {
     }
 
     func updateTask(listId: String, taskId: String, task: TaskItem) async throws -> TaskItem {
-        try await write("update \(taskId) \(task.title)" + (task.isCompleted ? " completed" : ""))
+        try await updateTask(listId: listId, taskId: taskId, task: task, changesDeadline: false)
+    }
+
+    /// Like Google, keeps the stored deadline unless one is sent. A sent one
+    /// is part of the logged line: "update t1 Buy milk deadline 2027-1-9".
+    func updateTask(listId: String, taskId: String, task: TaskItem, changesDeadline: Bool) async throws -> TaskItem {
+        var line = "update \(taskId) \(task.title)" + (task.isCompleted ? " completed" : "")
+        if changesDeadline {
+            line += task.deadline?.date.map { " deadline \($0.year ?? 0)-\($0.month ?? 0)-\($0.day ?? 0)" }
+                ?? " deadline cleared"
+        }
+        try await write(line)
         guard let index = tasksByListID[listId]?.firstIndex(where: { $0.id == taskId }) else {
             throw APIError.serverError(404, nil)
         }
-        let stored = Self.copy(task, id: taskId, updated: nextUpdated())
+        var stored = Self.copy(task, id: taskId, updated: nextUpdated())
+        if !changesDeadline { stored.deadline = tasksByListID[listId]?[index].deadline }
         tasksByListID[listId]?[index] = stored
         return stored
     }

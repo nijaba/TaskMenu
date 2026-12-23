@@ -156,4 +156,47 @@ final class TinyTierTests: XCTestCase {
         XCTAssertTrue(WindowTestSupport.descendants(of: NSTextField.self, in: fullRow).map(\.stringValue).contains(relative))
         XCTAssertNil(WindowTestSupport.view(identifier: "dueDateDot", in: fullRow))
     }
+
+    /// A deadline is a flag; the due date's dot stays unless the deadline is
+    /// close enough to take its place.
+    func testTinyRowShowsAFlagForADeadline() throws {
+        let cases: [(due: Int?, deadline: Int, hasDot: Bool)] = [(0, 20, true), (0, 1, false), (nil, 20, false)]
+        for (due, deadline, hasDot) in cases {
+            func day(_ offset: Int) throws -> Date {
+                try XCTUnwrap(Calendar.current.date(byAdding: .day, value: offset, to: Date()))
+            }
+            let task = TaskItem(
+                id: "dated",
+                title: "Dated",
+                notes: nil,
+                status: .needsAction,
+                due: try due.map { DateFormatting.formatGoogleTaskDueDate(try day($0)) },
+                selfLink: nil,
+                parent: nil,
+                position: nil,
+                updated: nil,
+                deadline: TaskDeadline(date: try day(deadline))
+            )
+            let state = WindowTestSupport.makeState(userDefaults: isolated.defaults)
+            state.tasks = [task]
+            let content = TaskListContentView()
+            let window = NSWindow(
+                contentRect: NSRect(x: 0, y: 0, width: 220, height: 300),
+                styleMask: [.titled],
+                backing: .buffered,
+                defer: false
+            )
+            window.contentView?.addSubview(content)
+            content.frame = NSRect(x: 0, y: 0, width: 220, height: 300)
+            content.isTiny = true
+            content.render(appState: state, showCompleted: false, expandedCompletedSubtaskParentIDs: [])
+            let outline = try XCTUnwrap(WindowTestSupport.descendants(of: NSOutlineView.self, in: content).first)
+            let row = try XCTUnwrap(outline.view(atColumn: 0, row: 0, makeIfNecessary: true))
+            let flag = try XCTUnwrap(WindowTestSupport.view(identifier: "deadlineFlag", in: row))
+            let dot = WindowTestSupport.view(identifier: "dueDateDot", in: row)
+            XCTAssertEqual(dot != nil, hasDot, "due \(String(describing: due)), deadline \(deadline)")
+            XCTAssertEqual(flag.toolTip?.contains("Deadline: "), true)
+            XCTAssertEqual((dot ?? flag).accessibilityLabel()?.contains("Deadline: "), true)
+        }
+    }
 }

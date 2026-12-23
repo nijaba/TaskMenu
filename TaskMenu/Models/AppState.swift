@@ -161,6 +161,15 @@ func tasksMovingTaskTree(
     return (sourceTasks.filter { !movedIDs.contains($0.id) }, destination, movedTask)
 }
 
+/// How saving an edited task ended.
+enum TaskSaveOutcome: Sendable, Equatable {
+    case saved
+    case failed
+    /// Google rejected the save that set a deadline, as it does on repeating
+    /// tasks. The editor stays open so the other edits aren't lost.
+    case deadlineRefused
+}
+
 @MainActor
 @Observable
 final class AppState {
@@ -2944,36 +2953,63 @@ final class AppState {
         await syncDueDateNotificationsIfNeeded()
     }
 
-    func updateTask(_ task: TaskItem, in pane: TaskListPane? = nil) async {
+    /// The likely reason for a 400 on a change that sets a deadline.
+    private static let deadlineRefusedMessage = "Repeating tasks can't have a deadline."
+
+    /// Saves an edited task. Pass `changesDeadline` when the edit sets, moves
+    /// or clears the deadline; otherwise it is left as Google has it.
+    @discardableResult
+    func updateTask(
+        _ task: TaskItem,
+        changesDeadline: Bool = false,
+        in pane: TaskListPane? = nil
+    ) async -> TaskSaveOutcome {
         let pane = pane ?? primaryPane
-        guard let listId = listID(ofTaskID: task.id, in: pane) else { return }
+        guard let listId = listID(ofTaskID: task.id, in: pane) else { return .failed }
         if shouldQueueEdits {
-            await updateTaskOffline(task, in: listId)
-            return
+            await updateTaskOffline(task, changesDeadline: changesDeadline, in: listId)
+            return .saved
         }
         do {
-            let result = try await api(forListID: listId).updateTask(listId: listId, taskId: task.id, task: task)
-            guard isSignedIn else { return }
+            let result = try await api(forListID: listId).updateTask(
+                listId: listId,
+                taskId: task.id,
+                task: task,
+                changesDeadline: changesDeadline
+            )
+            guard isSignedIn else { return .failed }
             commitTaskChange(to: listId) { tasks in
                 if let index = tasks.firstIndex(where: { $0.id == task.id }) {
                     tasks[index] = result
                 }
             }
             await syncDueDateNotificationsIfNeeded()
+            return .saved
         } catch {
-            guard isSignedIn else { return }
+            guard isSignedIn else { return .failed }
             if canQueue(after: error) {
                 markRequestFailedOffline()
-                await updateTaskOffline(task, in: listId)
-                return
+                await updateTaskOffline(task, changesDeadline: changesDeadline, in: listId)
+                return .saved
+            }
+            // The API doesn't say which tasks repeat, so a deadline on one is
+            // only found out here.
+            if changesDeadline, task.deadline != nil, case APIError.serverError(400, _) = error {
+                errorMessage = Self.deadlineRefusedMessage
+                return .deadlineRefused
             }
             handleError(error, listID: listId)
+            return .failed
         }
     }
 
     /// Shows an edit at once and queues it against the copy Google last sent.
-    private func updateTaskOffline(_ task: TaskItem, in listId: String) async {
+    /// The queue tells a changed deadline from `before` and `after`, so one
+    /// the edit did not touch must be the same in both.
+    private func updateTaskOffline(_ task: TaskItem, changesDeadline: Bool, in listId: String) async {
         let before = tasks(in: listId).first { $0.id == task.id } ?? task
+        var task = task
+        if !changesDeadline { task.deadline = before.deadline }
         commitTaskChange(to: listId) { tasks in
             if let index = tasks.firstIndex(where: { $0.id == task.id }) {
                 tasks[index] = task
@@ -4266,11 +4302,13 @@ final class AppState {
                 guard isSignedIn else { return .stopped }
                 adoptCreatedTask(temporaryID: task.id, created: created, in: listID)
                 replayWrittenTaskIDs.insert(created.id)
-                // Google creates tasks open; a completion made offline is
-                // still owed, as an update queued in the create's place.
-                if task.isCompleted != created.isCompleted {
+                // Google creates tasks open and without a deadline; either one
+                // set offline is still owed, as an update queued in the
+                // create's place.
+                if task.isCompleted != created.isCompleted || task.deadline?.date != created.deadline?.date {
                     var after = created
                     after.isCompleted = task.isCompleted
+                    after.deadline = task.deadline
                     let completion = PendingEdit.Kind.update(listID: listID, before: created, after: after)
                     if pendingEdits.edits.contains(where: { $0.id == edit.id }) {
                         pendingEdits.replace(id: edit.id, with: completion)
@@ -4283,7 +4321,12 @@ final class AppState {
                 return .sent
 
             case let .update(listID, _, after):
-                let result = try await api.updateTask(listId: listID, taskId: after.id, task: after)
+                let result = try await api.updateTask(
+                    listId: listID,
+                    taskId: after.id,
+                    task: after,
+                    changesDeadline: edit.changesDeadline
+                )
                 guard isSignedIn else { return .stopped }
                 recordWrite(result)
                 return .sent
@@ -4312,6 +4355,10 @@ final class AppState {
         } catch {
             if case APIError.serverError(404, _) = error, edit.updatesTask(edit.taskID ?? "") {
                 return .conflict(.deletedElsewhere, serverTask: nil)
+            }
+            if case APIError.serverError(400, _) = error, case let .update(_, _, after) = edit.kind,
+               edit.changesDeadline, after.deadline != nil {
+                return .conflict(.failed(message: Self.deadlineRefusedMessage), serverTask: nil)
             }
             return outcome(for: error, edit: edit)
         }
