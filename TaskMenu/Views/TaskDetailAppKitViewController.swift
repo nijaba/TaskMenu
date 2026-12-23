@@ -694,11 +694,14 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         stack.addArrangedSubview(metaGroup())
 
         if task.parent == nil {
-            stack.addArrangedSubview(TaskMenuAppKit.label(
+            let label = TaskMenuAppKit.label(
                 "Subtasks",
                 font: .boldSystemFont(ofSize: 11 * textScale),
                 color: .secondaryLabelColor
-            ))
+            )
+            stack.addArrangedSubview(label)
+            // Close to its list: a tall title needs the height.
+            stack.setCustomSpacing(6, after: label)
             stack.addArrangedSubview(subtaskSection())
         }
 

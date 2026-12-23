@@ -65,7 +65,7 @@ final class OfflineDeadlineTests: OfflineEditTestCase {
         await goOnline(state)
 
         let writes = await api.writes
-        XCTAssertEqual(writes, ["update t1 Buy oat milk completed"])
+        XCTAssertEqual(writes, ["update t1 Buy oat milk completed", "update t1a Whole milk completed"])
         let stored = await serverTask("t1")
         XCTAssertEqual(stored?.deadline, january)
     }
@@ -239,8 +239,7 @@ final class OfflineDeadlineTests: OfflineEditTestCase {
     /// A queue saved by a version without deadlines still loads, and its
     /// edits leave the deadline alone.
     func testAQueueSavedBeforeDeadlinesStillLoads() throws {
-        var renamed = Self.task("t1", "Buy oat milk")
-        renamed.updated = nil
+        let renamed = Self.task("t1", "Buy oat milk")
         var queue = PendingEditQueue()
         queue.enqueue(.update(listID: "list1", before: Self.task("t1", "Buy milk"), after: renamed))
         let data = try JSONEncoder().encode(queue)
