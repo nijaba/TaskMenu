@@ -1090,6 +1090,10 @@ final class AppState {
             }
         }
     }
+    /// Reminders for every loaded list, not only the ones on screen: iOS
+    /// suspends the app, and a reminder it did not schedule never comes.
+    /// Needs `menuBarCounterMode` on, whose sweep loads those lists.
+    @ObservationIgnored var remindsAboutEveryList = false
     var automaticUpdateChecksEnabled: Bool {
         didSet {
             userDefaults.set(
@@ -1561,6 +1565,14 @@ final class AppState {
     }
 
     /// Back to the one session `authService` gives, signed out.
+    /// Google refused the last sign-in during a background refresh, and iOS
+    /// ended the app before a refresh on screen could sign out. Does it now:
+    /// otherwise its reminders and saved tasks would stay.
+    func finishLostSignIn() {
+        guard !isSignedIn, !isDemoMode, authService.accountID != nil else { return }
+        handleSignedOutError(APIError.unauthorized)
+    }
+
     private func resetAccountSessions() {
         accountSessions = [GoogleAccountSession(auth: authService, api: liveAPI)]
         defaultAccountID = nil
@@ -1749,6 +1761,8 @@ final class AppState {
             for (listID, taskIDs) in taskIDsByListID where !taskIDs.isEmpty {
                 await dueDateNotificationService.removeNotifications(forTaskIDs: taskIDs, inListID: listID)
             }
+            // Also lists not known here: those of an expired sign-in are hidden.
+            await dueDateNotificationService.removeNotifications(forAccountID: accountID)
         }.value
         if !revoked {
             errorMessage = "Removed, but Google revocation failed. "
@@ -1959,7 +1973,10 @@ final class AppState {
         }
         // An account removed during the fetch must not come back.
         let present = Set(accountSessions.compactMap(\.accountID))
+        let expiredIDs = Set(expired.compactMap(\.0.accountID))
+        let previousLists = taskLists.filter { list in !(list.accountID.map(expiredIDs.contains) ?? false) }
         taskLists = lists.filter { $0.accountID.map(present.contains) ?? true }
+        removeReminders(ofListsGoneFrom: previousLists)
         for (session, error) in expired {
             expireAccount(session, error: error)
         }
@@ -2091,7 +2108,9 @@ final class AppState {
                     lists[index].accountID = accountID
                 }
             }
+            let previousLists = taskLists
             taskLists = lists
+            removeReminders(ofListsGoneFrom: previousLists)
             savedTasksDate = nil
             lastRequestFailedOffline = false
             reconcilePaneSelections()
@@ -2516,12 +2535,17 @@ final class AppState {
     /// since, and the generation is unchanged; then those panes' `tasks` and
     /// the cache entry are replaced. Fetches are sequential on purpose (small
     /// N, no request burst).
-    private func refreshMenuBarCounts(includingSelectedList: Bool) async {
+    /// Returns whether every list was fetched and stored.
+    @discardableResult
+    private func refreshMenuBarCounts(includingSelectedList: Bool) async -> Bool {
         // Fetched lists would overwrite queued edits shown in the caches.
-        guard pendingEdits.isEmpty, !isPathForcedDown else { return }
+        // Those of an expired sign-in stay queued, but its lists are hidden.
+        guard remindsAboutEveryList ? !hasReplayableEdits : pendingEdits.isEmpty,
+              !isPathForcedDown else { return false }
+        var storedCount = 0
         let listIDs = taskLists.map(\.id)
         for listID in listIDs {
-            guard isSignedIn, menuBarCounterMode != .off, !Task.isCancelled else { return }
+            guard isSignedIn, menuBarCounterMode != .off, !Task.isCancelled else { return false }
             let showingPanes = visiblePanes.filter { $0.selectedListId == listID }
             let wasShown = !showingPanes.isEmpty
             if wasShown && !includingSelectedList { continue }
@@ -2554,7 +2578,28 @@ final class AppState {
                 continue
             }
             cacheFetchedTasks(fetched, for: listID, requestStartedAt: requestStartedAt)
+            storedCount += 1
+            // One by one: iOS can end a background refresh at any list.
+            if remindsAboutEveryList {
+                await enqueueNotificationWork { [weak self] in
+                    await self?.performDueDateNotificationSync(forListID: listID)
+                }.value
+            }
         }
+        return storedCount == listIDs.count
+    }
+
+    /// While the app is not on screen: sends waiting edits, then fetches every
+    /// known list and updates its reminders. New lists wait for the next
+    /// refresh on screen. The fetches show no error and sign nobody out;
+    /// sending an edit with a revoked sign-in signs out as it does on screen.
+    func refreshInBackground() async {
+        guard isSignedIn, !isDemoMode else { return }
+        if hasReplayableEdits { await syncPendingEdits() }
+        if await refreshMenuBarCounts(includingSelectedList: true), savedTasksDate != nil {
+            savedTasksDate = currentDate()
+        }
+        await waitForTaskCacheSave()
     }
 
     func refreshForMenuPresentation() async {
@@ -2754,6 +2799,9 @@ final class AppState {
             tasks = tasksWithCreatedTask(task, in: tasks)
         }
         queueEdit(.createTask(listID: listId, task: task))
+        if due != nil {
+            enqueueNotificationWork { [weak self] in await self?.performDueDateNotificationSync() }
+        }
         return task
     }
 
@@ -3357,9 +3405,15 @@ final class AppState {
     /// tasks right away, then refreshes that list for every pane showing it.
     func selectList(_ listId: String, in pane: TaskListPane? = nil) async {
         let pane = pane ?? primaryPane
+        selectListWithoutRefresh(listId, in: pane)
+        await refreshTasks(in: pane)
+    }
+
+    /// The list with its tasks as last loaded.
+    func selectListWithoutRefresh(_ listId: String, in pane: TaskListPane? = nil) {
+        let pane = pane ?? primaryPane
         setSelectedList(listId, in: pane)
         showCachedTasks(of: listId, in: pane)
-        await refreshTasks(in: pane)
     }
 
     private var isAutomaticUpdateCheckDue: Bool {
@@ -3483,6 +3537,8 @@ final class AppState {
         var targetListIDs: [String] = []
         if let listID {
             targetListIDs = [listID]
+        } else if remindsAboutEveryList {
+            targetListIDs = taskLists.map(\.id).filter { taskCacheByListID[$0] != nil }
         } else {
             for pane in visiblePanes {
                 if let id = pane.selectedListId, !targetListIDs.contains(id) {
@@ -3509,6 +3565,20 @@ final class AppState {
                 in: list,
                 accountName: accountName
             )
+        }
+    }
+
+    /// Lists deleted elsewhere are never synced again, so their reminders
+    /// would still come.
+    private func removeReminders(ofListsGoneFrom previousLists: [TaskList]) {
+        guard remindsAboutEveryList else { return }
+        let goneIDs = Set(previousLists.map(\.id)).subtracting(taskLists.map(\.id))
+        guard !goneIDs.isEmpty else { return }
+        let dueDateNotificationService = dueDateNotificationService
+        enqueueNotificationWork {
+            for listID in goneIDs {
+                await dueDateNotificationService.removeNotifications(forListID: listID)
+            }
         }
     }
 
@@ -4288,9 +4358,17 @@ final class AppState {
         pendingEdits.rebase(taskID: result.id, updated: result.updated)
     }
 
+    private func replaceIDInReminders(_ temporaryID: String, with id: String) {
+        let dueDateNotificationService = dueDateNotificationService
+        enqueueNotificationWork {
+            await dueDateNotificationService.replaceID(temporaryID, with: id)
+        }
+    }
+
     /// Swaps a list's temporary id for Google's everywhere it is used.
     private func adoptCreatedList(temporaryID: String, list: TaskList) {
         syncedListIDs[temporaryID] = list.id
+        replaceIDInReminders(temporaryID, with: list.id)
         pendingEdits.replaceListID(temporaryID, with: list.id)
         if let index = taskLists.firstIndex(where: { $0.id == temporaryID }) {
             var list = list
@@ -4317,6 +4395,7 @@ final class AppState {
     /// its subtasks' parent links.
     private func adoptCreatedTask(temporaryID: String, created: TaskItem, in listID: String) {
         syncedTaskIDs[temporaryID] = created.id
+        replaceIDInReminders(temporaryID, with: created.id)
         pendingEdits.replaceTaskID(temporaryID, with: created.id)
         pendingEdits.rebase(taskID: created.id, updated: created.updated)
         commitTaskChange(to: listID) { tasks in

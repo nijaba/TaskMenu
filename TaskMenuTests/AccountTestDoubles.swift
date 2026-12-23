@@ -15,6 +15,10 @@ actor AccountFakeTasksAPI: TasksAPIProtocol {
         self.tasksByListID = tasksByListID
     }
 
+    /// This list's tasks do not arrive before the request is cancelled.
+    private var stalledListID: String?
+    func stall(listID: String) { stalledListID = listID }
+
     private var isOffline = false
     func setOffline(_ value: Bool) { isOffline = value }
 
@@ -59,6 +63,7 @@ actor AccountFakeTasksAPI: TasksAPIProtocol {
 
     func listTasks(listId: String, showCompleted: Bool, showHidden: Bool) async throws -> [TaskItem] {
         try record("listTasks:\(listId)")
+        if listId == stalledListID { try await Task.sleep(for: .seconds(60)) }
         return tasksByListID[listId] ?? []
     }
 

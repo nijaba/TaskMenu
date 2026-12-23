@@ -17,10 +17,10 @@ final class LaunchOptionsTests: XCTestCase {
 
     func testParsesEverySwitch() {
         let options = LaunchOptions(arguments: [
-            "TaskMenu", "--testing-window", "--accounts", "2", "--settings", "--offline", "--list", "work-team",
+            "TaskMenu", "--testing-window", "--accounts", "2", "--settings", "--offline", "--reminders", "--list", "work-team",
         ])
         XCTAssertEqual(options, LaunchOptions(
-            isTesting: true, isOffline: true, hasTwoAccounts: true, opensSettings: true, listID: "work-team"
+            isTesting: true, isOffline: true, hasReminders: true, hasTwoAccounts: true, opensSettings: true, listID: "work-team"
         ))
     }
 
@@ -194,7 +194,7 @@ final class TaskRowsTests: XCTestCase {
 
     /// "No Tasks" would be a guess for a list that never loaded.
     func testAListThatFailedToLoadIsNotCalledEmpty() async {
-        let state = AppStateFactory.testing(LaunchOptions(isTesting: true, isOffline: true))
+        let state = AppStateFactory.testing(LaunchOptions(isTesting: true, isOffline: true, hasTwoAccounts: true))
         state.taskLists = [TaskList(id: "a", title: "A", selfLink: nil, updated: nil)]
         await state.selectList("a")
         XCTAssertTrue(TaskRows(state: state).isEmpty)

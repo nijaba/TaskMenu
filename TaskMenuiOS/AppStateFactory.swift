@@ -3,19 +3,18 @@ import Foundation
 /// Builds the one `AppState` of a launch.
 @MainActor
 enum AppStateFactory {
-    /// The real Keychain and Google. Changes that have not reached Google are
-    /// saved on the device until they do. Reminders and the saved copy of the
-    /// lists are not wired up on iOS yet, so nothing asks for notification
-    /// permission.
+    /// The real Keychain and Google. The lists, and changes that have not
+    /// reached Google, are saved on the device. iOS asks to allow
+    /// notifications once a task with a due date is loaded.
     static func live(userDefaults: UserDefaults = .standard) -> AppState {
         let state = AppState(
             userDefaults: userDefaults,
-            dueDateNotificationService: NoOpDueDateNotificationService(),
+            taskCacheStore: FileTaskCacheStore(),
             pendingEditStore: FilePendingEditStore(),
             networkMonitor: SystemNetworkPathMonitor(),
             accountProvider: KeychainGoogleAccountProvider()
         )
-        countOpenTasks(in: state)
+        loadEveryList(in: state)
         return state
     }
 
@@ -33,14 +32,21 @@ enum AppStateFactory {
         } else {
             TestingWindowTasksAPI()
         }
+        let taskCacheStore = FileTaskCacheStore(
+            directoryURL: FileManager.default.temporaryDirectory
+                .appendingPathComponent("TaskMenu.TestingWindow.TaskCache.\(UUID().uuidString)")
+        )
         let hasTwoAccounts = options.hasTwoAccounts && !options.isSignedOut && !options.isDemo
         let state = AppState(
             authService: GoogleAuthService(keychain: TestingWindowKeychainService(), legacyKeychain: nil),
             api: api,
             userDefaults: userDefaults,
-            dueDateNotificationService: NoOpDueDateNotificationService(),
+            dueDateNotificationService: options.hasReminders
+                ? DueDateNotificationService(defaults: userDefaults) as any DueDateNotificationServicing
+                : NoOpDueDateNotificationService(),
             updateChecker: DisabledUpdateChecker(),
             widgetSnapshotPublisher: TaskWidgetSnapshotPublisher(store: TaskWidgetSnapshotStore(directoryURL: nil)),
+            taskCacheStore: taskCacheStore,
             accountProvider: hasTwoAccounts ? TestingWindowAccountProvider() : nil,
             accountSessions: hasTwoAccounts
                 ? [
@@ -61,7 +67,7 @@ enum AppStateFactory {
         )
         // The session list above marks the app signed in.
         state.isSignedIn = false
-        countOpenTasks(in: state)
+        loadEveryList(in: state)
         if options.isSignedOut { return state }
         if options.isDemo {
             state.enterDemoMode()
@@ -69,6 +75,15 @@ enum AppStateFactory {
         }
         state.isSignedIn = true
         state.googleAccountProfile = GoogleAccountProfile(email: "testing-window@example.com")
+        if options.isOffline, !hasTwoAccounts {
+            taskCacheStore.save(TaskCacheSnapshot(
+                accountEmail: nil,
+                savedAt: Date().addingTimeInterval(-25 * 60),
+                taskLists: TestingWindowTasksAPI.seededLists,
+                tasksByListID: TestingWindowTasksAPI.seededTasksByListID()
+            ))
+            state.restoreSavedTasks()
+        }
         if options.showsView, hasTwoAccounts { state.saveView(TestingWindowAccountProvider.seededView) }
         if let queueAPI {
             Task { await makeConflict(in: state, api: queueAPI) }
@@ -88,9 +103,11 @@ enum AppStateFactory {
         await state.syncPendingEdits()
     }
 
-    /// The lists screen shows each list's open tasks. The sweep behind the
-    /// Mac's menu bar count fetches the lists that aren't on screen.
-    private static func countOpenTasks(in state: AppState) {
+    /// The lists screen shows each list's open tasks, and every list gets its
+    /// reminders. The sweep behind the Mac's menu bar count fetches the lists
+    /// that aren't on screen.
+    static func loadEveryList(in state: AppState) {
+        state.remindsAboutEveryList = true
         state.menuBarCounterMode = .openTasks
     }
 }

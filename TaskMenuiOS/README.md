@@ -5,7 +5,9 @@ The iOS app target, in SwiftUI. It has only screens and launch code: `AppState`,
 ## Files
 
 - `TaskMenuiOSApp.swift` - `@main`; picks the live or the testing `AppState` and starts MetricKit.
-- `AppStateFactory.swift` - builds that `AppState`. Live uses the Keychain and Google, and saves changes that have not reached Google (`FilePendingEditStore`); reminders and the saved task cache are deliberately not connected yet. Testing is all in memory.
+- `AppStateFactory.swift` - builds that `AppState`. Live uses the Keychain and Google, and saves the lists (`FileTaskCacheStore`) and the changes that have not reached Google (`FilePendingEditStore`). Testing is in memory, apart from a throwaway task cache.
+- `BackgroundRefresh.swift` - the refresh iOS runs while the app is not on screen, and the few extra seconds after leaving the app.
+- `Reminders.swift` - how a reminder shows while the app is open, and the tap that opens its task.
 - `LaunchOptions.swift` - the testing switches below.
 - `Selection.swift` - `Selection`: what the task side shows, a list or a saved view, and the lookups of the open task that work in both.
 - `ListSections.swift` - lists grouped by account, and each list's open-task count (from the background sweep behind the Mac's menu bar count, `menuBarCounterMode`).
@@ -30,6 +32,8 @@ The iOS app target, in SwiftUI. It has only screens and launch code: `AppState`,
 - Anything that moves or deletes tasks, or opens Settings, first calls `OpenTask.save`: on iPad the task screen stays open beside it.
 - Tasks move only between lists of one account: Google Tasks has no move across accounts.
 - Pull to refresh runs its load in a separate task (`AppState.refreshEverything()`), because SwiftUI cancels its own when the view redraws.
+- Reminders cover every list (`AppState.remindsAboutEveryList`), not only the ones on screen as on the Mac: iOS suspends the app, so a reminder has to be scheduled before that. `DueDateNotificationService` keeps at most 60 scheduled, under iOS's limit of 64. iOS asks for permission once a task with a due date is loaded.
+- The background refresh (`AppState.refreshInBackground()`) sends waiting changes, fetches the known lists and updates their reminders and the saved copy. Its fetches show no error and sign nobody out; new lists wait for the next time the app is open. If Google refused the sign-in meanwhile and iOS ended the app, the next launch signs out (`AppState.finishLostSignIn()`). iOS decides when it runs, and never after the app was closed in the app switcher. The Simulator does not run it: on a device, pause in the debugger and enter `e -l objc -- (void)[[BGTaskScheduler sharedScheduler] _simulateLaunchForTaskWithIdentifier:@"<bundle ID>.refresh"]`.
 - The target is compiled with `APP_STORE_BUILD`: no GitHub update check, no donation link.
 - The bundle ID is `TASKMENU_IOS_BUNDLE_ID` (`BuildConfig.xcconfig`); set your own in `Config.xcconfig` to run on a device. The Keychain group follows it. With no `DEVELOPMENT_TEAM` set, the app uses its own default Keychain group.
 
@@ -45,4 +49,4 @@ xcrun simctl launch <udid> dev.crazytan.TaskMenu.iOS --testing-window --accounts
 - `--accounts 2` adds `work@example.com`; Add Account then adds a third fake one.
 - `--list <id>` opens a seeded list (`seeded-list`, `seeded-due-dates`, `seeded-long-subtasks`, `seeded-empty`, `work-projects`, `work-team`).
 - `--view` adds the second account and opens a saved view across both.
-- `--settings` opens Settings. `--offline` makes every Google call fail. `--conflict` ends on a change to review.
+- `--settings` opens Settings. `--offline` makes every Google call fail; with one account the app opens on tasks saved 25 minutes ago. `--reminders` schedules real reminders for the sample tasks. `--conflict` ends on a change to review.
