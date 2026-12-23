@@ -702,8 +702,10 @@ final class TaskListAppKitViewController: NSViewController {
 
     private func setSelection(_ tasks: [TaskItem], completed: Bool) {
         guard !tasks.isEmpty else { return }
-        Task { [appState, pane] in
+        contentView.beginBulkCompletion(of: tasks, completed: completed)
+        Task { [appState, pane, contentView] in
             _ = await appState.setTasksCompleted(completed, tasks, in: pane)
+            contentView.finishBulkCompletion()
         }
     }
 

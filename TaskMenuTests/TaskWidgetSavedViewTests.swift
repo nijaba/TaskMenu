@@ -476,6 +476,22 @@ final class TaskWidgetSavedViewTests: XCTestCase {
         func setTaskCompleted(listId: String, taskId: String) async throws -> TaskItem { throw URLError(.badServerResponse) }
     }
 
+    func testKnownOfflineShowsTheSavedViewWithoutAskingGoogle() async throws {
+        let store = TaskWidgetSnapshotStore(directoryURL: directory)
+        try store.write(makeSnapshot(views: [makeView(sort: .title)]))
+        let api = ListAPI([:])
+
+        let shown = await TaskWidgetTimelineLoader.loadLiveView(
+            viewID: viewID, viewTitle: nil, store: store, keychain: InMemoryKeychainService(),
+            accountOrder: [D.accountA, D.accountB], defaultAccountID: D.accountA, makeAPI: { _ in api },
+            rowBudget: 10, isOffline: true, now: now, calendar: calendar
+        )
+
+        XCTAssertEqual(titles(shown), ["Agenda for Monday", "Pay bills", "Review deck", "Collect notes", "Water plants"])
+        let fetched = await api.fetched
+        XCTAssertTrue(fetched.isEmpty)
+    }
+
     func testLoadingFetchesEachListWithItsOwnAccountAndFallsBackWhenOffline() async throws {
         let store = TaskWidgetSnapshotStore(directoryURL: directory)
         try store.write(makeSnapshot(views: [makeView(sort: .title)]))

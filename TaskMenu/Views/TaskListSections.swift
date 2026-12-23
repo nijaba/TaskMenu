@@ -86,7 +86,7 @@ func taskHasNotesPreview(_ task: TaskItem) -> Bool {
 }
 
 struct TaskListTaskEntry {
-    let task: TaskItem
+    var task: TaskItem
     let indentLevel: Int
     let section: TaskRowSection
     /// A queued edit of this task has not reached Google yet.

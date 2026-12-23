@@ -50,8 +50,10 @@ for the full design; this file tracks what actually exists in this folder.
 - `TaskListWidgetView.swift` - pure SwiftUI rendering of one
   `TaskListWidgetEntry` (the header shows the account icon in its color in
   place of the checklist icon when the entry has an `accountLook`): no file/Keychain/network access, only `Link`s (via
-  `TaskWidgetDeepLink.url(forListID:)`) and `Button(intent:)`s backed by
-  `CompleteTaskIntent`. Covers every required state (placeholder/sample,
+  `TaskWidgetDeepLink.url(forListID:)`) and `Toggle(isOn:intent:)`s backed by
+  `CompleteTaskIntent` (a toggle, not a button, so the system can tick it on
+  the tap while the intent runs; a failed completion reloads the widget, which
+  opens the circle again). Covers every required state (placeholder/sample,
   signed out, first-run/no cache, configured list unavailable, empty list,
   populated, populated stale/offline) and carries `#Preview` fixtures for
   signed-out, empty, offline-cache, overdue, subtasks, truncated,

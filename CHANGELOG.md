@@ -51,6 +51,7 @@
 
 ### Fixed
 
+- With no connection, completing a task in the desktop widget no longer takes about 7 seconds: the widget checks for a network first instead of waiting for an old connection to fail.
 - Deleting a list or removing an account also removes its reminders, also when the account's sign-in had expired. A task added offline gets its reminder at once, and only one.
 - Saved views: a view's filter works again right after a relaunch; editing a view no longer drops its reverse order, or the lists of an account that isn't loaded at that moment; a view keeps a list created offline once Google gives it its real ID, and a task ticked there at that moment is saved; a view made before Google had identified the account keeps its lists; a view whose account has to sign in again can still be renamed; and refreshing a view updates its "Updated" time and ends the offline note.
 - A change made to a task at the very moment an earlier change to it was being sent is no longer lost, and a task deleted while it was being created stays deleted.
@@ -70,6 +71,7 @@
 
 ### Changed
 - Reordering (drag-and-drop and the new Move commands) also works when My order is reversed; up and down always follow the screen.
+- **Circles tick at once** — clicking a circle fills it right away, in the desktop widget and in the lists. In the lists the task then stays in place for half a second before it moves, and a second click in that time undoes it, subtasks included. If the change is refused, the circle opens again.
 - A long task title wraps onto up to three lines in the task editor instead of scrolling sideways. Return in the title saves and closes the editor, and a pasted line break becomes a space.
 - In a wide window, the editor beside the list lets the title wrap onto up to five lines.
 - The sort button is highlighted and names the current sort in its tooltip whenever a list isn't in plain My order.

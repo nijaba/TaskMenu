@@ -124,7 +124,8 @@ struct TaskListWidgetProvider: AppIntentTimelineProvider {
             let content = await TaskWidgetTimelineLoader.loadLiveView(
                 viewID: id, viewTitle: title, store: store, keychain: keychain,
                 accountOrder: accountOrder, defaultAccountID: defaultAccountID, makeAPI: makeAPI,
-                rowBudget: Self.rowBudget(for: context.family)
+                rowBudget: Self.rowBudget(for: context.family),
+                isOffline: await TaskWidgetNetworkCheck.isOffline()
             )
             return Timeline(entries: [TaskListWidgetEntry(date: Date(), family: context.family, content: content)], policy: next)
         case .list(let listID, let listTitle, let configuredAccountID):
@@ -151,7 +152,8 @@ struct TaskListWidgetProvider: AppIntentTimelineProvider {
                 store: store,
                 keychain: keychain,
                 api: makeAPI(accountID),
-                accountID: accountID
+                accountID: accountID,
+                isOffline: await TaskWidgetNetworkCheck.isOffline()
             )
             content.accountLook = store.read().accountLook(for: accountID)
             return Timeline(entries: [TaskListWidgetEntry(date: Date(), family: context.family, content: content)], policy: next)

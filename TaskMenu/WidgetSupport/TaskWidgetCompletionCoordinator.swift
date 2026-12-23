@@ -53,13 +53,16 @@ enum TaskWidgetCompletionCoordinator {
     ///   - store/keychain/api: the shared App Group store, the shared-group
     ///     Keychain (cleared only on `.authFailure`), and the Google Tasks
     ///     client for every request this call makes.
+    ///   - isOffline: the system says there is no network (see
+    ///     `TaskWidgetNetworkCheck`): queue at once, ask Google nothing.
     static func complete(
         listID: String,
         taskID: String,
         store: TaskWidgetSnapshotStore,
         keychain: any KeychainServiceProtocol,
         api: any TasksAPIProtocol,
-        accountID: String? = nil
+        accountID: String? = nil,
+        isOffline: Bool = false
     ) async -> TaskWidgetCompletionOutcome {
         let snapshot = store.read()
         guard snapshot.authentication == .signedIn else {
@@ -80,7 +83,7 @@ enum TaskWidgetCompletionCoordinator {
 
         // A task TaskMenu created offline has no Google id yet; only the app
         // can send it, so it waits in the queue like an offline tap.
-        if taskID.hasPrefix(Self.temporaryIDPrefix) {
+        if isOffline || taskID.hasPrefix(Self.temporaryIDPrefix) {
             return queue(taskIDs: [taskID] + openChildren.map(\.id), in: cachedList, accountID: accountID, accountKey: snapshot.accountKey, store: store)
         }
 

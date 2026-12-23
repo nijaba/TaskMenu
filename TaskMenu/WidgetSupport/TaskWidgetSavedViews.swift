@@ -265,12 +265,13 @@ extension TaskWidgetTimelineLoader {
         defaultAccountID: String?,
         makeAPI: @Sendable (String?) -> any TasksAPIProtocol,
         rowBudget: Int,
+        isOffline: Bool = false,
         now: Date = Date(),
         calendar: Calendar = .current
     ) async -> TaskWidgetEntryContent {
         let snapshot = store.read()
         var live: [String: [TaskWidgetTaskSnapshot]] = [:]
-        if snapshot.authentication == .signedIn,
+        if snapshot.authentication == .signedIn, !isOffline,
            let view = snapshot.views?.first(where: { $0.id == viewID })?.savedView {
             let lists = resolvedLists(of: view, in: snapshot, accountOrder: accountOrder, defaultAccountID: defaultAccountID)
             // One clock for the whole load: `now` (the real time outside tests).

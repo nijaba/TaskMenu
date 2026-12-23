@@ -55,6 +55,8 @@ enum TaskWidgetTimelineLoader {
     ///   - api: the Google Tasks client for this one request. Production
     ///     passes `GoogleTasksAPI(tokenProvider: WidgetGoogleAccessTokenProvider())`;
     ///     tests pass a fake conforming to `TasksAPIProtocol`.
+    ///   - isOffline: the system says there is no network: show the saved
+    ///     copy without trying (see `TaskWidgetNetworkCheck`).
     static func loadLive(
         listID: String,
         listTitle: String?,
@@ -65,12 +67,13 @@ enum TaskWidgetTimelineLoader {
         keychain: any KeychainServiceProtocol,
         api: any TasksAPIProtocol,
         accountID: String? = nil,
+        isOffline: Bool = false,
         now: Date = Date(),
         calendar: Calendar = .current
     ) async -> TaskWidgetEntryContent {
         let snapshot = store.read()
 
-        guard snapshot.authentication == .signedIn else {
+        guard snapshot.authentication == .signedIn, !isOffline else {
             return cachedContent(
                 listID: listID, listTitle: listTitle, sortOrder: sortOrder, sortReversed: sortReversed, rowBudget: rowBudget,
                 snapshot: snapshot, now: now, calendar: calendar
