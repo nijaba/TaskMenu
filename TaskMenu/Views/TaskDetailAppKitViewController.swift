@@ -7,6 +7,8 @@ private enum TaskDetailViewMetrics {
     /// View mode grows it to (#42).
     static let notesMinHeight: CGFloat = 62
     static let notesMaxHeight: CGFloat = 200
+    /// Just taller than its controls, so three rows fit beside a tall title.
+    static let metaRowHeight: CGFloat = 28
     static let subtaskRowHeight: CGFloat = 32
     static let maxVisibleSubtaskRows: CGFloat = 5
     /// Rows the subtask list keeps when the editor runs short of height (a
@@ -702,6 +704,11 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
 
         // Filling, the notes take the spare height instead of a spacer.
         if !fillsAvailableSpace {
+            // The spacer is empty, so a gap above it would only take height
+            // the rows need.
+            if let lastRow = stack.arrangedSubviews.last {
+                stack.setCustomSpacing(0, after: lastRow)
+            }
             stack.addArrangedSubview(detailContentSpacer())
         }
         stretchArrangedSubviewsIfFilling(of: stack)
@@ -834,9 +841,11 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         TaskMenuAppKit.pin(
             stack,
             to: container,
-            insets: NSEdgeInsets(top: 6, left: 10, bottom: 6, right: 10)
+            insets: NSEdgeInsets(top: 3, left: 10, bottom: 3, right: 10)
         )
-        container.heightAnchor.constraint(equalToConstant: (34 * textScale).rounded()).isActive = true
+        container.heightAnchor.constraint(
+            equalToConstant: (TaskDetailViewMetrics.metaRowHeight * textScale).rounded()
+        ).isActive = true
         return container
     }
 
