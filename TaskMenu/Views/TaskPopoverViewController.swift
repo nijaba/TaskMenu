@@ -12,6 +12,7 @@ final class TaskPopoverViewController: NSViewController {
     private enum Mode: Equatable {
         case initialLoading
         case signedOut
+        case disconnecting
         /// `isDemo` and `isSideBySide` are part of the mode so toggling either
         /// re-renders (the banner, or the number of panes and the width).
         /// `window` is the resizable window's pane layout (nil in the popover).
@@ -43,6 +44,11 @@ final class TaskPopoverViewController: NSViewController {
     private var syncSeparator: NSView?
     private var syncStrip: NSView?
     private var isReviewingConflicts = false
+    /// Asks what to do with one conflict: true for Keep Mine (or Try Again),
+    /// false for Keep Google's (or Discard), nil for Later. Tests answer
+    /// here, because an `NSAlert` would wait for a click.
+    var askAboutConflict: @MainActor (PendingEditPresentation.ConflictAlert) -> Bool? =
+        TaskPopoverViewController.runConflictAlert
     private var signInButton: NSButton?
     private var signInErrorLabel: NSTextField?
     private let appStateObserver = TaskMenuAppStateObserver()
@@ -195,7 +201,9 @@ final class TaskPopoverViewController: NSViewController {
     }
 
     private var desiredMode: Mode {
-        if appState.isShowingInitialTaskLoad {
+        if appState.isDisconnecting {
+            return .disconnecting
+        } else if appState.isShowingInitialTaskLoad {
             return .initialLoading
         } else if !appState.isSignedIn {
             return .signedOut
@@ -252,7 +260,9 @@ final class TaskPopoverViewController: NSViewController {
 
         switch mode {
         case .initialLoading:
-            rootStack.addArrangedSubview(loadingView())
+            rootStack.addArrangedSubview(loadingView("Loading tasks…"))
+        case .disconnecting:
+            rootStack.addArrangedSubview(loadingView("Disconnecting…"))
         case .signedOut:
             rootStack.addArrangedSubview(signInView())
         case let .signedIn(isDemo, isSideBySide, windowMode):
@@ -646,7 +656,7 @@ final class TaskPopoverViewController: NSViewController {
         return constraint
     }
 
-    private func loadingView() -> NSView {
+    private func loadingView(_ message: String) -> NSView {
         let container = NSView()
         container.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([fixedPopoverHeight(of: container, TaskMenuMetrics.loadingPopoverHeight)])
@@ -668,7 +678,7 @@ final class TaskPopoverViewController: NSViewController {
         spinner.startAnimation(nil)
         stack.addArrangedSubview(spinner)
         stack.addArrangedSubview(TaskMenuAppKit.label(
-            "Loading tasks…",
+            message,
             font: .systemFont(ofSize: NSFont.systemFontSize),
             color: .secondaryLabelColor
         ))
@@ -898,7 +908,10 @@ final class TaskPopoverViewController: NSViewController {
         case .offline:
             symbolName = "icloud.slash"
             tint = .secondaryLabelColor
-        case .waiting, .syncing:
+        case .waiting:
+            symbolName = "icloud.and.arrow.up"
+            tint = .secondaryLabelColor
+        case .syncing:
             symbolName = "arrow.triangle.2.circlepath"
             tint = .secondaryLabelColor
         case .conflicts:
@@ -980,28 +993,32 @@ final class TaskPopoverViewController: NSViewController {
                 for: conflict,
                 accountEmail: appState.accountEmail(for: conflict)
             )
-            let alert = NSAlert()
-            alert.alertStyle = .warning
-            alert.messageText = content.messageText
-            alert.informativeText = content.informativeText
-            var choices: [Bool?] = []
-            if let keepMine = content.keepMineTitle {
-                alert.addButton(withTitle: keepMine)
-                choices.append(true)
-            }
-            alert.addButton(withTitle: content.keepGooglesTitle)
-            choices.append(false)
-            alert.addButton(withTitle: content.laterTitle)
-            choices.append(nil)
-
-            NSApp.activate(ignoringOtherApps: true)
-            let index = alert.runModal().rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
-            guard choices.indices.contains(index), let keepingMine = choices[index] else { return }
+            guard let keepingMine = askAboutConflict(content) else { return }
             await appState.resolveConflict(conflict.id, keepingMine: keepingMine)
             // A failed Keep Mine leaves the conflict in place: stop rather
             // than show the same alert again.
             if appState.pendingEditConflicts.first?.id == conflict.id { return }
         }
+    }
+
+    private static func runConflictAlert(_ content: PendingEditPresentation.ConflictAlert) -> Bool? {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = content.messageText
+        alert.informativeText = content.informativeText
+        var choices: [Bool?] = []
+        if let keepMine = content.keepMineTitle {
+            alert.addButton(withTitle: keepMine)
+            choices.append(true)
+        }
+        alert.addButton(withTitle: content.keepGooglesTitle)
+        choices.append(false)
+        alert.addButton(withTitle: content.laterTitle)
+        choices.append(nil)
+
+        NSApp.activate(ignoringOtherApps: true)
+        let index = alert.runModal().rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
+        return choices.indices.contains(index) ? choices[index] : nil
     }
 
     /// The popover total is fixed, so each strip around the list takes its
@@ -1022,7 +1039,7 @@ final class TaskPopoverViewController: NSViewController {
 
     private func contentSize(for mode: Mode) -> NSSize {
         switch mode {
-        case .initialLoading:
+        case .initialLoading, .disconnecting:
             return NSSize(width: TaskMenuMetrics.popoverWidth, height: TaskMenuMetrics.loadingPopoverHeight)
         case .signedOut:
             return NSSize(width: TaskMenuMetrics.popoverWidth, height: TaskMenuMetrics.signedOutPopoverHeight)
@@ -1084,6 +1101,7 @@ final class TaskPopoverViewController: NSViewController {
         appStateObserver.observe { [appState] in
             _ = appState.isShowingInitialTaskLoad
             _ = appState.isSignedIn
+            _ = appState.isDisconnecting
             _ = appState.isDemoMode
             _ = appState.sideBySideListsEnabled
             _ = appState.windowPaneLayout

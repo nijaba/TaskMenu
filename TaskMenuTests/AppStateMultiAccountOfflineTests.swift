@@ -354,6 +354,42 @@ final class AppStateMultiAccountOfflineTests: XCTestCase {
         XCTAssertNil(editStore.snapshots[D.accountA])
     }
 
+    func testAMoveAnExpiredAccountRefusedWaitsForItsNextSignIn() async throws {
+        let state = await makeOnlineState()
+        await apiA.failWrite(startingWith: "move ta2", with: APIError.unauthorized)
+
+        await state.moveTask(T.task("ta2", "Call Sam", position: 1), toParent: nil, after: nil)
+        await state.waitForPendingEditSync()
+
+        XCTAssertTrue(state.isSignedIn, "account B still works")
+        XCTAssertEqual(state.accounts.first { $0.id == D.accountA }?.needsSignIn, true)
+        XCTAssertEqual(editStore.snapshots[D.accountA]?.queue.edits.map(\.taskID), ["ta2"])
+        XCTAssertNil(editStore.snapshots[D.accountB])
+
+        // Moves in the working account still go out.
+        await state.selectList("b1", in: state.primaryPane)
+        await state.addTask(title: "Send report", in: state.primaryPane)
+        await state.waitForPendingEditSync()
+        let added = try XCTUnwrap(state.primaryPane.tasks.first { $0.title == "Send report" })
+        await state.moveTask(added, toParent: nil, after: nil, in: state.primaryPane)
+        await state.waitForPendingEditSync()
+        let writesB = await apiB.writes
+        XCTAssertEqual(writesB.filter { $0.hasPrefix("move") }.count, 1)
+    }
+
+    func testSyncAndSignOutDoesNotWaitForAnExpiredAccount() async throws {
+        let state = await makeOfflineState()
+        try await rename("tb1", in: "b1", to: "Write the report", state: state)
+        await apiB.failWrite(startingWith: "update tb1", with: APIError.unauthorized)
+        await goOnline(state)
+
+        await state.signOutAfterSync()
+
+        XCTAssertTrue(state.isSignedIn)
+        XCTAssertNil(state.pendingSignOut)
+        XCTAssertEqual(state.errorMessage, "Not signed out: 1 change waits for its account to sign in again.")
+    }
+
     func testRemovingAnAccountDropsOnlyItsUnsyncedChanges() async throws {
         let state = await makeOfflineState()
         try await rename("ta1", in: "a1", to: "Buy oat milk", state: state)

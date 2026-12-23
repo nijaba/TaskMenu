@@ -73,6 +73,7 @@
 		2B900960882F72231C54910F /* PendingEditQueue.swift in Sources */ = {isa = PBXBuildFile; fileRef = E478ED666397273DE1E175C6 /* PendingEditQueue.swift */; };
 		2BE3BC019B0C6335B770B241 /* AppStateOfflineEditTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9B592C73BABFFDE27D8405F3 /* AppStateOfflineEditTests.swift */; };
 		2D0025B7DE074A1F27C4774D /* TaskListSections.swift in Sources */ = {isa = PBXBuildFile; fileRef = ED61A6ED06F2358CFE723684 /* TaskListSections.swift */; };
+		2D07067523B76604A11F1EDB /* PendingEditStripViewTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7922DAD38A1247FC8802A5C0 /* PendingEditStripViewTests.swift */; };
 		2E4111861B9E2E94E513E0F6 /* TaskWidgetDeepLinkRoutingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F56BCA81F24395E49EB81901 /* TaskWidgetDeepLinkRoutingTests.swift */; };
 		2E4B316E04CCBCD08DCBBD14 /* SideBySidePanesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1B43D453936E53D81D58BDCA /* SideBySidePanesTests.swift */; };
 		2E5B27EB130B349DBE72FE3D /* SettingsScrollPositionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CABB6C0FC94D3778F0B76D8D /* SettingsScrollPositionTests.swift */; };
@@ -594,6 +595,7 @@
 		7435D408A524A8E95D490EE5 /* WindowTextSizeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WindowTextSizeTests.swift; sourceTree = "<group>"; };
 		763632A4A96846D7AEA72C55 /* TaskMenuWidget.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = TaskMenuWidget.entitlements; sourceTree = "<group>"; };
 		77DBAAB7CC102C6006686981 /* MetricKitPayloadStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MetricKitPayloadStoreTests.swift; sourceTree = "<group>"; };
+		7922DAD38A1247FC8802A5C0 /* PendingEditStripViewTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PendingEditStripViewTests.swift; sourceTree = "<group>"; };
 		794C20571AFF051F17E84CB8 /* TaskWindowController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskWindowController.swift; sourceTree = "<group>"; };
 		7B7ED823B3FE556450044364 /* AppStateListDeletionWithQueueTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppStateListDeletionWithQueueTests.swift; sourceTree = "<group>"; };
 		7D8108E9AECB623631708BA7 /* AccountAppearance.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountAppearance.swift; sourceTree = "<group>"; };
@@ -1043,6 +1045,7 @@
 				84B547F3C3216076DEA94221 /* PendingEditPresentationTests.swift */,
 				2F50DDECC29564DCDF36FC79 /* PendingEditQueueTests.swift */,
 				422283FB4B2145D6C4BCCA83 /* PendingEditStoreTests.swift */,
+				7922DAD38A1247FC8802A5C0 /* PendingEditStripViewTests.swift */,
 				23F4E98DD803DBE92AE82B7B /* PendingMarkerTests.swift */,
 				858CBCC3AB50BD354357FABD /* SavedViewSortExtrasTests.swift */,
 				49B5BD721B3D8542D24E93EB /* SavedViewTests.swift */,
@@ -1522,6 +1525,7 @@
 				98CECB5CCEC489AB4BF2BA84 /* PendingEditPresentationTests.swift in Sources */,
 				90EB6432B72FB8E1D1EDEB75 /* PendingEditQueueTests.swift in Sources */,
 				B37B5F5EE1FEA0A42601AD3B /* PendingEditStoreTests.swift in Sources */,
+				2D07067523B76604A11F1EDB /* PendingEditStripViewTests.swift in Sources */,
 				B5B5007480282BD72B03AE6F /* PendingMarkerTests.swift in Sources */,
 				60BA390F9087F645D3AD21D5 /* SavedViewSortExtrasTests.swift in Sources */,
 				3B82EE468C6181ECE9FEDEEA /* SavedViewTests.swift in Sources */,
