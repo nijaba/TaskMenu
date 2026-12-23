@@ -2,23 +2,23 @@ import SwiftUI
 
 /// Ticks a task without opening it.
 struct TaskCheckbox: View {
-    let state: AppState
     let task: TaskItem
+    let toggle: () -> Void
 
+    // Not a button: after one, the list takes a quick second tap for a tap on
+    // the row, and the system styles fade the new circle in.
     var body: some View {
-        Button {
-            Task { await state.toggleTask(task) }
-        } label: {
-            Image(systemName: task.isCompleted ? "checkmark.circle.fill" : "circle")
-                .imageScale(.large)
-                .foregroundStyle(task.isCompleted ? Color.accentColor : .secondary)
-                .contentShape(.rect)
-        }
-        // Without a style of its own, a tap anywhere in the row would press it.
-        .buttonStyle(.borderless)
-        .accessibilityLabel(task.isCompleted ? "Mark \(task.title) not done" : "Mark \(task.title) done")
-        // VoiceOver takes the filled checkmark for a selection.
-        .accessibilityRemoveTraits(.isSelected)
+        Image(systemName: task.isCompleted ? "checkmark.circle.fill" : "circle")
+            .imageScale(.large)
+            .foregroundStyle(task.isCompleted ? Color.accentColor : .secondary)
+            .contentShape(.rect)
+            .onTapGesture(perform: toggle)
+            .accessibilityElement()
+            .accessibilityLabel(task.isCompleted ? "Mark \(task.title) not done" : "Mark \(task.title) done")
+            .accessibilityAddTraits(.isButton)
+            // VoiceOver takes the filled checkmark for a selection.
+            .accessibilityRemoveTraits([.isSelected, .isImage])
+            .accessibilityAction(.default, toggle)
     }
 }
 
