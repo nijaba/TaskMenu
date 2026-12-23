@@ -32,7 +32,7 @@ private actor SwitchableTasksAPI: TasksAPIProtocol {
 
     private func check(isWrite: Bool = true) throws {
         if mode == .offline { throw APIError.networkError(URLError(.notConnectedToInternet)) }
-        if mode == .refusing, isWrite { throw APIError.serverError(500, "Refused") }
+        if mode == .refusing, isWrite { throw APIError.serverError(400, "Refused") }
     }
 
     func listTaskLists() async throws -> [TaskList] {
