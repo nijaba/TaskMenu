@@ -189,6 +189,8 @@ enum MarkdownNotesParser {
                   let url = markdownLinkURL(text.substring(with: target))
             else { continue }
             let tail = NSRange(location: NSMaxRange(label), length: NSMaxRange(whole) - NSMaxRange(label))
+            // Code inside the address: the two would remove the same characters.
+            guard !protected.contains(where: { NSIntersectionRange($0, tail).length > 0 }) else { continue }
             let head = NSRange(location: whole.location, length: 1)
             spans.append(MarkdownInlineSpan(kind: .link(url), range: whole, markerRanges: [head, tail]))
             protected.append(contentsOf: [head, tail])
@@ -277,8 +279,29 @@ enum MarkdownLinePrefix: Equatable, Sendable, CaseIterable {
     case quote
 }
 
+/// A formatting command from a button, the "Aa" menu, or a shortcut.
+enum TaskDetailNotesFormat: Equatable, Sendable {
+    case bold
+    case italic
+    case strikethrough
+    case code
+    case link
+    case line(MarkdownLinePrefix)
+}
+
 /// Pure text transforms behind the formatting buttons and shortcuts.
 enum MarkdownEditing {
+    static func edit(for format: TaskDetailNotesFormat, in text: String, selection: NSRange) -> MarkdownTextEdit {
+        switch format {
+        case .bold: toggleWrap("**", in: text, selection: selection)
+        case .italic: toggleWrap("_", in: text, selection: selection)
+        case .strikethrough: toggleWrap("~~", in: text, selection: selection)
+        case .code: toggleWrap("`", in: text, selection: selection)
+        case .link: insertLink(in: text, selection: selection)
+        case .line(let prefix): toggleLinePrefix(prefix, in: text, selection: selection)
+        }
+    }
+
     /// Bold (`**`), italic (`_`), strikethrough (`~~`), or code (`` ` ``):
     /// wraps the selection, or unwraps it when it already is wrapped. With
     /// nothing selected it inserts a marker pair and puts the cursor inside.

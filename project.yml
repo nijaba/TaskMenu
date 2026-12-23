@@ -197,11 +197,13 @@ targets:
       - path: TaskMenu/Utilities/Constants.swift
       - path: TaskMenu/Utilities/DateFormatting.swift
       - path: TaskMenu/Utilities/SharedConstants.swift
+      - path: TaskMenu/Views/MarkdownPreview.swift
       - path: TaskMenu/Views/PendingEditPresentation.swift
       - path: TaskMenu/Views/TaskLayoutTier.swift
       - path: TaskMenu/Views/TaskListManagementPresentation.swift
       - path: TaskMenu/Views/TaskListPicker.swift
       - path: TaskMenu/Views/TaskListSections.swift
+      - path: TaskMenu/Views/TaskTextLinks.swift
       - path: TaskMenu/WidgetSupport/TaskWidgetAccounts.swift
       - path: TaskMenu/WidgetSupport/TaskWidgetChangeSignal.swift
       - path: TaskMenu/WidgetSupport/TaskWidgetCompletionCoordinator.swift

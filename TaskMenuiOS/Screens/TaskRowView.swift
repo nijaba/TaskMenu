@@ -26,6 +26,7 @@ struct TaskCheckbox: View {
 struct TaskRowText: View {
     let task: TaskItem
     let showsNotes: Bool
+    var formatsNotes = false
     let isPending: Bool
     /// In a saved view: the task's list, and its account when several mix.
     var listTag: String?
@@ -36,7 +37,7 @@ struct TaskRowText: View {
             Text(task.title)
                 .strikethrough(task.isCompleted)
                 .foregroundStyle(task.isCompleted ? .secondary : .primary)
-            if showsNotes, let notes = taskNotesPreview(for: task) {
+            if showsNotes, let notes = notesPreview {
                 Text(notes)
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
@@ -56,6 +57,12 @@ struct TaskRowText: View {
         }
         .accessibilityElement(children: .combine)
         .accessibilityValue(task.isCompleted ? "Completed" : "")
+    }
+
+    private var notesPreview: AttributedString? {
+        formatsNotes
+            ? task.notes.flatMap(MarkdownText.preview)
+            : taskNotesPreview(for: task).map { AttributedString($0) }
     }
 
     @ViewBuilder

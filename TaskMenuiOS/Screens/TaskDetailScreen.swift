@@ -11,6 +11,9 @@ struct TaskDetailScreen: View {
     @State private var editor: TaskEditor
     @State private var newSubtask = ""
     @State private var confirmsDeletion = false
+    /// The notes as typed instead of formatted.
+    @State private var editsNotes: Bool
+    @State private var focusesNotes = false
     @FocusState private var isAddingSubtask: Bool
     @Environment(\.scenePhase) private var scenePhase
 
@@ -20,16 +23,38 @@ struct TaskDetailScreen: View {
         self.task = task
         self.listID = listID
         _selectedTaskID = selectedTaskID
-        _editor = State(initialValue: TaskEditor(task: task, listID: listID))
+        let editor = TaskEditor(task: task, listID: listID)
+        _editor = State(initialValue: editor)
+        // As on the Mac: notes open formatted, a task without any ready to type.
+        _editsNotes = State(initialValue: !editor.hasNotes)
     }
 
     var body: some View {
+        ScrollViewReader { proxy in
+            form
+                // The field is not there to take the focus while it is out of sight.
+                .onChange(of: focusesNotes) { _, focuses in if focuses { proxy.scrollTo("notes", anchor: .top) } }
+        }
+    }
+
+    private var form: some View {
         Form {
             Section {
                 TextField("Title", text: $editor.title, axis: .vertical)
-                    .font(.title3.bold())
-                TextField("Notes", text: $editor.notes, axis: .vertical)
-                    .lineLimit(3...)
+                    .font(.title2.bold())
+                if state.markdownNotesEnabled, !editsNotes {
+                    MarkdownNotesView(notes: editor.notes) { location in
+                        editor.toggleCheckbox(at: location, in: state)
+                    }
+                    .id("notes")
+                } else {
+                    NotesField(
+                        text: $editor.notes,
+                        formatsMarkdown: state.markdownNotesEnabled,
+                        takesFocus: $focusesNotes
+                    )
+                    .id("notes")
+                }
             }
             Section {
                 DueDateMenu(date: $editor.dueDate) {
@@ -50,6 +75,7 @@ struct TaskDetailScreen: View {
         .navigationTitle("Task")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            if state.markdownNotesEnabled { ToolbarItem(placement: .principal) { notesModePicker } }
             ToolbarItem(placement: .confirmationAction) {
                 Button("Done") {
                     save()
@@ -62,6 +88,21 @@ struct TaskDetailScreen: View {
         .onChange(of: scenePhase) { _, phase in if phase != .active { save() } }
         .onAppear { openTask.save = save }
         .onDisappear(perform: save)
+    }
+
+    private var notesModePicker: some View {
+        Picker("Notes", selection: Binding(
+            get: { editsNotes },
+            set: { edits in
+                editsNotes = edits
+                focusesNotes = edits
+            }
+        )) {
+            Text("View").tag(false)
+            Text("Edit").tag(true)
+        }
+        .pickerStyle(.segmented)
+        .fixedSize()
     }
 
     private func save() {
