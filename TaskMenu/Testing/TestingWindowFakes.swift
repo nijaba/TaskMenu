@@ -514,7 +514,8 @@ actor QueueTestingWindowTasksAPI: TasksAPIProtocol {
 extension TestingWindowAccountProvider {
     /// `--view`: one list of the first account and the whole second account.
     static let seededView = SavedView(
-        id: UUID(),
+        // The same in every launch: the iOS widget remembers it.
+        id: UUID(uuidString: "5EEDED00-0000-4000-8000-000000000001") ?? UUID(),
         name: "Due Dates and Work",
         members: [
             SavedViewAccountMember(accountID: firstAccountID, includesAllLists: false, listIDs: ["seeded-due-dates"]),

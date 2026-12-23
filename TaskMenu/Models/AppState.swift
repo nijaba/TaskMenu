@@ -712,11 +712,18 @@ final class AppState {
     /// once, then a fresh fetch of each of its lists.
     func selectView(_ id: UUID, in pane: TaskListPane? = nil) async {
         let pane = pane ?? primaryPane
+        guard savedViews.contains(where: { $0.id == id }) else { return }
+        selectViewWithoutRefresh(id, in: pane)
+        await refreshTasks(in: pane)
+    }
+
+    /// The view with its lists' tasks as last loaded.
+    func selectViewWithoutRefresh(_ id: UUID, in pane: TaskListPane? = nil) {
+        let pane = pane ?? primaryPane
         guard let view = savedViews.first(where: { $0.id == id }) else { return }
         setSelectedView(id, in: pane)
         pane.searchText = view.searchText
         rebuildView(in: pane)
-        await refreshTasks(in: pane)
     }
 
     func savedView(in pane: TaskListPane) -> SavedView? {

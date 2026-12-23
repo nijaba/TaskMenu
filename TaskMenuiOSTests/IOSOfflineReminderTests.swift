@@ -100,11 +100,11 @@ final class IOSOfflineReminderTests: XCTestCase {
     }
 
     func testAReminderTapFindsItsTask() {
-        let taps = ReminderTaps()
-        taps.open(identifier: "something.else")
-        XCTAssertNil(taps.target)
-        taps.open(identifier: DueDateNotificationService.identifier(forTaskID: "t", listID: "l", accountID: "1"))
-        XCTAssertEqual(taps.target, ReminderTaps.Target(listID: "l", taskID: "t"))
+        let requests = OpenRequests()
+        requests.open(identifier: "something.else")
+        XCTAssertNil(requests.target)
+        requests.open(identifier: DueDateNotificationService.identifier(forTaskID: "t", listID: "l", accountID: "1"))
+        XCTAssertEqual(requests.target, OpenRequests.Target(selection: .list("l"), taskID: "t"))
     }
 
     func testATaskCreatedOfflineGetsAReminderAtOnce() async throws {

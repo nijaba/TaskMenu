@@ -10,26 +10,17 @@ import WidgetKit
 /// to a row budget via `TaskWidgetProjectionConstants`, so `WidgetSupport`
 /// itself never has to import WidgetKit.
 struct TaskListWidgetProvider: AppIntentTimelineProvider {
-    private let store: TaskWidgetSnapshotStore
-    private let keychain: any KeychainServiceProtocol
-    private let makeAPI: @Sendable (_ accountID: String?) -> any TasksAPIProtocol
-
-    init(
-        store: TaskWidgetSnapshotStore = TaskWidgetSnapshotStore(),
-        keychain: any KeychainServiceProtocol = KeychainService(accessGroup: SharedConstants.keychainAccessGroup),
-        makeAPI: @escaping @Sendable (_ accountID: String?) -> any TasksAPIProtocol = { accountID in
-            GoogleTasksAPI(tokenProvider: WidgetGoogleAccessTokenProvider(accountID: accountID))
-        }
-    ) {
-        self.store = store
-        self.keychain = keychain
-        self.makeAPI = makeAPI
-    }
+    private var store: TaskWidgetSnapshotStore { WidgetServices.store }
+    private var keychain: any KeychainServiceProtocol { WidgetServices.keychain }
 
     static func rowBudget(for family: WidgetFamily) -> Int {
         switch family {
         case .systemSmall: TaskWidgetProjectionConstants.smallRowBudget
         case .systemLarge: TaskWidgetProjectionConstants.largeRowBudget
+        #if os(iOS)
+        case .accessoryInline, .accessoryCircular, .accessoryRectangular:
+            TaskWidgetProjectionConstants.lockScreenRowBudget
+        #endif
         default: TaskWidgetProjectionConstants.mediumRowBudget
         }
     }
@@ -123,7 +114,7 @@ struct TaskListWidgetProvider: AppIntentTimelineProvider {
         case .view(let id, let title):
             let content = await TaskWidgetTimelineLoader.loadLiveView(
                 viewID: id, viewTitle: title, store: store, keychain: keychain,
-                accountOrder: accountOrder, defaultAccountID: defaultAccountID, makeAPI: makeAPI,
+                accountOrder: accountOrder, defaultAccountID: defaultAccountID, makeAPI: WidgetServices.api,
                 rowBudget: Self.rowBudget(for: context.family),
                 isOffline: await TaskWidgetNetworkCheck.isOffline()
             )
@@ -151,7 +142,7 @@ struct TaskListWidgetProvider: AppIntentTimelineProvider {
                 rowBudget: Self.rowBudget(for: context.family),
                 store: store,
                 keychain: keychain,
-                api: makeAPI(accountID),
+                api: WidgetServices.api(accountID: accountID),
                 accountID: accountID,
                 isOffline: await TaskWidgetNetworkCheck.isOffline()
             )

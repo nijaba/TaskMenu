@@ -7,9 +7,12 @@ import XCTest
 final class TaskWidgetIntentMetadataTests: XCTestCase {
     private func widgetActionsData() throws -> [String: Any] {
         let plugIns = try XCTUnwrap(Bundle.main.builtInPlugInsURL, "the test host embeds the widget")
-        let url = plugIns.appendingPathComponent(
-            "TaskMenuWidget.appex/Contents/Resources/Metadata.appintents/extract.actionsdata"
-        )
+        #if os(macOS)
+        let metadata = "TaskMenuWidget.appex/Contents/Resources/Metadata.appintents"
+        #else
+        let metadata = "TaskMenuiOSWidget.appex/Metadata.appintents"
+        #endif
+        let url = plugIns.appendingPathComponent("\(metadata)/extract.actionsdata")
         let data = try Data(contentsOf: url)
         return try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
     }

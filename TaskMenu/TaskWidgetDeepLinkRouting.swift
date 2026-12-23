@@ -75,6 +75,9 @@ enum TaskWidgetDeepLinkRouter {
             if appState.taskLists.contains(where: { $0.id == id }) {
                 await appState.selectList(id, in: appState.primaryPane)
             }
+        case .task:
+            // Only the iOS widget has these links; `OpenRequests` follows them.
+            break
         case .view(let id):
             // A saved view's widget: open TaskMenu on that view.
             if let views = appState as? any DeepLinkViewRouting,

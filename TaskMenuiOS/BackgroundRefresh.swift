@@ -24,6 +24,7 @@ enum BackgroundRefresh {
 
     static func run(_ state: AppState) async {
         schedule(for: state)
+        state.importWidgetCompletions()
         await untilCancelled { await state.refreshInBackground() }
     }
 

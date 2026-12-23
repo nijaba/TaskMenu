@@ -11,6 +11,9 @@ struct LaunchOptions: Equatable {
     /// `--offline`: every Google call fails like a lost connection. With one
     /// account the app opens on tasks saved 25 minutes ago, with two on none.
     var isOffline = false
+    /// `--widget-offline`: only the widget cannot reach Google, so a task
+    /// ticked there waits for the app.
+    var isWidgetOffline = false
     /// `--conflict`: ends on a change to review, made offline to a task that
     /// also changed "on another device".
     var hasConflict = false
@@ -42,6 +45,7 @@ extension LaunchOptions {
         isSignedOut = arguments.contains("--signed-out")
         isDemo = arguments.contains("--demo")
         isOffline = arguments.contains("--offline")
+        isWidgetOffline = arguments.contains("--widget-offline")
         hasConflict = arguments.contains("--conflict")
         hasReminders = arguments.contains("--reminders")
         showsView = arguments.contains("--view")

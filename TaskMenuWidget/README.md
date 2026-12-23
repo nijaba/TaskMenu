@@ -6,6 +6,11 @@ the desktop or in Notification Center. Embedded and codesigned into
 `scratch/issue-11-desktop-widget/CONTRACT.md` and `implementation-spec.md`
 for the full design; this file tracks what actually exists in this folder.
 
+The iPhone and iPad widget, `TaskMenuiOSWidget`, compiles the same folder with
+its own Info.plist and entitlements. What differs is in `#if os(iOS)`: the
+Lock Screen sizes, rows that link to their task, the count of a list's open
+tasks in the header, bigger tap targets, and contents marked private.
+
 ## Files
 
 - `TaskMenuWidgetBundle.swift` - `@main` `WidgetBundle` entry point; body is
@@ -43,6 +48,10 @@ for the full design; this file tracks what actually exists in this folder.
   and `snapshot(for:in:)` in preview context never touch I/O; `snapshot`
   otherwise reads the cache only; `timeline(for:in:)` is live-first with
   cache fallback and always schedules `.after(now + 30 minutes)`.
+- `WidgetServices.swift` - the snapshot store, Keychain and API client that
+  every type here uses; in an iOS Debug build, the sample ones while the app
+  is in testing mode (`WidgetTestingMode`).
+- `LockScreenWidgetView.swift` - the Lock Screen sizes, to read only (iOS).
 - `TaskListWidgetEntry.swift` - the `TimelineEntry`: `date`, `family`, and a
   `TaskWidgetEntryContent` (pure data, `TaskMenu/WidgetSupport/`).
   `.placeholder(family:)` builds fictional sample content faithful to the

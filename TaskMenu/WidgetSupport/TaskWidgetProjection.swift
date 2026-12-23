@@ -7,6 +7,7 @@ enum TaskWidgetProjectionConstants {
     static let smallRowBudget = 3
     static let mediumRowBudget = 6
     static let largeRowBudget = 10
+    static let lockScreenRowBudget = 2
 }
 
 /// Compact due-date presentation bucket for one row. Computed with the

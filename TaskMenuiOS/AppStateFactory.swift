@@ -7,10 +7,14 @@ enum AppStateFactory {
     /// reached Google, are saved on the device. iOS asks to allow
     /// notifications once a task with a due date is loaded.
     static func live(userDefaults: UserDefaults = .standard) -> AppState {
+        #if DEBUG
+        WidgetTestingMode.stop()
+        #endif
         let state = AppState(
             userDefaults: userDefaults,
             taskCacheStore: FileTaskCacheStore(),
             pendingEditStore: FilePendingEditStore(),
+            widgetPendingCompletions: TaskWidgetPendingCompletionStore(),
             networkMonitor: SystemNetworkPathMonitor(),
             accountProvider: KeychainGoogleAccountProvider()
         )
@@ -36,6 +40,7 @@ enum AppStateFactory {
             directoryURL: FileManager.default.temporaryDirectory
                 .appendingPathComponent("TaskMenu.TestingWindow.TaskCache.\(UUID().uuidString)")
         )
+        let widgetStore = widgetStore(for: options)
         let hasTwoAccounts = options.hasTwoAccounts && !options.isSignedOut && !options.isDemo
         let state = AppState(
             authService: GoogleAuthService(keychain: TestingWindowKeychainService(), legacyKeychain: nil),
@@ -45,8 +50,9 @@ enum AppStateFactory {
                 ? DueDateNotificationService(defaults: userDefaults) as any DueDateNotificationServicing
                 : NoOpDueDateNotificationService(),
             updateChecker: DisabledUpdateChecker(),
-            widgetSnapshotPublisher: TaskWidgetSnapshotPublisher(store: TaskWidgetSnapshotStore(directoryURL: nil)),
+            widgetSnapshotPublisher: TaskWidgetSnapshotPublisher(store: widgetStore),
             taskCacheStore: taskCacheStore,
+            widgetPendingCompletions: widgetStore.pendingCompletions,
             accountProvider: hasTwoAccounts ? TestingWindowAccountProvider() : nil,
             accountSessions: hasTwoAccounts
                 ? [
@@ -89,6 +95,16 @@ enum AppStateFactory {
             Task { await makeConflict(in: state, api: queueAPI) }
         }
         return state
+    }
+
+    /// The widget shows the sample tasks too, in Debug builds. Unit tests
+    /// leave it alone.
+    static func widgetStore(for options: LaunchOptions) -> TaskWidgetSnapshotStore {
+        #if DEBUG
+        let isUnitTest = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+        if !isUnitTest { return WidgetTestingMode.start(isOffline: options.isWidgetOffline) }
+        #endif
+        return TaskWidgetSnapshotStore(directoryURL: nil)
     }
 
     static func makeConflict(in state: AppState, api: QueueTestingWindowTasksAPI) async {

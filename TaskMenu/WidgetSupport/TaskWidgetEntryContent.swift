@@ -50,6 +50,12 @@ struct TaskWidgetEntryContent: Sendable, Equatable {
     /// Every task the view shows, the rows past the budget included.
     var taskCount: Int? = nil
 
+    /// Every open task of the list or view, subtasks and the rows past the
+    /// budget included; nil when there is nothing to count.
+    var openTaskCount: Int? {
+        taskCount ?? projection.map { $0.rows.count + $0.remainderCount }
+    }
+
     /// Where `row`'s Complete button sends the task: in a view, the task's
     /// own list and account. Nil when a view's row has no known list: then
     /// it gets no button.

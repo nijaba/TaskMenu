@@ -4,7 +4,7 @@ import SwiftUI
 struct MainView: View {
     let state: AppState
     let options: LaunchOptions
-    let reminderTaps: ReminderTaps
+    let openRequests: OpenRequests
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Environment(\.scenePhase) private var scenePhase
@@ -23,10 +23,10 @@ struct MainView: View {
     @State private var columnVisibility = NavigationSplitViewVisibility.automatic
     @AppStorage("showsTaskBelowList") private var showsDetailBelow = false
 
-    init(state: AppState, options: LaunchOptions, reminderTaps: ReminderTaps) {
+    init(state: AppState, options: LaunchOptions, openRequests: OpenRequests) {
         self.state = state
         self.options = options
-        self.reminderTaps = reminderTaps
+        self.openRequests = openRequests
         _showsSettings = State(initialValue: options.opensSettings)
         _requested = State(initialValue: options.showsView
             ? .view(TestingWindowAccountProvider.seededView.id)
@@ -57,7 +57,10 @@ struct MainView: View {
         }
         .onChange(of: scenePhase) { _, phase in if phase != .active { openTask.save(in: state) } }
         .onChange(of: fittingLayout, initial: true) { adoptLayout() }
-        .onChange(of: hold.isHeld) { adoptLayout() }
+        .onChange(of: hold.isHeld) {
+            adoptLayout()
+            openTarget()
+        }
         .onChange(of: selectedTaskID.map(state.firstID(ofTask:))) { _, id in openTask.close(allBut: id, in: state) }
         .onDisappear { openTask.close(allBut: nil, in: state) }
         .sheet(isPresented: $showsSettings) { SettingsScreen(state: state) }
@@ -92,9 +95,9 @@ struct MainView: View {
         .onChange(of: selectedTaskID.flatMap { state.openTask($0)?.task.id }) { followSelectedTask() }
         .onChange(of: state.taskLists, initial: true) {
             openRequested()
-            openTappedReminder()
+            openTarget()
         }
-        .onChange(of: reminderTaps.target) { openTappedReminder() }
+        .onChange(of: openRequests.target) { openTarget() }
     }
 
     // MARK: - Layouts
@@ -228,25 +231,27 @@ struct MainView: View {
         if currentID != id { selectedTaskID = currentID }
     }
 
-    /// The task, in its own list. One that is done or gone by now opens just
-    /// the list.
-    private func openTappedReminder() {
-        guard let target = reminderTaps.target, !state.taskLists.isEmpty else { return }
-        reminderTaps.target = nil
-        guard state.taskLists.contains(where: { $0.id == target.listID }) else { return }
+    /// The list or view of a tapped reminder or widget, and the task if it
+    /// was one. A task that is done or gone by now opens just the list. An
+    /// open sheet is finished first: it may belong to the view on screen.
+    private func openTarget() {
+        guard !state.taskLists.isEmpty, let target = openRequests.take(isHeld: hold.isHeld) else { return }
+        switch target.selection {
+        case .list(let id): guard state.taskLists.contains(where: { $0.id == id }) else { return }
+        case .view(let id): guard state.savedViews.contains(where: { $0.id == id }) else { return }
+        }
         openTask.save(in: state)
         showsSettings = false
-        let list = Selection.list(target.listID)
+        let taskID = { target.taskID.flatMap { state.openTask($0)?.task.id } }
         // At once from the saved tasks. `AppState` goes first, so that
         // following `selection` finds nothing to change.
-        state.searchText = ""
-        state.selectListWithoutRefresh(target.listID)
-        selection = list
-        selectedTaskID = state.openTask(target.taskID)?.task.id
+        state.showSaved(target.selection)
+        selection = target.selection
+        selectedTaskID = taskID()
         Task {
             await state.refreshTasks()
             // Not known until now, unless the user went elsewhere meanwhile.
-            if selection == list, selectedTaskID == nil { selectedTaskID = state.openTask(target.taskID)?.task.id }
+            if selection == target.selection, selectedTaskID == nil { selectedTaskID = taskID() }
         }
     }
 
