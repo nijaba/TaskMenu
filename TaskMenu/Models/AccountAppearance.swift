@@ -35,6 +35,13 @@ enum AccountPalette {
         "#0A84FF", "#FF9F0A", "#30D158", "#BF5AF2", "#FF375F", "#40C8E0", "#FFD60A", "#AC8E68",
     ]
 
+    /// `#RRGGBB` in capitals, with or without the `#`; nil for anything else.
+    static func normalized(_ text: String) -> String? {
+        let digits = text.hasPrefix("#") ? String(text.dropFirst()) : text
+        guard digits.count == 6, digits.allSatisfy({ $0.isASCII && $0.isHexDigit }) else { return nil }
+        return "#" + digits.uppercased()
+    }
+
     /// The first palette color not in `used`; once all are taken, the
     /// palette starts over.
     static func nextColor(used: [String]) -> String {

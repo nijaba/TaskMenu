@@ -353,7 +353,7 @@ private final class SettingsViewController: NSViewController {
         )
     }
 
-    /// "Export Settings" copies the settings JSON to the clipboard;
+    /// "Export Settings" copies the settings to the clipboard as text;
     /// "Import Settings…" opens the import sheet pre-filled from it.
     private func settingsTransferRow() -> NSView {
         let exportButton = actionButton(title: "Export Settings", onPress: { [weak self] _ in
@@ -372,7 +372,7 @@ private final class SettingsViewController: NSViewController {
         let stack = verticalStack(spacing: 4)
         stack.addArrangedSubview(buttons)
         let status = label(
-            settingsTransferStatus ?? "Copy settings as JSON, or paste them from another Mac.",
+            settingsTransferStatus ?? "Copy settings as text, or paste them from another device.",
             font: .callout,
             color: .secondaryLabelColor,
             lines: 0
@@ -389,7 +389,7 @@ private final class SettingsViewController: NSViewController {
 
     private func exportSettings() {
         pasteboard.clearContents()
-        pasteboard.setString(appState.exportSettingsJSON(now: now()), forType: .string)
+        pasteboard.setString(appState.exportSettingsText(now: now()), forType: .string)
         settingsTransferStatus = "Settings copied to the clipboard"
         render()
     }
@@ -1252,7 +1252,7 @@ private extension NSFont {
     }
 }
 
-/// The "Import Settings…" sheet: an editable JSON text (pre-filled from the
+/// The "Import Settings…" sheet: an editable text (pre-filled from the
 /// clipboard), a live preview of exactly what will change and what is
 /// skipped, and Cancel / Apply. Applying goes through `AppState`.
 @MainActor
@@ -1296,7 +1296,7 @@ final class SettingsImportViewController: NSViewController, NSTextViewDelegate {
         textView.font = .monospacedSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular)
         textView.isRichText = false
         textView.allowsUndo = true
-        // JSON needs straight quotes and dashes.
+        // Keep what is typed: JSON needs straight quotes.
         textView.isAutomaticQuoteSubstitutionEnabled = false
         textView.isAutomaticDashSubstitutionEnabled = false
         textView.isAutomaticTextReplacementEnabled = false
@@ -1305,7 +1305,7 @@ final class SettingsImportViewController: NSViewController, NSTextViewDelegate {
         textView.isHorizontallyResizable = false
         textView.autoresizingMask = [.width]
         textView.textContainer?.widthTracksTextView = true
-        textView.setAccessibilityLabel("Settings JSON")
+        textView.setAccessibilityLabel("Settings text")
         textView.delegate = self
 
         let textScroll = NSScrollView()

@@ -23,6 +23,12 @@ struct GlobalShortcut: Codable, Sendable, Equatable {
     /// The modifiers a shortcut can carry; Caps Lock, Fn and the like are dropped.
     static let relevantModifiersRawValue = Modifier.command | Modifier.option | Modifier.control | Modifier.shift
 
+    /// In the order macOS menus use.
+    static let modifierNames: [(name: String, flag: UInt)] = [
+        ("Control", Modifier.control), ("Option", Modifier.option),
+        ("Shift", Modifier.shift), ("Command", Modifier.command)
+    ]
+
     init(keyCode: UInt16, modifierFlagsRawValue: UInt, keyLabel: String) {
         self.keyCode = keyCode
         self.modifierFlagsRawValue = modifierFlagsRawValue & Self.relevantModifiersRawValue
