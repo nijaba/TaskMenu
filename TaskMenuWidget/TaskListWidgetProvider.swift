@@ -58,9 +58,15 @@ struct TaskListWidgetProvider: AppIntentTimelineProvider {
         return configuration.list.map { .list(id: $0.id, title: $0.title, configuredAccountID: configuration.account?.id) }
     }
 
-    /// TaskMenu's accounts in its order; the first is the default account.
+    /// TaskMenu's accounts in its order.
     private var accountOrder: [String] {
         TaskWidgetAccounts.entries(keychain: keychain).map(\.id)
+    }
+
+    /// The account of a list saved before accounts were recorded: not
+    /// always the first in `accountOrder`.
+    private var defaultAccountID: String? {
+        TaskWidgetAccounts.defaultEntry(keychain: keychain)?.id
     }
 
     /// Gallery/preview snapshot: fictional sample content in preview
@@ -73,10 +79,9 @@ struct TaskListWidgetProvider: AppIntentTimelineProvider {
         case nil:
             return Self.unconfiguredEntry(family: context.family, sortOrder: configuration.sortOrder.sortOrder)
         case .view(let id, let title):
-            let order = accountOrder
             let content = TaskWidgetTimelineLoader.viewContent(
                 viewID: id, viewTitle: title, snapshot: store.read(),
-                accountOrder: order, defaultAccountID: order.first,
+                accountOrder: accountOrder, defaultAccountID: defaultAccountID,
                 rowBudget: Self.rowBudget(for: context.family)
             )
             return TaskListWidgetEntry(date: Date(), family: context.family, content: content)
@@ -116,10 +121,9 @@ struct TaskListWidgetProvider: AppIntentTimelineProvider {
             let entry = Self.unconfiguredEntry(family: context.family, sortOrder: configuration.sortOrder.sortOrder)
             return Timeline(entries: [entry], policy: next)
         case .view(let id, let title):
-            let order = accountOrder
             let content = await TaskWidgetTimelineLoader.loadLiveView(
                 viewID: id, viewTitle: title, store: store, keychain: keychain,
-                accountOrder: order, defaultAccountID: order.first, makeAPI: makeAPI,
+                accountOrder: accountOrder, defaultAccountID: defaultAccountID, makeAPI: makeAPI,
                 rowBudget: Self.rowBudget(for: context.family)
             )
             return Timeline(entries: [TaskListWidgetEntry(date: Date(), family: context.family, content: content)], policy: next)

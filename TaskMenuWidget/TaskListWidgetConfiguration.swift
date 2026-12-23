@@ -161,15 +161,19 @@ struct TaskWidgetSourceEntityQuery: EntityQuery {
         TaskWidgetAccounts.entries(keychain: KeychainService(accessGroup: SharedConstants.keychainAccessGroup))
     }
 
+    private var defaultAccountID: String? {
+        TaskWidgetAccounts.defaultEntry(keychain: KeychainService(accessGroup: SharedConstants.keychainAccessGroup))?.id
+    }
+
     func entities(for identifiers: [TaskWidgetSourceEntity.ID]) async throws -> [TaskWidgetSourceEntity] {
-        TaskWidgetSourceCatalog.entries(for: identifiers, in: store.read(), defaultAccountID: accounts.first?.id)
+        TaskWidgetSourceCatalog.entries(for: identifiers, in: store.read(), defaultAccountID: defaultAccountID)
             .map(TaskWidgetSourceEntity.init)
     }
 
     func suggestedEntities() async throws -> IntentItemCollection<TaskWidgetSourceEntity> {
         let accounts = accounts
         let entries = TaskWidgetSourceCatalog.entries(
-            in: store.read(), accountOrder: accounts.map(\.id), defaultAccountID: accounts.first?.id
+            in: store.read(), accountOrder: accounts.map(\.id), defaultAccountID: defaultAccountID
         )
         var sections: [IntentItemSection<TaskWidgetSourceEntity>] = []
         var current: (section: TaskWidgetSourceCatalogEntry.Section, items: [TaskWidgetSourceEntity])?
@@ -195,7 +199,7 @@ struct TaskWidgetSourceEntityQuery: EntityQuery {
             in: store.read(),
             legacyListID: configuration?.list.id,
             accountOrder: accounts.map(\.id),
-            defaultAccountID: accounts.first?.id
+            defaultAccountID: defaultAccountID
         )
         .map(TaskWidgetSourceEntity.init)
     }

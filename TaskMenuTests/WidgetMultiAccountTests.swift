@@ -73,6 +73,36 @@ final class WidgetMultiAccountTests: XCTestCase {
         XCTAssertEqual(TaskWidgetAccounts.defaultEntry(keychain: keychain)?.id, F.second)
     }
 
+    /// A view's row from a list saved before accounts were recorded goes to
+    /// the default account, here not the first one.
+    func testAnOlderListsRowInAViewCompletesInTheDefaultAccount() throws {
+        let keychain = try twoAccounts()
+        let viewID = "6F1C2A3B-0000-4000-8000-000000000002"
+        var snapshot = TaskWidgetSnapshot(
+            generatedAt: Date(), authentication: .signedIn, defaultListID: "old",
+            lists: [TaskWidgetListSnapshot(
+                id: "old", title: "Old", refreshedAt: Date(),
+                tasks: [TaskWidgetTaskSnapshot(id: "t1", title: "Task", position: "1")]
+            )]
+        )
+        snapshot.views = [TaskWidgetViewSnapshot(
+            id: viewID, name: "Focus",
+            members: [TaskWidgetViewMember(accountID: F.second, includesAllLists: true, listIDs: [])],
+            searchText: "", sort: SavedViewSort.title.rawValue, isSortReversed: false
+        )]
+
+        let content = TaskWidgetTimelineLoader.viewContent(
+            viewID: viewID, viewTitle: nil, snapshot: snapshot,
+            accountOrder: TaskWidgetAccounts.entries(keychain: keychain).map(\.id),
+            defaultAccountID: TaskWidgetAccounts.defaultEntry(keychain: keychain)?.id,
+            rowBudget: 5
+        )
+
+        let row = try XCTUnwrap(content.projection?.rows.first)
+        XCTAssertEqual(content.completionTarget(for: row)?.listID, "old")
+        XCTAssertEqual(content.completionTarget(for: row)?.accountID, F.second)
+    }
+
     func testNoIndexMeansNoAccountChoices() {
         let keychain = InMemoryKeychainService(accessGroup: "shared-group")
 
