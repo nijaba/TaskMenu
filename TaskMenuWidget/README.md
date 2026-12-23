@@ -56,7 +56,7 @@ for the full design; this file tracks what actually exists in this folder.
   populated, populated stale/offline) and carries `#Preview` fixtures for
   signed-out, empty, offline-cache, overdue, subtasks, truncated,
   list-unavailable, and no-cache, across all three families.
-  A saved view's entry (`viewID` set) is read-only: no completion circles, the view's name and task count in the header, a row's account icon at its end when the view spans accounts, "This view was deleted" with an edit hint, and `.widgetURL` to `taskmenu://widget/view?id=` so a tap anywhere opens the view.
+  A saved view's entry (`viewID` set) completes each task in its own list and account (`TaskWidgetEntryContent.completionTarget(for:)`) and has: the view's name and task count in the header, a row's account icon at its end when the view spans accounts, "This view was deleted" with an edit hint, and `.widgetURL` to `taskmenu://widget/view?id=` so a tap anywhere but a circle opens the view.
 - `CompleteTaskIntent.swift` - the interactive completion `AppIntent`
   (`openAppWhenRun = false`). Carries `listID`/`taskID` (untrusted, used only for API path/query construction), the widget's
   `accountID` (empty for rows rendered before accounts, which follow the

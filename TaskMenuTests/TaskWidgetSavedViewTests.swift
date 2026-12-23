@@ -349,6 +349,55 @@ final class TaskWidgetSavedViewTests: XCTestCase {
         XCTAssertTrue(single.projection?.rows.allSatisfy { $0.accountLook == nil } == true)
     }
 
+    func testEachRowCompletesInItsOwnListAndAccount() {
+        var snapshot = makeSnapshot(views: [makeView(sort: .byList)])
+        let shown = content(snapshot)
+        let targets = (shown.projection?.rows ?? []).map { shown.completionTarget(for: $0) }
+        XCTAssertEqual(targets.map { $0?.listID }, ["a1", "a1", "a1", "b1", "b1"], "a subtask too")
+        XCTAssertEqual(
+            targets.map { $0?.accountID }, [D.accountA, D.accountA, D.accountA, D.accountB, D.accountB]
+        )
+
+        for index in snapshot.lists.indices where snapshot.lists[index].id == "a1" { snapshot.lists[index].accountID = nil }
+        let older = content(snapshot)
+        XCTAssertEqual(
+            older.projection?.rows.first.flatMap { older.completionTarget(for: $0)?.accountID }, D.accountA,
+            "a list saved before accounts is the default account's"
+        )
+    }
+
+    func testAListWidgetsRowsCompleteInItsList() {
+        let shown = TaskWidgetTimelineLoader.cachedContent(
+            listID: "b1", listTitle: "Home", sortOrder: .myOrder, rowBudget: 5, snapshot: makeSnapshot()
+        )
+        let target = shown.projection?.rows.first.flatMap { shown.completionTarget(for: $0) }
+        XCTAssertEqual(target?.listID, "b1")
+        XCTAssertEqual(target?.accountID, D.accountB)
+    }
+
+    /// A circle tapped offline in the view: the task leaves the view, and
+    /// waits under its own account.
+    func testCompletingAViewsTaskOfflineQueuesItForItsAccount() async throws {
+        let store = TaskWidgetSnapshotStore(directoryURL: directory)
+        try store.write(makeSnapshot(views: [makeView(sort: .title)]))
+        let before = content(store.read())
+        let row = try XCTUnwrap(before.projection?.rows.first { $0.task.id == "b-bills" })
+        let target = try XCTUnwrap(before.completionTarget(for: row))
+        let api = FakeTasksAPI()
+        api.setTaskCompletedResults["b-bills"] = .failure(URLError(.notConnectedToInternet))
+
+        let outcome = await TaskWidgetCompletionCoordinator.complete(
+            listID: target.listID, taskID: row.task.id, store: store, keychain: InMemoryKeychainService(),
+            api: api, accountID: target.accountID
+        )
+
+        XCTAssertEqual(outcome, TaskWidgetCompletionOutcome(result: .queued, sharedStateChanged: true))
+        XCTAssertEqual(titles(content(store.read())), ["Agenda for Monday", "Review deck", "Collect notes", "Water plants"])
+        let waiting = try XCTUnwrap(store.pendingCompletions.read().first)
+        XCTAssertEqual(waiting.listID, "b1")
+        XCTAssertEqual(waiting.accountID, D.accountB)
+    }
+
     func testTheRowBudgetLeavesTheRestAsMore() {
         let shown = content(makeSnapshot(views: [makeView(sort: .title)]), rowBudget: 3)
         XCTAssertEqual(titles(shown).count, 3)

@@ -38,6 +38,9 @@ struct TaskWidgetProjectedRow: Sendable, Equatable, Identifiable {
     let dueTreatment: TaskWidgetDueTreatment
     /// The task's account icon and color, in a view that spans accounts.
     var accountLook: TaskWidgetAccountLook? = nil
+    /// The task's own list and account, in a view, which has several.
+    var listID: String? = nil
+    var accountID: String? = nil
 }
 
 /// The rows selected for one widget rendering, plus how many additional
@@ -154,12 +157,16 @@ enum TaskWidgetProjection {
             if let parent = task.parent { subtasksByParent[parent, default: []].append(task) }
         }
         var rows: [TaskWidgetProjectedRow] = []
+        let accountIDByListID = Dictionary(lists.map { ($0.id, $0.accountID) }, uniquingKeysWith: { first, _ in first })
         func row(_ task: TaskWidgetTaskSnapshot, isSubtask: Bool) -> TaskWidgetProjectedRow {
-            TaskWidgetProjectedRow(
+            let listID = listIDByTaskID[task.id]
+            return TaskWidgetProjectedRow(
                 task: task,
                 isSubtask: isSubtask,
                 dueTreatment: dueTreatment(for: task.due, now: now, calendar: calendar),
-                accountLook: look(task.id)
+                accountLook: look(task.id),
+                listID: listID,
+                accountID: listID.flatMap { accountIDByListID[$0] ?? nil }
             )
         }
         for root in roots {

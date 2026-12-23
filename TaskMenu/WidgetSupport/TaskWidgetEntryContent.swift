@@ -50,6 +50,14 @@ struct TaskWidgetEntryContent: Sendable, Equatable {
     /// Every task the view shows, the rows past the budget included.
     var taskCount: Int? = nil
 
+    /// Where `row`'s Complete button sends the task: in a view, the task's
+    /// own list and account. Nil when a view's row has no known list: then
+    /// it gets no button.
+    func completionTarget(for row: TaskWidgetProjectedRow) -> (listID: String, accountID: String?)? {
+        guard viewID != nil else { return (listID ?? "", accountID) }
+        return row.listID.map { ($0, row.accountID) }
+    }
+
     /// Fictional, clearly-sample content for the widget placeholder and the
     /// gallery/preview snapshot when `context.isPreview` is true. Never
     /// reads Keychain, the App Group container, or the network — every field

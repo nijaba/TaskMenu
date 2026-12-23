@@ -4,16 +4,16 @@ import WidgetKit
 /// Pure rendering of one `TaskListWidgetEntry`: it reads only `entry` and
 /// builds `Link`s (from `TaskWidgetDeepLink.url(forListID:)`) and
 /// `Button(intent:)`s (backed by `CompleteTaskIntent`) — no file, Keychain,
-/// or network access anywhere in this file. A saved view's widget is
-/// read-only: no completion circles, and a tap anywhere opens TaskMenu on
-/// the view (`TaskWidgetDeepLink.url(forViewID:)`).
+/// or network access anywhere in this file. In a saved view's widget each
+/// circle completes the task in its own list, and a tap anywhere else opens
+/// TaskMenu on the view (`TaskWidgetDeepLink.url(forViewID:)`).
 struct TaskListWidgetView: View {
     let entry: TaskListWidgetEntry
 
     private var isView: Bool { entry.content.viewID != nil }
 
     /// A list's link, for its header, rows and footer. Nil for a view,
-    /// whose whole widget is one tap target instead.
+    /// where the widget around the circles is one tap target instead.
     private var deepLinkURL: URL? {
         guard !isView else { return nil }
         return entry.content.listID.flatMap(TaskWidgetDeepLink.url(forListID:))
@@ -151,11 +151,10 @@ struct TaskListWidgetView: View {
     }
 
     private func rows(_ projection: TaskWidgetProjectedList, visibleCount: Int) -> some View {
-        let listID = entry.content.listID ?? ""
-        return VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 4) {
             ForEach(projection.rows.prefix(visibleCount)) { row in
                 TaskListWidgetRowView(
-                    row: row, listID: listID, accountID: entry.content.accountID, deepLinkURL: deepLinkURL, isReadOnly: isView
+                    row: row, completion: entry.content.completionTarget(for: row), deepLinkURL: deepLinkURL
                 )
             }
         }
@@ -202,19 +201,19 @@ struct TaskListWidgetView: View {
 
 /// One task row: a leading `Button(intent:)` completion control that owns
 /// only its own hit region (never the whole row), and a `Link` over the task
-/// text/due badge. In a saved view's widget the row is read-only text, ending
-/// with the task's account icon when the view spans accounts.
+/// text/due badge. In a saved view's widget the text has no link of its own,
+/// and the row ends with the task's account icon when the view spans accounts.
 private struct TaskListWidgetRowView: View {
     let row: TaskWidgetProjectedRow
-    let listID: String
-    let accountID: String?
+    let completion: (listID: String, accountID: String?)?
     let deepLinkURL: URL?
-    var isReadOnly = false
 
     var body: some View {
         HStack(alignment: .top, spacing: 6) {
-            if !isReadOnly {
-                Button(intent: CompleteTaskIntent(listID: listID, taskID: row.task.id, taskTitle: row.task.title, accountID: accountID)) {
+            if let completion {
+                Button(intent: CompleteTaskIntent(
+                    listID: completion.listID, taskID: row.task.id, taskTitle: row.task.title, accountID: completion.accountID
+                )) {
                     Image(systemName: "circle")
                         .font(.system(size: 18))
                         .foregroundStyle(.secondary)
