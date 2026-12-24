@@ -67,6 +67,7 @@ struct SettingsScreen: View {
             .compactTop()
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
+            .asksAboutSettingsSync(state, isBlocked: importsSettings)
             .sheet(isPresented: $importsSettings) {
                 SettingsImportScreen(state: state) { transferStatus = $0 }
             }
@@ -98,6 +99,10 @@ struct SettingsScreen: View {
                 }) {
                     ForEach(accounts) { Text($0.displayName).tag($0.id) }
                 }
+            }
+            if let clashes = SettingsSyncPresentation.clashes(of: sync) {
+                Text(clashes).foregroundStyle(.red)
+                Button("Choose…") { sync.askAgainAboutClashes() }
             }
             ForEach(accounts.filter { SettingsSyncPresentation.canDeleteList(of: $0.id, in: sync) }) { account in
                 Button(

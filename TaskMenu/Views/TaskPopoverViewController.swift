@@ -51,8 +51,10 @@ final class TaskPopoverViewController: NSViewController {
         TaskPopoverViewController.runConflictAlert
     /// Asks a new device's one question about the settings sync: whether to
     /// turn it on. Tests answer here too.
-    var askAboutSettingsSync: @MainActor (SettingsSyncPresentation.Offer) -> Bool =
-        TaskPopoverViewController.runSettingsSyncAlert
+    var askAboutSettingsSync: @MainActor (SettingsSyncPresentation.Offer) -> Bool = SettingsSyncAlerts.ask
+    /// Asks which of two views with one name to keep; nil for Later.
+    var askAboutViewClash: @MainActor (SettingsSyncPresentation.ClashQuestion) -> SettingsSyncViewClash.Choice? =
+        SettingsSyncAlerts.ask
     /// The popover and the window are both this class: only one may ask.
     private static var isAskingAboutSettingsSync = false
     private var signInButton: NSButton?
@@ -1120,6 +1122,7 @@ final class TaskPopoverViewController: NSViewController {
             _ = appState.pendingEditConflicts.count
             _ = appState.pendingSignOut
             _ = appState.settingsSync.offeredAccountIDs
+            _ = appState.settingsSync.clashToAskAbout
         } onChange: { [weak self] in
             self?.renderIfNeeded()
             self?.askAboutSettingsSyncIfNeeded()
@@ -1128,28 +1131,28 @@ final class TaskPopoverViewController: NSViewController {
 
     /// Once the tasks are on screen; otherwise when they next are.
     private func askAboutSettingsSyncIfNeeded() {
-        guard !appState.settingsSync.offeredAccountIDs.isEmpty, view.window?.isVisible == true else { return }
+        let sync = appState.settingsSync
+        guard !sync.offeredAccountIDs.isEmpty || sync.clashToAskAbout != nil, view.window?.isVisible == true
+        else { return }
         // Not in a task: the app goes on working behind the alert.
         RunLoop.main.perform { [weak self] in
             MainActor.assumeIsolated {
-                guard let self, !Self.isAskingAboutSettingsSync, self.view.window?.isVisible == true,
-                      let offer = SettingsSyncPresentation.offer(in: self.appState)
-                else { return }
+                guard let self, !Self.isAskingAboutSettingsSync, self.view.window?.isVisible == true else { return }
                 Self.isAskingAboutSettingsSync = true
                 defer { Self.isAskingAboutSettingsSync = false }
-                self.appState.settingsSync.answerOffer(syncing: self.askAboutSettingsSync(offer))
+                if let offer = SettingsSyncPresentation.offer(in: self.appState) {
+                    sync.answerOffer(syncing: self.askAboutSettingsSync(offer))
+                }
+                while let clash = sync.clashToAskAbout {
+                    let question = SettingsSyncPresentation.question(about: clash, in: self.appState)
+                    if let choice = self.askAboutViewClash(question) {
+                        sync.settle(clash, choice)
+                    } else {
+                        sync.askLater(about: clash)
+                    }
+                }
             }
         }
-    }
-
-    private static func runSettingsSyncAlert(_ offer: SettingsSyncPresentation.Offer) -> Bool {
-        let alert = NSAlert()
-        alert.messageText = offer.title
-        alert.informativeText = offer.message
-        alert.addButton(withTitle: offer.acceptTitle)
-        alert.addButton(withTitle: offer.declineTitle)
-        NSApp.activate(ignoringOtherApps: true)
-        return alert.runModal() == .alertFirstButtonReturn
     }
 
     @objc private func signIn() {

@@ -835,6 +835,130 @@ final class SettingsSyncTests: XCTestCase {
         XCTAssertNil(SettingsSyncPresentation.offer(in: makeApp(newDefaults)))
     }
 
+    // MARK: Two views with one name
+
+    /// The Mac's "Combined" is synced; the other device joins with its own.
+    private func joinWithTheSameName() async throws -> SettingsSyncViewClash {
+        mac.save(view("Combined", lists: ["mac"]))
+        await mac.turnOn()
+        other.save(view("combined", lists: ["other"]))
+        other.save(view("Other view"))
+        await other.turnOn()
+        XCTAssertEqual(other.sync.viewClashes.count, 1)
+        return try XCTUnwrap(other.sync.clashToAskAbout)
+    }
+
+    private func syncAll() async {
+        for device in [other!, mac!, other!] { await device.sync.sync() }
+    }
+
+    private func lists(_ name: String, on device: Device) -> [String]? { device.view(name)?.members.first?.listIDs }
+
+    func testTwoViewsWithOneNameWaitForTheUser() async throws {
+        let clash = try await joinWithTheSameName()
+        await syncAll()
+        // Neither moved, and everything else synced.
+        XCTAssertEqual(other.viewNames, ["Other view", "combined"])
+        XCTAssertEqual(mac.viewNames, ["Combined", "Other view"])
+        XCTAssertEqual(lists("Combined", on: mac), ["mac"])
+        await assertQuiet()
+        XCTAssertEqual(other.sync.viewClashes, [clash])
+
+        other.sync.askLater(about: clash)
+        await other.sync.sync()
+        XCTAssertNil(other.sync.clashToAskAbout)
+        XCTAssertEqual(other.sync.viewClashes, [clash], "Settings still names it")
+        other.sync.askAgainAboutClashes()
+        XCTAssertEqual(other.sync.clashToAskAbout, clash)
+    }
+
+    func testKeepingThisDevicesViewReplacesTheSyncedOne() async throws {
+        other.sync.settle(try await joinWithTheSameName(), .thisDevices)
+        await syncAll()
+        for device in [mac!, other!] {
+            XCTAssertEqual(device.viewNames, ["Other view", "combined"])
+            XCTAssertEqual(lists("combined", on: device), ["other"])
+        }
+        await assertQuiet()
+        XCTAssertEqual(other.sync.viewClashes, [])
+    }
+
+    func testKeepingTheSyncedViewReplacesThisDevices() async throws {
+        other.sync.settle(try await joinWithTheSameName(), .synced)
+        await syncAll()
+        for device in [mac!, other!] {
+            XCTAssertEqual(device.viewNames, ["Combined", "Other view"])
+            XCTAssertEqual(lists("Combined", on: device), ["mac"])
+        }
+        await assertQuiet()
+    }
+
+    func testKeepingBothRenamesThisDevices() async throws {
+        other.save(view("Combined 2"))
+        other.sync.settle(try await joinWithTheSameName(), .both)
+        await syncAll()
+        for device in [mac!, other!] {
+            XCTAssertEqual(device.viewNames, ["Combined", "Combined 2", "Other view", "combined 3"])
+            XCTAssertEqual(lists("combined 3", on: device), ["other"])
+            XCTAssertEqual(lists("Combined", on: device), ["mac"])
+        }
+        await assertQuiet()
+    }
+
+    func testAnAnswerAboutAViewChangedSinceDeletesNothing() async throws {
+        let clash = try await joinWithTheSameName()
+        other.change("combined") { $0.searchText = "new" }
+        other.sync.settle(clash, .synced)
+        XCTAssertNotNil(other.view("combined"))
+        await other.sync.sync()
+        XCTAssertNotEqual(try XCTUnwrap(other.sync.clashToAskAbout), clash)
+
+        // Changed on the other device: it comes back rather than being lost.
+        let second = try XCTUnwrap(other.sync.clashToAskAbout)
+        mac.change("Combined") { $0.searchText = "mac" }
+        await mac.sync.sync()
+        other.sync.settle(second, .thisDevices)
+        await syncAll()
+        XCTAssertEqual(mac.view("Combined")?.searchText, "mac")
+    }
+
+    func testRenamingOneOfTheTwoSettlesIt() async throws {
+        _ = try await joinWithTheSameName()
+        other.change("combined") { $0.name = "Mine" }
+        await syncAll()
+        XCTAssertEqual(other.sync.viewClashes, [])
+        XCTAssertEqual(mac.viewNames, ["Combined", "Mine", "Other view"])
+        XCTAssertEqual(other.viewNames, mac.viewNames)
+    }
+
+    func testViewsWithOneNameOnTheSameDeviceAreNoQuestion() async {
+        mac.save(view("Week"))
+        mac.save(view("Week"))
+        await bothOn()
+        XCTAssertEqual(other.viewNames, ["Week", "Week"])
+        XCTAssertEqual(other.sync.viewClashes, [])
+        XCTAssertEqual(mac.sync.viewClashes, [])
+    }
+
+    func testTheQuestionSaysWhatEachViewShows() async throws {
+        let app = makeApp(makeDefaults())
+        await app.loadTaskLists()
+        let first = view("Week", lists: ["a-default"])
+        var second = view("Week", lists: ["a-default"])
+        func question() throws -> SettingsSyncPresentation.ClashQuestion {
+            let values = [first, second].map { SettingsText.syncValues(of: AppSettings(views: [$0]), includingMacs: false) }
+            let clash = try XCTUnwrap(SettingsSyncViewClash.find(base: [:], local: values[0], remote: values[1]).first)
+            return SettingsSyncPresentation.question(about: clash, in: app)
+        }
+        XCTAssertEqual(try question().title, "Two views are named “Week”")
+        XCTAssertTrue(try question().message.hasPrefix("Both show the same: 1 list, sorted by due date."))
+        second.sort = .title
+        XCTAssertTrue(try question().message.hasPrefix("""
+            This device’s: 1 list, sorted by due date.
+            The synced one: 1 list, sorted by title.
+            """))
+    }
+
     // MARK: The running app
 
     private func makeApp(_ defaults: UserDefaults, cache: any TaskCacheStoring = NoOpTaskCacheStore()) -> AppState {

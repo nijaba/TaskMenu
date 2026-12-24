@@ -229,7 +229,9 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
         let isOffline = !isCapture && arguments.contains("--offline")
         // `--settings-sync`: two accounts, joining the settings another
         // device shares, with one line nobody can read.
-        let syncsSettings = !isCapture && !isOffline && arguments.contains("--settings-sync")
+        // `--view-clash` adds a view here with the name of the synced one.
+        let hasViewClash = !isCapture && !isOffline && arguments.contains("--view-clash")
+        let syncsSettings = !isCapture && !isOffline && (hasViewClash || arguments.contains("--settings-sync"))
         // `--sync-question`: two accounts on a new device, neither with a
         // settings list, so it asks about the settings sync.
         let asksAboutSync = !isCapture && !isOffline && arguments.contains("--sync-question")
@@ -416,6 +418,7 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
             email: isCapture ? "you@example.com" : "testing-window@example.com"
         )
         if syncsSettings, accountProvider != nil {
+            if hasViewClash { state.saveView(TestingWindowAccountProvider.clashingView) }
             state.settingsSync.turnOn(accountID: TestingWindowAccountProvider.firstAccountID)
         }
         if isOffline {

@@ -64,7 +64,7 @@ struct MainView: View {
         .onChange(of: selectedTaskID.map(state.firstID(ofTask:))) { _, id in openTask.close(allBut: id, in: state) }
         .onDisappear { openTask.close(allBut: nil, in: state) }
         .sheet(isPresented: $showsSettings) { SettingsScreen(state: state) }
-        .modifier(SettingsSyncQuestion(state: state, isBlocked: showsSettings))
+        .asksAboutSettingsSync(state, isBlocked: showsSettings)
         // Signing out there counts what is not saved yet.
         .onChange(of: showsSettings) { _, isShown in if isShown { openTask.save(in: state) } }
         .onChange(of: selection) { previous, selection in
@@ -267,28 +267,5 @@ struct MainView: View {
         if case .list(let id) = requested, !state.taskLists.contains(where: { $0.id == id }) { return }
         self.requested = nil
         selection = requested
-    }
-}
-
-/// Asks a new device's one question about the settings sync.
-private struct SettingsSyncQuestion: ViewModifier {
-    let state: AppState
-    /// Settings is open: the question waits, and its switch answers it too.
-    let isBlocked: Bool
-
-    func body(content: Content) -> some View {
-        let offer = SettingsSyncPresentation.offer(in: state)
-        content.alert(
-            offer?.title ?? "",
-            // Only the buttons answer.
-            isPresented: Binding { offer != nil && !isBlocked } set: { _ in },
-            presenting: offer
-        ) { offer in
-            Button(offer.acceptTitle) { state.settingsSync.answerOffer(syncing: true) }
-                .keyboardShortcut(.defaultAction)
-            Button(offer.declineTitle, role: .cancel) { state.settingsSync.answerOffer(syncing: false) }
-        } message: { offer in
-            Text(offer.message)
-        }
     }
 }

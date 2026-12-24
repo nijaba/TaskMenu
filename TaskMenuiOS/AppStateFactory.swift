@@ -93,6 +93,7 @@ enum AppStateFactory {
         }
         if options.showsView, hasTwoAccounts { state.saveView(TestingWindowAccountProvider.seededView) }
         if options.syncsSettings, hasTwoAccounts {
+            if options.hasViewClash { state.saveView(TestingWindowAccountProvider.clashingView) }
             state.settingsSync.turnOn(accountID: TestingWindowAccountProvider.firstAccountID)
         }
         if let queueAPI {

@@ -67,6 +67,11 @@ final class SettingsSync {
     /// The accounts of a new device, none with a settings list: the apps ask
     /// whether to start one in the first. Empty when there is nothing to ask.
     private(set) var offeredAccountIDs: [String] = []
+    /// Views that wait for the user to choose, as of the last sync.
+    private(set) var viewClashes: [SettingsSyncViewClash] = []
+    /// Those the user put off: asked again after a relaunch, or from Settings.
+    private var postponedClashes: Set<SettingsSyncViewClash> = []
+    var clashToAskAbout: SettingsSyncViewClash? { viewClashes.first { !postponedClashes.contains($0) } }
 
     var isOn: Bool { record != nil }
     var accountID: String? { record?.accountID }
@@ -187,6 +192,42 @@ final class SettingsSync {
         hasDecided = true
     }
 
+    // MARK: Two views with one name
+
+    func askLater(about clash: SettingsSyncViewClash) { postponedClashes.insert(clash) }
+    func askAgainAboutClashes() { postponedClashes = [] }
+
+    /// Does nothing when one of the views changed since the question: the
+    /// next sync asks again.
+    func settle(_ clash: SettingsSyncViewClash, _ choice: SettingsSyncViewClash.Choice) {
+        guard let host, viewClashes.contains(clash) else { return }
+        let views = host.currentAppSettings.views ?? []
+        let local = SettingsText.syncValues(of: AppSettings(views: views), includingMacs: false)
+        viewClashes.removeAll { $0 == clash }
+        defer { syncSoon() }
+        guard local[clash.mineKey] == clash.mine else { return }
+        switch choice {
+        case .thisDevices:
+            // Known here and not among this device's views: the next sync
+            // deletes it, unless it was changed elsewhere since.
+            record?.base[clash.syncedKey] = clash.synced
+        case .synced:
+            host.deleteView(clash.mineID)
+        case .both:
+            guard var view = views.first(where: { $0.id == clash.mineID }) else { return }
+            view.name = freeName(for: clash)
+            host.applyAppSettings(AppSettings(views: [view]))
+        }
+    }
+
+    /// What Keep Both calls this device's view: "Name 2", or the next number.
+    func freeName(for clash: SettingsSyncViewClash) -> String {
+        let names = (host?.currentAppSettings.views ?? []).map(\.name) + viewClashes.map(\.name)
+        var number = 2
+        while names.contains(where: { SettingsSyncViewClash.isSameName($0, "\(clash.name) \(number)") }) { number += 1 }
+        return "\(clash.name) \(number)"
+    }
+
     // MARK: On and off
 
     func turnOn(accountID: String) {
@@ -281,6 +322,8 @@ final class SettingsSync {
         delayedRun = nil
         needsAnotherRun = false
         isSyncing = false
+        viewClashes = []
+        postponedClashes = []
     }
 
     // MARK: When to sync
@@ -319,6 +362,7 @@ final class SettingsSync {
         let local = SettingsText.syncValues(of: host.currentAppSettings, includingMacs: includesMacs)
         let isChanged = local.contains { key, value in
             record.base[key] != value && record.refused[key] != value
+                && !viewClashes.contains { $0.mineKey == key && $0.mine == value }
         }
         return isChanged || record.base.keys.contains { $0.hasPrefix("view/") && local[$0] == nil }
     }
@@ -460,13 +504,20 @@ final class SettingsSync {
     ) async throws {
         guard var known = record else { return }
         let names = host.settingsNames
-        let local = SettingsText.syncValues(of: host.currentAppSettings, includingMacs: includesMacs)
+        var local = SettingsText.syncValues(of: host.currentAppSettings, includingMacs: includesMacs)
         // A value kept in place of a refused one is a change once it changes.
         known.refused = known.refused.filter { local[$0.key] == $0.value }
-        let remote = SettingsSyncRemote(
+        var remote = SettingsSyncRemote(
             tasks: tasks, pageTaskIDs: known.pageTaskIDs, lastGood: local.merging(known.base) { $1 },
             names: names, includingMacs: includesMacs
         )
+        // Held back on both sides, as if neither view was there.
+        let clashes = SettingsSyncViewClash.find(base: known.base, local: local, remote: remote.values)
+        for clash in clashes {
+            local[clash.mineKey] = nil
+            remote.values[clash.syncedKey] = nil
+        }
+        if clashes != viewClashes { viewClashes = clashes }
         let plan = SettingsSyncMerge(base: known.base, local: local, remote: remote, refused: known.refused)
         mistakes = remote.mistakes
 
