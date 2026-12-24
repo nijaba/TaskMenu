@@ -19,6 +19,8 @@ actor AccountFakeTasksAPI: TasksAPIProtocol {
     private var stalledListID: String?
     func stall(listID: String) { stalledListID = listID }
 
+    func setTasks(_ tasks: [TaskItem], for listID: String) { tasksByListID[listID] = tasks }
+
     private var isOffline = false
     func setOffline(_ value: Bool) { isOffline = value }
 

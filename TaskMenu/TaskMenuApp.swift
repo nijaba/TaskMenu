@@ -603,6 +603,9 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
             statusBarController = StatusBarController(appState: appState) { [weak self] in
                 self?.showTaskWindow()
             }
+            appState.keepShownTasksFresh { [weak self] in
+                self?.statusBarController?.popoverWindow != nil || self?.taskWindowController?.isOnScreen == true
+            }
             // Before launching ends, or a click that launched the app is lost.
             UNUserNotificationCenter.current().delegate = reminderClickDelegate
             appState.activateGlobalShortcut { [weak self] in

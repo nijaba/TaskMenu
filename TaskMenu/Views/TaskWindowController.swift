@@ -120,6 +120,9 @@ final class TaskWindowController: NSWindowController {
 
     var isShown: Bool { window?.isVisible == true }
 
+    /// Shown, and not wholly covered, on another Space or behind the lock screen.
+    var isOnScreen: Bool { isShown && window?.occlusionState.contains(.visible) == true }
+
     /// The global shortcut: hides the window when it is in front and
     /// focused, otherwise brings it forward.
     func hide() {
