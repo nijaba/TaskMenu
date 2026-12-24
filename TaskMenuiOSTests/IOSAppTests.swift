@@ -176,6 +176,16 @@ final class TaskRowsTests: XCTestCase {
         XCTAssertEqual(rows.completed.map(\.task.id), ["due-completed-root"])
     }
 
+    func testFoldingATaskHidesOnlyItsSubtasks() async {
+        let rows = TaskRows(state: await loadedState(list: "seeded-due-dates"))
+        XCTAssertEqual(rows.parentIDs, ["due-parent"])
+        let all = rows.active.map(\.task.id)
+        XCTAssertEqual(
+            rows.active(folding: ["due-parent"]).map(\.task.id), all.filter { !$0.hasPrefix("due-child") }
+        )
+        XCTAssertEqual(rows.active(folding: []).map(\.task.id), all)
+    }
+
     func testSearchKeepsTheParentOfAMatchingSubtask() async {
         let state = await loadedState(list: "seeded-due-dates")
         state.searchText = "overdue by two"
@@ -205,9 +215,9 @@ final class TaskRowsTests: XCTestCase {
 final class LabelTests: XCTestCase {
     private let now = Date()
 
-    private func label(days: Int, completed: Bool = false) -> DueLabel? {
+    private func label(days: Int, completed: Bool = false) -> TaskRowDateLabel? {
         let date = Calendar.current.date(byAdding: .day, value: days, to: now)!
-        return DueLabel(task: TaskItem(
+        return TaskRowDateLabel(row: TaskItem(
             id: "t", title: "t", notes: nil, status: completed ? .completed : .needsAction,
             due: DateFormatting.formatGoogleTaskDueDate(date), selfLink: nil, parent: nil, position: nil, updated: nil
         ), now: now)
@@ -216,9 +226,21 @@ final class LabelTests: XCTestCase {
     func testDueTones() {
         XCTAssertEqual(label(days: -1)?.text, "Yesterday")
         XCTAssertEqual(label(days: -1)?.tone, .overdue)
-        XCTAssertEqual(label(days: 0)?.tone, .today)
+        XCTAssertEqual(label(days: 0)?.tone, .dueToday)
         XCTAssertEqual(label(days: 1)?.tone, .normal)
         XCTAssertEqual(label(days: -1, completed: true)?.tone, .normal, "a completed task is not overdue")
+    }
+
+    func testVoiceOverHearsBothDates() throws {
+        var task = TaskItem(
+            id: "t", title: "t", notes: nil, status: .needsAction,
+            due: DateFormatting.formatGoogleTaskDueDate(now), selfLink: nil, parent: nil, position: nil, updated: nil
+        )
+        XCTAssertEqual(TaskRowDateLabel(task: task, now: now)?.spoken, "Due Today")
+        task.deadlineDate = Calendar.current.date(byAdding: .day, value: 1, to: now)
+        let spoken = try XCTUnwrap(TaskRowDateLabel(task: task, now: now)?.spoken)
+        XCTAssertTrue(spoken.hasPrefix("Due date: "))
+        XCTAssertTrue(spoken.contains(", Deadline: "))
     }
 
     func testUpdatedText() {

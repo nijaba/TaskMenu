@@ -64,6 +64,7 @@ struct MainView: View {
         .onChange(of: selectedTaskID.map(state.firstID(ofTask:))) { _, id in openTask.close(allBut: id, in: state) }
         .onDisappear { openTask.close(allBut: nil, in: state) }
         .sheet(isPresented: $showsSettings) { SettingsScreen(state: state) }
+        .asksAboutSettingsSync(state, isBlocked: showsSettings)
         // Signing out there counts what is not saved yet.
         .onChange(of: showsSettings) { _, isShown in if isShown { openTask.save(in: state) } }
         .onChange(of: selection) { previous, selection in

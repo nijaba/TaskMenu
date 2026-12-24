@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// One task: title, notes, due date, list and subtasks. There is no Cancel:
+/// One task: title, notes, due date, deadline, list and subtasks. There is no Cancel:
 /// changes are saved by Done, by leaving the screen and by leaving the app.
 struct TaskDetailScreen: View {
     let state: AppState
@@ -48,6 +48,12 @@ struct TaskDetailScreen: View {
                 DueDateMenu(date: $editor.dueDate) {
                     valueRow("Due date", editor.dueDate.map { DateFormatting.relativeString(from: $0) } ?? "None")
                 }
+                DueDateMenu(
+                    name: "Deadline", date: $editor.deadline,
+                    firstDate: TaskDetailDeadline.defaultDate(dueDate: editor.dueDate)
+                ) {
+                    valueRow("Deadline", editor.deadline.map { DateFormatting.relativeString(from: $0) } ?? "None")
+                }
                 if let parent { parentRow(parent) } else { listRow }
             }
             if task.parent == nil { subtasksSection }
@@ -60,6 +66,7 @@ struct TaskDetailScreen: View {
                     }
             }
         }
+        .compactTop()
         .navigationTitle("Task")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -159,7 +166,7 @@ struct TaskDetailScreen: View {
         Section("Subtasks") {
             ForEach(subtasksWithCompletedLast(state.subtasks(of: task.id, inList: listID))) { subtask in
                 HStack(alignment: .firstTextBaseline, spacing: 12) {
-                    TaskCheckbox(task: subtask) { Task { await state.toggleTask(subtask) } }
+                    TaskCheckbox(task: subtask, isSubtask: true) { Task { await state.toggleTask(subtask) } }
                     Button { selectedTaskID = subtask.id } label: {
                         TaskRowText(task: subtask, showsNotes: false, isPending: state.isPending(taskID: subtask.id))
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -194,7 +201,8 @@ extension View {
         isPresented: Binding<Bool>,
         delete: @escaping @MainActor () async -> Void
     ) -> some View {
-        confirmationDialog("Delete “\(task?.title ?? "")”?", isPresented: isPresented, titleVisibility: .visible) {
+        alert("Delete “\(task?.title ?? "")”?", isPresented: isPresented) {
+            Button("Cancel", role: .cancel) {}
             Button("Delete", role: .destructive) { Task { await delete() } }
         } message: {
             Text("The task and its subtasks will be deleted.")

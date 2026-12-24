@@ -542,6 +542,17 @@ actor QueueTestingWindowTasksAPI: TasksAPIProtocol {
 
 extension TestingWindowAccountProvider {
     /// `--view`: one list of the first account and the whole second account.
+    /// `--view-clash`: made here, with the name of the synced one.
+    static let clashingView = SavedView(
+        id: UUID(uuidString: "5EEDED00-0000-4000-8000-000000000003") ?? UUID(),
+        name: "From another device",
+        members: [SavedViewAccountMember(accountID: secondAccountID, includesAllLists: true, listIDs: [])],
+        searchText: "",
+        showsCompleted: false,
+        sort: .title,
+        defaultListID: nil
+    )
+
     static let seededView = SavedView(
         // The same in every launch: the iOS widget remembers it.
         id: UUID(uuidString: "5EEDED00-0000-4000-8000-000000000001") ?? UUID(),

@@ -9,6 +9,96 @@ enum SettingsSyncPresentation {
         Each device keeps the settings it has.
         """
 
+    /// The one-time question on a new device.
+    struct Offer: Equatable {
+        let title = "Keep your settings the same on all your devices?"
+        let message: String
+        let acceptTitle = "Sync Settings"
+        let declineTitle = "Not Now"
+    }
+
+    /// Nil when there is nothing to ask.
+    static func offer(in state: AppState) -> Offer? {
+        let accountIDs = state.settingsSync.offeredAccountIDs
+        guard let account = state.accounts.first(where: { $0.id == accountIDs.first }) else { return nil }
+        let place = accountIDs.count > 1 ? "\(account.displayName)\u{2019}s Google Tasks" : "your Google Tasks"
+        return Offer(message: """
+            TaskMenu can share your saved views, account names and settings through a list named \
+            \u{201C}\(SettingsSync.listTitle)\u{201D} in \(place). TaskMenu hides that list; Google\u{2019}s own \
+            apps show it. You can change this in Settings.
+            """)
+    }
+
+    /// Which of two views with one name to keep.
+    struct ClashQuestion: Equatable {
+        let title: String
+        let message: String
+        let laterTitle = "Later"
+
+        func buttonTitle(_ choice: SettingsSyncViewClash.Choice) -> String {
+            switch choice {
+            case .thisDevices: "Keep This Device\u{2019}s"
+            case .synced: "Keep the Synced One"
+            case .both: "Keep Both"
+            }
+        }
+    }
+
+    static func question(about clash: SettingsSyncViewClash, in state: AppState) -> ClashQuestion {
+        let views = [clash.mine, clash.synced].map(SettingsText.view(from:))
+        let descriptions = views.map { $0.map { describe($0, in: state) } ?? "" }
+        let isSame = views[0].map(content) == views[1].map(content)
+        let comparison = isSame
+            ? "Both show the same: \(descriptions[0])."
+            : "This device\u{2019}s: \(descriptions[0]).\nThe synced one: \(descriptions[1])."
+        return ClashQuestion(
+            title: "Two views are named \u{201C}\(clash.name)\u{201D}",
+            message: """
+                \(comparison)
+
+                The one you don\u{2019}t keep is deleted on all your devices. If you keep both, this device\u{2019}s \
+                is renamed \u{201C}\(state.settingsSync.freeName(for: clash))\u{201D}. Nothing changes until you choose.
+                """
+        )
+    }
+
+    /// Views that wait for a choice, for Settings; nil without any.
+    static func clashes(of sync: SettingsSync) -> String? {
+        guard !sync.viewClashes.isEmpty else { return nil }
+        let names = sync.viewClashes.map { "\u{201C}\($0.name)\u{201D}" }.formatted(.list(type: .and))
+        return "Not synced until you choose, because a synced view has the same name: \(names)."
+    }
+
+    /// Such as "3 lists in 2 accounts, by due date".
+    private static func describe(_ view: SavedView, in state: AppState) -> String {
+        let found = view.resolve(taskLists: state.taskLists, knownAccountIDs: Set(state.accounts.map(\.id)))
+        let accounts = view.members.count
+        var parts = [count(found.lists.count + found.missingListCount, "list")
+            + (accounts > 1 ? " in \(count(accounts, "account"))" : "")]
+        if found.missingAccountCount > 0 {
+            parts.append("\(count(found.missingAccountCount, "account")) not signed in here")
+        }
+        parts.append("sorted by " + (view.sort == .byList ? "list" : view.sort.displayName.lowercased())
+            + (view.isSortReversed ? " in reverse" : ""))
+        if view.showsCompleted { parts.append("with completed tasks") }
+        if !view.searchText.isEmpty { parts.append("filtered by \u{201C}\(view.searchText)\u{201D}") }
+        return parts.joined(separator: ", ")
+    }
+
+    private static func count(_ number: Int, _ noun: String) -> String { "\(number) \(noun)\(number == 1 ? "" : "s")" }
+
+    /// A view without what tells two apart: its ID, and the order of its lists.
+    private static func content(_ view: SavedView) -> SavedView {
+        var copy = SavedView(
+            id: UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)), name: "", members: view.members, searchText: view.searchText,
+            showsCompleted: view.showsCompleted, sort: view.sort, defaultListID: view.defaultListID
+        )
+        copy.isSortReversed = view.isSortReversed
+        for index in copy.members.indices { copy.members[index].listIDs.sort() }
+        copy.members.sort { ($0.accountID ?? "") < ($1.accountID ?? "") }
+        return copy
+    }
+
     static func status(of sync: SettingsSync) -> String {
         guard let record = sync.record else {
             return sync.note ?? """

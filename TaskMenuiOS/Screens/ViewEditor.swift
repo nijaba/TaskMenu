@@ -41,6 +41,7 @@ struct ViewEditor: View {
                         .submitLabel(.done)
                 }
             }
+            .compactTop()
             .navigationTitle(viewID == nil ? "New View" : "Edit View")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

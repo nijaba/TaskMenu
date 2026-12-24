@@ -74,7 +74,9 @@ struct ListsScreen: View {
             }
         }
         .refreshable { await state.refreshEverything() }
+        .compactTop()
         .navigationTitle("Lists")
+        .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Button("Settings", systemImage: "gearshape") { showsSettings = true }

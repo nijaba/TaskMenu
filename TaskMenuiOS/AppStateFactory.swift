@@ -71,6 +71,7 @@ enum AppStateFactory {
                 ]
                 : [GoogleAccountSession(accountID: nil, email: "testing-window@example.com", api: api)]
         )
+        if options.asksAboutSync { state.settingsSync.forgetDecision() }
         // The session list above marks the app signed in.
         state.isSignedIn = false
         loadEveryList(in: state)
@@ -92,6 +93,7 @@ enum AppStateFactory {
         }
         if options.showsView, hasTwoAccounts { state.saveView(TestingWindowAccountProvider.seededView) }
         if options.syncsSettings, hasTwoAccounts {
+            if options.hasViewClash { state.saveView(TestingWindowAccountProvider.clashingView) }
             state.settingsSync.turnOn(accountID: TestingWindowAccountProvider.firstAccountID)
         }
         if let queueAPI {

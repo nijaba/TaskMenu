@@ -482,3 +482,44 @@ enum SettingsSyncNotes {
         return start..<end
     }
 }
+
+/// A view made on this device and a synced one it doesn't have, with the same
+/// name. Neither is touched until the user chooses.
+struct SettingsSyncViewClash: Hashable, Sendable {
+    enum Choice: CaseIterable {
+        case thisDevices, synced, both
+    }
+
+    let mineID: UUID
+    let syncedID: UUID
+    let name: String
+    /// Both as last read; one that changes since is asked about anew.
+    let mine: String
+    let synced: String
+
+    var mineKey: String { "view/\(mineID.uuidString)" }
+    var syncedKey: String { "view/\(syncedID.uuidString)" }
+
+    static func isSameName(_ first: String, _ second: String) -> Bool {
+        let names = [first, second].map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        return names[0].localizedCaseInsensitiveCompare(names[1]) == .orderedSame
+    }
+
+    /// Only views that were never synced here: two of one name that both
+    /// devices already show are the user's wish.
+    static func find(base: SettingsSyncValues, local: SettingsSyncValues, remote: SettingsSyncValues) -> [Self] {
+        func views(_ values: SettingsSyncValues, unknownTo other: SettingsSyncValues) -> [(SavedView, String)] {
+            values.compactMap { key, value in
+                guard key.hasPrefix("view/"), base[key] == nil, other[key] == nil else { return nil }
+                return SettingsText.view(from: value).map { ($0, value) }
+            }
+            .sorted { $0.0.id.uuidString < $1.0.id.uuidString }
+        }
+        var synced = views(remote, unknownTo: local)
+        return views(local, unknownTo: remote).compactMap { mine, value in
+            guard let index = synced.firstIndex(where: { isSameName($0.0.name, mine.name) }) else { return nil }
+            let other = synced.remove(at: index)
+            return Self(mineID: mine.id, syncedID: other.0.id, name: mine.name, mine: value, synced: other.1)
+        }
+    }
+}

@@ -42,6 +42,87 @@ final class SettingsSyncRowTests: XCTestCase {
         XCTAssertFalse(appState.settingsSync.isOn)
     }
 
+    func testANewDeviceIsAskedOnceInTheWindow() async throws {
+        let cloud = SettingsCloud()
+        let appState = AppState(
+            authService: GoogleAuthService(keychain: InMemoryKeychainService(), legacyKeychain: nil),
+            api: cloud,
+            userDefaults: userDefaults,
+            dueDateNotificationService: TestDueDateNotificationService(),
+            accountSessions: [GoogleAccountSession(accountID: "100", email: "first@example.com", api: cloud)]
+        )
+        appState.settingsSync.forgetDecision()
+        let controller = TaskPopoverViewController(appState: appState, onRequestClose: {})
+        var questions: [SettingsSyncPresentation.Offer] = []
+        controller.askAboutSettingsSync = {
+            questions.append($0)
+            return true
+        }
+        let window = NSWindow(contentViewController: controller)
+        window.isReleasedWhenClosed = false
+        window.orderFront(nil)
+        defer { window.close() }
+
+        await appState.loadTaskLists()
+        for _ in 0..<200 where !appState.settingsSync.isOn { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(questions.count, 1)
+        XCTAssertEqual(appState.settingsSync.accountID, "100")
+    }
+
+    func testTwoViewsWithOneNameAreAskedAboutAndNamedInSettings() async throws {
+        let cloud = SettingsCloud()
+        func makeApp(_ defaults: UserDefaults) -> AppState {
+            let app = AppState(
+                authService: GoogleAuthService(keychain: InMemoryKeychainService(), legacyKeychain: nil),
+                api: cloud,
+                userDefaults: defaults,
+                dueDateNotificationService: TestDueDateNotificationService(),
+                accountSessions: [GoogleAccountSession(accountID: "100", email: "first@example.com", api: cloud)]
+            )
+            app.saveView(SavedView(
+                id: UUID(), name: "Week", members: [.init(accountID: "100", includesAllLists: true, listIDs: [])],
+                searchText: "", showsCompleted: false, sort: .dueDate, defaultListID: nil
+            ))
+            return app
+        }
+        let otherName = suiteName + ".other"
+        defer { UserDefaults().removePersistentDomain(forName: otherName) }
+        let other = makeApp(try XCTUnwrap(UserDefaults(suiteName: otherName)))
+        other.settingsSync.turnOn(accountID: "100")
+        await other.settingsSync.sync()
+
+        let appState = makeApp(userDefaults)
+        await appState.loadTaskLists()
+        let popover = TaskPopoverViewController(appState: appState, onRequestClose: {})
+        var questions: [String] = []
+        popover.askAboutViewClash = {
+            questions.append($0.title)
+            return nil
+        }
+        let window = NSWindow(contentViewController: popover)
+        window.isReleasedWhenClosed = false
+        window.orderFront(nil)
+        let settings = SettingsWindowController(appState: appState)
+        defer {
+            window.close()
+            settings.window?.close()
+        }
+        let content = try XCTUnwrap(settings.window?.contentViewController)
+        content.loadViewIfNeeded()
+
+        appState.settingsSync.turnOn(accountID: "100")
+        await appState.settingsSync.sync()
+        for _ in 0..<200 where questions.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(questions, ["Two views are named “Week”"], "Later is asked once")
+        XCTAssertTrue(buttons(in: content.view).contains { $0.title == "Choose…" })
+
+        appState.settingsSync.settle(try XCTUnwrap(appState.settingsSync.viewClashes.first), .synced)
+        await appState.settingsSync.sync()
+        for _ in 0..<50 { await Task.yield() }
+        XCTAssertFalse(buttons(in: content.view).contains { $0.title == "Choose…" })
+        XCTAssertEqual(appState.savedViews, other.savedViews)
+    }
+
     private func flip(_ state: NSControl.StateValue, in view: NSView) throws {
         let toggle = try XCTUnwrap(all(NSSwitch.self, in: view).first {
             $0.accessibilityLabel() == "Sync settings between devices"

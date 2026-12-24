@@ -61,10 +61,14 @@ actor SwitchableGoogle: TasksAPIProtocol {
         return try await google.createTask(listId: listId, title: title, notes: notes, due: due, parentId: parentId)
     }
     func updateTask(listId: String, taskId: String, task: TaskItem) async throws -> TaskItem {
+        try await updateTask(listId: listId, taskId: taskId, task: task, changesDeadline: false)
+    }
+
+    func updateTask(listId: String, taskId: String, task: TaskItem, changesDeadline: Bool) async throws -> TaskItem {
         try check()
         updateCount += 1
         await passWrite()
-        return try await google.updateTask(listId: listId, taskId: taskId, task: task)
+        return try await google.updateTask(listId: listId, taskId: taskId, task: task, changesDeadline: changesDeadline)
     }
     func deleteTask(listId: String, taskId: String) async throws {
         try check()
@@ -128,7 +132,49 @@ final class TaskEditorTests: XCTestCase {
         XCTAssertEqual(task.dueDate, today)
     }
 
-    /// There is no deadline screen on iOS yet; an edit must not lose one.
+    func testSetsAndClearsTheDeadline() async throws {
+        await state.selectList("seeded-due-dates")
+        let day = Calendar.current.startOfDay(for: Date())
+        let editor = TaskEditor(task: try task("due-none", in: "seeded-due-dates"), listID: "seeded-due-dates")
+        XCTAssertNil(editor.deadline)
+        editor.deadline = day
+        editor.save(in: state)
+        await state.waitForPendingEditSync()
+        XCTAssertEqual(try task("due-none", in: "seeded-due-dates").deadlineDate, day)
+        XCTAssertNil(try task("due-none", in: "seeded-due-dates").dueDate)
+
+        editor.deadline = nil
+        editor.save(in: state)
+        await state.waitForPendingEditSync()
+        XCTAssertNil(try task("due-none", in: "seeded-due-dates").deadline)
+    }
+
+    func testARefreshBringsADeadlineUnlessItIsBeingEdited() async throws {
+        await state.selectList("seeded-due-dates")
+        var changed = try task("due-none", in: "seeded-due-dates")
+        let editor = TaskEditor(task: changed, listID: "seeded-due-dates")
+        let today = Calendar.current.startOfDay(for: Date())
+        changed.deadlineDate = today
+        editor.follow(changed)
+        XCTAssertEqual(editor.deadline, today)
+        XCTAssertNil(editor.changed(changed))
+
+        editor.deadline = nil
+        changed.deadlineDate = Calendar.current.date(byAdding: .day, value: 3, to: today)
+        editor.follow(changed)
+        XCTAssertNil(editor.deadline, "what the user picked stays")
+    }
+
+    /// Google refuses a deadline on a repeating task: it waits in Review.
+    func testARefusedDeadlineIsReviewed() async throws {
+        await state.selectList("seeded-due-dates")
+        let editor = TaskEditor(task: try task("deadline-refused", in: "seeded-due-dates"), listID: "seeded-due-dates")
+        editor.deadline = Calendar.current.startOfDay(for: Date())
+        editor.save(in: state)
+        await state.waitForPendingEditSync()
+        XCTAssertEqual(state.pendingEditConflicts.count, 1)
+    }
+
     func testAnEditKeepsTheDeadline() async throws {
         await state.selectList("seeded-due-dates")
         let deadline = try XCTUnwrap(try task("deadline-only", in: "seeded-due-dates").deadline)

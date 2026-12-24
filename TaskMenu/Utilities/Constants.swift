@@ -84,6 +84,9 @@ enum Constants {
         static let settingsSyncKey = "settingsSync"
         /// Why the settings sync turned itself off, until it is turned on.
         static let settingsSyncNoteKey = "settingsSyncNote"
+        /// False on a new device until its user has the settings sync on or
+        /// declined it; true where TaskMenu was used before.
+        static let settingsSyncDecidedKey = "settingsSyncDecided"
     }
 
     enum Notifications {

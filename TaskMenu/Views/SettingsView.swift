@@ -135,6 +135,7 @@ private final class SettingsViewController: NSViewController {
             _ = sync.mistakes
             _ = sync.note
             _ = sync.foundLists
+            _ = sync.viewClashes
         } onChange: { [weak self] in
             self?.renderSyncSection()
         }
@@ -439,12 +440,18 @@ private final class SettingsViewController: NSViewController {
         let status = verticalStack(spacing: 4)
         for (text, color) in [
             (SettingsSyncPresentation.status(of: sync), NSColor.secondaryLabelColor),
-            (SettingsSyncPresentation.mistakes(of: sync), NSColor.systemRed)
+            (SettingsSyncPresentation.mistakes(of: sync), NSColor.systemRed),
+            (SettingsSyncPresentation.clashes(of: sync), NSColor.systemRed)
         ] {
             guard let text else { continue }
             let line = label(text, font: .callout, color: color, lines: 0)
             line.preferredMaxLayoutWidth = SettingsLayout.contentWidth - 24
             status.addArrangedSubview(line)
+        }
+        if !sync.viewClashes.isEmpty {
+            let button = actionButton(title: "Choose…") { [weak self] _ in self?.chooseBetweenViews() }
+            button.controlSize = .small
+            status.addArrangedSubview(button)
         }
         for account in accounts where SettingsSyncPresentation.canDeleteList(of: account.id, in: sync) {
             let name = accounts.count > 1 ? " from \(account.displayName)" : ""
@@ -460,6 +467,15 @@ private final class SettingsViewController: NSViewController {
         TaskMenuAppKit.pin(status, to: container, insets: NSEdgeInsets(top: 8, left: 12, bottom: 8, right: 12))
         rows.append(container)
         syncSection.addArrangedSubview(section("Settings Sync", views: [groupBox(rows: rows)]))
+    }
+
+    private func chooseBetweenViews() {
+        let sync = appState.settingsSync
+        for clash in sync.viewClashes {
+            let question = SettingsSyncPresentation.question(about: clash, in: appState)
+            guard let choice = SettingsSyncAlerts.ask(question) else { return }
+            sync.settle(clash, choice)
+        }
     }
 
     private func confirmDeleteSettingsList(accountID: String) {

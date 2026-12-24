@@ -1,8 +1,12 @@
 import SwiftUI
 
-/// Today, tomorrow, next week, a date from a calendar, or none.
+/// Today, tomorrow, next week, a date from a calendar, or none: for the due
+/// date, or for the deadline.
 struct DueDateMenu<Label: View>: View {
+    var name: LocalizedStringResource = "Due Date"
     @Binding var date: Date?
+    /// The day the calendar opens on when there is no date yet.
+    var firstDate = Date()
     @ViewBuilder let label: Label
     @State private var picksDate = false
 
@@ -14,34 +18,36 @@ struct DueDateMenu<Label: View>: View {
             Button("Pick a Date…", systemImage: "calendar") { picksDate = true }
             if date != nil {
                 Divider()
-                Button("No Due Date", systemImage: "xmark") { date = nil }
+                Button("No \(name)", systemImage: "xmark") { date = nil }
             }
         } label: {
             label
         }
         .holdsLayout(while: picksDate)
-        .sheet(isPresented: $picksDate) { DatePickerSheet(date: $date) }
+        .sheet(isPresented: $picksDate) { DatePickerSheet(name: name, date: $date, firstDate: firstDate) }
     }
 }
 
 private struct DatePickerSheet: View {
+    let name: LocalizedStringResource
     @Binding var date: Date?
     @Environment(\.dismiss) private var dismiss
     @State private var picked: Date
 
-    init(date: Binding<Date?>) {
+    init(name: LocalizedStringResource, date: Binding<Date?>, firstDate: Date) {
+        self.name = name
         _date = date
-        _picked = State(initialValue: date.wrappedValue ?? Date())
+        _picked = State(initialValue: date.wrappedValue ?? firstDate)
     }
 
     var body: some View {
         NavigationStack {
             ScrollView {
-                DatePicker("Due date", selection: $picked, displayedComponents: .date)
+                DatePicker(String(localized: name), selection: $picked, displayedComponents: .date)
                     .datePickerStyle(.graphical)
                     .padding(.horizontal)
             }
-            .navigationTitle("Due Date")
+            .navigationTitle(Text(name))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
