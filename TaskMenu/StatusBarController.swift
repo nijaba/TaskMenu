@@ -24,7 +24,7 @@ final class StatusBarController: NSObject {
         super.init()
 
         configureStatusItem()
-        configurePopover(appState: appState)
+        configurePopover()
         configureContextMenu()
         updateStatusItemTitle()
         observeAppState()
@@ -78,23 +78,29 @@ final class StatusBarController: NSObject {
         statusItem.length = MenuBarCounterPresentation.statusItemLength(forTitle: title)
     }
 
-    private func configurePopover(appState: AppState) {
+    private func configurePopover() {
         popover.behavior = .transient
         popover.delegate = self
-        popover.contentViewController = TaskPopoverViewController(
-            appState: appState,
-            onRequestClose: { [weak self] in
-                self?.popover.performClose(nil)
-                self?.stopOutsideClickMonitoring()
-            },
-            onOpenInWindow: { [weak self] in
-                // The popover closes as the window takes over.
-                self?.popover.performClose(nil)
-                self?.stopOutsideClickMonitoring()
-                self?.onOpenInWindow()
-            }
-        )
+        popover.contentViewController = taskViewController
     }
+
+    /// For tests: the popover's window while it is open.
+    var popoverWindow: NSWindow? { popover.isShown ? taskViewController.view.window : nil }
+
+    /// Internal so tests can read what the popover shows.
+    private(set) lazy var taskViewController = TaskPopoverViewController(
+        appState: appState,
+        onRequestClose: { [weak self] in
+            self?.popover.performClose(nil)
+            self?.stopOutsideClickMonitoring()
+        },
+        onOpenInWindow: { [weak self] in
+            // The popover closes as the window takes over.
+            self?.popover.performClose(nil)
+            self?.stopOutsideClickMonitoring()
+            self?.onOpenInWindow()
+        }
+    )
 
     private func configureContextMenu() {
         contextMenu.autoenablesItems = false
@@ -219,7 +225,8 @@ final class StatusBarController: NSObject {
         closePopover()
     }
 
-    private func closePopover() {
+    /// Internal for tests.
+    func closePopover() {
         popover.performClose(nil)
         stopOutsideClickMonitoring()
         setStatusItemHighlighted(false)
@@ -242,10 +249,25 @@ final class StatusBarController: NSObject {
 
 extension StatusBarController: DeepLinkPopoverPresenting {}
 
+extension StatusBarController: ReminderTaskPresenting {
+    func presentForReminder() { showPopover() }
+
+    func openTask(_ taskID: String, inList listID: String) async {
+        await taskViewController.openTask(taskID, inList: listID)
+    }
+}
+
 extension StatusBarController: NSPopoverDelegate {
     func popoverDidShow(_ notification: Notification) {
         setStatusItemHighlighted(true)
         menuPresentationRefreshTrigger.menuDidOpen()
+    }
+
+    /// A question left open would still be there, on an old task, when the
+    /// popover opens again.
+    func popoverWillClose(_ notification: Notification) {
+        guard let window = taskViewController.view.window, let sheet = window.attachedSheet else { return }
+        window.endSheet(sheet, returnCode: .cancel)
     }
 
     func popoverDidClose(_ notification: Notification) {
@@ -309,6 +331,8 @@ enum PopoverClickHandling {
     ) -> Bool {
         guard let eventWindow else { return true }
         if let popoverWindow, eventWindow === popoverWindow { return false }
+        // The question before a delete is a sheet on the popover.
+        if let popoverWindow, eventWindow.sheetParent === popoverWindow { return false }
         if let statusItemWindow, eventWindow === statusItemWindow { return false }
         return true
     }

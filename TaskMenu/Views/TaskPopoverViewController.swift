@@ -477,6 +477,30 @@ final class TaskPopoverViewController: NSViewController {
         listControllers.first { $0.paneID == paneID }
     }
 
+    /// Opens a task from a clicked reminder: where it is already listed,
+    /// otherwise in the list used last, switched to the task's list.
+    func openTask(_ taskID: String, inList listID: String) async {
+        let shows: (TaskListAppKitViewController) -> Bool = { [appState] list in
+            list.taskListPane.tasks.contains { $0.id == taskID }
+                && appState.listID(ofTaskID: taskID, in: list.taskListPane) == listID
+        }
+        let usedLast = host == .window ? listController(for: appState.activeWindowListPaneID) : nil
+        guard let list = listControllers.first(where: shows) ?? usedLast ?? listControllers.first else { return }
+        if list.openEditor?.taskID == taskID { return }
+        guard await list.leaveOpenEditor() else { return }
+        if !shows(list) {
+            editorPaneController?.closeEditor()
+            list.showList(listID)
+            let pane = list.taskListPane
+            if shows(list) {
+                Task { [appState] in await appState.refreshTasks(in: pane) }
+            } else {
+                await appState.refreshTasks(in: pane)
+            }
+        }
+        list.openTask(withID: taskID)
+    }
+
     private func beginPaneDrag(_ paneID: TaskListPaneID, view: NSView, event: NSEvent) {
         guard appState.windowPaneLayout.leaves.count > 1 else { return }
         WindowPaneDragSource.beginDrag(of: paneID, paneView: view, event: event)

@@ -438,4 +438,30 @@ final class TaskWindowControllerTests: XCTestCase {
         XCTAssertEqual(openCount, 1)
         XCTAssertEqual(popover.layoutTier, .compact)
     }
+
+    func testPickingAnotherListInTheWindowSavesTheEditorToItsOwnList() async throws {
+        let state = await WindowTestSupport.makeSignedInState(userDefaults: isolated.defaults)
+        let otherListID = try XCTUnwrap(state.taskLists.last?.id)
+        let firstListID = try XCTUnwrap(state.primaryPane.selectedListId)
+        let controller = TaskWindowController(
+            appState: state, frameAutosaveName: nil, contentSize: NSSize(width: 800, height: 600)
+        )
+        addTeardownBlock { @MainActor in controller.window?.orderOut(nil) }
+        controller.show()
+        controller.window?.layoutIfNeeded()
+        await WindowTestSupport.settle()
+        let content = try XCTUnwrap(controller.window?.contentViewController)
+        let list = try XCTUnwrap(WindowTestSupport.listControllers(in: content).first)
+        let editor = try XCTUnwrap(content.children.lazy.compactMap { $0 as? WindowEditorPaneViewController }.first)
+        let edited = try XCTUnwrap(state.tasks.first { !$0.isCompleted && $0.parent == nil })
+        list.selectTasks(withIDs: [edited.id])
+        await WindowTestSupport.settle()
+        editor.detail?.titleField.stringValue = "Typed, then another list"
+
+        await state.selectList(otherListID)
+        await WindowTestSupport.settle()
+        XCTAssertNil(state.errorMessage)
+        await state.selectList(firstListID)
+        XCTAssertEqual(state.tasks.first { $0.id == edited.id }?.title, "Typed, then another list")
+    }
 }
