@@ -44,6 +44,27 @@ struct TaskRows {
     }
 }
 
+/// A row among the open tasks: a task, or the field for a new subtask.
+enum TaskListRow: Identifiable {
+    case task(TaskListTaskEntry)
+    case newSubtask
+
+    var id: String {
+        switch self {
+        case .task(let entry): entry.task.id
+        case .newSubtask: "new-subtask"
+        }
+    }
+
+    /// `entries` with the field right under `parentID`, where the subtask
+    /// it adds goes.
+    static func rows(_ entries: [TaskListTaskEntry], addingUnder parentID: String?) -> [TaskListRow] {
+        entries.flatMap { entry -> [TaskListRow] in
+            entry.task.id == parentID ? [.task(entry), .newSubtask] : [.task(entry)]
+        }
+    }
+}
+
 /// What a task list without rows says.
 enum EmptyTaskList: Equatable {
     case loading, noSearchResults, noTasks

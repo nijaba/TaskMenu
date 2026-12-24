@@ -87,6 +87,43 @@ final class TaskEditor {
     }
 }
 
+/// The field under a task in the list for its new subtasks, one after the
+/// other.
+@MainActor
+@Observable
+final class SubtaskComposer {
+    private let editor: TaskEditor
+    var title = ""
+
+    /// Nil where Google takes no subtask: under a subtask or a done task.
+    init?(under entry: TaskListTaskEntry, in state: AppState) {
+        guard Self.canAdd(under: entry),
+              let listID = state.listID(ofTaskID: entry.task.id, in: state.primaryPane)
+        else { return nil }
+        editor = TaskEditor(task: entry.task, listID: listID)
+    }
+
+    static func canAdd(under entry: TaskListTaskEntry) -> Bool {
+        entry.section == .active && entry.indentLevel == 0 && !entry.task.isCompleted
+    }
+
+    /// The task it adds to: a task made offline gets another ID once sent.
+    func parentID(in state: AppState) -> String? {
+        state.locateTask(editor.original.id, lastListID: editor.listID).0?.id
+    }
+
+    /// Adds what is typed, ready for the next one. False when there is
+    /// nothing to add, or the task is gone.
+    @discardableResult
+    func add(in state: AppState) -> Bool {
+        let typed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        title = ""
+        guard !typed.isEmpty, parentID(in: state) != nil else { return false }
+        editor.addSubtask(typed, in: state)
+        return true
+    }
+}
+
 /// What the open task's screen shows and has not saved yet. Kept outside the
 /// screen, which is built anew when the device turns.
 @MainActor

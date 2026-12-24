@@ -7,6 +7,8 @@
 ## Unreleased
 
 ### Added
+- **Account names, colors, icons and order on iPhone and iPad.** With two or more accounts, tap one in Settings to give it a short name, a color and an icon, and touch and hold to drag it into another place.
+- **Add Subtask on iPhone and iPad.** Touch and hold a task, tap Add Subtask and type; Return adds it and stays ready for the next one.
 - **Reminders for every list on the Mac.** With due date notifications on, reminders now come from every list of every account, not only the lists on screen. With the menu bar count off, TaskMenu checks the lists every 15 minutes for them. Clicking a reminder opens its task.
 - **Deleting a task on the Mac asks first**, from the right-click menu and from the editor.
 - **Deadlines** — see and set the day a task has to be done by, next to the due date you plan it for. Task rows mark a deadline with a flag, and show its day in orange when it is today or tomorrow and in red once it has passed. Set, change or clear it in the task editor. Google doesn't allow deadlines on repeating tasks. Sorting, reminders and the menu bar count still follow the due date. Deadlines set, moved or cleared offline are sent with the rest of the change, and a saved view, the Tiny window and Review show them too. The iPhone and iPad app keeps deadlines but does not show them yet.
