@@ -220,6 +220,26 @@ final class ViewAddTargetTests: XCTestCase {
         XCTAssertEqual(list.quickAddPlaceholder, "Add a task to My Tasks · Work")
     }
 
+    /// Views sync between devices, so a search typed here must not.
+    func testTypingInTheSearchFieldLeavesTheViewAlone() async throws {
+        let state = await showing(view())
+        let list = TaskListAppKitViewController(appState: state, pane: state.primaryPane, onOpenSettings: {}, onRequestClose: {})
+        list.loadViewIfNeeded()
+        func searchField(in view: NSView) -> TaskMenuTextField? {
+            if let field = view as? TaskMenuTextField, field.accessibilityLabel() == "Filter tasks" { return field }
+            return view.subviews.lazy.compactMap { searchField(in: $0) }.first
+        }
+        let field = try XCTUnwrap(searchField(in: list.view))
+        let saved = state.savedViews
+
+        field.stringValue = "b1"
+        field.onChange?("b1")
+
+        XCTAssertEqual(state.primaryPane.searchText, "b1")
+        XCTAssertEqual(state.savedViews, saved)
+        XCTAssertEqual(SavedViewStore.load(from: userDefaults), saved)
+    }
+
     // MARK: The view editor
 
     private func editor(_ state: AppState, _ shown: SavedView) -> SavedViewEditorViewController {

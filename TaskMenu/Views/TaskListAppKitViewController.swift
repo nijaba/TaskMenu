@@ -402,9 +402,9 @@ final class TaskListAppKitViewController: NSViewController {
             // subtask field along with anything typed into it.
             guard let self else { return }
             closeAddSubtaskField()
+            // In a view too, whose own filter only Edit View changes: views
+            // sync, and a search is for this Mac and this moment.
             pane.searchText = text
-            // A view keeps its filter.
-            appState.saveViewSearchText(in: pane)
         }
         searchBarView.onEscapeWithEmptyField = { [weak self] in
             self?.onRequestClose()

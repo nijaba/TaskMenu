@@ -802,13 +802,6 @@ final class AppState {
         updateView(in: pane) { $0.showsCompleted = showsCompleted }
     }
 
-    /// Saves `pane.searchText` as its view's filter.
-    func saveViewSearchText(in pane: TaskListPane) {
-        guard savedView(in: pane)?.searchText != pane.searchText else { return }
-        let text = pane.searchText
-        updateView(in: pane) { $0.searchText = text }
-    }
-
     /// The list `taskID` belongs to as `pane` shows it. In a view also for a
     /// task the view hides (completed, or moved out of its lists), which can
     /// still be open in an editor.
@@ -1408,6 +1401,11 @@ final class AppState {
     private let menuBarCountRefreshInterval: Duration
     /// The 5-minute loop; nil while the counter is off or the app is signed out.
     private var menuBarCountRefreshLoop: Task<Void, Never>?
+    /// `keepShownTasksFresh` and the refresh it has running.
+    @ObservationIgnored
+    private var shownRefreshLoop: Task<Void, Never>?
+    @ObservationIgnored
+    private var shownRefreshTask: Task<Void, Never>?
     /// The sweep currently fetching lists, so ticks and re-triggers never overlap.
     private var menuBarCountRefreshTask: Task<Void, Never>?
     /// Identifies the sweep that owns `menuBarCountRefreshTask`; a cancelled
@@ -2682,6 +2680,8 @@ final class AppState {
         let sweepID = menuBarCountSweepID
         menuBarCountRefreshTask = Task { [weak self] in
             guard let self else { return }
+            // The older of two answers for one list could land last.
+            await self.shownRefreshTask?.value
             await self.refreshMenuBarCounts(includingSelectedList: includingSelectedList)
             // Off → On (or sign-out → sign-in) cancels this sweep and may start
             // a new one before this task unwinds; only the current sweep may
@@ -2737,10 +2737,21 @@ final class AppState {
     /// Returns whether every list was fetched and stored.
     @discardableResult
     private func refreshMenuBarCounts(includingSelectedList: Bool) async -> Bool {
-        var storedCount = 0
-        let listIDs = taskLists.map(\.id)
+        await fetchQuietly(taskLists.map(\.id), includingSelectedList: includingSelectedList) { $0.loadsEveryList }
+    }
+
+    /// The fetches of `refreshMenuBarCounts` and `refreshShownQuietly`, while
+    /// `isNeeded`. `skipsUnchanged` leaves a list Google sends unchanged
+    /// alone: nothing to draw, save or hand to the widget.
+    private func fetchQuietly(
+        _ listIDs: [String],
+        includingSelectedList: Bool,
+        skipsUnchanged: Bool = false,
+        while isNeeded: (AppState) -> Bool
+    ) async -> Bool {
+        var storedListIDs: Set<String> = []
         for listID in listIDs {
-            guard isSignedIn, loadsEveryList, !Task.isCancelled else { return false }
+            guard isSignedIn, isNeeded(self), !Task.isCancelled else { return false }
             // Fetched lists would overwrite queued edits shown in the caches.
             // Those of an expired sign-in stay queued, but its lists are hidden.
             // Checked before each fetch: an edit may be queued during one.
@@ -2757,7 +2768,7 @@ final class AppState {
             // `loadTasks(for:into:)`.
             let requestStartedAt = Date()
             guard let fetched = try? await api(forListID: listID).listTasks(listId: listID) else { continue }
-            guard isSignedIn, loadsEveryList, !Task.isCancelled,
+            guard isSignedIn, isNeeded(self), !Task.isCancelled,
                   taskStateGeneration == generation,
                   taskLists.contains(where: { $0.id == listID })
             else { continue }
@@ -2770,7 +2781,7 @@ final class AppState {
                     requestIDsByPane.contains { $0.0 === pane && $0.1 == pane.taskLoadRequestID }
                 }
                 guard isCurrentForEveryPane else { continue }
-                for pane in nowShowingPanes {
+                for pane in nowShowingPanes where !skipsUnchanged || pane.tasks != fetched {
                     pane.tasks = fetched
                 }
                 tasksUpdatedDate = currentDate()
@@ -2779,8 +2790,12 @@ final class AppState {
                 // list switch already loaded it through the foreground path.
                 continue
             }
+            if skipsUnchanged, taskCacheByListID[listID] == fetched, !partiallyCachedListIDs.contains(listID) {
+                storedListIDs.insert(listID)
+                continue
+            }
             cacheFetchedTasks(fetched, for: listID, requestStartedAt: requestStartedAt)
-            storedCount += 1
+            storedListIDs.insert(listID)
             // One by one: iOS can end a background refresh at any list.
             if remindsAboutEveryList {
                 await enqueueNotificationWork { [weak self] in
@@ -2788,7 +2803,57 @@ final class AppState {
                 }.value
             }
         }
-        return storedCount == listIDs.count
+        dateViews(fetched: storedListIDs)
+        return storedListIDs.count == listIDs.count
+    }
+
+    /// A view on screen is up to date once each of its lists was fetched, as
+    /// after `loadView(in:)`.
+    private func dateViews(fetched listIDs: Set<String>) {
+        let isAnyUpToDate = visiblePanes.contains { pane in
+            guard pane.selectedViewID != nil, let lists = viewResolution(in: pane)?.lists, !lists.isEmpty else { return false }
+            return lists.allSatisfy { listIDs.contains($0.id) }
+        }
+        if isAnyUpToDate { tasksUpdatedDate = currentDate() }
+    }
+
+    /// Every `interval` while `isOnScreen`, brings the lists and views on
+    /// screen up to date. Both apps start it once, at launch.
+    func keepShownTasksFresh(every interval: Duration = .seconds(60), while isOnScreen: @escaping @MainActor () -> Bool) {
+        shownRefreshLoop?.cancel()
+        shownRefreshLoop = Task { [weak self] in
+            while !Task.isCancelled {
+                do {
+                    try await Task.sleep(for: interval)
+                } catch {
+                    return
+                }
+                guard let self else { return }
+                if isOnScreen() { await self.refreshShownQuietly() }
+            }
+        }
+    }
+
+    /// Fetches only the lists on screen, a view's lists included, as quietly
+    /// as the count sweep. Waits for the next time when a load or a sweep is
+    /// running already.
+    func refreshShownQuietly() async {
+        guard isSignedIn, !isDemoMode, !isLoading,
+              shownRefreshTask == nil, menuBarCountRefreshTask == nil else { return }
+        var listIDs: [String] = []
+        for pane in visiblePanes {
+            let shown = pane.selectedViewID == nil
+                ? [pane.selectedListId].compactMap { $0 }
+                : viewResolution(in: pane)?.lists.map(\.id) ?? []
+            listIDs += shown.filter { !listIDs.contains($0) }
+        }
+        guard !listIDs.isEmpty else { return }
+        let task = Task {
+            _ = await fetchQuietly(listIDs, includingSelectedList: true, skipsUnchanged: true) { _ in true }
+        }
+        shownRefreshTask = task
+        await task.value
+        shownRefreshTask = nil
     }
 
     /// While the app is not on screen: sends waiting edits, then fetches every

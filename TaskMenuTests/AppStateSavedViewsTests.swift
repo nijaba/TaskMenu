@@ -37,7 +37,11 @@ final class AppStateSavedViewsTests: XCTestCase {
 
     // MARK: Helpers
 
-    private func makeState(twoAccounts: Bool = true) -> AppState {
+    private func makeState(
+        twoAccounts: Bool = true,
+        refreshInterval: Duration = .seconds(300),
+        now: @escaping @Sendable () -> Date = { Date() }
+    ) -> AppState {
         var sessions = [GoogleAccountSession(accountID: D.accountA, email: D.emailA, api: apiA)]
         if twoAccounts {
             sessions.append(GoogleAccountSession(accountID: D.accountB, email: D.emailB, api: apiB))
@@ -47,6 +51,8 @@ final class AppStateSavedViewsTests: XCTestCase {
             api: apiA,
             userDefaults: userDefaults,
             dueDateNotificationService: TestDueDateNotificationService(),
+            currentDate: now,
+            menuBarCountRefreshInterval: refreshInterval,
             accountProvider: FakeGoogleAccountProvider(
                 accountOrder: twoAccounts ? [D.accountA, D.accountB] : [D.accountA],
                 defaultAccountID: D.accountA
@@ -291,20 +297,22 @@ final class AppStateSavedViewsTests: XCTestCase {
         XCTAssertFalse(callsA.contains { $0.hasPrefix("moveTask") })
     }
 
-    // MARK: Sort and filter belong to the view
+    // MARK: The sort belongs to the view, a search does not
 
-    func testChangingSortOrFilterInAViewUpdatesTheView() async throws {
+    func testChangingTheSortInAViewUpdatesTheViewAndASearchDoesNot() async throws {
         let state = await showing(inboxAndWork(sort: .byList, showsCompleted: true))
 
         state.setViewSort(.title, in: state.primaryPane)
         state.setViewShowsCompleted(false, in: state.primaryPane)
         state.primaryPane.searchText = "t1"
-        state.saveViewSearchText(in: state.primaryPane)
+        state.setViewSortReversed(true, in: state.primaryPane)
 
         let saved = try XCTUnwrap(state.savedViews.first)
         XCTAssertEqual(saved.sort, .title)
         XCTAssertFalse(saved.showsCompleted)
-        XCTAssertEqual(saved.searchText, "t1")
+        XCTAssertTrue(saved.isSortReversed)
+        XCTAssertEqual(saved.searchText, "", "a search is not saved, so it doesn't sync")
+        XCTAssertEqual(state.primaryPane.searchText, "t1", "and goes on while the view changes")
         XCTAssertFalse(state.primaryPane.tasks.contains { $0.id == "a1-done" })
         XCTAssertEqual(SavedViewStore.load(from: userDefaults).first, saved, "saved in preferences")
     }
@@ -460,6 +468,80 @@ final class AppStateSavedViewsTests: XCTestCase {
         XCTAssertFalse(state.isOffline)
     }
 
+    /// "Updated" on iPhone and iPad: the timed refresh brings a view's tasks
+    /// up to date, so it dates them too, but only if all its lists answered.
+    func testTheTimedRefreshDatesAView() async throws {
+        let clock = TestClock()
+        let state = makeState(refreshInterval: .milliseconds(20), now: { clock.now })
+        let view = inboxAndWork()
+        state.menuBarCounterMode = .openTasks
+        defer { state.menuBarCounterMode = .off }
+        await state.loadTaskLists()
+        state.saveView(view)
+        await state.selectView(view.id)
+        let shown = try XCTUnwrap(state.tasksUpdatedDate)
+
+        await apiB.setOffline(true)
+        // Fetches that began before that may still answer.
+        try await Task.sleep(for: .milliseconds(60))
+        clock.advance(by: 420)
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(state.tasksUpdatedDate, shown, "Work could not be fetched")
+
+        await apiB.setOffline(false)
+        for _ in 0..<100 where state.tasksUpdatedDate == shown {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(state.tasksUpdatedDate, clock.now)
+    }
+
+    // MARK: What is on screen, every minute
+
+    func testTheShownViewsListsAreFetchedQuietly() async {
+        let state = await showing(inboxAndWork())
+        await apiB.setTasks([D.task("b1-t1"), D.task("b1-new")], for: "b1")
+        let before = await apiA.recordedCalls().count
+
+        await state.refreshShownQuietly()
+
+        XCTAssertTrue(state.primaryPane.tasks.contains { $0.id == "b1-new" })
+        XCTAssertFalse(state.primaryPane.tasks.contains { $0.id == "b1-t2" })
+        let calls = await apiA.recordedCalls().dropFirst(before)
+        XCTAssertEqual(Array(calls), ["listTasks:a1"], "Errands is not on screen")
+    }
+
+    func testTheShownListIsFetchedQuietlyAndAFailureShowsNothing() async {
+        let state = makeState()
+        await state.loadTaskLists()
+        await state.selectList("a1")
+        await apiA.setTasks([D.task("a1-new")], for: "a1")
+        await state.refreshShownQuietly()
+        XCTAssertEqual(state.tasks.map(\.id), ["a1-new"])
+
+        await apiA.setRejectsAsUnauthorized(true)
+        await state.refreshShownQuietly()
+        XCTAssertEqual(state.tasks.map(\.id), ["a1-new"])
+        XCTAssertNil(state.errorMessage)
+        XCTAssertTrue(state.isSignedIn)
+        XCTAssertFalse(state.isLoading)
+    }
+
+    func testWhatIsShownIsRefreshedOnlyWhileOnScreen() async throws {
+        let state = await showing(inboxAndWork())
+        let screen = Screen()
+        state.keepShownTasksFresh(every: .milliseconds(20)) { screen.isOn }
+        await apiB.setTasks([D.task("b1-new")], for: "b1")
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertFalse(state.primaryPane.tasks.contains { $0.id == "b1-new" })
+
+        screen.isOn = true
+        for _ in 0..<100 where !state.primaryPane.tasks.contains(where: { $0.id == "b1-new" }) {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertTrue(state.primaryPane.tasks.contains { $0.id == "b1-new" })
+        screen.isOn = false
+    }
+
     // MARK: Open tasks
 
     func testOpenTaskCountFollowsTheViewsFilter() async {
@@ -494,4 +576,17 @@ func XCTUnwrapAsync<T>(
 ) async throws -> T {
     let value = try await expression()
     return try XCTUnwrap(value, file: file, line: line)
+}
+
+/// A clock the test moves.
+private final class TestClock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var date = Date(timeIntervalSince1970: 1_798_000_000)
+    var now: Date { lock.withLock { date } }
+    func advance(by seconds: TimeInterval) { lock.withLock { date += seconds } }
+}
+
+@MainActor
+private final class Screen {
+    var isOn = false
 }

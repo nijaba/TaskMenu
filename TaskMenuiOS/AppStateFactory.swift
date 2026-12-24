@@ -1,4 +1,4 @@
-import Foundation
+import UIKit
 
 /// Builds the one `AppState` of a launch.
 @MainActor
@@ -19,6 +19,7 @@ enum AppStateFactory {
             accountProvider: KeychainGoogleAccountProvider()
         )
         loadEveryList(in: state)
+        state.keepShownTasksFresh { UIApplication.shared.applicationState == .active }
         return state
     }
 

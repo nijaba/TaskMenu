@@ -37,7 +37,7 @@ The iOS app target, in SwiftUI. It has only screens and launch code: `AppState`,
 - Notes open formatted, and a task without notes opens ready to type; View / Edit switches. Ticking a checklist box saves at once. With "Format notes as Markdown" off there is only the plain field, without format buttons. New Task has a plain notes field.
 - `NotesField` is a `UITextView`, because SwiftUI's fields tell the selection only from iOS 18 on. It grows with its text and does not scroll, so it scrolls the form to the cursor itself.
 - Web and mail links open from the formatted notes. App links (`slack://…`) stay text: iOS tells only which apps the Info.plist names in advance are installed.
-- Sorting, reversing or showing completed tasks in a saved view changes the view. Searching in one does not (unlike on the Mac): closing the search field would empty the view's filter. The field starts with the filter, which Edit View changes.
+- Sorting, reversing or showing completed tasks in a saved view changes the view. Searching in one does not, as on the Mac. The field starts with the filter, which Edit View changes.
 - A task open in a saved view stays open when the view stops showing it (ticked, or moved to a list outside the view), so nothing typed is lost.
 - Saved views are not offered in demo mode, where nothing is saved.
 - Anything that moves or deletes tasks, or opens Settings, first calls `OpenTask.save`: on iPad the task screen stays open beside it.
