@@ -184,8 +184,8 @@ final class MultiSelectTests: XCTestCase {
         var asked: [Int] = []
         var answer = false
         let list = await makeList(state: state) { list in
-            list.confirmDeletion = { count, completion in
-                asked.append(count)
+            list.confirmDeletion = { tasks, completion in
+                asked.append(tasks.count)
                 completion(answer)
             }
         }
@@ -262,8 +262,8 @@ final class MultiSelectTests: XCTestCase {
         let state = await WindowTestSupport.makeSignedInState(userDefaults: isolated.defaults)
         var asked: [Int] = []
         let list = await makeList(state: state) { list in
-            list.confirmDeletion = { count, completion in
-                asked.append(count)
+            list.confirmDeletion = { tasks, completion in
+                asked.append(tasks.count)
                 completion(true)
             }
         }

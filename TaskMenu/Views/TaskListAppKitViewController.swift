@@ -70,10 +70,10 @@ final class TaskListAppKitViewController: NSViewController {
     }
     /// `--select <n>`: select the first n open tasks after the first load.
     var initialSelectionCount: Int?
-    /// Asks before deleting `count` tasks; the default shows a sheet.
-    /// Replaced in tests.
-    lazy var confirmDeletion: (_ count: Int, _ completion: @escaping @MainActor (Bool) -> Void) -> Void = { [weak self] count, completion in
-        self?.showDeleteConfirmation(count: count, completion: completion)
+    /// Asks before deleting tasks; the default shows a sheet. Replaced in
+    /// tests.
+    lazy var confirmDeletion: TaskDeleteConfirmation.Ask = { [weak self] tasks, completion in
+        TaskDeleteConfirmation.ask(about: tasks, in: self?.view.window, completion: completion)
     }
     /// The editor shown beside the list, if a single task is selected.
     private(set) var embeddedDetail: TaskDetailAppKitViewController?
@@ -741,34 +741,13 @@ final class TaskListAppKitViewController: NSViewController {
     /// One confirmation naming the count, then the deletion.
     private func requestDelete(_ tasks: [TaskItem]) {
         guard !tasks.isEmpty else { return }
-        confirmDeletion(tasks.count) { [weak self] confirmed in
+        confirmDeletion(tasks) { [weak self] confirmed in
             guard let self, confirmed else { return }
             removeEmbeddedEditor(saving: false)
             contentView.selectTasks(withIDs: [])
             Task { [appState, pane] in
                 _ = await appState.deleteTasks(tasks, in: pane)
             }
-        }
-    }
-
-    private func showDeleteConfirmation(count: Int, completion: @escaping @MainActor (Bool) -> Void) {
-        let alert = NSAlert()
-        alert.messageText = count == 1 ? "Delete this task?" : "Delete \(count) tasks?"
-        alert.informativeText = count == 1
-            ? "The task and its subtasks will be deleted."
-            : "These tasks and their subtasks will be deleted."
-        alert.alertStyle = .warning
-        let deleteButton = alert.addButton(withTitle: "Delete")
-        deleteButton.hasDestructiveAction = true
-        alert.addButton(withTitle: "Cancel")
-        if let window = view.window {
-            alert.beginSheetModal(for: window) { response in
-                MainActor.assumeIsolated {
-                    completion(response == .alertFirstButtonReturn)
-                }
-            }
-        } else {
-            completion(alert.runModal() == .alertFirstButtonReturn)
         }
     }
 
@@ -903,6 +882,51 @@ final class TaskListAppKitViewController: NSViewController {
         detail.fillsAvailableSpace = true
         detail.textScale = textScale
         pushPage(detail)
+    }
+
+    /// Before another task opens here from outside, such as a clicked
+    /// reminder: saves and closes the open editor. False when a saved view is
+    /// being edited, which stays.
+    func leaveOpenEditor() async -> Bool {
+        for _ in 0..<40 where isTransitioningDetail {
+            try? await Task.sleep(for: .milliseconds(25))
+        }
+        guard let page = detailPage else { return true }
+        guard let detail = page as? TaskDetailAppKitViewController, !isTransitioningDetail else { return false }
+        subtaskDetailController?.saveIfEdited()
+        detail.saveIfEdited()
+        listPageView.isHidden = false
+        listLeadingConstraint?.constant = 0
+        removeDetail(detail)
+        return true
+    }
+
+    /// The editor on screen over the list, a subtask's before its parent's.
+    var openEditor: TaskDetailAppKitViewController? { subtaskDetailController ?? detailController }
+
+    /// Opens a loaded task from outside the list, as a click on its row does.
+    func openTask(withID taskID: String) {
+        guard let task = pane.tasks.first(where: { $0.id == taskID }) else { return }
+        guard let editorPane else {
+            presentTaskDetail(for: task)
+            return
+        }
+        // The list may have just changed: its rows first.
+        renderListContent()
+        selectTasks(withIDs: [taskID])
+        // A row hidden by the filter can't be selected.
+        onActivate?()
+        editorPane.show([task], from: self)
+    }
+
+    /// Shows another list, as the picker does, with its last loaded tasks.
+    func showList(_ listID: String) {
+        guard listID != pane.selectedListId || pane.selectedViewID != nil else { return }
+        closeNewListComposer()
+        closeRenameField()
+        closeDeleteConfirmation()
+        resetPerListUIState()
+        appState.selectListWithoutRefresh(listID, in: pane)
     }
 
     /// Slides `detail` over the list page.
@@ -1178,9 +1202,12 @@ final class TaskListAppKitViewController: NSViewController {
                 await appState.toggleTask(task, in: pane)
             }
         }
-        contentView.onDeleteTask = { [appState, pane] task in
-            Task {
-                await appState.deleteTask(task, in: pane)
+        contentView.onDeleteTask = { [weak self] task in
+            self?.confirmDeletion([task]) { [weak self] confirmed in
+                guard let self, confirmed else { return }
+                Task { [appState, pane] in
+                    await appState.deleteTask(task, in: pane)
+                }
             }
         }
         contentView.onMoveTaskToList = { [weak self] task, listID in

@@ -2102,6 +2102,86 @@ final class AppStateBehaviorTests: XCTestCase {
         XCTAssertEqual(calls["l3"], 1)
     }
 
+    // MARK: - Reminders for every list
+
+    private func makeReminderState(interval: Duration = .seconds(300)) -> (AppState, DelayedTasksAPI) {
+        let api = makeCounterAPI()
+        let state = makeState(api: api, menuBarCountRefreshInterval: interval)
+        state.remindsAboutEveryList = true
+        return (state, api)
+    }
+
+    private func remindedListIDs() async -> Set<String> {
+        Set(await dueDateNotificationService.syncCalls.map(\.list.id))
+    }
+
+    func testRemindersCoverUnopenedListsWithTheCounterOff() async {
+        let (state, _) = makeReminderState()
+        defer { state.dueDateNotificationsEnabled = false }
+        await state.loadTaskLists()
+        await waitUntil { await self.remindedListIDs() == ["l1", "l2", "l3"] }
+
+        let reminded = await remindedListIDs()
+        XCTAssertEqual(reminded, ["l1", "l2", "l3"])
+        XCTAssertEqual(state.menuBarCounterMode, .off)
+        XCTAssertEqual(state.menuBarPendingCount, 0, "no number appears in the menu bar")
+        XCTAssertTrue(state.isMenuBarCountRefreshLoopRunning)
+        XCTAssertNil(state.errorMessage)
+    }
+
+    func testRemindersPickUpATaskAddedElsewhereInAnUnopenedList() async {
+        let (state, api) = makeReminderState(interval: .milliseconds(10))
+        defer { state.dueDateNotificationsEnabled = false }
+        await state.loadTaskLists()
+        await waitUntil { await self.remindedListIDs().count == 3 }
+
+        await api.setTasks([makeDueTask(id: "c-new", dueInDays: 1)], for: "l3")
+        let service: TestDueDateNotificationService = dueDateNotificationService
+        let isReminded: () async -> Bool = {
+            await service.syncCalls.contains { $0.list.id == "l3" && $0.tasks.map(\.id) == ["c-new"] }
+        }
+        await waitUntil(isReminded)
+        let reminded = await isReminded()
+        XCTAssertTrue(reminded)
+    }
+
+    func testTurningRemindersOffStopsFetchingAndOnStartsAgain() async {
+        let (state, api) = makeReminderState(interval: .milliseconds(10))
+        await state.loadTaskLists()
+        await waitUntil { await self.remindedListIDs().count == 3 }
+
+        state.dueDateNotificationsEnabled = false
+        XCTAssertFalse(state.isMenuBarCountRefreshLoopRunning)
+        XCTAssertFalse(state.isMenuBarCountSweepInFlight)
+        try? await Task.sleep(for: .milliseconds(60))
+        let callsWhenOff = await api.listTasksCallsByListID
+        try? await Task.sleep(for: .milliseconds(100))
+        let callsLater = await api.listTasksCallsByListID
+        XCTAssertEqual(callsLater, callsWhenOff)
+
+        state.dueDateNotificationsEnabled = true
+        XCTAssertTrue(state.isMenuBarCountRefreshLoopRunning)
+        await waitUntil { (await api.listTasksCallsByListID["l3"] ?? 0) > (callsWhenOff["l3"] ?? 0) }
+        let callsOn = await api.listTasksCallsByListID
+        XCTAssertGreaterThan(callsOn["l3"] ?? 0, callsWhenOff["l3"] ?? 0)
+        state.dueDateNotificationsEnabled = false
+    }
+
+    func testTheCounterAndTheRemindersKeepTheListsLoadedForEachOther() async {
+        let (state, _) = makeReminderState()
+        await state.loadTaskLists()
+        state.menuBarCounterMode = .openTasks
+        await waitUntil { state.menuBarPendingCount == 6 }
+
+        state.menuBarCounterMode = .off
+        XCTAssertTrue(state.isMenuBarCountRefreshLoopRunning, "the reminders still need the lists")
+        state.menuBarCounterMode = .openTasks
+        state.dueDateNotificationsEnabled = false
+        XCTAssertTrue(state.isMenuBarCountRefreshLoopRunning, "the counter still needs the lists")
+        state.menuBarCounterMode = .off
+        XCTAssertFalse(state.isMenuBarCountRefreshLoopRunning)
+    }
+
     // MARK: - Notification preference toggling
 
     func testRapidNotificationPreferenceTogglingEndingDisabledRemovesNotifications() async {
