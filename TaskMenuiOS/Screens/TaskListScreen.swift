@@ -20,6 +20,11 @@ struct TaskListScreen: View {
     /// would stay on screen.
     @State private var droppedRows: [TaskListTaskEntry]?
     @State private var tickPause = TickPause()
+    /// The open field for new subtasks.
+    @State private var composer: SubtaskComposer?
+    @State private var composerFrame = CGRect.zero
+    /// Of a `TaskCheckbox`.
+    @ScaledMetric(relativeTo: .body) private var checkboxWidth: CGFloat = 28
 
     var body: some View {
         let view = state.shownView
@@ -31,10 +36,16 @@ struct TaskListScreen: View {
         let mixesAccounts = (rows.active + rows.completed).contains { $0.account != nil }
         List(selection: $selectedTaskID) {
             header
-            ForEach(droppedRows ?? active, id: \.task.id) {
-                row($0, isParent: parentIDs.contains($0.task.id), mixesAccounts: mixesAccounts)
+            ForEach(TaskListRow.rows(droppedRows ?? active, addingUnder: composer?.parentID(in: state))) {
+                switch $0 {
+                case .task(let entry):
+                    row(entry, isParent: parentIDs.contains(entry.task.id), mixesAccounts: mixesAccounts)
+                case .newSubtask:
+                    if let composer { subtaskField(composer, mixesAccounts: mixesAccounts) }
+                }
             }
-                .onMove(perform: canDrag ? { move(active, from: $0, to: $1, isHeld: held != nil) } : nil)
+                // With the field among them the rows are not in their places.
+                .onMove(perform: canDrag && composer == nil ? { move(active, from: $0, to: $1, isHeld: held != nil) } : nil)
             if !rows.completed.isEmpty {
                 completedHeader(count: rows.completed.count)
                 if expandsCompleted || state.isSearching {
@@ -49,6 +60,16 @@ struct TaskListScreen: View {
         .environment(\.defaultMinListRowHeight, 40)
         .contentMargins(.top, 0, for: .scrollContent)
         .onChange(of: droppedRows?.map(\.task.id)) { withAnimation { droppedRows = nil } }
+        .simultaneousGesture(
+            SpatialTapGesture(coordinateSpace: .global).onEnded { tap in
+                if !composerFrame.contains(tap.location) { closeComposer() }
+            },
+            including: composer == nil ? .subviews : .all
+        )
+        .onChange(of: state.primaryPane.selectedListId) { closeComposer() }
+        .onChange(of: state.primaryPane.selectedViewID) { closeComposer() }
+        .onChange(of: state.searchText) { closeComposer() }
+        .onDisappear { closeComposer() }
         .overlay { if rows.isEmpty { emptyState } }
         .refreshable { await state.refreshShownList() }
         .searchable(text: $state.searchText, prompt: view == nil ? "Search this list" : "Search this view")
@@ -85,7 +106,7 @@ struct TaskListScreen: View {
             }
             .padding(.bottom, bottomGap)
         }
-        .holdsLayout(while: addsTask || taskToDelete != nil)
+        .holdsLayout(while: addsTask || taskToDelete != nil || composer != nil)
         .sheet(isPresented: $addsTask) { NewTaskSheet(state: state) }
         .deleteConfirmation(
             of: taskToDelete,
@@ -145,7 +166,11 @@ struct TaskListScreen: View {
         .accessibilityValue(isOpen ? "Expanded" : "Collapsed")
         .listRowInsets(TaskRowMetrics.insets)
         .listRowSeparator(.hidden)
-        .listRowBackground(Color.clear.overlay(alignment: .top) { Divider() })
+        // In a stack: beside the lists of an iPad a lone one stands upright.
+        .listRowBackground(VStack(spacing: 0) {
+            Divider()
+            Spacer(minLength: 0)
+        })
         .selectionDisabled()
     }
 
@@ -193,11 +218,57 @@ struct TaskListScreen: View {
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
             Button("Delete", systemImage: "trash") { taskToDelete = task }.tint(.red)
         }
-        .contextMenu { menu(for: task) }
+        .contextMenu { menu(for: entry) }
+    }
+
+    // MARK: - New subtasks
+
+    private func subtaskField(_ composer: SubtaskComposer, mixesAccounts: Bool) -> some View {
+        @Bindable var composer = composer
+        return HStack(spacing: 9) {
+            FoldButton(isFolded: nil, title: "") {}
+                .padding(.trailing, -5)
+            if mixesAccounts {
+                Color.clear.frame(width: 16, height: 1).padding(.trailing, -5)
+            }
+            Image(systemName: "plus").foregroundStyle(.tint).frame(width: checkboxWidth).accessibilityHidden(true)
+            SubtaskField(title: $composer.title) {
+                withAnimation { composer.add(in: state) }
+            } close: {
+                closeComposer()
+            }
+        }
+        .padding(.leading, TaskRowMetrics.indent)
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { composerFrame = $0 }
+        .listRowInsets(TaskRowMetrics.insets)
+        .listRowSeparator(.hidden)
+        .selectionDisabled()
+    }
+
+    private func openComposer(under entry: TaskListTaskEntry) {
+        closeComposer()
+        guard let opened = SubtaskComposer(under: entry, in: state) else { return }
+        withAnimation {
+            // Its subtasks, the new one too, would stay out of sight.
+            if state.collapsedTaskIDs.contains(entry.task.id) { state.toggleCollapsed(entry.task.id) }
+            composer = opened
+        }
+    }
+
+    /// What was typed is added, not lost.
+    private func closeComposer() {
+        guard let composer else { return }
+        composer.add(in: state)
+        withAnimation { self.composer = nil }
     }
 
     @ViewBuilder
-    private func menu(for task: TaskItem) -> some View {
+    private func menu(for entry: TaskListTaskEntry) -> some View {
+        let task = entry.task
+        // A search could hide the new subtask at once.
+        if SubtaskComposer.canAdd(under: entry), !state.isSearching {
+            Button("Add Subtask", systemImage: "plus") { openComposer(under: entry) }
+        }
         // They work on one list's order, so not in a view.
         if canDrag, state.shownView == nil {
             ForEach(TaskMoveCommand.allCases.filter { applies($0, to: task) }, id: \.self) { command in

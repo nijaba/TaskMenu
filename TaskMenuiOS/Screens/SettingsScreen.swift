@@ -187,27 +187,39 @@ struct SettingsScreen: View {
         Section {
             ForEach(state.accounts) { account in
                 NavigationLink(value: account.id) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(account.displayName)
-                        if account.needsSignIn {
-                            Text("Needs to sign in again").font(.footnote).foregroundStyle(.red)
-                        } else if account.isDefault {
-                            Text("Default").font(.footnote).foregroundStyle(.secondary)
+                    HStack(spacing: 12) {
+                        // As everywhere, looks only tell several apart.
+                        if state.hasMultipleAccounts {
+                            AccountIconImage(account: account).frame(width: 24)
+                        }
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(account.displayName)
+                            if account.needsSignIn {
+                                Text("Needs to sign in again").font(.footnote).foregroundStyle(.red)
+                            } else if account.isDefault {
+                                Text("Default").font(.footnote).foregroundStyle(.secondary)
+                            }
                         }
                     }
                 }
             }
+            .onMove(perform: state.hasMultipleAccounts ? { state.moveAccounts(from: $0, to: $1) } : nil)
             Button("Add Account…") { Task { await state.addAccount() } }
                 .disabled(state.isAddingAccount)
         } header: {
             Text("Accounts")
         } footer: {
-            if let error = state.accountErrorMessage { Text(error).foregroundStyle(.red) }
+            if let error = state.accountErrorMessage {
+                Text(error).foregroundStyle(.red)
+            } else if state.hasMultipleAccounts {
+                Text("Touch and hold an account to drag it into another place.")
+            }
         }
     }
 }
 
-/// One account: make it the default, sign in again, or remove it.
+/// One account: how it looks, make it the default, sign in again, or remove
+/// it.
 struct AccountScreen: View {
     let state: AppState
     let accountID: String
@@ -227,6 +239,7 @@ struct AccountScreen: View {
                     if let error = state.accountErrorMessage { Text(error).foregroundStyle(.red) }
                 }
                 if state.hasMultipleAccounts {
+                    AccountLookSections(state: state, account: account)
                     Section {
                         if account.isDefault {
                             LabeledContent("Default account", value: "Yes")
