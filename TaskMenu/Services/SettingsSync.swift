@@ -10,6 +10,8 @@ protocol SettingsSyncHost: AnyObject {
     var canReachGoogleForSettings: Bool { get }
     /// Nil when the account isn't here or needs to sign in again.
     func settingsSyncAPI(forAccountID accountID: String) -> (any TasksAPIProtocol)?
+    /// Every account that can hold the settings list, the default one first.
+    var settingsSyncAccountIDs: [String] { get }
     func applyAppSettings(_ settings: AppSettings)
     func deleteView(_ id: UUID)
 }
@@ -32,8 +34,10 @@ struct SettingsSyncRecord: Codable, Equatable {
 }
 
 /// Keeps the shared settings the same on every device through a list in the
-/// user's own Google Tasks. Off until the user turns it on, per device. The
-/// list itself is hidden wherever TaskMenu shows lists, on or off.
+/// user's own Google Tasks. The user turns it on or off, per device; only a
+/// device new to TaskMenu joins a list that is already there by itself, or
+/// asks once when there is none. The list itself is hidden wherever TaskMenu
+/// shows lists, on or off.
 @MainActor
 @Observable
 final class SettingsSync {
@@ -60,6 +64,9 @@ final class SettingsSync {
     }
     /// The settings lists of each account, as last fetched.
     private(set) var foundLists: [String: [TaskList]] = [:]
+    /// The accounts of a new device, none with a settings list: the apps ask
+    /// whether to start one in the first. Empty when there is nothing to ask.
+    private(set) var offeredAccountIDs: [String] = []
 
     var isOn: Bool { record != nil }
     var accountID: String? { record?.accountID }
@@ -78,6 +85,12 @@ final class SettingsSync {
     @ObservationIgnored private var run: Task<Void, Never>?
     @ObservationIgnored private var needsAnotherRun = false
     @ObservationIgnored private var delayedRun: Task<Void, Never>?
+    /// False only on a device new to TaskMenu, until the sync was turned on
+    /// or declined there.
+    @ObservationIgnored private var hasDecided: Bool {
+        didSet { userDefaults.set(hasDecided, forKey: Constants.UserDefaults.settingsSyncDecidedKey) }
+    }
+    @ObservationIgnored private var isDeciding = false
 
     nonisolated static var isMac: Bool {
         #if os(macOS)
@@ -99,6 +112,7 @@ final class SettingsSync {
         self.secondLookDelay = secondLookDelay
         self.includesMacs = includesMacs
         self.now = now
+        hasDecided = userDefaults.object(forKey: Constants.UserDefaults.settingsSyncDecidedKey) as? Bool ?? true
         record = userDefaults.data(forKey: Constants.UserDefaults.settingsSyncKey)
             .flatMap { try? JSONDecoder().decode(SettingsSyncRecord.self, from: $0) }
         note = userDefaults.string(forKey: Constants.UserDefaults.settingsSyncNoteKey)
@@ -129,10 +143,56 @@ final class SettingsSync {
         title.trimmingCharacters(in: .whitespacesAndNewlines) == listTitle
     }
 
+    // MARK: A new device
+
+    /// The first launch with this version: only a device where TaskMenu was
+    /// not used before gets the sync without the user asking for it.
+    func launched(onNewDevice isNew: Bool) {
+        guard userDefaults.object(forKey: Constants.UserDefaults.settingsSyncDecidedKey) == nil else { return }
+        hasDecided = !isNew || isOn
+    }
+
+    /// `--sync-question`: asks as on a new device.
+    func forgetDecision() { hasDecided = false }
+
+    /// On a new device: joins the settings list of the default account, else
+    /// of the first account that has one; with none anywhere, offers to start
+    /// one. Every account has to answer first, or a list could be missed.
+    func decideIfNew() async {
+        guard !hasDecided, !isOn, !isDeciding, let host, host.canReachGoogleForSettings else { return }
+        let accountIDs = host.settingsSyncAccountIDs
+        guard !accountIDs.isEmpty, offeredAccountIDs != accountIDs else { return }
+        isDeciding = true
+        defer { isDeciding = false }
+        let started = generation
+        for accountID in accountIDs {
+            guard let api = host.settingsSyncAPI(forAccountID: accountID),
+                  let lists = try? await api.listTaskLists(), generation == started
+            else { return }
+            _ = hidingSettingsLists(lists, accountID: accountID)
+        }
+        // Answered in Settings, or another account came or went meanwhile.
+        guard !hasDecided, host.settingsSyncAccountIDs == accountIDs else { return }
+        if let accountID = accountIDs.first(where: { foundLists[$0]?.isEmpty == false }) {
+            turnOn(accountID: accountID)
+        } else {
+            offeredAccountIDs = accountIDs
+        }
+    }
+
+    func answerOffer(syncing: Bool) {
+        guard let accountID = offeredAccountIDs.first else { return }
+        if syncing { turnOn(accountID: accountID) }
+        offeredAccountIDs = []
+        hasDecided = true
+    }
+
     // MARK: On and off
 
     func turnOn(accountID: String) {
         guard record?.accountID != accountID else { return }
+        hasDecided = true
+        offeredAccountIDs = []
         stopRuns()
         note = nil
         problem = nil
@@ -197,6 +257,7 @@ final class SettingsSync {
     /// The account left this device.
     func accountRemoved(_ accountID: String) {
         foundLists[accountID] = nil
+        if offeredAccountIDs.contains(accountID) { offeredAccountIDs = [] }
         if record?.accountID == accountID {
             turnOff(note: "Settings sync is off because its account was removed.")
         }
@@ -207,6 +268,7 @@ final class SettingsSync {
     func sessionEnded() {
         stopRuns()
         foundLists = [:]
+        offeredAccountIDs = []
         problem = nil
         mistakes = []
     }
@@ -263,7 +325,10 @@ final class SettingsSync {
 
     /// Starts a sync without waiting for it.
     func syncSoon() {
-        guard isOn else { return }
+        guard isOn else {
+            if !hasDecided { Task { [weak self] in await self?.decideIfNew() } }
+            return
+        }
         Task { [weak self] in await self?.sync() }
     }
 

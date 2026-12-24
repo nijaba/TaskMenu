@@ -71,6 +71,7 @@ enum AppStateFactory {
                 ]
                 : [GoogleAccountSession(accountID: nil, email: "testing-window@example.com", api: api)]
         )
+        if options.asksAboutSync { state.settingsSync.forgetDecision() }
         // The session list above marks the app signed in.
         state.isSignedIn = false
         loadEveryList(in: state)

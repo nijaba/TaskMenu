@@ -1527,6 +1527,8 @@ final class AppState {
         }
         assignMissingAccountAppearances()
         self.settingsSync.host = self
+        self.settingsSync.launched(onNewDevice: !isSignedIn && savedViews.isEmpty && accountAppearances.isEmpty
+            && self.accountSessions.allSatisfy { $0.accountID == nil })
         self.settingsSync.watchSettings()
     }
 
@@ -5771,6 +5773,11 @@ extension AppState: SettingsSyncHost {
     func settingsSyncAPI(forAccountID accountID: String) -> (any TasksAPIProtocol)? {
         guard !isDemoMode else { return nil }
         return accountSessions.first { $0.accountID == accountID && !$0.needsSignIn }?.api
+    }
+
+    var settingsSyncAccountIDs: [String] {
+        let usable = accounts.filter { $0.id != GoogleAccount.pendingID && !$0.needsSignIn }
+        return (usable.filter(\.isDefault) + usable.filter { !$0.isDefault }).map(\.id)
     }
 
     /// The accounts that can hold the settings list. The one that already

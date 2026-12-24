@@ -230,6 +230,9 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
         // `--settings-sync`: two accounts, joining the settings another
         // device shares, with one line nobody can read.
         let syncsSettings = !isCapture && !isOffline && arguments.contains("--settings-sync")
+        // `--sync-question`: two accounts on a new device, neither with a
+        // settings list, so it asks about the settings sync.
+        let asksAboutSync = !isCapture && !isOffline && arguments.contains("--sync-question")
         // `--offline-queue` loads the seeded lists, then cuts the fake network
         // and makes three edits, so the queued-changes strip shows; the
         // window's Go Online button replays them with a visible delay.
@@ -267,7 +270,7 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
         // `--view` seeds a saved view across both fake accounts, so it
         // brings the second account with it.
         let seedsView = arguments.contains("--view")
-        let seedsTwoAccounts = (TaskMenuApp.testingAccountCount(arguments: arguments) == 2 || seedsView || syncsSettings)
+        let seedsTwoAccounts = (TaskMenuApp.testingAccountCount(arguments: arguments) == 2 || seedsView || syncsSettings || asksAboutSync)
             && !isCapture
             && !arguments.contains("--signed-out")
             && !arguments.contains("--demo")
@@ -314,6 +317,7 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
             globalHotKeys: CarbonGlobalHotKeyService(),
             systemShortcuts: CarbonSystemShortcuts()
         )
+        if asksAboutSync { state.settingsSync.forgetDecision() }
         if let queueAPI, let queueNetwork {
             testingWindowNetworkToggle = TestingWindowNetworkToggle(api: queueAPI, monitor: queueNetwork)
         }

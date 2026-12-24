@@ -42,6 +42,33 @@ final class SettingsSyncRowTests: XCTestCase {
         XCTAssertFalse(appState.settingsSync.isOn)
     }
 
+    func testANewDeviceIsAskedOnceInTheWindow() async throws {
+        let cloud = SettingsCloud()
+        let appState = AppState(
+            authService: GoogleAuthService(keychain: InMemoryKeychainService(), legacyKeychain: nil),
+            api: cloud,
+            userDefaults: userDefaults,
+            dueDateNotificationService: TestDueDateNotificationService(),
+            accountSessions: [GoogleAccountSession(accountID: "100", email: "first@example.com", api: cloud)]
+        )
+        appState.settingsSync.forgetDecision()
+        let controller = TaskPopoverViewController(appState: appState, onRequestClose: {})
+        var questions: [SettingsSyncPresentation.Offer] = []
+        controller.askAboutSettingsSync = {
+            questions.append($0)
+            return true
+        }
+        let window = NSWindow(contentViewController: controller)
+        window.isReleasedWhenClosed = false
+        window.orderFront(nil)
+        defer { window.close() }
+
+        await appState.loadTaskLists()
+        for _ in 0..<200 where !appState.settingsSync.isOn { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(questions.count, 1)
+        XCTAssertEqual(appState.settingsSync.accountID, "100")
+    }
+
     private func flip(_ state: NSControl.StateValue, in view: NSView) throws {
         let toggle = try XCTUnwrap(all(NSSwitch.self, in: view).first {
             $0.accessibilityLabel() == "Sync settings between devices"

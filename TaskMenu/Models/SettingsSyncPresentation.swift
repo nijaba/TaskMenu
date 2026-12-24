@@ -9,6 +9,26 @@ enum SettingsSyncPresentation {
         Each device keeps the settings it has.
         """
 
+    /// The one-time question on a new device.
+    struct Offer: Equatable {
+        let title = "Keep your settings the same on all your devices?"
+        let message: String
+        let acceptTitle = "Sync Settings"
+        let declineTitle = "Not Now"
+    }
+
+    /// Nil when there is nothing to ask.
+    static func offer(in state: AppState) -> Offer? {
+        let accountIDs = state.settingsSync.offeredAccountIDs
+        guard let account = state.accounts.first(where: { $0.id == accountIDs.first }) else { return nil }
+        let place = accountIDs.count > 1 ? "\(account.displayName)\u{2019}s Google Tasks" : "your Google Tasks"
+        return Offer(message: """
+            TaskMenu can share your saved views, account names and settings through a list named \
+            \u{201C}\(SettingsSync.listTitle)\u{201D} in \(place). TaskMenu hides that list; Google\u{2019}s own \
+            apps show it. You can change this in Settings.
+            """)
+    }
+
     static func status(of sync: SettingsSync) -> String {
         guard let record = sync.record else {
             return sync.note ?? """

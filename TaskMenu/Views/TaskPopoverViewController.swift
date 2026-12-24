@@ -49,6 +49,12 @@ final class TaskPopoverViewController: NSViewController {
     /// here, because an `NSAlert` would wait for a click.
     var askAboutConflict: @MainActor (PendingEditPresentation.ConflictAlert) -> Bool? =
         TaskPopoverViewController.runConflictAlert
+    /// Asks a new device's one question about the settings sync: whether to
+    /// turn it on. Tests answer here too.
+    var askAboutSettingsSync: @MainActor (SettingsSyncPresentation.Offer) -> Bool =
+        TaskPopoverViewController.runSettingsSyncAlert
+    /// The popover and the window are both this class: only one may ask.
+    private static var isAskingAboutSettingsSync = false
     private var signInButton: NSButton?
     private var signInErrorLabel: NSTextField?
     private let appStateObserver = TaskMenuAppStateObserver()
@@ -174,6 +180,7 @@ final class TaskPopoverViewController: NSViewController {
         super.viewDidAppear()
         MenuBarWindowChrome.applyLiquidGlassSupport(to: view.window)
         installPaneClickMonitor()
+        askAboutSettingsSyncIfNeeded()
     }
 
     override func viewDidDisappear() {
@@ -1112,9 +1119,37 @@ final class TaskPopoverViewController: NSViewController {
             _ = appState.pendingEditSyncProgress
             _ = appState.pendingEditConflicts.count
             _ = appState.pendingSignOut
+            _ = appState.settingsSync.offeredAccountIDs
         } onChange: { [weak self] in
             self?.renderIfNeeded()
+            self?.askAboutSettingsSyncIfNeeded()
         }
+    }
+
+    /// Once the tasks are on screen; otherwise when they next are.
+    private func askAboutSettingsSyncIfNeeded() {
+        guard !appState.settingsSync.offeredAccountIDs.isEmpty, view.window?.isVisible == true else { return }
+        // Not in a task: the app goes on working behind the alert.
+        RunLoop.main.perform { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, !Self.isAskingAboutSettingsSync, self.view.window?.isVisible == true,
+                      let offer = SettingsSyncPresentation.offer(in: self.appState)
+                else { return }
+                Self.isAskingAboutSettingsSync = true
+                defer { Self.isAskingAboutSettingsSync = false }
+                self.appState.settingsSync.answerOffer(syncing: self.askAboutSettingsSync(offer))
+            }
+        }
+    }
+
+    private static func runSettingsSyncAlert(_ offer: SettingsSyncPresentation.Offer) -> Bool {
+        let alert = NSAlert()
+        alert.messageText = offer.title
+        alert.informativeText = offer.message
+        alert.addButton(withTitle: offer.acceptTitle)
+        alert.addButton(withTitle: offer.declineTitle)
+        NSApp.activate(ignoringOtherApps: true)
+        return alert.runModal() == .alertFirstButtonReturn
     }
 
     @objc private func signIn() {

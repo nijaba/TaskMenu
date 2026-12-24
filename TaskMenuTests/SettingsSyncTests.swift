@@ -201,7 +201,13 @@ private final class Device: SettingsSyncHost {
 
     var currentAppSettings: AppSettings { settings }
 
-    func settingsSyncAPI(forAccountID accountID: String) -> (any TasksAPIProtocol)? { hasAccount ? cloud : nil }
+    /// Accounts with a cloud of their own; any other uses `cloud`.
+    var otherAccounts: [String: SettingsCloud] = [:]
+    var settingsSyncAccountIDs = ["100"]
+
+    func settingsSyncAPI(forAccountID accountID: String) -> (any TasksAPIProtocol)? {
+        hasAccount ? otherAccounts[accountID] ?? cloud : nil
+    }
 
     func applyAppSettings(_ new: AppSettings) {
         appliedCount += 1
@@ -709,6 +715,124 @@ final class SettingsSyncTests: XCTestCase {
         XCTAssertFalse(mac.sync.isOn)
         XCTAssertFalse(mac.sync.isSyncing)
         XCTAssertNil(mac.sync.record)
+    }
+
+    // MARK: A new device
+
+    func testANewDeviceJoinsTheListByItself() async {
+        mac.save(view("Week"))
+        await mac.turnOn()
+        other.sync.launched(onNewDevice: true)
+        await other.sync.decideIfNew()
+        XCTAssertEqual(other.sync.accountID, "100")
+        await other.sync.sync()
+        XCTAssertEqual(other.viewNames, ["Week"])
+        XCTAssertEqual(other.sync.offeredAccountIDs, [])
+    }
+
+    func testADeviceInUseBeforeStaysOff() async {
+        await mac.turnOn()
+        other.sync.launched(onNewDevice: false)
+        // Later launches change nothing.
+        other.sync.launched(onNewDevice: true)
+        await other.sync.decideIfNew()
+        XCTAssertFalse(other.sync.isOn)
+        XCTAssertEqual(other.sync.offeredAccountIDs, [])
+    }
+
+    func testANewDeviceAsksOnceWhenThereIsNoList() async {
+        mac.sync.launched(onNewDevice: true)
+        await mac.sync.decideIfNew()
+        XCTAssertEqual(mac.sync.offeredAccountIDs, ["100"])
+        XCTAssertFalse(mac.sync.isOn)
+        var writes = await cloud.writes
+        XCTAssertEqual(writes, [], "Nothing is made before the answer")
+
+        mac.sync.answerOffer(syncing: false)
+        await mac.sync.decideIfNew()
+        XCTAssertFalse(mac.sync.isOn)
+        XCTAssertEqual(mac.sync.offeredAccountIDs, [])
+
+        other.sync.launched(onNewDevice: true)
+        await other.sync.decideIfNew()
+        other.sync.answerOffer(syncing: true)
+        await other.sync.sync()
+        XCTAssertEqual(other.sync.offeredAccountIDs, [])
+        writes = await cloud.writes
+        XCTAssertEqual(writes.first, "createList")
+        // Declined stays declined, also now that a list exists.
+        await mac.sync.decideIfNew()
+        XCTAssertFalse(mac.sync.isOn)
+    }
+
+    func testTurnedOffOnANewDeviceStaysOff() async {
+        await mac.turnOn()
+        other.sync.launched(onNewDevice: true)
+        await other.sync.decideIfNew()
+        other.sync.turnOff()
+        await other.sync.decideIfNew()
+        XCTAssertFalse(other.sync.isOn)
+    }
+
+    func testANewDeviceWaitsUntilEveryAccountAnswered() async {
+        let second = SettingsCloud()
+        await second.addList("z-settings", title: SettingsSync.listTitle)
+        await second.setOffline(true)
+        mac.otherAccounts = ["200": second]
+        mac.settingsSyncAccountIDs = ["100", "200"]
+        mac.sync.launched(onNewDevice: true)
+        await mac.sync.decideIfNew()
+        XCTAssertFalse(mac.sync.isOn)
+        XCTAssertEqual(mac.sync.offeredAccountIDs, [])
+
+        await second.setOffline(false)
+        await mac.sync.decideIfNew()
+        XCTAssertEqual(mac.sync.accountID, "200")
+    }
+
+    func testOfTwoListsANewDeviceTakesTheDefaultAccounts() async {
+        let second = SettingsCloud()
+        for cloud in [cloud!, second] { await cloud.addList("z-settings", title: SettingsSync.listTitle) }
+        mac.otherAccounts = ["200": second]
+        mac.settingsSyncAccountIDs = ["200", "100"]
+        mac.sync.launched(onNewDevice: true)
+        await mac.sync.decideIfNew()
+        XCTAssertEqual(mac.sync.accountID, "200")
+    }
+
+    func testAnAccountAddedDuringTheQuestionBringsItsList() async {
+        mac.sync.launched(onNewDevice: true)
+        await mac.sync.decideIfNew()
+        XCTAssertEqual(mac.sync.offeredAccountIDs, ["100"])
+        let second = SettingsCloud()
+        await second.addList("z-settings", title: SettingsSync.listTitle)
+        mac.otherAccounts = ["200": second]
+        mac.settingsSyncAccountIDs = ["100", "200"]
+        await mac.sync.decideIfNew()
+        XCTAssertEqual(mac.sync.accountID, "200")
+        XCTAssertEqual(mac.sync.offeredAccountIDs, [])
+    }
+
+    func testTheAppStaysOffWhereItWasSignedInAndAsksAfterAFirstSignIn() async {
+        let defaults = makeDefaults()
+        let upgraded = makeApp(defaults)
+        await upgraded.loadTaskLists()
+        await upgraded.settingsSync.decideIfNew()
+        XCTAssertNil(SettingsSyncPresentation.offer(in: upgraded))
+
+        let newDefaults = makeDefaults()
+        _ = AppState(
+            authService: GoogleAuthService(keychain: InMemoryKeychainService(), legacyKeychain: nil),
+            api: cloud, userDefaults: newDefaults,
+            dueDateNotificationService: TestDueDateNotificationService()
+        )
+        // Signed in since: the first launch is what counts.
+        let app = makeApp(newDefaults)
+        await app.loadTaskLists()
+        await wait { SettingsSyncPresentation.offer(in: app) != nil }
+        XCTAssertTrue(SettingsSyncPresentation.offer(in: app)?.message.contains("TaskMenu settings") == true)
+        app.settingsSync.answerOffer(syncing: false)
+        XCTAssertNil(SettingsSyncPresentation.offer(in: makeApp(newDefaults)))
     }
 
     // MARK: The running app
