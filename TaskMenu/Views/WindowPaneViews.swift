@@ -399,6 +399,11 @@ final class WindowEditorPaneViewController: NSViewController {
         detail?.saveIfEdited()
     }
 
+    /// Saves and closes the open task, before its list pane changes list.
+    func closeEditor() {
+        removeDetail(saving: true)
+    }
+
     private func removeDetail(saving: Bool) {
         guard let detail else { return }
         if saving { detail.saveIfEdited() }

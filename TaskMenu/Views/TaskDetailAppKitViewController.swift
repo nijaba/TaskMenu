@@ -163,6 +163,10 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         subtaskRowHeight * TaskDetailViewMetrics.maxVisibleSubtaskRows
     }
 
+    /// The list the task was opened from: a save as the pane changes to
+    /// another list still goes there.
+    private let openedListID: String?
+
     /// Saves typed changes without leaving; used when the editor beside the
     /// list switches to another task or goes away. Does nothing when the
     /// title, notes, due day and deadline are unchanged.
@@ -185,15 +189,17 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         let changesDeadline = changesDeadline
         let unsavedFrom = originalDeadline
         originalDeadline = deadlineField.date
-        Task { [appState, pane] in
-            let outcome = await appState.updateTask(edited, changesDeadline: changesDeadline, in: pane)
+        Task { [appState, pane, openedListID] in
+            let outcome = await appState.updateTask(
+                edited, changesDeadline: changesDeadline, in: pane, openedInListID: openedListID
+            )
             guard outcome == .deadlineRefused else { return }
             self.originalDeadline = unsavedFrom
             // Nothing is left to come back to: save the rest of the edit
             // without the deadline. The error strip says why it is missing.
             var rest = edited
             rest.deadline = original.deadline
-            await appState.updateTask(rest, in: pane)
+            await appState.updateTask(rest, in: pane, openedInListID: openedListID)
         }
     }
 
@@ -211,6 +217,7 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         self.appState = appState
         self.pane = pane ?? appState.primaryPane
         self.task = task
+        self.openedListID = appState.listID(ofTaskID: task.id, in: self.pane)
         self.dueDateField = TaskDetailDateField(date: task.dueDate, calendarLabel: "Choose a due date")
         self.deadlineField = TaskDetailDateField(date: task.deadlineDate, calendarLabel: "Choose a deadline")
         self.originalDeadline = task.deadlineDate
@@ -296,6 +303,11 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
             return
         }
         onDismiss()
+    }
+
+    /// Asks before Delete Task; the default shows a sheet. Replaced in tests.
+    lazy var confirmDeletion: TaskDeleteConfirmation.Ask = { [weak self] tasks, completion in
+        TaskDeleteConfirmation.ask(about: tasks, in: self?.view.window, completion: completion)
     }
 
     /// Opens a link clicked in the notes. Tests replace it to record URLs.
@@ -1416,13 +1428,22 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         }
     }
 
-    /// Internal so tests can delete without clicking Delete.
+    /// Internal so tests can delete without clicking Delete. Asks first;
+    /// after Cancel the editor stays, with what was typed.
     @objc func deleteTask() {
+        guard !isClosing else { return }
         let task = task
-        isClosing = true
-        Task { [appState, pane, onDismiss] in
-            await appState.deleteTask(task, in: pane)
-            onDismiss()
+        var named = task
+        if !titleField.stringValue.isEmpty {
+            named.title = titleField.stringValue
+        }
+        confirmDeletion([named]) { [weak self] confirmed in
+            guard let self, confirmed, !isClosing else { return }
+            isClosing = true
+            Task { [appState, pane, onDismiss] in
+                await appState.deleteTask(task, in: pane)
+                onDismiss()
+            }
         }
     }
 

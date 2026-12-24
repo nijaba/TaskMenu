@@ -118,6 +118,8 @@ final class TaskWindowController: NSWindowController {
         updateFrontWindowObservation()
     }
 
+    var isShown: Bool { window?.isVisible == true }
+
     /// The global shortcut: hides the window when it is in front and
     /// focused, otherwise brings it forward.
     func hide() {
@@ -230,6 +232,14 @@ extension TaskWindowController {
         let top = min(max(current.maxY, visibleFrame.minY + height), visibleFrame.maxY)
         let x = min(max(current.minX, visibleFrame.minX), visibleFrame.maxX - width)
         return NSRect(x: x, y: top - height, width: width, height: height)
+    }
+}
+
+extension TaskWindowController: ReminderTaskPresenting {
+    func presentForReminder() { show() }
+
+    func openTask(_ taskID: String, inList listID: String) async {
+        await taskViewController.openTask(taskID, inList: listID)
     }
 }
 

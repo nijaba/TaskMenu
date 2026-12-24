@@ -1,6 +1,7 @@
 import AppKit
 import CoreServices
 import ServiceManagement
+import UserNotifications
 
 enum TaskMenuUIMode: Equatable {
     case menuBar
@@ -190,6 +191,8 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
             globalHotKeys: CarbonGlobalHotKeyService(),
             systemShortcuts: CarbonSystemShortcuts()
         )
+        // A due task reminds from any list, not only the ones opened.
+        state.remindsAboutEveryList = true
         #if DEBUG
         // Before the first load, so no request reaches Google.
         if AppState.forcesOfflineAtLaunch(arguments: CommandLine.arguments) {
@@ -512,6 +515,25 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
         routeDeepLink(url)
     }
 
+    /// Clicked due-date reminders. The notification center holds it weakly.
+    private lazy var reminderClickDelegate = ReminderClickDelegate { [weak self] identifier in
+        self?.openReminder(identifier)
+    }
+
+    private func openReminder(_ identifier: String) {
+        guard let statusBarController else { return }
+        let window = taskWindowController.flatMap { $0.isShown ? $0 : nil }
+        let presenter: any ReminderTaskPresenting = window ?? statusBarController
+        Task { @MainActor [appState] in
+            await ReminderClickRouter.route(
+                identifier: identifier,
+                activate: { NSApp.activate(ignoringOtherApps: true) },
+                appState: appState,
+                presenter: presenter
+            )
+        }
+    }
+
     private func routeDeepLink(_ url: URL) {
         guard let statusBarController else { return }
         let appState = appState
@@ -581,6 +603,8 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
             statusBarController = StatusBarController(appState: appState) { [weak self] in
                 self?.showTaskWindow()
             }
+            // Before launching ends, or a click that launched the app is lost.
+            UNUserNotificationCenter.current().delegate = reminderClickDelegate
             appState.activateGlobalShortcut { [weak self] in
                 self?.toggleTaskWindow()
             }
