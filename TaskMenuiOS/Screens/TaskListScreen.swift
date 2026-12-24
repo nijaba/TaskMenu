@@ -10,6 +10,9 @@ struct TaskListScreen: View {
     /// Keeps the button at the bottom off a divider below it.
     var bottomGap: CGFloat = 0
     @AppStorage("showsCompletedTasks") private var listsShowCompleted = true
+    /// Whether the section with the completed tasks is open. As on the Mac it
+    /// starts folded.
+    @AppStorage("expandsCompletedTasks") private var expandsCompleted = false
     @State private var addsTask = false
     @State private var taskToDelete: TaskItem?
     /// The rows as just dropped, for one update. The list shows that order by
@@ -22,26 +25,36 @@ struct TaskListScreen: View {
         let view = state.shownView
         let held = tickPause.rows(for: TickPause.Shown(state: state, showsCompleted: showsCompleted))
         let rows = held ?? TaskRows(state: state, showsCompleted: showsCompleted)
+        // A search shows every match.
+        let active = state.isSearching ? rows.active : rows.active(folding: state.collapsedTaskIDs)
+        let parentIDs = state.isSearching ? [] : rows.parentIDs
+        let mixesAccounts = (rows.active + rows.completed).contains { $0.account != nil }
         List(selection: $selectedTaskID) {
-            Section {
-                ForEach(droppedRows ?? rows.active, id: \.task.id) { row($0) }
-                    .onMove(perform: canDrag ? { move(rows.active, from: $0, to: $1, isHeld: held != nil) } : nil)
-            } header: {
-                header.textCase(nil)
+            header
+            ForEach(droppedRows ?? active, id: \.task.id) {
+                row($0, isParent: parentIDs.contains($0.task.id), mixesAccounts: mixesAccounts)
             }
+                .onMove(perform: canDrag ? { move(active, from: $0, to: $1, isHeld: held != nil) } : nil)
             if !rows.completed.isEmpty {
-                Section("Completed · \(rows.completed.count)") {
-                    ForEach(rows.completed, id: \.task.id) { row($0) }
+                completedHeader(count: rows.completed.count)
+                if expandsCompleted || state.isSearching {
+                    ForEach(rows.completed, id: \.task.id) {
+                        row($0, isParent: false, mixesAccounts: mixesAccounts)
+                    }
                 }
             }
         }
-        // A middle column is plain by default.
-        .listStyle(.insetGrouped)
+        // One flat list without lines between the tasks, as on the Mac.
+        .listStyle(.plain)
+        .environment(\.defaultMinListRowHeight, 40)
+        .contentMargins(.top, 0, for: .scrollContent)
         .onChange(of: droppedRows?.map(\.task.id)) { withAnimation { droppedRows = nil } }
         .overlay { if rows.isEmpty { emptyState } }
         .refreshable { await state.refreshShownList() }
         .searchable(text: $state.searchText, prompt: view == nil ? "Search this list" : "Search this view")
         .navigationTitle(state.paneTitle(state.primaryPane))
+        .navigationBarTitleDisplayMode(.inline)
+        .barSubtitle(subtitle)
         .toolbar {
             if let showLists {
                 ToolbarItem(placement: .topBarLeading) {
@@ -90,45 +103,93 @@ struct TaskListScreen: View {
         tickPause.toggle(task, in: state, showsCompleted: showsCompleted)
     }
 
+    /// Under the title: a view's lists, or whose list this is where that is
+    /// not clear.
+    private var subtitle: String? {
+        if let summary = state.viewSummary { return summary }
+        guard state.hasMultipleAccounts else { return nil }
+        return state.paneAccount(state.primaryPane)?.displayName
+    }
+
     @ViewBuilder
     private var header: some View {
-        if let summary = state.viewSummary {
+        // Bars have room for a second line only from iOS 26 on.
+        let line = if #available(iOS 26, *) { String?.none } else { subtitle }
+        let note = state.shownView == nil ? nil : state.viewResolution(in: state.primaryPane)?.note
+        if line != nil || note != nil {
             VStack(alignment: .leading, spacing: 2) {
-                Text(summary)
-                if let note = state.viewResolution(in: state.primaryPane)?.note {
-                    Text(note).font(.footnote).foregroundStyle(.secondary)
-                }
+                if let line { Text(line) }
+                if let note { Text(note) }
             }
-        } else if let account = state.paneAccount(state.primaryPane) ?? state.accounts.first {
-            Text(account.displayName)
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+            .listRowSeparator(.hidden)
+            .selectionDisabled()
+            .moveDisabled(true)
         }
+    }
+
+    private func completedHeader(count: Int) -> some View {
+        let isOpen = expandsCompleted || state.isSearching
+        return Button { withAnimation { expandsCompleted.toggle() } } label: {
+            HStack(spacing: 4) {
+                FoldChevron(isFolded: !isOpen)
+                Text("Completed · \(count)").font(.subheadline)
+                Spacer(minLength: 0)
+            }
+            .foregroundStyle(.secondary)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .disabled(state.isSearching)
+        .accessibilityValue(isOpen ? "Expanded" : "Collapsed")
+        .listRowInsets(TaskRowMetrics.insets)
+        .listRowSeparator(.hidden)
+        .listRowBackground(Color.clear.overlay(alignment: .top) { Divider() })
+        .selectionDisabled()
     }
 
     // MARK: - Rows
 
-    private func row(_ entry: TaskListTaskEntry) -> some View {
+    private func row(_ entry: TaskListTaskEntry, isParent: Bool, mixesAccounts: Bool) -> some View {
         let task = entry.task
-        return HStack(alignment: .firstTextBaseline, spacing: 12) {
-            TaskCheckbox(task: task) { toggle(task) }
+        return HStack(alignment: .firstTextBaseline, spacing: 9) {
+            FoldButton(isFolded: isParent ? state.collapsedTaskIDs.contains(task.id) : nil, title: task.title) {
+                withAnimation { state.toggleCollapsed(task.id) }
+            }
+            .padding(.trailing, -5)
+            // Whose task this is, in a view that mixes accounts. Subtasks keep
+            // the room, to stay indented under their parent.
+            if mixesAccounts {
+                Group {
+                    if let account = entry.account { AccountIconImage(account: account) } else { Color.clear.frame(height: 1) }
+                }
+                .font(.footnote)
+                .frame(width: 16)
+                .padding(.trailing, -5)
+            }
+            TaskCheckbox(task: task, isSubtask: entry.indentLevel > 0) { toggle(task) }
             TaskRowText(
                 task: task,
                 showsNotes: state.notesPreviewEnabled,
                 formatsNotes: state.markdownNotesEnabled,
                 isPending: state.isPending(taskID: task.id),
-                listTag: entry.listTag,
-                account: entry.account
+                listTag: entry.listTag
             )
         }
-        .padding(.leading, CGFloat(entry.indentLevel) * 28)
+        .padding(.leading, CGFloat(entry.indentLevel) * TaskRowMetrics.indent)
+        .listRowInsets(TaskRowMetrics.insets)
+        .listRowSeparator(.hidden)
         .moveDisabled(task.isCompleted)
-        .swipeActions(edge: .leading) {
+        // Neither swipe does anything until its button is tapped.
+        .swipeActions(edge: .leading, allowsFullSwipe: false) {
             Button(task.isCompleted ? "Not Done" : "Done", systemImage: task.isCompleted ? "circle" : "checkmark") {
                 toggle(task)
             }
             .tint(.accentColor)
         }
-        // Not a full swipe, and no destructive role: that would take the row
-        // away before the question is answered.
+        // No destructive role: that would take the row away before the question
+        // is answered.
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
             Button("Delete", systemImage: "trash") { taskToDelete = task }.tint(.red)
         }

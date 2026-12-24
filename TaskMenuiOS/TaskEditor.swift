@@ -10,11 +10,13 @@ final class TaskEditor {
     var title: String
     var notes: String
     var dueDate: Date?
+    var deadline: Date?
     /// The task the fields were last in step with.
     private(set) var original: TaskItem
     /// `original`'s due date as put in `dueDate`. A due date is a day, so
     /// after a change of time zone the same one reads as another moment.
     private var originalDueDate: Date?
+    private var originalDeadline: Date?
 
     init(task: TaskItem, listID: String) {
         self.listID = listID
@@ -23,6 +25,8 @@ final class TaskEditor {
         notes = task.notes ?? ""
         dueDate = task.dueDate
         originalDueDate = task.dueDate
+        deadline = task.deadlineDate
+        originalDeadline = task.deadlineDate
     }
 
     var hasNotes: Bool { notes.contains { !$0.isWhitespace } }
@@ -38,6 +42,10 @@ final class TaskEditor {
             dueDate = task.dueDate
             originalDueDate = task.dueDate
         }
+        if deadline == originalDeadline {
+            deadline = task.deadlineDate
+            originalDeadline = task.deadlineDate
+        }
         original = task
     }
 
@@ -48,6 +56,7 @@ final class TaskEditor {
         if !trimmedTitle.isEmpty, trimmedTitle != original.title { result.title = trimmedTitle }
         if notes != original.notes ?? "" { result.notes = notes.isEmpty ? nil : notes }
         if dueDate != originalDueDate { result.dueDate = dueDate }
+        if TaskDetailDeadline.isChanged(from: originalDeadline, to: deadline) { result.deadlineDate = deadline }
         return PendingEditQueue.hasSameFields(result, task) ? nil : result
     }
 
@@ -59,6 +68,7 @@ final class TaskEditor {
         state.saveEdit(before: live ?? original, after: updated, listID: listID)
         original = updated
         originalDueDate = dueDate
+        originalDeadline = deadline
     }
 
     /// Ticks or unticks the checklist box at `location` in the notes, and saves.

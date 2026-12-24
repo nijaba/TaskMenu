@@ -64,6 +64,7 @@ struct SettingsScreen: View {
                     Text("TaskMenu \(state.currentAppVersionDisplay)")
                 }
             }
+            .compactTop()
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
             .sheet(isPresented: $importsSettings) {
@@ -252,6 +253,7 @@ struct AccountScreen: View {
                 }
             }
         }
+        .compactTop()
         .navigationTitle(state.accounts.first { $0.id == accountID }?.displayName ?? "Account")
         .navigationBarTitleDisplayMode(.inline)
     }

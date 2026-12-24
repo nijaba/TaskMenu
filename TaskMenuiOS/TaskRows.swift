@@ -34,6 +34,14 @@ struct TaskRows {
             )
         }
     }
+
+    /// Open tasks with rows of their own below them, which can be folded.
+    var parentIDs: Set<String> { Set(active.filter { $0.indentLevel > 0 }.compactMap(\.task.parent)) }
+
+    /// The open tasks without the subtasks of folded ones.
+    func active(folding ids: Set<String>) -> [TaskListTaskEntry] {
+        active.filter { entry in entry.indentLevel == 0 || !(entry.task.parent.map(ids.contains) ?? false) }
+    }
 }
 
 /// What a task list without rows says.
@@ -60,26 +68,6 @@ enum EmptyTaskList: Equatable {
         }
         if listIDs.contains(where: { state.cachedTasks(forListID: $0) == nil }) { return .notLoaded }
         return state.isSearching ? .noSearchResults : .noTasks
-    }
-}
-
-/// How a due date reads under a task.
-struct DueLabel: Equatable {
-    enum Tone { case overdue, today, normal }
-
-    var text: String
-    var tone: Tone
-
-    init?(task: TaskItem, now: Date = Date(), calendar: Calendar = .current) {
-        guard let due = task.dueDate(in: calendar) else { return nil }
-        text = DateFormatting.relativeString(from: due, relativeTo: now, calendar: calendar)
-        if task.isCompleted {
-            tone = .normal
-        } else if calendar.isDate(due, inSameDayAs: now) {
-            tone = .today
-        } else {
-            tone = due < now ? .overdue : .normal
-        }
     }
 }
 

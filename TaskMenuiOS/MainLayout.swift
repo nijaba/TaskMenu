@@ -65,6 +65,12 @@ final class LayoutHold {
 }
 
 extension View {
+    /// A list or form that starts right under the bar, with its sections close
+    /// together.
+    func compactTop() -> some View {
+        contentMargins(.top, 4, for: .scrollContent).listSectionSpacing(.compact)
+    }
+
     /// Keeps the layout as it is while this screen shows a sheet or a question.
     func holdsLayout(while isPresenting: Bool) -> some View {
         modifier(HoldsLayout(isPresenting: isPresenting))
