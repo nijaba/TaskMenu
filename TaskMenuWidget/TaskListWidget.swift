@@ -17,12 +17,36 @@ struct TaskListWidget: Widget {
         .configurationDisplayName("TaskMenu")
         #if os(macOS)
         .description("View and complete a Google Tasks list from your desktop.")
-        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
+        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge] + WidgetFamily.extraLargeFamilies)
         #else
         .description("See and complete the tasks of a Google Tasks list or a saved view.")
-        .supportedFamilies([
-            .systemSmall, .systemMedium, .systemLarge, .accessoryInline, .accessoryCircular, .accessoryRectangular,
-        ])
+        .supportedFamilies(
+            [.systemSmall, .systemMedium, .systemLarge] + WidgetFamily.extraLargeFamilies
+                + [.accessoryInline, .accessoryCircular, .accessoryRectangular]
+        )
         #endif
+    }
+}
+
+extension WidgetFamily {
+    /// The Extra Large sizes this system has: the wide one on iPad and Mac,
+    /// and from iOS 27 and macOS 27 the tall one on iPhone and Mac.
+    static var extraLargeFamilies: [WidgetFamily] {
+        #if compiler(>=6.4)
+        if #available(iOS 27.0, macOS 27.0, *) {
+            return [.systemExtraLarge, .systemExtraLargePortrait]
+        }
+        #endif
+        return [.systemExtraLarge]
+    }
+
+    /// The tall Extra Large, which older SDKs do not have on iOS and macOS.
+    var isExtraLargePortrait: Bool {
+        #if compiler(>=6.4)
+        if #available(iOS 27.0, macOS 27.0, *) {
+            return self == .systemExtraLargePortrait
+        }
+        #endif
+        return false
     }
 }

@@ -171,26 +171,31 @@ struct TaskWidgetSourceEntityQuery: EntityQuery {
     }
 
     func suggestedEntities() async throws -> IntentItemCollection<TaskWidgetSourceEntity> {
+        IntentItemCollection(sections: sections(of: TaskWidgetSourceEntity.init))
+    }
+
+    /// The menu's sections, with each entry as `item` makes it.
+    fileprivate func sections<Item: AppEntity>(of item: (TaskWidgetSourceCatalogEntry) -> Item) -> [IntentItemSection<Item>] {
         let accounts = accounts
         let entries = TaskWidgetSourceCatalog.entries(
             in: store.read(), accountOrder: accounts.map(\.id), defaultAccountID: defaultAccountID
         )
-        var sections: [IntentItemSection<TaskWidgetSourceEntity>] = []
-        var current: (section: TaskWidgetSourceCatalogEntry.Section, items: [TaskWidgetSourceEntity])?
+        var sections: [IntentItemSection<Item>] = []
+        var current: (section: TaskWidgetSourceCatalogEntry.Section, items: [Item])?
         func close() {
             guard let current else { return }
             sections.append(IntentItemSection(title(for: current.section, accounts: accounts), items: current.items))
         }
         for entry in entries {
             if current?.section == entry.section {
-                current?.items.append(TaskWidgetSourceEntity(entry))
+                current?.items.append(item(entry))
             } else {
                 close()
-                current = (entry.section, [TaskWidgetSourceEntity(entry)])
+                current = (entry.section, [item(entry)])
             }
         }
         close()
-        return IntentItemCollection(sections: sections)
+        return sections
     }
 
     func defaultResult() async -> TaskWidgetSourceEntity? {
@@ -212,6 +217,54 @@ struct TaskWidgetSourceEntityQuery: EntityQuery {
             let email = accounts.first { $0.id == accountID }?.email
             return "\(email ?? "Lists")"
         }
+    }
+}
+
+/// One choice of the wide Extra Large widget's "Second List" menu: "None",
+/// or what the Show menu offers. Its own type, because the default comes
+/// from an entity's query: Show starts on a list, this starts on None.
+struct TaskWidgetSecondSourceEntity: AppEntity {
+    let id: String
+    let title: String
+
+    /// One list fills both columns. No `TaskWidgetSource` identifier.
+    static let none = TaskWidgetSecondSourceEntity(id: "none", title: "None")
+
+    static let typeDisplayRepresentation: TypeDisplayRepresentation = "Second View or List"
+    static let defaultQuery = TaskWidgetSecondSourceEntityQuery()
+
+    var displayRepresentation: DisplayRepresentation {
+        DisplayRepresentation(title: "\(title)")
+    }
+
+    init(id: String, title: String) {
+        self.id = id
+        self.title = title
+    }
+
+    init(_ entry: TaskWidgetSourceCatalogEntry) {
+        self.init(id: entry.id, title: entry.title)
+    }
+}
+
+struct TaskWidgetSecondSourceEntityQuery: EntityQuery {
+    init() {}
+
+    func entities(for identifiers: [TaskWidgetSecondSourceEntity.ID]) async throws -> [TaskWidgetSecondSourceEntity] {
+        let sources = try await TaskWidgetSourceEntityQuery().entities(for: identifiers)
+        return identifiers.compactMap { id in
+            if id == TaskWidgetSecondSourceEntity.none.id { return TaskWidgetSecondSourceEntity.none }
+            return sources.first { $0.id == id }.map { TaskWidgetSecondSourceEntity(id: $0.id, title: $0.title) }
+        }
+    }
+
+    func suggestedEntities() async throws -> IntentItemCollection<TaskWidgetSecondSourceEntity> {
+        IntentItemCollection(sections: [IntentItemSection(items: [TaskWidgetSecondSourceEntity.none])]
+            + TaskWidgetSourceEntityQuery().sections(of: TaskWidgetSecondSourceEntity.init))
+    }
+
+    func defaultResult() async -> TaskWidgetSecondSourceEntity? {
+        TaskWidgetSecondSourceEntity.none
     }
 }
 
@@ -265,6 +318,11 @@ struct TaskListWidgetConfigurationIntent: WidgetConfigurationIntent {
     @Parameter(title: "Show")
     var show: TaskWidgetSourceEntity?
 
+    /// The list or view beside it in the wide Extra Large size; None (or
+    /// `nil`, before it was ever set) lets one list fill both columns.
+    @Parameter(title: "Second List")
+    var second: TaskWidgetSecondSourceEntity?
+
     /// Older widgets' choice, hidden from the settings now that "Show"
     /// replaces it; `nil` for widgets added before accounts could be
     /// chosen: they follow their list's account (`TaskWidgetAccounts.resolve`).
@@ -286,14 +344,38 @@ struct TaskListWidgetConfigurationIntent: WidgetConfigurationIntent {
     /// into the extension's metadata at build time and drops any other
     /// expression, which leaves Edit Widget saying "Unable to Load"
     /// (`TaskWidgetIntentMetadataTests`). It matches
-    /// `TaskWidgetSource.viewIdentifierPrefix`.
+    /// `TaskWidgetSource.viewIdentifierPrefix`; "list:" is the lists' one.
+    /// Only the wide Extra Large asks for a second list. The sort is for
+    /// every list the widget shows, so it is there when either is a list.
     static var parameterSummary: some ParameterSummary {
-        When(\.$show, identifier: .hasPrefix, "view:") {
-            Summary("Show \(\.$show)")
+        When(widgetFamily: .equalTo, .systemExtraLarge) {
+            When(\.$show, identifier: .hasPrefix, "view:") {
+                When(\.$second, identifier: .hasPrefix, "list:") {
+                    Summary("Show \(\.$show)") {
+                        \.$second
+                        \.$sortOrder
+                        \.$sortReversed
+                    }
+                } otherwise: {
+                    Summary("Show \(\.$show)") {
+                        \.$second
+                    }
+                }
+            } otherwise: {
+                Summary("Show \(\.$show)") {
+                    \.$second
+                    \.$sortOrder
+                    \.$sortReversed
+                }
+            }
         } otherwise: {
-            Summary("Show \(\.$show)") {
-                \.$sortOrder
-                \.$sortReversed
+            When(\.$show, identifier: .hasPrefix, "view:") {
+                Summary("Show \(\.$show)")
+            } otherwise: {
+                Summary("Show \(\.$show)") {
+                    \.$sortOrder
+                    \.$sortReversed
+                }
             }
         }
     }
@@ -302,12 +384,14 @@ struct TaskListWidgetConfigurationIntent: WidgetConfigurationIntent {
 
     init(
         show: TaskWidgetSourceEntity? = nil,
+        second: TaskWidgetSecondSourceEntity? = nil,
         account: TaskAccountEntity? = nil,
         list: TaskListEntity?,
         sortOrder: TaskWidgetSortOrderOption = .myOrder,
         sortReversed: Bool = false
     ) {
         self.show = show
+        self.second = second
         self.account = account
         self.list = list
         self.sortOrder = sortOrder

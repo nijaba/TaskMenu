@@ -13,15 +13,21 @@ struct TaskListWidgetProvider: AppIntentTimelineProvider {
     private var store: TaskWidgetSnapshotStore { WidgetServices.store }
     private var keychain: any KeychainServiceProtocol { WidgetServices.keychain }
 
-    static func rowBudget(for family: WidgetFamily) -> Int {
+    /// `isPaired`: the list shares a wide Extra Large widget with another.
+    static func rowBudget(for family: WidgetFamily, isPaired: Bool = false) -> Int {
+        if family.isExtraLargePortrait { return TaskWidgetProjectionConstants.extraLargePortraitRowBudget }
         switch family {
-        case .systemSmall: TaskWidgetProjectionConstants.smallRowBudget
-        case .systemLarge: TaskWidgetProjectionConstants.largeRowBudget
+        case .systemExtraLarge:
+            return isPaired
+                ? TaskWidgetProjectionConstants.extraLargePairedRowBudget
+                : TaskWidgetProjectionConstants.extraLargeRowBudget
+        case .systemSmall: return TaskWidgetProjectionConstants.smallRowBudget
+        case .systemLarge: return TaskWidgetProjectionConstants.largeRowBudget
         #if os(iOS)
         case .accessoryInline, .accessoryCircular, .accessoryRectangular:
-            TaskWidgetProjectionConstants.lockScreenRowBudget
+            return TaskWidgetProjectionConstants.lockScreenRowBudget
         #endif
-        default: TaskWidgetProjectionConstants.mediumRowBudget
+        default: return TaskWidgetProjectionConstants.mediumRowBudget
         }
     }
 
@@ -38,15 +44,26 @@ struct TaskListWidgetProvider: AppIntentTimelineProvider {
         case list(id: String, title: String, configuredAccountID: String?)
     }
 
+    private func choice(identifier: String, title: String) -> Choice? {
+        switch TaskWidgetSource(identifier: identifier) {
+        case .view(let id): .view(id: id, title: title)
+        case .list(let id): .list(id: id, title: title, configuredAccountID: nil)
+        case nil: nil
+        }
+    }
+
     private func choice(for configuration: TaskListWidgetConfigurationIntent) -> Choice? {
-        if let show = configuration.show {
-            switch TaskWidgetSource(identifier: show.id) {
-            case .view(let id): return .view(id: id, title: show.title)
-            case .list(let id): return .list(id: id, title: show.title, configuredAccountID: nil)
-            case nil: break
-            }
+        if let show = configuration.show, let choice = self.choice(identifier: show.id, title: show.title) {
+            return choice
         }
         return configuration.list.map { .list(id: $0.id, title: $0.title, configuredAccountID: configuration.account?.id) }
+    }
+
+    /// The list beside the first: only the wide Extra Large has room for it.
+    /// The choice stays saved while the widget is another size.
+    private func secondChoice(for configuration: TaskListWidgetConfigurationIntent, family: WidgetFamily) -> Choice? {
+        guard family == .systemExtraLarge, let second = configuration.second else { return nil }
+        return choice(identifier: second.id, title: second.title)
     }
 
     /// TaskMenu's accounts in its order.
@@ -66,39 +83,51 @@ struct TaskListWidgetProvider: AppIntentTimelineProvider {
         if context.isPreview {
             return .placeholder(family: context.family)
         }
-        switch choice(for: configuration) {
+        let second = secondChoice(for: configuration, family: context.family)
+        let budget = Self.rowBudget(for: context.family, isPaired: second != nil)
+        return TaskListWidgetEntry(
+            date: Date(),
+            family: context.family,
+            content: savedContent(for: choice(for: configuration), configuration: configuration, rowBudget: budget),
+            secondContent: second.map { savedContent(for: $0, configuration: configuration, rowBudget: budget) }
+        )
+    }
+
+    /// One list's or view's content from the shared snapshot alone.
+    private func savedContent(
+        for choice: Choice?, configuration: TaskListWidgetConfigurationIntent, rowBudget: Int
+    ) -> TaskWidgetEntryContent {
+        switch choice {
         case nil:
-            return Self.unconfiguredEntry(family: context.family, sortOrder: configuration.sortOrder.sortOrder)
+            return Self.unconfiguredContent(sortOrder: configuration.sortOrder.sortOrder)
         case .view(let id, let title):
-            let content = TaskWidgetTimelineLoader.viewContent(
+            return TaskWidgetTimelineLoader.viewContent(
                 viewID: id, viewTitle: title, snapshot: store.read(),
                 accountOrder: accountOrder, defaultAccountID: defaultAccountID,
-                rowBudget: Self.rowBudget(for: context.family)
+                rowBudget: rowBudget
             )
-            return TaskListWidgetEntry(date: Date(), family: context.family, content: content)
         case .list(let listID, let listTitle, let configuredAccountID):
             let snapshot = store.read()
             let resolution = TaskWidgetAccounts.resolve(
                 configuredAccountID: configuredAccountID, listID: listID, snapshot: snapshot, keychain: keychain
             )
             if case .removed = resolution {
-                let content = TaskWidgetTimelineLoader.accountRemovedContent(
+                return TaskWidgetTimelineLoader.accountRemovedContent(
                     listID: listID, listTitle: listTitle, sortOrder: configuration.sortOrder.sortOrder
                 )
-                return TaskListWidgetEntry(date: Date(), family: context.family, content: content)
             }
             var content = TaskWidgetTimelineLoader.cachedContent(
                 listID: listID,
                 listTitle: listTitle,
                 sortOrder: configuration.sortOrder.sortOrder,
                 sortReversed: configuration.sortReversed,
-                rowBudget: Self.rowBudget(for: context.family),
+                rowBudget: rowBudget,
                 snapshot: snapshot
             )
             if case .account(let accountID) = resolution {
                 content.accountLook = snapshot.accountLook(for: accountID)
             }
-            return TaskListWidgetEntry(date: Date(), family: context.family, content: content)
+            return content
         }
     }
 
@@ -107,28 +136,44 @@ struct TaskListWidgetProvider: AppIntentTimelineProvider {
     /// actual scheduling — this is a request, not a guarantee.
     func timeline(for configuration: TaskListWidgetConfigurationIntent, in context: Context) async -> Timeline<TaskListWidgetEntry> {
         let next = TimelineReloadPolicy.after(Date().addingTimeInterval(30 * 60))
-        switch choice(for: configuration) {
+        let second = secondChoice(for: configuration, family: context.family)
+        let budget = Self.rowBudget(for: context.family, isPaired: second != nil)
+        let isOffline = await TaskWidgetNetworkCheck.isOffline()
+        // One after the other: both may need the same account's new token.
+        let content = await liveContent(
+            for: choice(for: configuration), configuration: configuration, rowBudget: budget, isOffline: isOffline
+        )
+        var secondContent: TaskWidgetEntryContent?
+        if let second {
+            secondContent = await liveContent(for: second, configuration: configuration, rowBudget: budget, isOffline: isOffline)
+        }
+        let entry = TaskListWidgetEntry(date: Date(), family: context.family, content: content, secondContent: secondContent)
+        return Timeline(entries: [entry], policy: next)
+    }
+
+    /// One list's or view's content, fresh from Google when it answers.
+    private func liveContent(
+        for choice: Choice?, configuration: TaskListWidgetConfigurationIntent, rowBudget: Int, isOffline: Bool
+    ) async -> TaskWidgetEntryContent {
+        switch choice {
         case nil:
-            let entry = Self.unconfiguredEntry(family: context.family, sortOrder: configuration.sortOrder.sortOrder)
-            return Timeline(entries: [entry], policy: next)
+            return Self.unconfiguredContent(sortOrder: configuration.sortOrder.sortOrder)
         case .view(let id, let title):
-            let content = await TaskWidgetTimelineLoader.loadLiveView(
+            return await TaskWidgetTimelineLoader.loadLiveView(
                 viewID: id, viewTitle: title, store: store, keychain: keychain,
                 accountOrder: accountOrder, defaultAccountID: defaultAccountID, makeAPI: WidgetServices.api,
-                rowBudget: Self.rowBudget(for: context.family),
-                isOffline: await TaskWidgetNetworkCheck.isOffline()
+                rowBudget: rowBudget,
+                isOffline: isOffline
             )
-            return Timeline(entries: [TaskListWidgetEntry(date: Date(), family: context.family, content: content)], policy: next)
         case .list(let listID, let listTitle, let configuredAccountID):
             let accountID: String?
             switch TaskWidgetAccounts.resolve(
                 configuredAccountID: configuredAccountID, listID: listID, snapshot: store.read(), keychain: keychain
             ) {
             case .removed:
-                let content = TaskWidgetTimelineLoader.accountRemovedContent(
+                return TaskWidgetTimelineLoader.accountRemovedContent(
                     listID: listID, listTitle: listTitle, sortOrder: configuration.sortOrder.sortOrder
                 )
-                return Timeline(entries: [TaskListWidgetEntry(date: Date(), family: context.family, content: content)], policy: next)
             case .account(let resolved):
                 accountID = resolved
             case .pending:
@@ -139,15 +184,15 @@ struct TaskListWidgetProvider: AppIntentTimelineProvider {
                 listTitle: listTitle,
                 sortOrder: configuration.sortOrder.sortOrder,
                 sortReversed: configuration.sortReversed,
-                rowBudget: Self.rowBudget(for: context.family),
+                rowBudget: rowBudget,
                 store: store,
                 keychain: keychain,
                 api: WidgetServices.api(accountID: accountID),
                 accountID: accountID,
-                isOffline: await TaskWidgetNetworkCheck.isOffline()
+                isOffline: isOffline
             )
             content.accountLook = store.read().accountLook(for: accountID)
-            return Timeline(entries: [TaskListWidgetEntry(date: Date(), family: context.family, content: content)], policy: next)
+            return content
         }
     }
 
@@ -156,11 +201,7 @@ struct TaskListWidgetProvider: AppIntentTimelineProvider {
     /// all yet) — AppIntents requires the Swift type to be `Optional` for
     /// every dynamic-entity widget configuration parameter regardless of the
     /// product-level "required" selection. Rendered the same as `.noCache`.
-    private static func unconfiguredEntry(family: WidgetFamily, sortOrder: TaskSortOrder) -> TaskListWidgetEntry {
-        TaskListWidgetEntry(
-            date: Date(),
-            family: family,
-            content: TaskWidgetEntryContent(status: .noCache, listID: nil, listTitle: nil, sortOrder: sortOrder, projection: nil)
-        )
+    private static func unconfiguredContent(sortOrder: TaskSortOrder) -> TaskWidgetEntryContent {
+        TaskWidgetEntryContent(status: .noCache, listID: nil, listTitle: nil, sortOrder: sortOrder, projection: nil)
     }
 }

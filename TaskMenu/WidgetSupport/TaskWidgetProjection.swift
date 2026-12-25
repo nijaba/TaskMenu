@@ -7,6 +7,12 @@ enum TaskWidgetProjectionConstants {
     static let smallRowBudget = 3
     static let mediumRowBudget = 6
     static let largeRowBudget = 10
+    /// Extra Large, wide: one list in two columns.
+    static let extraLargeRowBudget = 24
+    /// Each of the two lists side by side in the wide Extra Large.
+    static let extraLargePairedRowBudget = 12
+    /// Extra Large, tall: one long column.
+    static let extraLargePortraitRowBudget = 24
     static let lockScreenRowBudget = 2
 }
 
@@ -50,6 +56,35 @@ struct TaskWidgetProjectedList: Sendable, Equatable {
     let rows: [TaskWidgetProjectedRow]
     /// Count backing the "+N more" affordance. Zero when everything fit.
     let remainderCount: Int
+}
+
+/// Where one list breaks between the two columns of the wide Extra Large
+/// widget. Works from estimated row heights; the view still checks that the
+/// real columns fit, and shows fewer rows when they do not.
+enum TaskWidgetColumns {
+    private static let datedRowHeight = 41
+    private static let undatedRowHeight = 27
+    private static let footerHeight = 23
+    /// What parting a task from its subtasks costs, so it happens only when
+    /// a group is too tall to stay in one column.
+    private static let splitGroupPenalty = 60
+
+    /// How many of `rows` go in the first column: the break that keeps the
+    /// taller column shortest, the first column being the longer one when it
+    /// can. `hasFooter` is whether "+N more" follows the second column.
+    static func firstColumnCount(of rows: [TaskWidgetProjectedRow], hasFooter: Bool) -> Int {
+        guard rows.count > 1 else { return rows.count }
+        let heights = rows.map { $0.dueTreatment == .undated ? undatedRowHeight : datedRowHeight }
+        let total = heights.reduce(0, +) + (hasFooter ? footerHeight : 0)
+        var first = 0
+        var best = (count: rows.count, cost: Int.max)
+        for count in 1..<rows.count {
+            first += heights[count - 1]
+            let cost = max(first, total - first) + (rows[count].isSubtask ? splitGroupPenalty : 0)
+            if cost <= best.cost { best = (count, cost) }
+        }
+        return best.count
+    }
 }
 
 /// Turns a list's minimized, unordered task cache into the rows one widget

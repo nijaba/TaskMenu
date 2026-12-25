@@ -29,6 +29,18 @@ final class TaskWidgetIntentMetadataTests: XCTestCase {
         XCTAssertTrue(json.contains(TaskWidgetSource.viewIdentifierPrefix), "the rule lost its comparison text: \(json)")
     }
 
+    /// Second List is offered by the wide Extra Large size only, and the sort
+    /// options stay for a view beside a list: both rules must be extracted.
+    func testTheSecondListRulesKeepTheirValues() throws {
+        let actions = try XCTUnwrap(widgetActionsData()["actions"] as? [String: Any])
+        let intent = try XCTUnwrap(actions["TaskListWidgetConfigurationIntent"] as? [String: Any])
+        let configuration = try XCTUnwrap(intent["actionConfiguration"])
+        let json = String(decoding: try JSONSerialization.data(withJSONObject: configuration), as: UTF8.self)
+        XCTAssertTrue(json.contains("\"parameterIdentifier\":\"second\""), json)
+        XCTAssertTrue(json.contains(TaskWidgetSource.list("").identifier), "the rule lost its comparison text: \(json)")
+        XCTAssertTrue(json.localizedCaseInsensitiveContains("extraLarge"), "the size rule is gone: \(json)")
+    }
+
     func testTheShowMenuIsTheFirstSetting() throws {
         let actions = try XCTUnwrap(widgetActionsData()["actions"] as? [String: Any])
         let intent = try XCTUnwrap(actions["TaskListWidgetConfigurationIntent"] as? [String: Any])
