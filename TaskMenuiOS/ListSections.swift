@@ -37,10 +37,4 @@ enum ListSections {
             )
         }
     }
-
-    /// Open tasks in a list, subtasks included; nil until it has been fetched.
-    @MainActor
-    static func openTaskCount(ofListID listID: String, in state: AppState) -> Int? {
-        state.cachedTasks(forListID: listID).map { pendingTaskCount(in: $0, mode: .openTasks) }
-    }
 }

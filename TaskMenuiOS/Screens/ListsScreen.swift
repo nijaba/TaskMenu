@@ -38,7 +38,7 @@ struct ListsScreen: View {
                     ForEach(section.lists) { list in
                         row(
                             list.title, icon: "list.bullet",
-                            count: ListSections.openTaskCount(ofListID: list.id, in: state), tag: .list(list.id)
+                            count: state.openTaskCount(ofListID: list.id), tag: .list(list.id)
                         )
                     }
                     if section.needsSignIn {

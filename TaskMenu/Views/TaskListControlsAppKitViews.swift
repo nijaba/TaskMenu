@@ -1,7 +1,7 @@
 import AppKit
 
 @MainActor
-final class TaskListHeaderView: NSView {
+final class TaskListHeaderView: NSView, NSMenuDelegate {
     var onSelectList: ((String) -> Void)?
     var onOpenSettings: (() -> Void)?
     var onRefresh: (() -> Void)?
@@ -531,6 +531,7 @@ final class TaskListHeaderView: NSView {
         newListMenuItem = nil
         let menu = NSMenu()
         menu.autoenablesItems = false
+        menu.delegate = self
 
         for entry in TaskListPicker.entries(taskLists: taskLists, accounts: accounts, savedViews: savedViews) {
             switch entry {
@@ -591,6 +592,25 @@ final class TaskListHeaderView: NSView {
             listPopup.selectItem(at: selectedIndex)
         } else if let selectedIndex = menu.items.firstIndex(where: { ($0.representedObject as? String) == selectedListID }) {
             listPopup.selectItem(at: selectedIndex)
+        }
+    }
+
+    /// Open tasks of a list or a saved view for the picker; nil for one that
+    /// is not loaded yet.
+    var openTaskCountOfList: ((String) -> Int?)?
+    var openTaskCountOfView: ((UUID) -> Int?)?
+
+    /// Counted as the picker opens, so it needs no redraw when tasks change.
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        for item in menu.items {
+            let count: Int? = if let viewID = viewIDsByItem[ObjectIdentifier(item)] {
+                openTaskCountOfView?(viewID)
+            } else if let listID = item.representedObject as? String {
+                openTaskCountOfList?(listID)
+            } else {
+                nil
+            }
+            item.badge = count.flatMap { $0 > 0 ? NSMenuItemBadge(count: $0) : nil }
         }
     }
 
@@ -1069,202 +1089,6 @@ final class TaskListDeleteConfirmationView: NSView {
 
     @objc private func deletePressed() {
         onConfirm?()
-    }
-}
-
-@MainActor
-final class TaskQuickAddView: NSView {
-    var onCommit: ((String) -> Void)?
-    var onEscapeWithEmptyField: (() -> Void)?
-
-    private let container = NSView()
-    private let field = TaskMenuTextField(placeholder: "")
-    /// In a view: picks another of its lists for the next task only.
-    private let targetButton = TaskMenuActionButton(
-        symbolName: "list.bullet",
-        pointSize: 12,
-        weight: .medium,
-        accessibilityDescription: "Add to another list"
-    )
-    private var defaultTitle = ""
-    private var targetLists: [TaskList] = []
-    /// The list picked for the next task; nil adds to the default.
-    private(set) var targetListID: String?
-
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
-        setup()
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-
-    /// `targetLists` (a view's lists) shows the menu that picks another
-    /// list for one task; empty hides it.
-    /// Names the list a task goes to: the picked list's id, or nil for the
-    /// default. Unset, the placeholder names the list title.
-    var titleForTarget: ((String?) -> String)?
-
-    /// The field's placeholder, for tests.
-    var placeholder: String { field.placeholderString ?? "" }
-
-    /// Whether the button that picks another list shows.
-    var isTargetButtonShown: Bool { !targetButton.isHidden }
-
-    /// Refreshes the placeholder, e.g. when the selection changes.
-    func refreshPlaceholder() {
-        updatePlaceholder()
-    }
-
-    private var accounts: [GoogleAccount] = []
-
-    /// `accounts` groups the list menu under account headers when the lists
-    /// span two or more of them.
-    func render(listTitle: String, targetLists: [TaskList] = [], accounts: [GoogleAccount] = []) {
-        defaultTitle = listTitle
-        self.targetLists = targetLists
-        self.accounts = accounts
-        if let targetListID, !targetLists.contains(where: { $0.id == targetListID }) {
-            self.targetListID = nil
-        }
-        targetButton.isHidden = targetLists.count < 2
-        updatePlaceholder()
-    }
-
-    /// The list picked for this task, reset to the default for the next.
-    func takeTargetListID() -> String? {
-        defer {
-            targetListID = nil
-            updatePlaceholder()
-        }
-        return targetListID
-    }
-
-    private func updatePlaceholder() {
-        let title = titleForTarget?(targetListID)
-            ?? targetLists.first { $0.id == targetListID }?.title
-            ?? defaultTitle
-        field.placeholderString = "Add a task to \(title)"
-    }
-
-    /// Built separately so tests can read it. Lists of two or more accounts
-    /// are grouped under their account's header.
-    func targetMenu() -> NSMenu {
-        let menu = NSMenu()
-        menu.autoenablesItems = false
-        for group in AccountListGroups.groups(targetLists, accounts: accounts) {
-            if let header = group.header {
-                menu.addItem(header.menuItem())
-            }
-            for list in group.lists {
-                let item = ClosureMenuItem(title: list.title) { [weak self] in
-                    self?.targetListID = list.id
-                    self?.updatePlaceholder()
-                    self?.focusField()
-                }
-                item.state = list.id == targetListID ? .on : .off
-                item.indentationLevel = group.header == nil ? 0 : 1
-                menu.addItem(item)
-            }
-        }
-        return menu
-    }
-
-    var isFieldEnabled: Bool { field.isEnabled }
-
-    func focusField() {
-        DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
-            self.window?.makeFirstResponder(self.field)
-        }
-    }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        applyBackgroundColors()
-    }
-
-    /// Layer colors are resolved CGColors; reapply them when the effective
-    /// appearance changes so light/dark switches don't leave stale colors.
-    private func applyBackgroundColors() {
-        effectiveAppearance.performAsCurrentDrawingAppearance {
-            layer?.backgroundColor = NSColor.windowBackgroundColor.withAlphaComponent(0.28).cgColor
-            container.layer?.borderColor = NSColor.separatorColor.withAlphaComponent(0.7).cgColor
-            container.layer?.backgroundColor = NSColor.textBackgroundColor.withAlphaComponent(0.62).cgColor
-        }
-    }
-
-    private func setup() {
-        translatesAutoresizingMaskIntoConstraints = false
-        wantsLayer = true
-
-        container.wantsLayer = true
-        container.layer?.cornerRadius = 7
-        container.layer?.borderWidth = 1
-        container.translatesAutoresizingMaskIntoConstraints = false
-        applyBackgroundColors()
-
-        let stack = NSStackView()
-        stack.orientation = .horizontal
-        stack.alignment = .centerY
-        stack.spacing = 7
-        container.addSubview(stack)
-        TaskMenuAppKit.pin(
-            stack,
-            to: container,
-            insets: NSEdgeInsets(top: 5, left: 9, bottom: 5, right: 8)
-        )
-
-        let plus = NSImageView(image: TaskMenuAppKit.symbol("plus", pointSize: 12, weight: .medium) ?? NSImage())
-        plus.contentTintColor = .tertiaryLabelColor
-        plus.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            plus.widthAnchor.constraint(equalToConstant: 12),
-            plus.heightAnchor.constraint(equalToConstant: 12)
-        ])
-        stack.addArrangedSubview(plus)
-
-        field.font = .systemFont(ofSize: 13)
-        field.setAccessibilityLabel("Add a task")
-        field.onCommit = { [weak self] _ in
-            self?.commit()
-        }
-        field.onEscape = { [weak self] in
-            self?.handleEscape()
-        }
-        stack.addArrangedSubview(field)
-        targetButton.isHidden = true
-        targetButton.toolTip = "Add the next task to another list of this view"
-        targetButton.onPress = { [weak self] in
-            guard let self else { return }
-            targetMenu().popUp(positioning: nil, at: NSPoint(x: 0, y: targetButton.bounds.height + 4), in: targetButton)
-        }
-        stack.addArrangedSubview(targetButton)
-
-        addSubview(container)
-        TaskMenuAppKit.pin(
-            container,
-            to: self,
-            insets: NSEdgeInsets(top: 9, left: 10, bottom: 9, right: 10)
-        )
-    }
-
-    private func commit() {
-        let title = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !title.isEmpty else { return }
-        field.stringValue = ""
-        onCommit?(title)
-        focusField()
-    }
-
-    private func handleEscape() {
-        if field.stringValue.isEmpty {
-            onEscapeWithEmptyField?()
-        } else {
-            field.stringValue = ""
-        }
     }
 }
 

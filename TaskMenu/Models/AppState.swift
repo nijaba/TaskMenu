@@ -811,6 +811,11 @@ final class AppState {
             ?? taskLists.first { taskCacheByListID[$0.id]?.contains { $0.id == taskID } == true }?.id
     }
 
+    /// Open tasks in a list, subtasks included; nil until it has been fetched.
+    func openTaskCount(ofListID listID: String) -> Int? {
+        taskCacheByListID[listID]?.filter { !$0.isCompleted }.count
+    }
+
     /// Open tasks `view` shows, subtasks included, counting only what matches
     /// its filter; nil until each of its lists has been fetched.
     func openTaskCount(of view: SavedView) -> Int? {

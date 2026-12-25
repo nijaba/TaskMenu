@@ -37,7 +37,7 @@ TaskMenu keeps your Google Tasks a click away while you work. Open a compact pop
 
 - Menu bar-first design with no Dock icon or main window in normal launches
 - Google sign-in with OAuth 2.0 and PKCE
-- Quick add, inline filtering, list switching, and refresh from the popover
+- Quick add with notes and a due date, inline filtering, list switching, and refresh from the popover
 - Create, edit, complete, and delete Google Tasks
 - Due dates, subtasks, and local due-date reminders
 - Secure token storage in the macOS Keychain
