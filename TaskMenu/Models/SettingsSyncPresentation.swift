@@ -69,7 +69,7 @@ enum SettingsSyncPresentation {
         return "Not synced until you choose, because a synced view has the same name: \(names)."
     }
 
-    /// Such as "3 lists in 2 accounts, by due date".
+    /// Such as "3 lists in 2 accounts, sorted by scheduled date".
     private static func describe(_ view: SavedView, in state: AppState) -> String {
         let found = view.resolve(taskLists: state.taskLists, knownAccountIDs: Set(state.accounts.map(\.id)))
         let accounts = view.members.count
@@ -78,7 +78,12 @@ enum SettingsSyncPresentation {
         if found.missingAccountCount > 0 {
             parts.append("\(count(found.missingAccountCount, "account")) not signed in here")
         }
-        parts.append("sorted by " + (view.sort == .byList ? "list" : view.sort.displayName.lowercased())
+        let sort = switch view.sort {
+        case .byList: "list"
+        case .dueDate: "scheduled date"
+        default: view.sort.displayName.lowercased()
+        }
+        parts.append("sorted by \(sort)"
             + (view.isSortReversed ? " in reverse" : ""))
         if view.showsCompleted { parts.append("with completed tasks") }
         if !view.searchText.isEmpty { parts.append("filtered by \u{201C}\(view.searchText)\u{201D}") }

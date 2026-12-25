@@ -159,7 +159,7 @@ struct SettingsScreen: View {
 
     private var remindersSection: some View {
         Section {
-            Toggle("Due date reminders", isOn: $state.dueDateNotificationsEnabled)
+            Toggle("Scheduled task reminders", isOn: $state.dueDateNotificationsEnabled)
             if state.dueDateNotificationsEnabled, notificationsAreOff {
                 Button("Allow Notifications in Settings…") {
                     if let url = URL(string: UIApplication.openNotificationSettingsURLString) { openURL(url) }
@@ -168,7 +168,7 @@ struct SettingsScreen: View {
         } header: {
             Text("Reminders")
         } footer: {
-            Text("At 9:00 on the day a task is due.")
+            Text("At 9:00 on the day a task is scheduled.")
         }
         // Also when coming back from the Settings app.
         .task(id: scenePhase) {

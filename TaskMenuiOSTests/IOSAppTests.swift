@@ -236,10 +236,10 @@ final class LabelTests: XCTestCase {
             id: "t", title: "t", notes: nil, status: .needsAction,
             due: DateFormatting.formatGoogleTaskDueDate(now), selfLink: nil, parent: nil, position: nil, updated: nil
         )
-        XCTAssertEqual(TaskRowDateLabel(task: task, now: now)?.spoken, "Due Today")
+        XCTAssertEqual(TaskRowDateLabel(task: task, now: now)?.spoken, "Scheduled Today")
         task.deadlineDate = Calendar.current.date(byAdding: .day, value: 1, to: now)
         let spoken = try XCTUnwrap(TaskRowDateLabel(task: task, now: now)?.spoken)
-        XCTAssertTrue(spoken.hasPrefix("Due date: "))
+        XCTAssertTrue(spoken.hasPrefix("Scheduled: "))
         XCTAssertTrue(spoken.contains(", Deadline: "))
     }
 

@@ -210,7 +210,7 @@ extension TaskRowDateLabel {
     /// For VoiceOver: both dates in full when there is a deadline.
     var spoken: String {
         if let fullDescription { return fullDescription.replacingOccurrences(of: "\n", with: ", ") }
-        return tone == .overdue ? "Overdue, \(text)" : "Due \(text)"
+        return tone == .overdue ? "Overdue, \(text)" : "Scheduled \(text)"
     }
 }
 

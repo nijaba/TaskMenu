@@ -147,7 +147,7 @@ final class TinyTierTests: XCTestCase {
         let texts = WindowTestSupport.descendants(of: NSTextField.self, in: row).map(\.stringValue)
         XCTAssertFalse(texts.contains(relative), "\(texts)")
         let dot = try XCTUnwrap(WindowTestSupport.view(identifier: "dueDateDot", in: row))
-        XCTAssertEqual(dot.accessibilityLabel(), "Due \(relative)")
+        XCTAssertEqual(dot.accessibilityLabel(), "Scheduled \(relative)")
 
         content.isTiny = false
         content.render(appState: state, showCompleted: false, expandedCompletedSubtaskParentIDs: [])

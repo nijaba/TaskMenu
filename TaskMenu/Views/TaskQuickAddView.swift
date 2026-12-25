@@ -33,7 +33,7 @@ final class TaskQuickAddView: NSView, NSTextViewDelegate {
         symbolName: "calendar",
         pointSize: 12,
         weight: .medium,
-        accessibilityDescription: "Due date"
+        accessibilityDescription: "Scheduled date"
     )
     let notesButton = TaskMenuActionButton(
         symbolName: "text.alignleft",
@@ -442,14 +442,14 @@ final class TaskQuickAddDateChip: NSView {
         symbolName: "xmark",
         pointSize: 8,
         weight: .semibold,
-        accessibilityDescription: "Remove due date"
+        accessibilityDescription: "Remove scheduled date"
     )
 
     var title: String {
         get { button.title }
         set {
             button.title = newValue
-            button.setAccessibilityLabel("Due \(newValue)")
+            button.setAccessibilityLabel("Scheduled \(newValue)")
         }
     }
 
@@ -460,7 +460,7 @@ final class TaskQuickAddDateChip: NSView {
         layer?.cornerRadius = 8
 
         button.font = .systemFont(ofSize: 11)
-        button.toolTip = "Change the due date"
+        button.toolTip = "Change the scheduled date"
         button.onPress = { [weak self] in self?.onPress?() }
         removeButton.contentTintColor = .secondaryLabelColor
         removeButton.onPress = { [weak self] in self?.onRemove?() }

@@ -951,10 +951,10 @@ final class SettingsSyncTests: XCTestCase {
             return SettingsSyncPresentation.question(about: clash, in: app)
         }
         XCTAssertEqual(try question().title, "Two views are named “Week”")
-        XCTAssertTrue(try question().message.hasPrefix("Both show the same: 1 list, sorted by due date."))
+        XCTAssertTrue(try question().message.hasPrefix("Both show the same: 1 list, sorted by scheduled date."))
         second.sort = .title
         XCTAssertTrue(try question().message.hasPrefix("""
-            This device’s: 1 list, sorted by due date.
+            This device’s: 1 list, sorted by scheduled date.
             The synced one: 1 list, sorted by title.
             """))
     }

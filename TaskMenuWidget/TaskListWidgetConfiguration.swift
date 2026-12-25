@@ -306,7 +306,7 @@ enum TaskWidgetSortOrderOption: String, AppEnum {
     static let typeDisplayRepresentation: TypeDisplayRepresentation = "Sort Order"
     static let caseDisplayRepresentations: [TaskWidgetSortOrderOption: DisplayRepresentation] = [
         .myOrder: "My order",
-        .dueDate: "Due date",
+        .dueDate: "Scheduled",
         .lastModified: "Last modified",
     ]
 

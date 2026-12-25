@@ -1976,7 +1976,7 @@ private final class TaskOutlineTaskCellView: NSTableCellView {
     /// color, a flag in the deadline's, or both. The tooltip has the dates.
     private func tinyDateView(_ dates: TaskRowDateLabel) -> NSView {
         let description = dates.fullDescription ?? dates.text
-        let spoken = dates.fullDescription?.replacingOccurrences(of: "\n", with: ", ") ?? "Due \(dates.text)"
+        let spoken = dates.fullDescription?.replacingOccurrences(of: "\n", with: ", ") ?? "Scheduled \(dates.text)"
         var views: [NSView] = []
         if let flagTone = dates.flagTone {
             let flag = makeDeadlineFlag(tone: flagTone, pointSize: 8)

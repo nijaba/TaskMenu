@@ -23,6 +23,22 @@ import Foundation
 // skipped, with its number, without touching the others. A view's `List:`
 // lines are the exception: together they are the view's lists, unless one of
 // them can't be read; then the view keeps the lists it has.
+//
+// The names and values are a file format, also shared with synced devices
+// that run older versions: "Due date" and "Due today" stay here although the
+// app now says "Scheduled".
+
+private extension SavedViewSort {
+    var textName: String { self == .dueDate ? "Due date" : displayName }
+}
+
+private extension TaskSortOrder {
+    var textName: String { self == .dueDate ? "Due date" : displayName }
+}
+
+private extension MenuBarCounterMode {
+    var textName: String { self == .dueToday ? "Due today" : title }
+}
 
 /// Names shown beside the IDs in the text and in the import preview.
 struct SettingsNames: Sendable, Equatable {
@@ -66,7 +82,7 @@ enum SettingsText {
         var lines = [
             "View: \(oneLine(view.name))",
             "ID: \(view.id.uuidString)",
-            "Sort: \(view.sort.displayName)",
+            "Sort: \(view.sort.textName)",
             "Reverse order: \(onOff(view.isSortReversed))",
             "Show completed: \(onOff(view.showsCompleted))",
             "Search: \(oneLine(view.searchText))"
@@ -294,7 +310,7 @@ enum SettingsText {
                 guard let id = UUID(uuidString: unquoted(value)) else { return .invalid }
                 view.id = id
             case "sort":
-                guard let sort = SavedViewSort.allCases.first(where: { folded($0.displayName) == folded(value) })
+                guard let sort = SavedViewSort.allCases.first(where: { folded($0.textName) == folded(value) })
                 else { return .invalid }
                 view.changes.append { $0.sort = sort }
             case "reverse order":
@@ -392,10 +408,10 @@ enum SettingsText {
         flag("notesPreviewEnabled", "Show notes in the task list", { $0.notesPreviewEnabled }) { $0.notesPreviewEnabled = $1 },
         flag("markdownNotesEnabled", "Format notes as Markdown", { $0.markdownNotesEnabled }) { $0.markdownNotesEnabled = $1 },
         flag("dueDateNotifications", "Due date notifications", { $0.dueDateNotifications }) { $0.dueDateNotifications = $1 },
-        choice("primarySortOrder", "Sort order", TaskSortOrder.allCases, { $0.displayName }, { $0.primarySortOrder }) { $0.primarySortOrder = $1 },
+        choice("primarySortOrder", "Sort order", TaskSortOrder.allCases, { $0.textName }, { $0.primarySortOrder }) { $0.primarySortOrder = $1 },
         flag("primarySortReversed", "Reverse order", { $0.primarySortReversed }) { $0.primarySortReversed = $1 },
         list("primaryListId", "Selected list", { $0.primaryListId }) { $0.primaryListId = $1 },
-        choice("menuBarCounter", "Show in menu bar", MenuBarCounterMode.allCases, { $0.title }, { $0.menuBarCounter }) { $0.menuBarCounter = $1 },
+        choice("menuBarCounter", "Show in menu bar", MenuBarCounterMode.allCases, { $0.textName }, { $0.menuBarCounter }) { $0.menuBarCounter = $1 },
         flag("reduceTransparency", "Reduce transparency", { $0.reduceTransparency }) { $0.reduceTransparency = $1 },
         flag("windowKeepsOnTop", "Keep on Top", { $0.windowKeepsOnTop }) { $0.windowKeepsOnTop = $1 },
         percent("windowTextScale", "Text size", { $0.windowTextScale }, SettingsTransfer.textScale) { $0.windowTextScale = $1 },
@@ -412,7 +428,7 @@ enum SettingsText {
         flag("automaticUpdateChecks", "Automatically check for updates", { $0.automaticUpdateChecks }) { $0.automaticUpdateChecks = $1 },
         flag("sideBySideLists", "Show two lists side by side", { $0.sideBySideLists }) { $0.sideBySideLists = $1 },
         percent("windowEditorFraction", "Editor width", { $0.windowEditorFraction }, SettingsTransfer.editorFraction) { $0.windowEditorFraction = $1 },
-        choice("secondarySortOrder", "Second list sort order", TaskSortOrder.allCases, { $0.displayName }, { $0.secondarySortOrder }) { $0.secondarySortOrder = $1 },
+        choice("secondarySortOrder", "Second list sort order", TaskSortOrder.allCases, { $0.textName }, { $0.secondarySortOrder }) { $0.secondarySortOrder = $1 },
         flag("secondarySortReversed", "Second list reverse order", { $0.secondarySortReversed }) { $0.secondarySortReversed = $1 },
         list("secondaryListId", "Second list selection", { $0.secondaryListId }) { $0.secondaryListId = $1 }
     ]
