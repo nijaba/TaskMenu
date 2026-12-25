@@ -29,6 +29,10 @@ struct MainView: View {
     @State private var windowSize = CGSize.zero
     @State private var columnVisibility = NavigationSplitViewVisibility.automatic
     @AppStorage("showsTaskBelowList") private var showsDetailBelow = false
+    /// `selection` when the app was last used, for the next launch.
+    @AppStorage("lastShownList") private var lastShown: String?
+    /// Until the lists are there for the first time.
+    @State private var isLaunching = true
 
     init(state: AppState, options: LaunchOptions, openRequests: OpenRequests) {
         self.state = state
@@ -83,6 +87,7 @@ struct MainView: View {
         // Signing out there counts what is not saved yet.
         .onChange(of: showsSettings) { _, isShown in if isShown { openTask.save(in: state) } }
         .onChange(of: selection) { previous, selection in
+            lastShown = selection?.stored
             if selection == nil { picks.clear() }
             guard let selection else {
                 // Back at the lists, also in one step from an open task.
@@ -325,8 +330,21 @@ struct MainView: View {
     // MARK: - Following the selection
 
     private func followSelection() {
+        if isLaunching, state.selection != nil {
+            isLaunching = false
+            reopenLastList()
+        }
         guard layout != .stack || selection != nil else { return }
         selection = state.selection
+    }
+
+    /// Only the stack can also be on the lists screen; the other layouts
+    /// always show a list. What a widget or reminder opens goes first.
+    private func reopenLastList() {
+        guard layout == .stack, selection == nil, requested == nil, openRequests.target == nil,
+              state.reopens(lastShown) else { return }
+        selection = state.selection
+        compactColumn = .content
     }
 
     /// The open task got its real ID from Google, or is gone.

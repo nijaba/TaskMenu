@@ -108,6 +108,23 @@ final class IOSSavedViewTests: XCTestCase {
         XCTAssertEqual(draft.makeView(id: work.id).members, work.members)
     }
 
+    func testTheNextLaunchReopensOnlyWhatWasOnScreen() async {
+        let stored = Selection.view(view.id).stored
+        XCTAssertTrue(state.reopens(stored))
+        XCTAssertFalse(state.reopens(nil), "the lists screen was showing")
+        // The view is gone, and a list took its place.
+        state.deleteView(view.id)
+        XCTAssertFalse(state.reopens(stored))
+        XCTAssertTrue(state.reopens(Selection.list("seeded-list").stored))
+        XCTAssertFalse(state.reopens(Selection.list("work-team").stored))
+    }
+
+    func testNothingReopensBeforeTheListsAreThere() {
+        let state = AppStateFactory.testing(LaunchOptions(arguments: ["TaskMenu", "--testing-window"]))
+        XCTAssertFalse(state.reopens(Selection.list("seeded-list").stored))
+        XCTAssertFalse(state.reopens(nil))
+    }
+
     func testDeletingTheShownViewOpensAList() {
         state.deleteView(view.id)
         XCTAssertEqual(state.selection, .list("seeded-list"))

@@ -4,6 +4,14 @@ import Foundation
 enum Selection: Hashable {
     case list(String)
     case view(UUID)
+
+    /// How the last one on screen is kept until the next launch.
+    var stored: String {
+        switch self {
+        case .list(let id): "list:" + id
+        case .view(let id): "view:" + id.uuidString
+        }
+    }
 }
 
 extension AppState {
@@ -15,6 +23,11 @@ extension AppState {
         guard !taskLists.isEmpty else { return nil }
         return savedView(in: pane).map { .view($0.id) }
     }
+
+    /// Whether the last launch ended on what `AppState` came back with. Not
+    /// when the lists screen was showing, or when that list is gone and
+    /// another one took its place.
+    func reopens(_ stored: String?) -> Bool { stored != nil && stored == selection?.stored }
 
     /// The saved view on screen; nil on a list.
     var shownView: SavedView? { savedView(in: primaryPane) }
