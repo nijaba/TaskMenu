@@ -259,7 +259,7 @@ struct TaskWidgetSecondSourceEntityQuery: EntityQuery {
     }
 
     func suggestedEntities() async throws -> IntentItemCollection<TaskWidgetSecondSourceEntity> {
-        IntentItemCollection(sections: [IntentItemSection(items: [TaskWidgetSecondSourceEntity.none])]
+        IntentItemCollection(sections: [IntentItemSection(items: [IntentItem(TaskWidgetSecondSourceEntity.none)])]
             + TaskWidgetSourceEntityQuery().sections(of: TaskWidgetSecondSourceEntity.init))
     }
 
@@ -345,10 +345,23 @@ struct TaskListWidgetConfigurationIntent: WidgetConfigurationIntent {
     /// expression, which leaves Edit Widget saying "Unable to Load"
     /// (`TaskWidgetIntentMetadataTests`). It matches
     /// `TaskWidgetSource.viewIdentifierPrefix`; "list:" is the lists' one.
-    /// Only the wide Extra Large asks for a second list. The sort is for
+    /// Only the wide Extra Large shows a second list, but Large is asked for
+    /// one too: iPadOS 26.4 calls an Extra Large widget `systemLarge` here, so
+    /// a rule for `systemExtraLarge` alone never offers it. The sort is for
     /// every list the widget shows, so it is there when either is a list.
     static var parameterSummary: some ParameterSummary {
-        When(widgetFamily: .equalTo, .systemExtraLarge) {
+        When(widgetFamily: .oneOf, [
+            .systemSmall, .systemMedium, .accessoryInline, .accessoryCircular, .accessoryRectangular,
+        ]) {
+            When(\.$show, identifier: .hasPrefix, "view:") {
+                Summary("Show \(\.$show)")
+            } otherwise: {
+                Summary("Show \(\.$show)") {
+                    \.$sortOrder
+                    \.$sortReversed
+                }
+            }
+        } otherwise: {
             When(\.$show, identifier: .hasPrefix, "view:") {
                 When(\.$second, identifier: .hasPrefix, "list:") {
                     Summary("Show \(\.$show)") {
@@ -364,15 +377,6 @@ struct TaskListWidgetConfigurationIntent: WidgetConfigurationIntent {
             } otherwise: {
                 Summary("Show \(\.$show)") {
                     \.$second
-                    \.$sortOrder
-                    \.$sortReversed
-                }
-            }
-        } otherwise: {
-            When(\.$show, identifier: .hasPrefix, "view:") {
-                Summary("Show \(\.$show)")
-            } otherwise: {
-                Summary("Show \(\.$show)") {
                     \.$sortOrder
                     \.$sortReversed
                 }

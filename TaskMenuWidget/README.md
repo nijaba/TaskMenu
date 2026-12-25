@@ -34,8 +34,9 @@ tasks in the header, bigger tap targets, and contents marked private.
   chosen account through `@IntentParameterDependency`), `TaskWidgetSortOrderOption`
   (`AppEnum` mapping onto `TaskSortOrder`), and
   `TaskListWidgetConfigurationIntent` (`WidgetConfigurationIntent`: `show`,
-  the main choice; `second`, asked for by the wide Extra Large only, the list or
-  view beside it, `TaskWidgetSecondSourceEntity.none` by default; `account` and `list`, hidden older
+  the main choice; `second`, the list or view beside it, `TaskWidgetSecondSourceEntity.none`
+  by default: only the wide Extra Large shows it, but Edit Widget offers it for
+  Large too, because iPadOS 26.4 reports an Extra Large widget as Large there; `account` and `list`, hidden older
   choices that a widget without `show` keeps using (`account` `nil` for
   widgets added before accounts, which follow their list's account);
   `sortOrder` defaulting to `.myOrder` and `sortReversed` defaulting to
