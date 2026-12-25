@@ -7,6 +7,7 @@
 ## Unreleased
 
 ### Added
+- **Two lists side by side on iPad.** “…” › Show Two Lists. Tap a title to pick its list or saved view; each side has its own search, sort and “+”, and a task opens over its own list. Drag the line between them to resize both. A narrower window shows the first list until there is room again. ⌃⌥← and ⌃⌥→ move the keyboard to the other list.
 - **Select several tasks on iPhone and iPad.** “…” › Select Tasks, tap the tasks, then mark them done, move them to another list or delete them.
 - **Keyboard shortcuts on iPad.** With a keyboard, ↑ and ↓ go through the tasks, Return opens one, Space marks it done and ⌫ deletes it after asking. ⌘N, ⌘F, ⌘R, ⌘A and the keys that move a task work as on the Mac; hold ⌘ to see them.
 - **Tappable links on iPhone and iPad.** Web and email addresses in a task's title open with a tap in the list, and have a row of their own in the open task. With Markdown off, addresses in the notes open with a tap too.

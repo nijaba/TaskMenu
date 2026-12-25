@@ -16,7 +16,7 @@ final class IOSSavedViewTests: XCTestCase {
 
     func testShowsTheViewAndItsRowsNameTheirList() throws {
         XCTAssertEqual(state.selection, .view(view.id))
-        XCTAssertEqual(state.viewSummary, "3 lists in 2 accounts")
+        XCTAssertEqual(state.viewSummary(in: state.primaryPane), "3 lists in 2 accounts")
         let rows = TaskRows(state: state).active
         let first = try XCTUnwrap(rows.first)
         XCTAssertEqual(first.listTag, "Due Dates · T")
@@ -30,7 +30,7 @@ final class IOSSavedViewTests: XCTestCase {
         await state.show(.list("work-team"))
         XCTAssertEqual(state.selection, .list("work-team"))
         XCTAssertEqual(state.searchText, "")
-        XCTAssertNil(state.viewSummary)
+        XCTAssertNil(state.viewSummary(in: state.primaryPane))
         await state.show(.view(view.id))
         XCTAssertEqual(state.selection, .view(view.id))
     }
@@ -64,7 +64,7 @@ final class IOSSavedViewTests: XCTestCase {
     }
 
     func testNewTasksGoToTheViewsLists() async throws {
-        XCTAssertEqual(state.listsForNewTask.map(\.id), ["seeded-due-dates", "work-projects", "work-team"])
+        XCTAssertEqual(state.listsForNewTask(in: state.primaryPane).map(\.id), ["seeded-due-dates", "work-projects", "work-team"])
         await state.addTask(title: "New", toList: "work-team")
         XCTAssertTrue(state.tasks(in: "work-team").contains { $0.title == "New" })
         XCTAssertTrue(state.tasks.contains { $0.title == "New" })
@@ -75,7 +75,7 @@ final class IOSSavedViewTests: XCTestCase {
         empty.members = [SavedViewAccountMember(accountID: "gone", includesAllLists: true, listIDs: [])]
         state.saveView(empty)
         XCTAssertEqual(EmptyTaskList.reason(in: state), .noLists)
-        XCTAssertTrue(state.listsForNewTask.isEmpty)
+        XCTAssertTrue(state.listsForNewTask(in: state.primaryPane).isEmpty)
         XCTAssertEqual(state.viewResolution(in: state.primaryPane)?.note, "1 account in this view is not signed in here.")
     }
 

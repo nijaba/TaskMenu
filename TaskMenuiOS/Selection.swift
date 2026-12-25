@@ -8,10 +8,12 @@ enum Selection: Hashable {
 
 extension AppState {
     /// Nil until the lists are loaded, or when there are none.
-    var selection: Selection? {
-        if let list = selectedList { return .list(list.id) }
+    var selection: Selection? { selection(in: primaryPane) }
+
+    func selection(in pane: TaskListPane) -> Selection? {
+        if let list = selectedList(in: pane) { return .list(list.id) }
         guard !taskLists.isEmpty else { return nil }
-        return shownView.map { .view($0.id) }
+        return savedView(in: pane).map { .view($0.id) }
     }
 
     /// The saved view on screen; nil on a list.
@@ -20,11 +22,12 @@ extension AppState {
     /// Coming back to what is already shown: a search typed there is over.
     func resetSearch() { searchText = shownView?.searchText ?? "" }
 
-    func show(_ selection: Selection) async {
-        searchText = ""
+    func show(_ selection: Selection, in pane: TaskListPane? = nil) async {
+        let pane = pane ?? primaryPane
+        pane.searchText = ""
         switch selection {
-        case .list(let id): await selectList(id)
-        case .view(let id): await selectView(id)
+        case .list(let id): await selectList(id, in: pane)
+        case .view(let id): await selectView(id, in: pane)
         }
     }
 
@@ -38,9 +41,9 @@ extension AppState {
     }
 
     /// The open task and its list, by the ID it was opened with.
-    func openTask(_ id: String) -> (task: TaskItem, listID: String)? {
+    func openTask(_ id: String, in pane: TaskListPane? = nil) -> (task: TaskItem, listID: String)? {
         let id = syncedTaskIDs[id] ?? id
-        guard let listID = listID(ofTaskID: id, in: primaryPane), let task = currentTask(id, inList: listID)
+        guard let listID = listID(ofTaskID: id, in: pane ?? primaryPane), let task = currentTask(id, inList: listID)
         else { return nil }
         return (task, listID)
     }
@@ -51,8 +54,8 @@ extension AppState {
     }
 
     /// The lists a new task can go to here: a view's own, else all.
-    var listsForNewTask: [TaskList] {
-        viewResolution(in: primaryPane)?.lists ?? taskLists
+    func listsForNewTask(in pane: TaskListPane) -> [TaskList] {
+        viewResolution(in: pane)?.lists ?? taskLists
     }
 
     /// "My Tasks · Work" where lists of several accounts mix.
@@ -64,11 +67,11 @@ extension AppState {
     }
 
     /// Under a view's name: "4 lists in 2 accounts", or "2 lists in Work".
-    var viewSummary: String? {
-        guard let lists = viewResolution(in: primaryPane)?.lists else { return nil }
+    func viewSummary(in pane: TaskListPane) -> String? {
+        guard let lists = viewResolution(in: pane)?.lists else { return nil }
         let count = lists.count == 1 ? "1 list" : "\(lists.count) lists"
         let accountCount = Set(lists.map(\.accountID)).count
         if accountCount > 1 { return "\(count) in \(accountCount) accounts" }
-        return paneAccount(primaryPane).map { "\(count) in \($0.displayName)" } ?? count
+        return paneAccount(pane).map { "\(count) in \($0.displayName)" } ?? count
     }
 }

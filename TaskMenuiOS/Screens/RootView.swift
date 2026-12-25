@@ -70,8 +70,8 @@ extension AppState {
     }
 
     /// Only the list on screen.
-    func refreshShownList() async {
+    func refreshShownList(in pane: TaskListPane) async {
         errorMessage = nil
-        await Task { await refreshTasks() }.value
+        await Task { await refreshTasks(in: pane) }.value
     }
 }

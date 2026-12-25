@@ -3,8 +3,10 @@ import SwiftUI
 /// The "…" menu of the shown list: sorting, completed tasks, and renaming or
 /// deleting the list.
 struct ListMenu: View {
-    @Bindable var state: AppState
+    let state: AppState
+    let pane: TaskListPane
     @Binding var showsCompleted: Bool
+    var showsTwoLists: Binding<Bool>?
     let select: () -> Void
     @State private var renames = false
     @State private var newTitle = ""
@@ -15,15 +17,16 @@ struct ListMenu: View {
     var body: some View {
         Menu("List Options", systemImage: "ellipsis") {
             Button("Select Tasks", systemImage: "checkmark.circle", action: select)
-            Picker("Sort by", selection: $state.taskSortOrder) {
+            Picker("Sort by", selection: Binding { pane.sortOrder } set: { state.setSortOrder($0, in: pane) }) {
                 ForEach(TaskSortOrder.allCases, id: \.self) { Text($0.displayName).tag($0) }
             }
             .pickerStyle(.inline)
             Section {
-                Toggle("Reverse order", isOn: $state.isTaskSortReversed)
+                Toggle("Reverse order", isOn: Binding { pane.isSortReversed } set: { state.setSortReversed($0, in: pane) })
                 Toggle("Show completed", isOn: $showsCompleted)
             }
-            if let list = state.selectedList {
+            TwoListsToggle(isOn: showsTwoLists)
+            if let list = state.selectedList(in: pane) {
                 Section {
                     Button("Rename List…") {
                         listToRename = list
@@ -65,13 +68,13 @@ struct ListMenu: View {
 /// The "…" menu of the shown saved view. Its settings belong to the view.
 struct ViewMenu: View {
     let state: AppState
+    let pane: TaskListPane
     let view: SavedView
+    var showsTwoLists: Binding<Bool>?
     let select: () -> Void
     /// The view being edited or deleted: the one on screen can change meanwhile.
     @State private var viewToEdit: SavedView?
     @State private var viewToDelete: SavedView?
-
-    private var pane: TaskListPane { state.primaryPane }
 
     var body: some View {
         Menu("View Options", systemImage: "ellipsis") {
@@ -88,6 +91,7 @@ struct ViewMenu: View {
                     state.setViewShowsCompleted($0, in: pane)
                 })
             }
+            TwoListsToggle(isOn: showsTwoLists)
             Section {
                 Button("Edit View…") { viewToEdit = view }
                 Button("Delete View…", role: .destructive) { viewToDelete = view }
@@ -104,6 +108,17 @@ struct ViewMenu: View {
             Button("Delete View", role: .destructive) { state.deleteView(view.id) }
         } message: { _ in
             Text(SavedViewPresentation.deleteDetail)
+        }
+    }
+}
+
+/// Only on an iPad, in a window with room for both.
+private struct TwoListsToggle: View {
+    let isOn: Binding<Bool>?
+
+    var body: some View {
+        if let isOn {
+            Section { Toggle("Show Two Lists", systemImage: "rectangle.split.2x1", isOn: isOn) }
         }
     }
 }

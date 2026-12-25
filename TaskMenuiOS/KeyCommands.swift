@@ -4,6 +4,7 @@ import SwiftUI
 enum KeyCommand: Equatable, CaseIterable {
     case newTask, search, refresh, settings
     case previousTask, nextTask, open, toggleDone, delete, selectAll, endSelection
+    case leftList, rightList
     case moveUp, moveDown, moveToTop, moveToBottom, makeSubtask, moveOutOfParent
 
     var title: String {
@@ -19,6 +20,8 @@ enum KeyCommand: Equatable, CaseIterable {
         case .delete: "Delete…"
         case .selectAll: "Select All"
         case .endSelection: "Clear Selection"
+        case .leftList: "Left List"
+        case .rightList: "Right List"
         default: move?.title ?? ""
         }
     }
@@ -29,6 +32,8 @@ enum KeyCommand: Equatable, CaseIterable {
         case .newTask: KeyboardShortcut("n")
         case .refresh: KeyboardShortcut("r")
         case .settings: KeyboardShortcut(",")
+        case .leftList: KeyboardShortcut(.leftArrow, modifiers: [.control, .option])
+        case .rightList: KeyboardShortcut(.rightArrow, modifiers: [.control, .option])
         case .moveUp: KeyboardShortcut(.upArrow, modifiers: [.command, .option])
         case .moveDown: KeyboardShortcut(.downArrow, modifiers: [.command, .option])
         case .moveToTop: KeyboardShortcut(.upArrow, modifiers: [.command, .option, .shift])
@@ -52,6 +57,9 @@ enum KeyCommand: Equatable, CaseIterable {
         }
     }
 
+    /// Not about one list.
+    var isForMainScreen: Bool { [.settings, .leftList, .rightList].contains(self) }
+
     /// The rest are keys a text field needs itself.
     var worksWhileTyping: Bool { [.newTask, .refresh, .settings].contains(self) }
 }
@@ -69,6 +77,7 @@ final class KeyCommands {
     /// Not on an iPhone or in a narrow window while a task covers it. The keys
     /// would wait there and act once the list is back.
     var showsList = true
+    var showsTwoLists = false
     private(set) var isTyping = false
     @ObservationIgnored private var observers: [any NSObjectProtocol] = []
 
@@ -85,7 +94,8 @@ final class KeyCommands {
     }
 
     func isEnabled(_ command: KeyCommand) -> Bool { 
-        isActive && (showsList || command == .settings) && (command.worksWhileTyping || !isTyping)
+        if !showsTwoLists, command == .leftList || command == .rightList { return false }
+        return isActive && (showsList || command.isForMainScreen) && (command.worksWhileTyping || !isTyping)
     }
 
     func send(_ command: KeyCommand) {
@@ -116,6 +126,9 @@ struct TaskCommands: Commands {
         CommandGroup(replacing: .appSettings) { button(.settings) }
         CommandMenu("Task") {
             ForEach(KeyCommand.allCases.filter { $0.move != nil }, id: \.self) { button($0) }
+            Divider()
+            button(.leftList)
+            button(.rightList)
         }
     }
 

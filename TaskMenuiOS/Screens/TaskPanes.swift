@@ -1,9 +1,11 @@
 import SwiftUI
 
 /// The task list and the open task on iPad: side by side, or in an upright
-/// window also one above the other. The divider between them can be dragged.
+/// window also one above the other. Or two lists side by side. The divider
+/// between them can be dragged.
 struct TaskPanes<Tasks: View, Detail: View>: View {
     let isDetailBelow: Bool
+    var showsTwoLists = false
     /// Below the list an empty pane would only take its room.
     let showsDetail: Bool
     /// The part of the first pane beside the list that is not the list's.
@@ -11,6 +13,7 @@ struct TaskPanes<Tasks: View, Detail: View>: View {
     @ViewBuilder let tasks: Tasks
     @ViewBuilder let detail: Detail
     @AppStorage("taskPaneShareBeside") private var shareBeside = 0.42
+    @AppStorage("listPaneShare") private var shareOfLists = 0.5
     @AppStorage("taskPaneShareAbove") private var shareAbove = 0.5
     @State private var shareAtDragStart: CGFloat?
     /// Ends also when the system interrupts the drag, unlike `onEnded`.
@@ -32,16 +35,25 @@ struct TaskPanes<Tasks: View, Detail: View>: View {
         }
     }
 
-    private var share: CGFloat { isDetailBelow ? shareAbove : shareBeside }
+    private var share: CGFloat { isDetailBelow ? shareAbove : showsTwoLists ? shareOfLists : shareBeside }
 
     private func setShare(_ share: CGFloat?) {
-        if isDetailBelow { shareAbove = share ?? 0.5 } else { shareBeside = share ?? 0.42 }
+        if isDetailBelow {
+            shareAbove = share ?? 0.5
+        } else if showsTwoLists {
+            shareOfLists = share ?? 0.5
+        } else {
+            shareBeside = share ?? 0.42
+        }
     }
 
     private func split(in size: CGSize) -> PaneSplit {
         isDetailBelow
             ? PaneSplit(length: size.height, minFirst: 200, minSecond: 220)
-            : PaneSplit(length: size.width - sidebarWidth, minFirst: PaneSplit.minListWidth, minSecond: PaneSplit.minTaskWidth)
+            : PaneSplit(
+                length: size.width - sidebarWidth, minFirst: PaneSplit.minListWidth,
+                minSecond: showsTwoLists ? PaneSplit.minListWidth : PaneSplit.minTaskWidth
+            )
     }
 
     /// A thin line with a handle; the area that takes the drag is wider.
