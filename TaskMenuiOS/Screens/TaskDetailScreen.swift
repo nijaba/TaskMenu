@@ -30,6 +30,15 @@ struct TaskDetailScreen: View {
             Section {
                 TextField("Title", text: $editor.title, axis: .vertical)
                     .font(.title2.bold())
+                // The title is a field, where a tap places the cursor.
+                ForEach(TaskLinks.addresses(in: editor.title)) { address in
+                    Link(destination: address.url) {
+                        Label(address.text, systemImage: address.url.scheme == "mailto" ? "envelope" : "safari")
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                    .accessibilityLabel("Open \(address.text)")
+                }
                 if state.markdownNotesEnabled, !draft.editsNotes {
                     MarkdownNotesView(notes: editor.notes) { location in
                         editor.toggleCheckbox(at: location, in: state)

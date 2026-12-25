@@ -7,6 +7,8 @@
 ## Unreleased
 
 ### Added
+- **Tappable links on iPhone and iPad.** Web and email addresses in a task's title open with a tap in the list, and have a row of their own in the open task. With Markdown off, addresses in the notes open with a tap too.
+- **Support and Privacy in Settings on iPhone and iPad**, the same pages as on the Mac.
 - **Notes and a due date while adding a task on the Mac.** Start typing in the add field and two buttons appear: a calendar (Today, Tomorrow, Next Week, Pick a Date…) and notes. Return still adds the title alone; in the notes, ⌘Return adds the task. A task Google refuses goes back in the field instead of being lost.
 - **Open-task counts in the Mac's list picker**, next to each list and saved view that is loaded.
 - **Account names, colors, icons and order on iPhone and iPad.** With two or more accounts, tap one in Settings to give it a short name, a color and an icon, and touch and hold to drag it into another place.

@@ -14,6 +14,7 @@ The iOS app target, in SwiftUI. It has only screens and launch code: `AppState`,
 - `ListSections.swift` - lists grouped by account.
 - `TickPause.swift` - keeps the rows of the task list still for half a second after a tap on a circle; a second tap in that time undoes the first.
 - `TaskRows.swift` - the rows of a task list, the place of the field for a new subtask among them, folding, what an empty one says, and the "Updated" text.
+- `TaskLinks.swift` - web and email addresses in titles and plain notes, found by the Mac's `taskTextLinks`. In the list a tap on one opens it (`TaskRowText.linksTitle`); the open task lists its title's links in rows of their own.
 - `TaskEditor.swift` - the fields of one open task and how they are saved, the field for new subtasks in the list (`SubtaskComposer`), and the open task's draft (`OpenTask`).
 - `MainLayout.swift` - which of the three layouts fits the window, the sizes of two panes (`PaneSplit`), and `LayoutHold`, which keeps the layout while a sheet is open.
 - `MarkdownText.swift` - Markdown notes as SwiftUI text: the blocks of the formatted view and the preview line, on the shared parser and preview rules.

@@ -198,6 +198,7 @@ struct TaskListScreen: View {
                 task: task,
                 showsNotes: state.notesPreviewEnabled,
                 formatsNotes: state.markdownNotesEnabled,
+                linksTitle: true,
                 isPending: state.isPending(taskID: task.id),
                 listTag: entry.listTag
             )

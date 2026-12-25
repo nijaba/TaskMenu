@@ -27,6 +27,8 @@ enum Constants {
     #if !APP_STORE_BUILD
     static let githubLatestReleaseURL = "https://api.github.com/repos/crazytan/TaskMenu/releases/latest"
     #endif
+    static let supportURL = URL(string: "https://taskmenu.crazytan.dev/support")!
+    static let privacyURL = URL(string: "https://taskmenu.crazytan.dev/privacy")!
     static let googleTasksScope = SharedConstants.googleTasksScope
     static let googleAuthScopes = [
         "openid",

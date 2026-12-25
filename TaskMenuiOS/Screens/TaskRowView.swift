@@ -81,6 +81,9 @@ struct TaskRowText: View {
     let task: TaskItem
     let showsNotes: Bool
     var formatsNotes = false
+    /// Whether a tap on an address in the title opens it. Not inside a button,
+    /// which takes every tap.
+    var linksTitle = false
     let isPending: Bool
     /// In a saved view: the task's list, and its account when several mix.
     var listTag: String?
@@ -94,7 +97,7 @@ struct TaskRowText: View {
                 ? AnyLayout(VStackLayout(alignment: .leading, spacing: 3))
                 : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 8))
             layout {
-                Text(task.title)
+                (linksTitle ? Text(TaskLinks.linked(task.title)) : Text(task.title))
                     .strikethrough(task.isCompleted)
                     .foregroundStyle(task.isCompleted ? .secondary : .primary)
                     .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
