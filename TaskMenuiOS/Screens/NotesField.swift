@@ -35,6 +35,8 @@ final class NotesTextView: UITextView, UITextViewDelegate {
     var onChange: (String) -> Void = { _ in }
     /// Set while the view should take the focus as soon as it is on screen.
     var onFocus: (() -> Void)?
+    /// Opens a tapped address. Tests replace it to record URLs.
+    var onOpenLink: (URL) -> Void = { UIApplication.shared.open($0) }
     var formatsMarkdown = false {
         didSet {
             guard formatsMarkdown != oldValue else { return }
@@ -43,6 +45,7 @@ final class NotesTextView: UITextView, UITextViewDelegate {
             smartDashesType = formatsMarkdown ? .no : .default
             smartQuotesType = formatsMarkdown ? .no : .default
             reloadInputViews()
+            markLinks()
         }
     }
 
@@ -72,6 +75,10 @@ final class NotesTextView: UITextView, UITextViewDelegate {
             placeholder.topAnchor.constraint(equalTo: topAnchor),
             placeholder.leadingAnchor.constraint(equalTo: leadingAnchor)
         ])
+        let linkTap = UITapGestureRecognizer(target: self, action: #selector(openTappedLink))
+        linkTap.delegate = linkTapDelegate
+        linkTapDelegate.hasLink = { [weak self] in self?.link(at: $0) != nil }
+        addGestureRecognizer(linkTap)
         NotificationCenter.default.addObserver(
             self, selector: #selector(scrollToCursor), name: UIResponder.keyboardDidShowNotification, object: nil
         )
@@ -87,8 +94,62 @@ final class NotesTextView: UITextView, UITextViewDelegate {
         let length = (text as NSString).length
         selectedRange = NSRange(location: min(cursor.location, length), length: 0)
         placeholder.isHidden = !text.isEmpty
+        markLinks()
         invalidateIntrinsicContentSize()
     }
+
+    // MARK: - Links
+
+    private let linkTapDelegate = LinkTapDelegate()
+
+    /// Plain notes show their addresses as links until the typing starts;
+    /// Markdown notes have View for that.
+    private var showsLinks: Bool { !formatsMarkdown && !isFirstResponder }
+
+    private func markLinks() {
+        let whole = NSRange(location: 0, length: textStorage.length)
+        textStorage.beginEditing()
+        textStorage.removeAttribute(.underlineStyle, range: whole)
+        textStorage.addAttribute(.foregroundColor, value: UIColor.label, range: whole)
+        if showsLinks {
+            for link in taskTextLinks(in: text) {
+                textStorage.addAttributes(
+                    [.foregroundColor: UIColor.tintColor, .underlineStyle: NSUnderlineStyle.single.rawValue],
+                    range: link.range
+                )
+            }
+        }
+        textStorage.endEditing()
+        // What is typed next is no part of a link.
+        typingAttributes = [.font: font ?? .preferredFont(forTextStyle: .body), .foregroundColor: UIColor.label]
+        accessibilityCustomActions = showsLinks ? TaskLinks.addresses(in: text).map { address in
+            UIAccessibilityCustomAction(name: "Open \(address.text)") { [weak self] _ in
+                self?.onOpenLink(address.url)
+                return true
+            }
+        } : nil
+    }
+
+    /// The address drawn at `point`; none while typing, when a tap places the
+    /// cursor.
+    func link(at point: CGPoint) -> URL? {
+        guard showsLinks else { return nil }
+        return taskTextLinks(in: text).first { link in
+            guard let start = position(from: beginningOfDocument, offset: link.range.location),
+                  let end = position(from: start, offset: link.range.length),
+                  let range = textRange(from: start, to: end)
+            else { return false }
+            return selectionRects(for: range).contains { $0.rect.contains(point) }
+        }?.url
+    }
+
+    @objc private func openTappedLink(_ tap: UITapGestureRecognizer) {
+        if let url = link(at: tap.location(in: self)) { onOpenLink(url) }
+    }
+
+    func textViewDidBeginEditing(_ textView: UITextView) { markLinks() }
+
+    func textViewDidEndEditing(_ textView: UITextView) { markLinks() }
 
     func focusIfAsked() {
         guard let onFocus, window != nil else { return }
@@ -270,4 +331,23 @@ final class NotesTextView: UITextView, UITextViewDelegate {
     @objc private func makeItalic() { applyFormat(.italic) }
     @objc private func makeLink() { applyFormat(.link) }
     @objc private func strikeThrough() { applyFormat(.strikethrough) }
+}
+
+/// Lets the tap on a link go first; every other touch belongs to the text
+/// view, whose own recognizers place the cursor. Not the view itself, which
+/// already is the delegate of recognizers UIKit gave it.
+@MainActor
+private final class LinkTapDelegate: NSObject, UIGestureRecognizerDelegate {
+    var hasLink: (CGPoint) -> Bool = { _ in false }
+
+    func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        hasLink(touch.location(in: recognizer.view))
+    }
+
+    func gestureRecognizer(
+        _ recognizer: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer
+    ) -> Bool {
+        // The form's scrolling goes on as usual.
+        other.view === recognizer.view
+    }
 }

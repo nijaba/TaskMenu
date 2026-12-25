@@ -95,8 +95,6 @@ private final class SettingsViewController: NSViewController {
     #endif
     private let discordURL = URL(string: "https://discord.gg/2QaR8xVJJm")!
     private let githubURL = URL(string: "https://github.com/crazytan/TaskMenu")!
-    private let supportURL = URL(string: "https://taskmenu.crazytan.dev/support")!
-    private let privacyURL = URL(string: "https://taskmenu.crazytan.dev/privacy")!
 
     init(
         appState: AppState,
@@ -853,8 +851,8 @@ private final class SettingsViewController: NSViewController {
         let links = horizontalStack(spacing: 16)
         links.addArrangedSubview(linkButton(title: "GitHub", url: githubURL))
         links.addArrangedSubview(linkButton(title: "Discord", url: discordURL))
-        links.addArrangedSubview(linkButton(title: "Support", url: supportURL))
-        links.addArrangedSubview(linkButton(title: "Privacy", url: privacyURL))
+        links.addArrangedSubview(linkButton(title: "Support", url: Constants.supportURL))
+        links.addArrangedSubview(linkButton(title: "Privacy", url: Constants.privacyURL))
         return section("About", views: [links])
     }
 

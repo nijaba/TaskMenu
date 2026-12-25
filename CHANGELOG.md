@@ -7,6 +7,8 @@
 ## Unreleased
 
 ### Added
+- **Tappable links on iPhone and iPad.** Web and email addresses in a task's title open with a tap in the list, and have a row of their own in the open task. With Markdown off, addresses in the notes open with a tap too.
+- **Support and Privacy in Settings on iPhone and iPad**, the same pages as on the Mac.
 - **Account names, colors, icons and order on iPhone and iPad.** With two or more accounts, tap one in Settings to give it a short name, a color and an icon, and touch and hold to drag it into another place.
 - **Add Subtask on iPhone and iPad.** Touch and hold a task, tap Add Subtask and type; Return adds it and stays ready for the next one.
 - **Reminders for every list on the Mac.** With due date notifications on, reminders now come from every list of every account, not only the lists on screen. With the menu bar count off, TaskMenu checks the lists every 15 minutes for them. Clicking a reminder opens its task.

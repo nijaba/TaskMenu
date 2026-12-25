@@ -60,6 +60,10 @@ struct SettingsScreen: View {
                             Text(unsynced?.informativeText ?? "Your tasks stay in Google Tasks.")
                         }
                     }
+                }
+                Section {
+                    Link("Support", destination: Constants.supportURL)
+                    Link("Privacy", destination: Constants.privacyURL)
                 } footer: {
                     Text("TaskMenu \(state.currentAppVersionDisplay)")
                 }
