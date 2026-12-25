@@ -271,6 +271,10 @@ final class TaskListAppKitViewController: NSViewController {
         headerView.onSelectList = { [weak self] listID in
             self?.selectList(listID)
         }
+        headerView.openTaskCountOfList = { [appState] in appState.openTaskCount(ofListID: $0) }
+        headerView.openTaskCountOfView = { [appState] id in
+            appState.savedViews.first { $0.id == id }.flatMap { appState.openTaskCount(of: $0) }
+        }
         headerView.onOpenSettings = onOpenSettings
         headerView.onRefresh = { [appState, pane] in
             Task {
@@ -378,7 +382,8 @@ final class TaskListAppKitViewController: NSViewController {
             appState.setSortReversed(!pane.isSortReversed, in: pane)
         }
 
-        quickAddView.onCommit = { [weak self] title in
+        quickAddView.calendarHost = { [weak self] in self?.listPageView }
+        quickAddView.onCommit = { [weak self] draft in
             guard let self else { return }
             // Clear any active filter so the new task is visible and can flash.
             pane.searchText = ""
@@ -387,9 +392,19 @@ final class TaskListAppKitViewController: NSViewController {
             let targetListID = quickAddView.takeTargetListID()
             let selection = addTargetSelection
             Task { [weak self] in
-                guard let self,
-                      let task = await appState.addTask(title: title, in: pane, toList: targetListID, selectedTaskIDs: selection)
-                else { return }
+                guard let self else { return }
+                let task = await appState.addTask(
+                    title: draft.title,
+                    notes: draft.notes,
+                    due: draft.dueDate.map { DateFormatting.formatGoogleTaskDueDate($0) },
+                    in: pane,
+                    toList: targetListID,
+                    selectedTaskIDs: selection
+                )
+                guard let task else {
+                    quickAddView.restore(draft)
+                    return
+                }
                 contentView.flashTask(taskID: task.id)
             }
         }
@@ -766,6 +781,7 @@ final class TaskListAppKitViewController: NSViewController {
 
     private func applyTinyLayout() {
         fullLayoutOnlyViews.forEach { $0.isHidden = isTiny }
+        if isTiny { quickAddView.closeCalendar() }
         headerView.isTiny = isTiny
         contentView.isTiny = isTiny
         updateSelectionActionBar()
