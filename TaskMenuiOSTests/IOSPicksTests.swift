@@ -100,6 +100,14 @@ final class IOSPicksTests: XCTestCase {
         XCTAssertEqual(KeyCommand.allCases.filter(keys.isEnabled), KeyCommand.allCases)
     }
 
+    func testUnderAnOpenTaskTheListGetsNoKeys() {
+        let keys = KeyCommands()
+        keys.isActive = true
+        keys.showsList = false
+        KeyCommand.allCases.forEach(keys.send)
+        XCTAssertEqual(keys.take { _ in true }, [.settings])
+    }
+
     func testReturnDeleteAndEscWorkOnlyWithoutAModifier() {
         let expected: [(UIKeyboardHIDUsage, KeyCommand)] = [
             (.keyboardReturnOrEnter, .open), (.keyboardDeleteOrBackspace, .delete), (.keyboardEscape, .endSelection)

@@ -66,6 +66,9 @@ final class KeyCommands {
     @ObservationIgnored private var waiting: [KeyCommand] = []
     /// Whether there is a task list to act on, with no sheet or question over it.
     var isActive = false
+    /// Not on an iPhone or in a narrow window while a task covers it. The keys
+    /// would wait there and act once the list is back.
+    var showsList = true
     private(set) var isTyping = false
     @ObservationIgnored private var observers: [any NSObjectProtocol] = []
 
@@ -81,7 +84,9 @@ final class KeyCommands {
         }
     }
 
-    func isEnabled(_ command: KeyCommand) -> Bool { isActive && (command.worksWhileTyping || !isTyping) }
+    func isEnabled(_ command: KeyCommand) -> Bool { 
+        isActive && (showsList || command == .settings) && (command.worksWhileTyping || !isTyping)
+    }
 
     func send(_ command: KeyCommand) {
         guard isEnabled(command) else { return }
@@ -131,7 +136,7 @@ struct KeyCatcher: UIViewRepresentable {
 
     func updateUIView(_ view: KeyCatcherView, context: Context) {
         // Read here, so that SwiftUI calls again when either changes.
-        view.takesKeys = keys.isActive && !keys.isTyping
+        view.takesKeys = keys.isActive && keys.showsList && !keys.isTyping
     }
 }
 

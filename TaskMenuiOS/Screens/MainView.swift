@@ -47,7 +47,7 @@ struct MainView: View {
             }
         }
         .environment(hold)
-        .modifier(KeyInput(keys: keys, isActive: takesKeys, showsSettings: $showsSettings))
+        .modifier(KeyInput(keys: keys, isActive: takesKeys, showsList: showsList, showsSettings: $showsSettings))
         .onChange(of: state.syncedTaskIDs) { picks.follow(state.syncedTaskIDs) }
         .onChange(of: state.selection) { picks.clear() }
         // Without the keyboard, which would make a window look wide.
@@ -215,6 +215,10 @@ struct MainView: View {
     /// Not under a sheet or a question, which has keys of its own.
     private var takesKeys: Bool { !showsSettings && !hold.isHeld }
 
+    private var showsList: Bool {
+        state.selection != nil && (layout != .stack || (selection != nil && selectedTaskID == nil))
+    }
+
     private var fittingLayout: MainLayout { MainLayout(horizontal: sizeClass, vertical: verticalSizeClass) }
 
     private var layout: MainLayout { heldLayout ?? fittingLayout }
@@ -283,12 +287,14 @@ struct MainView: View {
 private struct KeyInput: ViewModifier {
     let keys: KeyCommands?
     let isActive: Bool
+    let showsList: Bool
     @Binding var showsSettings: Bool
 
     func body(content: Content) -> some View {
         content
             .background { if let keys { KeyCatcher(keys: keys) } }
             .onChange(of: isActive, initial: true) { keys?.isActive = isActive }
+            .onChange(of: showsList, initial: true) { keys?.showsList = showsList }
             .onDisappear { keys?.isActive = false }
             .onChange(of: keys?.pressCount) {
                 guard let keys, !keys.take(where: { $0 == .settings }).isEmpty else { return }
