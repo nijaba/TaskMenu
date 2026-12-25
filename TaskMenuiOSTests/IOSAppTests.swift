@@ -47,12 +47,12 @@ final class TestingStateTests: XCTestCase {
         XCTAssertEqual(sections[1].lists.map(\.id), ["work-projects", "work-team"])
 
         // The lists off screen are fetched in the background for their counts.
-        for _ in 0..<200 where ListSections.openTaskCount(ofListID: "work-team", in: state) == nil {
+        for _ in 0..<200 where state.openTaskCount(ofListID: "work-team") == nil {
             try await Task.sleep(for: .milliseconds(10))
         }
-        XCTAssertEqual(ListSections.openTaskCount(ofListID: "work-projects", in: state), 3)
-        XCTAssertEqual(ListSections.openTaskCount(ofListID: "work-team", in: state), 2)
-        XCTAssertEqual(ListSections.openTaskCount(ofListID: "seeded-empty", in: state), 0)
+        XCTAssertEqual(state.openTaskCount(ofListID: "work-projects"), 3)
+        XCTAssertEqual(state.openTaskCount(ofListID: "work-team"), 2)
+        XCTAssertEqual(state.openTaskCount(ofListID: "seeded-empty"), 0)
     }
 
     func testAddAccountAddsAThirdSection() async {

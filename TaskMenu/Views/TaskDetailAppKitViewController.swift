@@ -108,9 +108,8 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
     var dueDatePicker: NSDatePicker? { dueDateField.picker }
     var dueDateClearButton: NSButton? { dueDateField.clearButton }
     /// The open calendar, of either date row.
-    private(set) weak var calendarPicker: NSDatePicker?
-    private var calendarOverlay: NSView?
-    private weak var calendarField: TaskDetailDateField?
+    private var calendarOverlay: TaskCalendarOverlay?
+    var calendarPicker: NSDatePicker? { calendarOverlay?.picker }
     private(set) weak var backButton: NSButton?
     /// The notes box's wanted height; View mode fits it to the notes.
     private(set) var notesHeightConstraint: NSLayoutConstraint?
@@ -1279,81 +1278,20 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
     func openCalendar(for field: TaskDetailDateField) {
         guard !isCalendarOpen, let date = field.date, let anchor = field.calendarButton else { return }
 
-        let scrim = TaskDetailCalendarScrimView()
-        scrim.translatesAutoresizingMaskIntoConstraints = false
-        scrim.onClickOutside = { [weak self] in
-            self?.closeCalendar()
+        calendarOverlay = TaskCalendarOverlay(
+            date: date,
+            anchor: anchor,
+            host: view,
+            horizontalInset: TaskDetailViewMetrics.horizontalInset
+        ) { [weak field] date in
+            field?.choose(date)
+        } onClose: { [weak self] in
+            self?.calendarOverlay = nil
         }
-
-        let panel = NSVisualEffectView()
-        panel.material = .popover
-        panel.blendingMode = .withinWindow
-        panel.state = .active
-        panel.wantsLayer = true
-        panel.layer?.cornerRadius = 8
-        panel.layer?.borderWidth = 1
-        panel.layer?.borderColor = NSColor.separatorColor.cgColor
-        panel.translatesAutoresizingMaskIntoConstraints = false
-
-        let calendar = NSDatePicker()
-        calendar.datePickerElements = .yearMonthDay
-        calendar.datePickerStyle = .clockAndCalendar
-        calendar.drawsBackground = false
-        calendar.isBordered = false
-        calendar.dateValue = date
-        calendar.target = self
-        calendar.action = #selector(calendarChanged(_:))
-        calendar.translatesAutoresizingMaskIntoConstraints = false
-
-        panel.addSubview(calendar)
-        scrim.addSubview(panel)
-        view.addSubview(scrim, positioned: .above, relativeTo: nil)
-
-        NSLayoutConstraint.activate([
-            scrim.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            scrim.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            scrim.topAnchor.constraint(equalTo: view.topAnchor),
-            scrim.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-
-            calendar.leadingAnchor.constraint(equalTo: panel.leadingAnchor, constant: 10),
-            calendar.trailingAnchor.constraint(equalTo: panel.trailingAnchor, constant: -10),
-            calendar.topAnchor.constraint(equalTo: panel.topAnchor, constant: 10),
-            calendar.bottomAnchor.constraint(equalTo: panel.bottomAnchor, constant: -10),
-
-            panel.topAnchor.constraint(equalTo: anchor.bottomAnchor, constant: 6),
-            panel.trailingAnchor.constraint(
-                lessThanOrEqualTo: view.trailingAnchor,
-                constant: -TaskDetailViewMetrics.horizontalInset
-            ),
-            panel.leadingAnchor.constraint(
-                greaterThanOrEqualTo: view.leadingAnchor,
-                constant: TaskDetailViewMetrics.horizontalInset
-            )
-        ])
-
-        // Prefer right-alignment with the calendar button, but let the
-        // inset constraints above win if that would overflow the popover.
-        let preferredTrailing = panel.trailingAnchor.constraint(equalTo: anchor.trailingAnchor)
-        preferredTrailing.priority = .defaultHigh
-        preferredTrailing.isActive = true
-
-        calendarOverlay = scrim
-        calendarPicker = calendar
-        calendarField = field
-        view.window?.makeFirstResponder(calendar)
     }
 
     func closeCalendar() {
-        guard let overlay = calendarOverlay else { return }
-        overlay.removeFromSuperview()
-        calendarOverlay = nil
-        calendarPicker = nil
-        calendarField = nil
-    }
-
-    @objc private func calendarChanged(_ sender: NSDatePicker) {
-        calendarField?.choose(sender.dateValue)
-        closeCalendar()
+        calendarOverlay?.close()
     }
 
     /// Whether the user set, moved or cleared the deadline. An untouched one
@@ -1569,23 +1507,6 @@ final class TaskDetailDateField: NSObject {
 
     @objc private func toggleCalendar() {
         onToggleCalendar?(self)
-    }
-}
-
-/// Transparent full-bleed layer behind the date rows' calendar. It stays inside
-/// the detail view's own window so dismissing the calendar never reads as a
-/// click outside the status item popover. Clicks that the calendar itself does
-/// not consume land here and close it.
-@MainActor
-final class TaskDetailCalendarScrimView: NSView {
-    var onClickOutside: (() -> Void)?
-
-    override func mouseDown(with event: NSEvent) {
-        onClickOutside?()
-    }
-
-    override func rightMouseDown(with event: NSEvent) {
-        onClickOutside?()
     }
 }
 
