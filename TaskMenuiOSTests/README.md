@@ -11,6 +11,7 @@ Runs in the iOS Simulator, inside the app, which starts signed out on fakes whil
 - `IOSMarkdownNotesTests.swift` - Markdown notes: the formatted blocks, styles and links, the preview, the format buttons and Return in the notes field, ticking a box.
 - `IOSOfflineReminderTests.swift` - opening on saved tasks, reminders for every list, opening a reminder, the background refresh.
 - `IOSWidgetTests.swift` - the widget's snapshot, links to a task, list or view, the Lock Screen counts, a task ticked offline, the widget's testing mode.
+- `IOSPicksTests.swift` - selecting several tasks, the arrow keys, and which keys work when.
 - `IOSLinksTests.swift` - addresses in titles and plain notes, and when a tap on one opens it.
 - `IOSLayoutTests.swift` - the layout for each window, dragging the divider, waiting for sheets, and what is typed in the open task while the layout changes.
 - `IOSKeychainTests.swift` - a sign-in in the Simulator's real Keychain survives relaunches.

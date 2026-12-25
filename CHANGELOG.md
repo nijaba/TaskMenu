@@ -7,6 +7,8 @@
 ## Unreleased
 
 ### Added
+- **Select several tasks on iPhone and iPad.** “…” › Select Tasks, tap the tasks, then mark them done, move them to another list or delete them.
+- **Keyboard shortcuts on iPad.** With a keyboard, ↑ and ↓ go through the tasks, Return opens one, Space marks it done and ⌫ deletes it after asking. ⌘N, ⌘F, ⌘R, ⌘A and the keys that move a task work as on the Mac; hold ⌘ to see them.
 - **Tappable links on iPhone and iPad.** Web and email addresses in a task's title open with a tap in the list, and have a row of their own in the open task. With Markdown off, addresses in the notes open with a tap too.
 - **Support and Privacy in Settings on iPhone and iPad**, the same pages as on the Mac.
 - **Notes and a due date while adding a task on the Mac.** Start typing in the add field and two buttons appear: a calendar (Today, Tomorrow, Next Week, Pick a Date…) and notes. Return still adds the title alone; in the notes, ⌘Return adds the task. A task Google refuses goes back in the field instead of being lost.

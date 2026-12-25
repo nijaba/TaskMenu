@@ -68,7 +68,7 @@ struct TaskDetailScreen: View {
             if task.parent == nil { subtasksSection }
             Section {
                 Button("Delete Task", role: .destructive) { confirmsDeletion = true }
-                    .deleteConfirmation(of: task, isPresented: $confirmsDeletion) {
+                    .deleteConfirmation(of: [task], isPresented: $confirmsDeletion) {
                         save()
                         selectedTaskID = nil
                         await state.deleteTask(task)
@@ -204,17 +204,22 @@ struct TaskDetailScreen: View {
 }
 
 extension View {
-    /// The one question asked before a task is deleted.
+    /// The one question asked before tasks are deleted.
     func deleteConfirmation(
-        of task: TaskItem?,
+        of tasks: [TaskItem],
         isPresented: Binding<Bool>,
         delete: @escaping @MainActor () async -> Void
     ) -> some View {
-        alert("Delete “\(task?.title ?? "")”?", isPresented: isPresented) {
+        alert(
+            tasks.count > 1 ? "Delete \(tasks.count) tasks?" : "Delete “\(tasks.first?.title ?? "")”?",
+            isPresented: isPresented
+        ) {
             Button("Cancel", role: .cancel) {}
             Button("Delete", role: .destructive) { Task { await delete() } }
         } message: {
-            Text("The task and its subtasks will be deleted.")
+            Text(tasks.count > 1
+                ? "These tasks and their subtasks will be deleted."
+                : "The task and its subtasks will be deleted.")
         }
     }
 }

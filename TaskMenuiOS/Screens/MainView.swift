@@ -15,7 +15,9 @@ struct MainView: View {
     @State private var requested: Selection?
     @State private var requestedTaskID: String?
     @State private var openTask = OpenTask()
+    @State private var picks = TaskPicks()
     @State private var hold = LayoutHold()
+    @Environment(KeyCommands.self) private var keys: KeyCommands?
     /// The layout on screen; nil until the first one is chosen.
     @State private var heldLayout: MainLayout?
     @State private var compactColumn = NavigationSplitViewColumn.sidebar
@@ -45,6 +47,9 @@ struct MainView: View {
             }
         }
         .environment(hold)
+        .modifier(KeyInput(keys: keys, isActive: takesKeys, showsList: showsList, showsSettings: $showsSettings))
+        .onChange(of: state.syncedTaskIDs) { picks.follow(state.syncedTaskIDs) }
+        .onChange(of: state.selection) { picks.clear() }
         // Without the keyboard, which would make a window look wide.
         .background {
             GeometryReader { proxy in
@@ -68,6 +73,7 @@ struct MainView: View {
         // Signing out there counts what is not saved yet.
         .onChange(of: showsSettings) { _, isShown in if isShown { openTask.save(in: state) } }
         .onChange(of: selection) { previous, selection in
+            if selection == nil { picks.clear() }
             guard let selection else {
                 // Back at the lists, also in one step from an open task.
                 if layout == .stack { selectedTaskID = nil }
@@ -179,7 +185,7 @@ struct MainView: View {
     private func tasks(showLists: (() -> Void)? = nil, bottomGap: CGFloat = 0) -> some View {
         if state.selection != nil {
             TaskListScreen(
-                state: state, openTask: openTask, selectedTaskID: $selectedTaskID,
+                state: state, openTask: openTask, picks: picks, selectedTaskID: $selectedTaskID,
                 showLists: showLists, bottomGap: bottomGap
             )
         } else if !state.isOffline, state.isLoading || state.isShowingInitialTaskLoad {
@@ -204,6 +210,13 @@ struct MainView: View {
         } else {
             ContentUnavailableView("No Task Selected", systemImage: "checkmark.circle")
         }
+    }
+
+    /// Not under a sheet or a question, which has keys of its own.
+    private var takesKeys: Bool { !showsSettings && !hold.isHeld }
+
+    private var showsList: Bool {
+        state.selection != nil && (layout != .stack || (selection != nil && selectedTaskID == nil))
     }
 
     private var fittingLayout: MainLayout { MainLayout(horizontal: sizeClass, vertical: verticalSizeClass) }
@@ -267,5 +280,25 @@ struct MainView: View {
         if case .list(let id) = requested, !state.taskLists.contains(where: { $0.id == id }) { return }
         self.requested = nil
         selection = requested
+    }
+}
+
+/// Takes the keys while nothing covers the lists.
+private struct KeyInput: ViewModifier {
+    let keys: KeyCommands?
+    let isActive: Bool
+    let showsList: Bool
+    @Binding var showsSettings: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .background { if let keys { KeyCatcher(keys: keys) } }
+            .onChange(of: isActive, initial: true) { keys?.isActive = isActive }
+            .onChange(of: showsList, initial: true) { keys?.showsList = showsList }
+            .onDisappear { keys?.isActive = false }
+            .onChange(of: keys?.pressCount) {
+                guard let keys, !keys.take(where: { $0 == .settings }).isEmpty else { return }
+                showsSettings = true
+            }
     }
 }
