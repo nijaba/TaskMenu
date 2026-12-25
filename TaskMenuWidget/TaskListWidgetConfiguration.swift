@@ -320,7 +320,7 @@ struct TaskListWidgetConfigurationIntent: WidgetConfigurationIntent {
 
     /// The list or view beside it in the wide Extra Large size; None (or
     /// `nil`, before it was ever set) lets one list fill both columns.
-    @Parameter(title: "Second List")
+    @Parameter(title: "Second List (Extra Large)")
     var second: TaskWidgetSecondSourceEntity?
 
     /// Older widgets' choice, hidden from the settings now that "Show"
@@ -346,7 +346,7 @@ struct TaskListWidgetConfigurationIntent: WidgetConfigurationIntent {
     /// (`TaskWidgetIntentMetadataTests`). It matches
     /// `TaskWidgetSource.viewIdentifierPrefix`; "list:" is the lists' one.
     /// Only the wide Extra Large shows a second list, but Large is asked for
-    /// one too: iPadOS 26.4 calls an Extra Large widget `systemLarge` here, so
+    /// one too, hence the name of the setting: iPadOS 26.4 calls an Extra Large widget `systemLarge` here, so
     /// a rule for `systemExtraLarge` alone never offers it. The sort is for
     /// every list the widget shows, so it is there when either is a list.
     static var parameterSummary: some ParameterSummary {
