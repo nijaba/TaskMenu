@@ -40,6 +40,25 @@ struct TaskCheckbox: View {
     }
 }
 
+/// In place of the circle while several tasks are selected.
+struct SelectionMark: View {
+    let isSelected: Bool
+    var isSubtask = false
+    @ScaledMetric(relativeTo: .body) private var size: CGFloat = 23
+    @ScaledMetric(relativeTo: .body) private var subtaskSize: CGFloat = 20
+    @ScaledMetric(relativeTo: .body) private var width: CGFloat = 28
+
+    var body: some View {
+        // Filled in blue only when selected, also for a completed task.
+        Image(systemName: isSelected ? "checkmark.circle.fill" : "circle.dotted")
+            .font(.system(size: isSubtask ? subtaskSize : size))
+            .foregroundStyle(isSelected ? Color.accentColor : .secondary)
+            .frame(width: width)
+            .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 6 }
+            .accessibilityHidden(true)
+    }
+}
+
 /// The arrow that folds the subtasks of a task; an empty slot of the same
 /// width, with `isFolded` nil, before a task without any.
 struct FoldButton: View {

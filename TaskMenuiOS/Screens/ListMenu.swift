@@ -5,6 +5,7 @@ import SwiftUI
 struct ListMenu: View {
     @Bindable var state: AppState
     @Binding var showsCompleted: Bool
+    let select: () -> Void
     @State private var renames = false
     @State private var newTitle = ""
     /// The list being renamed: the one on screen can change meanwhile.
@@ -13,6 +14,7 @@ struct ListMenu: View {
 
     var body: some View {
         Menu("List Options", systemImage: "ellipsis") {
+            Button("Select Tasks", systemImage: "checkmark.circle", action: select)
             Picker("Sort by", selection: $state.taskSortOrder) {
                 ForEach(TaskSortOrder.allCases, id: \.self) { Text($0.displayName).tag($0) }
             }
@@ -64,6 +66,7 @@ struct ListMenu: View {
 struct ViewMenu: View {
     let state: AppState
     let view: SavedView
+    let select: () -> Void
     /// The view being edited or deleted: the one on screen can change meanwhile.
     @State private var viewToEdit: SavedView?
     @State private var viewToDelete: SavedView?
@@ -72,6 +75,7 @@ struct ViewMenu: View {
 
     var body: some View {
         Menu("View Options", systemImage: "ellipsis") {
+            Button("Select Tasks", systemImage: "checkmark.circle", action: select)
             Picker("Sort by", selection: Binding { view.sort } set: { state.setViewSort($0, in: pane) }) {
                 ForEach(SavedViewSort.allCases, id: \.self) { Text($0.displayName).tag($0) }
             }
