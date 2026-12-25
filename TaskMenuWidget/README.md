@@ -17,7 +17,8 @@ tasks in the header, bigger tap targets, and contents marked private.
   just `TaskListWidget()`.
 - `TaskListWidget.swift` - the `Widget` itself: `AppIntentConfiguration`
   wiring `TaskListWidgetConfigurationIntent` to `TaskListWidgetProvider` and
-  `TaskListWidgetView`, `.supportedFamilies([.systemSmall, .systemMedium, .systemLarge])`.
+  `TaskListWidgetView`, small, medium, large and `WidgetFamily.extraLargeFamilies`
+  (wide on iPad and Mac; tall on iPhone and Mac from iOS 27 and macOS 27, only when built with that SDK).
 - `TaskListWidgetConfiguration.swift` - `TaskWidgetSourceEntity` and
   `TaskWidgetSourceEntityQuery` (the "Show" menu: identity is a
   `TaskWidgetSource.identifier`, "view:<id>" or "list:<id>"; suggestions come
@@ -33,7 +34,9 @@ tasks in the header, bigger tap targets, and contents marked private.
   chosen account through `@IntentParameterDependency`), `TaskWidgetSortOrderOption`
   (`AppEnum` mapping onto `TaskSortOrder`), and
   `TaskListWidgetConfigurationIntent` (`WidgetConfigurationIntent`: `show`,
-  the only choice besides the sort; `account` and `list`, hidden older
+  the main choice; `second`, the list or view beside it, `TaskWidgetSecondSourceEntity.none`
+  by default: only the wide Extra Large shows it, but Edit Widget offers it for
+  Large too, because iPadOS 26.4 reports an Extra Large widget as Large there; `account` and `list`, hidden older
   choices that a widget without `show` keeps using (`account` `nil` for
   widgets added before accounts, which follow their list's account);
   `sortOrder` defaulting to `.myOrder` and `sortReversed` defaulting to
@@ -43,7 +46,7 @@ tasks in the header, bigger tap targets, and contents marked private.
   WidgetKit's `Context`/`Timeline`, resolves the widget's account with
   `TaskWidgetAccounts.resolve` (an account TaskMenu no longer has renders
   "Account removed — edit widget"), builds that account's API client, and is the one place that maps
-  `WidgetFamily` to a row budget (`TaskWidgetProjectionConstants.{small,medium,large}RowBudget`)
+  `WidgetFamily` to a row budget (`TaskWidgetProjectionConstants.{small,medium,large,extraLarge,extraLargePaired,extraLargePortrait}RowBudget`)
   so `TaskWidgetProjection` never has to import WidgetKit. `placeholder(in:)`
   and `snapshot(for:in:)` in preview context never touch I/O; `snapshot`
   otherwise reads the cache only; `timeline(for:in:)` is live-first with
@@ -56,7 +59,10 @@ tasks in the header, bigger tap targets, and contents marked private.
   `TaskWidgetEntryContent` (pure data, `TaskMenu/WidgetSupport/`).
   `.placeholder(family:)` builds fictional sample content faithful to the
   family with zero I/O.
-- `TaskListWidgetView.swift` - pure SwiftUI rendering of one
+  `secondContent` is the list beside it in a wide Extra Large set to show two.
+- `TaskListWidgetView.swift` - `TaskListWidgetView` places one or two `TaskListPane`s; one alone in the wide Extra Large
+  breaks into two columns (`TaskWidgetColumns`) once its rows do not fit in one. Side by side, each one links to its own list or view,
+  empty space included. Pure SwiftUI rendering of one
   `TaskListWidgetEntry` (the header shows the account icon in its color in
   place of the checklist icon when the entry has an `accountLook`): no file/Keychain/network access, only `Link`s (via
   `TaskWidgetDeepLink.url(forListID:)`) and `Toggle(isOn:intent:)`s backed by

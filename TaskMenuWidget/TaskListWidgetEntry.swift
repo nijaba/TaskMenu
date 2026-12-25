@@ -9,6 +9,8 @@ struct TaskListWidgetEntry: TimelineEntry {
     let date: Date
     let family: WidgetFamily
     let content: TaskWidgetEntryContent
+    /// The list beside it, in a wide Extra Large widget set to show two.
+    var secondContent: TaskWidgetEntryContent? = nil
 
     /// `TaskListWidgetProvider.placeholder(in:)`: fictional sample content,
     /// faithful to `family`, with no I/O.

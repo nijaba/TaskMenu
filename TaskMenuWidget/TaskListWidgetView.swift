@@ -8,64 +8,20 @@ import WidgetKit
 /// circle completes the task in its own list, and a tap anywhere else opens
 /// TaskMenu on the view (`TaskWidgetDeepLink.url(forViewID:)`). On iOS each
 /// task opens itself, and the Lock Screen sizes are `LockScreenWidgetView`.
+/// The wide Extra Large shows one list in two columns, or two lists or views
+/// side by side (`TaskListWidgetEntry.secondContent`), where a tap on empty
+/// space opens the list or view on that side.
 struct TaskListWidgetView: View {
     let entry: TaskListWidgetEntry
 
-    private var isView: Bool { entry.content.viewID != nil }
-
-    /// A list's link, for its header, rows and footer. Nil for a view,
-    /// where the widget around the circles is one tap target instead.
-    private var deepLinkURL: URL? {
-        guard !isView else { return nil }
-        return entry.content.listID.flatMap(TaskWidgetDeepLink.url(forListID:))
-    }
-
-    private var viewURL: URL? {
-        entry.content.viewID.flatMap(TaskWidgetDeepLink.url(forViewID:))
-    }
-
     /// Where a tap outside every link goes.
     private var widgetURL: URL? {
+        let viewURL = entry.content.viewID.flatMap(TaskWidgetDeepLink.url(forViewID:))
         #if os(macOS)
-        viewURL
+        return viewURL
         #else
         // The small and the Lock Screen sizes have no links inside.
-        viewURL ?? deepLinkURL
-        #endif
-    }
-
-    /// The small size on iOS needs the width for the name.
-    private var showsListIcon: Bool {
-        #if os(macOS)
-        true
-        #else
-        entry.family != .systemSmall
-        #endif
-    }
-
-    /// Room for a finger, where the size has it.
-    private var rowSpacing: CGFloat {
-        #if os(macOS)
-        4
-        #else
-        entry.family == .systemSmall ? 4 : 8
-        #endif
-    }
-
-    private var headerCount: Int? {
-        #if os(macOS)
-        entry.content.taskCount
-        #else
-        entry.content.openTaskCount
-        #endif
-    }
-
-    private func rowURL(_ row: TaskWidgetProjectedRow) -> URL? {
-        #if os(macOS)
-        return deepLinkURL
-        #else
-        let source = entry.content.viewID.map(TaskWidgetSource.view) ?? entry.content.listID.map(TaskWidgetSource.list)
-        return source.flatMap { TaskWidgetDeepLink.url(forTaskID: row.task.id, in: $0) }
+        return viewURL ?? entry.content.listID.flatMap(TaskWidgetDeepLink.url(forListID:))
         #endif
     }
 
@@ -89,16 +45,10 @@ struct TaskListWidgetView: View {
     }
 
     private var homeScreen: some View {
-        ViewThatFits(in: .vertical) {
-            // Measure complete layouts, including due dates and the remainder
-            // footer. A family row budget alone cannot predict their height.
-            ForEach((0...rowCount).reversed(), id: \.self) { visibleCount in
-                VStack(alignment: .leading, spacing: 6) {
-                    header
-                    content(visibleCount: visibleCount)
-                    footer(hiddenRows: rowCount - visibleCount)
-                }
-                .fixedSize(horizontal: false, vertical: true)
+        HStack(alignment: .top, spacing: TaskListPane.columnSpacing) {
+            TaskListPane(content: entry.content, family: entry.family, isPaired: entry.secondContent != nil)
+            if let second = entry.secondContent {
+                TaskListPane(content: second, family: entry.family, isPaired: true)
             }
         }
         .padding(.vertical, 2)
@@ -112,10 +62,126 @@ struct TaskListWidgetView: View {
             #endif
         }
     }
+}
+
+/// One list or saved view: its header, its tasks and what is left out. It
+/// fills the widget, or half of the wide Extra Large when `isPaired`.
+private struct TaskListPane: View {
+    static let columnSpacing: CGFloat = 24
+
+    let content: TaskWidgetEntryContent
+    let family: WidgetFamily
+    let isPaired: Bool
+
+    private var isView: Bool { content.viewID != nil }
+
+    /// A list's link, for its header, rows and footer. Nil for a view that
+    /// has the widget to itself: there the widget around the circles is one
+    /// tap target instead.
+    private var deepLinkURL: URL? {
+        if isView {
+            return isPaired ? content.viewID.flatMap(TaskWidgetDeepLink.url(forViewID:)) : nil
+        }
+        return content.listID.flatMap(TaskWidgetDeepLink.url(forListID:))
+    }
+
+    /// The small size on iOS needs the width for the name.
+    private var showsListIcon: Bool {
+        #if os(macOS)
+        true
+        #else
+        family != .systemSmall
+        #endif
+    }
+
+    /// Room for a finger, where the size has it.
+    private var rowSpacing: CGFloat {
+        #if os(macOS)
+        4
+        #else
+        family == .systemSmall ? 4 : 8
+        #endif
+    }
+
+    private var headerCount: Int? {
+        #if os(macOS)
+        content.taskCount
+        #else
+        content.openTaskCount
+        #endif
+    }
+
+    private func rowURL(_ row: TaskWidgetProjectedRow) -> URL? {
+        #if os(macOS)
+        return deepLinkURL
+        #else
+        let source = content.viewID.map(TaskWidgetSource.view) ?? content.listID.map(TaskWidgetSource.list)
+        return source.flatMap { TaskWidgetDeepLink.url(forTaskID: row.task.id, in: $0) }
+        #endif
+    }
+
+    /// One way to lay out the first `visibleCount` rows: in one column, or
+    /// with the first `firstColumnCount` of them in the first of two.
+    private struct Arrangement: Hashable {
+        let visibleCount: Int
+        var firstColumnCount: Int? = nil
+    }
+
+    /// From the most rows to none. Two columns only where there is width for
+    /// them, and only once the rows do not fit in one.
+    private var arrangements: [Arrangement] {
+        let rows = content.projection?.rows ?? []
+        guard family == .systemExtraLarge, !isPaired, rowCount > 1 else {
+            return (0...rowCount).reversed().map { Arrangement(visibleCount: $0) }
+        }
+        let hasRemainder = (content.projection?.remainderCount ?? 0) > 0
+        let split = (2...rowCount).reversed().map { count in
+            Arrangement(visibleCount: count, firstColumnCount: TaskWidgetColumns.firstColumnCount(
+                of: Array(rows.prefix(count)), hasFooter: hasRemainder || count < rowCount
+            ))
+        }
+        return [Arrangement(visibleCount: rowCount)] + split + [Arrangement(visibleCount: 1), Arrangement(visibleCount: 0)]
+    }
+
+    var body: some View {
+        ViewThatFits(in: .vertical) {
+            // Measure complete layouts, including due dates and the remainder
+            // footer. A family row budget alone cannot predict their height.
+            ForEach(arrangements, id: \.self) { arrangement in
+                VStack(alignment: .leading, spacing: 6) {
+                    header
+                    if let firstCount = arrangement.firstColumnCount, let projection = content.projection {
+                        HStack(alignment: .top, spacing: Self.columnSpacing) {
+                            rows(projection.rows.prefix(firstCount))
+                                .frame(maxWidth: .infinity, alignment: .topLeading)
+                            VStack(alignment: .leading, spacing: 6) {
+                                rows(projection.rows.prefix(arrangement.visibleCount).dropFirst(firstCount))
+                                footer(hiddenRows: rowCount - arrangement.visibleCount)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .topLeading)
+                        }
+                    } else {
+                        statusContent(visibleCount: arrangement.visibleCount)
+                        footer(hiddenRows: rowCount - arrangement.visibleCount)
+                    }
+                }
+                .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background {
+            // The widget has one link for a tap outside every other, so
+            // beside another list the empty space needs its own.
+            if isPaired, let deepLinkURL {
+                Link(destination: deepLinkURL) { Color.clear.contentShape(.rect) }
+                    .accessibilityHidden(true)
+            }
+        }
+    }
 
     private var rowCount: Int {
-        switch entry.content.status {
-        case .live, .stale: entry.content.projection?.rows.count ?? 0
+        switch content.status {
+        case .live, .stale: content.projection?.rows.count ?? 0
         default: 0
         }
     }
@@ -124,7 +190,7 @@ struct TaskListWidgetView: View {
 
     @ViewBuilder
     private var header: some View {
-        let title = entry.content.listTitle ?? "TaskMenu"
+        let title = content.listTitle ?? "TaskMenu"
         if let deepLinkURL {
             Link(destination: deepLinkURL) {
                 headerLabel(title)
@@ -152,7 +218,7 @@ struct TaskListWidgetView: View {
         } icon: {
             if isView {
                 Image(systemName: "rectangle.stack")
-            } else if let look = entry.content.accountLook, let rgb = look.rgb {
+            } else if let look = content.accountLook, let rgb = look.rgb {
                 Image(systemName: look.iconName)
                     .foregroundStyle(Color(red: rgb.red, green: rgb.green, blue: rgb.blue))
             } else if showsListIcon {
@@ -166,8 +232,8 @@ struct TaskListWidgetView: View {
     // MARK: Body by status
 
     @ViewBuilder
-    private func content(visibleCount: Int) -> some View {
-        switch entry.content.status {
+    private func statusContent(visibleCount: Int) -> some View {
+        switch content.status {
         case .signedOut:
             messageBody(systemImage: "person.crop.circle.badge.exclamationmark", text: "Open TaskMenu to sign in")
         case .viewDeleted:
@@ -185,11 +251,11 @@ struct TaskListWidgetView: View {
         case .noCache:
             messageBody(systemImage: "tray", text: "Open TaskMenu to load this list")
         case .live, .stale:
-            if let projection = entry.content.projection {
+            if let projection = content.projection {
                 if projection.rows.isEmpty {
                     messageBody(systemImage: "checkmark.circle", text: "Nothing due — nice work")
                 } else {
-                    rows(projection, visibleCount: visibleCount)
+                    rows(projection.rows.prefix(visibleCount))
                 }
             } else {
                 messageBody(systemImage: "tray", text: "Open TaskMenu to load this list")
@@ -215,11 +281,11 @@ struct TaskListWidgetView: View {
         }
     }
 
-    private func rows(_ projection: TaskWidgetProjectedList, visibleCount: Int) -> some View {
+    private func rows(_ rows: ArraySlice<TaskWidgetProjectedRow>) -> some View {
         VStack(alignment: .leading, spacing: rowSpacing) {
-            ForEach(projection.rows.prefix(visibleCount)) { row in
+            ForEach(rows) { row in
                 TaskListWidgetRowView(
-                    row: row, completion: entry.content.completionTarget(for: row), deepLinkURL: rowURL(row)
+                    row: row, completion: content.completionTarget(for: row), deepLinkURL: rowURL(row)
                 )
             }
         }
@@ -230,10 +296,10 @@ struct TaskListWidgetView: View {
     @ViewBuilder
     private func footer(hiddenRows: Int) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            if entry.family != .systemSmall, case .stale(let lastUpdated) = entry.content.status {
+            if family != .systemSmall, case .stale(let lastUpdated) = content.status {
                 lastUpdatedText(lastUpdated)
             }
-            let remainder = (entry.content.projection?.remainderCount ?? 0) + hiddenRows
+            let remainder = (content.projection?.remainderCount ?? 0) + hiddenRows
             if remainder > 0 {
                 if let deepLinkURL {
                     Link(destination: deepLinkURL) {
@@ -243,7 +309,7 @@ struct TaskListWidgetView: View {
                     #if os(iOS)
                     .foregroundStyle(.secondary)
                     #endif
-                    .accessibilityLabel("View \(remainder) more tasks in \(entry.content.listTitle ?? "this list") in TaskMenu")
+                    .accessibilityLabel("View \(remainder) more tasks in \(content.listTitle ?? "this list") in TaskMenu")
                 } else {
                     Text("+\(remainder) more")
                         .font(.system(size: 12))
@@ -452,8 +518,14 @@ private enum WidgetPreviewFixture {
         ))
     }
 
+    static func paired() -> TaskListWidgetEntry {
+        var entry = truncated(.systemExtraLarge)
+        entry.secondContent = overdue(.systemExtraLarge).content
+        return entry
+    }
+
     static func truncated(_ family: WidgetFamily) -> TaskListWidgetEntry {
-        let tasks = (1...12).map { index in
+        let tasks = (1...30).map { index in
             TaskWidgetTaskSnapshot(
                 id: "\(index)",
                 title: "Follow up on item number \(index) from the planning meeting",
@@ -585,5 +657,23 @@ private enum WidgetPreviewFixture {
     TaskListWidget()
 } timeline: {
     WidgetPreviewFixture.noCache(.systemMedium)
+}
+
+#Preview("Subtasks — Extra Large", as: .systemExtraLarge) {
+    TaskListWidget()
+} timeline: {
+    WidgetPreviewFixture.subtasks(.systemExtraLarge)
+}
+
+#Preview("Truncated — Extra Large", as: .systemExtraLarge) {
+    TaskListWidget()
+} timeline: {
+    WidgetPreviewFixture.truncated(.systemExtraLarge)
+}
+
+#Preview("Two Lists — Extra Large", as: .systemExtraLarge) {
+    TaskListWidget()
+} timeline: {
+    WidgetPreviewFixture.paired()
 }
 #endif

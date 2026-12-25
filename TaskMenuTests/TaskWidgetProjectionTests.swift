@@ -160,6 +160,51 @@ final class TaskWidgetProjectionTests: XCTestCase {
         XCTAssertEqual(TaskWidgetProjectionConstants.smallRowBudget, 3)
         XCTAssertEqual(TaskWidgetProjectionConstants.mediumRowBudget, 6)
         XCTAssertEqual(TaskWidgetProjectionConstants.largeRowBudget, 10)
+        XCTAssertEqual(TaskWidgetProjectionConstants.extraLargeRowBudget, 24)
+        XCTAssertEqual(TaskWidgetProjectionConstants.extraLargePairedRowBudget, 12)
+        XCTAssertEqual(TaskWidgetProjectionConstants.extraLargePortraitRowBudget, 24)
+    }
+
+    // MARK: Two columns
+
+    /// "r" a task, "s" a subtask; capital letters have a due date.
+    private func columnRows(_ pattern: String) -> [TaskWidgetProjectedRow] {
+        pattern.enumerated().map { index, kind in
+            TaskWidgetProjectedRow(
+                task: makeTask(id: "\(index)", position: "\(index)"),
+                isSubtask: kind.lowercased() == "s",
+                dueTreatment: kind.isUppercase ? .dueToday : .undated
+            )
+        }
+    }
+
+    private func firstColumn(_ pattern: String, hasFooter: Bool = false) -> Int {
+        TaskWidgetColumns.firstColumnCount(of: columnRows(pattern), hasFooter: hasFooter)
+    }
+
+    func testColumnsAreEvenAndTheFirstIsTheLongerOne() {
+        XCTAssertEqual(firstColumn("rrrrrr"), 3)
+        XCTAssertEqual(firstColumn("rrrrr"), 3)
+        XCTAssertEqual(firstColumn("RRrrr"), 2, "rows with a due date are taller")
+    }
+
+    func testMoreCountsAsPartOfTheSecondColumn() {
+        XCTAssertEqual(firstColumn("rrRR"), 2)
+        XCTAssertEqual(firstColumn("rrRR", hasFooter: true), 3)
+    }
+
+    func testColumnsKeepATaskWithItsSubtasks() {
+        XCTAssertEqual(firstColumn("rrrssr"), 2)
+    }
+
+    func testColumnsSplitAGroupTooTallForOne() {
+        XCTAssertEqual(firstColumn("rsssssssss"), 5)
+    }
+
+    func testColumnsOfHardlyAnyRows() {
+        XCTAssertEqual(firstColumn(""), 0)
+        XCTAssertEqual(firstColumn("r"), 1)
+        XCTAssertEqual(firstColumn("rs"), 1)
     }
 
     func testRowBudgetTruncatesMidSubtaskGroupAndReportsRemainder() {
