@@ -1,5 +1,8 @@
 import AppIntents
 import Foundation
+#if os(iOS)
+import UIKit
+#endif
 
 /// One Google account the widget can show, from the shared Keychain's
 /// account index (`TaskWidgetAccounts`). Identity is the stable account ID;
@@ -230,6 +233,11 @@ struct TaskWidgetSecondSourceEntity: AppEntity {
     /// One list fills both columns. No `TaskWidgetSource` identifier.
     static let none = TaskWidgetSecondSourceEntity(id: "none", title: "None")
 
+    /// The only choice on an iPhone, which has no wide Extra Large widget: its
+    /// ID makes the settings leave Second List out (`parameterSummary`). A rule
+    /// can look at a setting's value, not at the device, so the value says it.
+    static let phone = TaskWidgetSecondSourceEntity(id: "phone", title: "None")
+
     static let typeDisplayRepresentation: TypeDisplayRepresentation = "Second View or List"
     static let defaultQuery = TaskWidgetSecondSourceEntityQuery()
 
@@ -250,21 +258,39 @@ struct TaskWidgetSecondSourceEntity: AppEntity {
 struct TaskWidgetSecondSourceEntityQuery: EntityQuery {
     init() {}
 
+    private var isPhone: Bool {
+        get async {
+            #if os(iOS)
+            await MainActor.run { UIDevice.current.userInterfaceIdiom == .phone }
+            #else
+            false
+            #endif
+        }
+    }
+
+    /// What a widget without a second list has on this device.
+    private var unset: TaskWidgetSecondSourceEntity {
+        get async { await isPhone ? .phone : .none }
+    }
+
     func entities(for identifiers: [TaskWidgetSecondSourceEntity.ID]) async throws -> [TaskWidgetSecondSourceEntity] {
+        let unset = await unset
+        if unset.id == TaskWidgetSecondSourceEntity.phone.id { return identifiers.map { _ in unset } }
         let sources = try await TaskWidgetSourceEntityQuery().entities(for: identifiers)
         return identifiers.compactMap { id in
-            if id == TaskWidgetSecondSourceEntity.none.id { return TaskWidgetSecondSourceEntity.none }
+            if [TaskWidgetSecondSourceEntity.none.id, TaskWidgetSecondSourceEntity.phone.id].contains(id) { return unset }
             return sources.first { $0.id == id }.map { TaskWidgetSecondSourceEntity(id: $0.id, title: $0.title) }
         }
     }
 
     func suggestedEntities() async throws -> IntentItemCollection<TaskWidgetSecondSourceEntity> {
-        IntentItemCollection(sections: [IntentItemSection(items: [IntentItem(TaskWidgetSecondSourceEntity.none)])]
+        if await isPhone { return IntentItemCollection(items: [TaskWidgetSecondSourceEntity.phone]) }
+        return IntentItemCollection(sections: [IntentItemSection(items: [IntentItem(TaskWidgetSecondSourceEntity.none)])]
             + TaskWidgetSourceEntityQuery().sections(of: TaskWidgetSecondSourceEntity.init))
     }
 
     func defaultResult() async -> TaskWidgetSecondSourceEntity? {
-        TaskWidgetSecondSourceEntity.none
+        await unset
     }
 }
 
@@ -348,8 +374,11 @@ struct TaskListWidgetConfigurationIntent: WidgetConfigurationIntent {
     /// Only the wide Extra Large shows a second list, but Large is asked for
     /// one too, hence the name of the setting: iPadOS 26.4 calls an Extra
     /// Large widget `systemLarge` here, so a rule for `systemExtraLarge` alone
-    /// never offers it. The sort is for every list the widget shows, so it is
-    /// there when either is a list.
+    /// never offers it. An iPhone has no wide one: the setting's only choice
+    /// there is `TaskWidgetSecondSourceEntity.phone`, whose "phone" leaves it
+    /// out. A widget added before that keeps the setting until None is chosen
+    /// in it, as a rule sees the stored choice. The sort is for every list the
+    /// widget shows, so it is there when either is a list.
     static var parameterSummary: some ParameterSummary {
         When(widgetFamily: .oneOf, [
             .systemSmall, .systemMedium, .accessoryInline, .accessoryCircular, .accessoryRectangular,
@@ -363,23 +392,34 @@ struct TaskListWidgetConfigurationIntent: WidgetConfigurationIntent {
                 }
             }
         } otherwise: {
-            When(\.$show, identifier: .hasPrefix, "view:") {
-                When(\.$second, identifier: .hasPrefix, "list:") {
+            When(\.$second, identifier: .equalTo, "phone") {
+                When(\.$show, identifier: .hasPrefix, "view:") {
+                    Summary("Show \(\.$show)")
+                } otherwise: {
+                    Summary("Show \(\.$show)") {
+                        \.$sortOrder
+                        \.$sortReversed
+                    }
+                }
+            } otherwise: {
+                When(\.$show, identifier: .hasPrefix, "view:") {
+                    When(\.$second, identifier: .hasPrefix, "list:") {
+                        Summary("Show \(\.$show)") {
+                            \.$second
+                            \.$sortOrder
+                            \.$sortReversed
+                        }
+                    } otherwise: {
+                        Summary("Show \(\.$show)") {
+                            \.$second
+                        }
+                    }
+                } otherwise: {
                     Summary("Show \(\.$show)") {
                         \.$second
                         \.$sortOrder
                         \.$sortReversed
                     }
-                } otherwise: {
-                    Summary("Show \(\.$show)") {
-                        \.$second
-                    }
-                }
-            } otherwise: {
-                Summary("Show \(\.$show)") {
-                    \.$second
-                    \.$sortOrder
-                    \.$sortReversed
                 }
             }
         }
