@@ -11,14 +11,14 @@ The iOS app target, in SwiftUI. It has only screens and launch code: `AppState`,
 - `OpenRequests.swift` - what a tapped reminder or widget opens: a list or saved view, and maybe a task in it. While a sheet is open it waits until that closes.
 - `LaunchOptions.swift` - the testing switches below.
 - `Selection.swift` - `Selection`: what the task side shows, a list or a saved view, and the lookups of the open task that work in both.
-- `ListSections.swift` - lists grouped by account, and each list's open-task count (from the background sweep behind the Mac's menu bar count, `menuBarCounterMode`).
+- `ListSections.swift` - lists grouped by account.
 - `TickPause.swift` - keeps the rows of the task list still for half a second after a tap on a circle; a second tap in that time undoes the first.
 - `TaskRows.swift` - the rows of a task list, the place of the field for a new subtask among them, folding, what an empty one says, and the "Updated" text.
 - `TaskLinks.swift` - web and email addresses in titles and plain notes, found by the Mac's `taskTextLinks`. In the list a tap on one opens it (`TaskRowText.linksTitle`); the open task lists its title's links in rows of their own.
 - `TaskPicks.swift` - the tasks picked in Select Tasks, or the one the arrow keys are on.
 - `KeyCommands.swift` - the keys of a hardware keyboard: `KeyCommands` carries a key to the screen that acts on it, `TaskCommands` are those in the app's menus, `KeyCatcher` gets the others.
 - `TouchWatcher.swift` - tells which of two lists was touched last, without taking the touch.
-- `TaskEditor.swift` - the fields of one open task and how they are saved, the field for new subtasks in the list (`SubtaskComposer`), the open task's draft (`OpenTask`), and the quick due dates.
+- `TaskEditor.swift` - the fields of one open task and how they are saved, the field for new subtasks in the list (`SubtaskComposer`), and the open task's draft (`OpenTask`).
 - `MainLayout.swift` - which of the three layouts fits the window, the sizes of two panes (`PaneSplit`), and `LayoutHold`, which keeps the layout while a sheet is open.
 - `MarkdownText.swift` - Markdown notes as SwiftUI text: the blocks of the formatted view and the preview line, on the shared parser and preview rules.
 - `TaskDragging.swift` - `taskDropDestination`: a drop in the flat list of rows as a parent and a sibling.

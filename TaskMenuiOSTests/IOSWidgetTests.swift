@@ -117,7 +117,7 @@ final class IOSWidgetTests: XCTestCase {
                 listID: listID, listTitle: nil, sortOrder: .myOrder, rowBudget: 1, snapshot: store.read()
             )
             XCTAssertEqual(content.openTaskCount, count)
-            XCTAssertEqual(ListSections.openTaskCount(ofListID: listID, in: state), count)
+            XCTAssertEqual(state.openTaskCount(ofListID: listID), count)
         }
     }
 
