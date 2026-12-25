@@ -66,6 +66,7 @@
 
 ### Fixed
 
+- The Extra Large widget uses about half the memory with two long lists. On an iPad it could go over what iPadOS allows a widget, and then stay empty or stop updating.
 - On iPhone and iPad, "Updated … ago" under a saved view follows the refreshes TaskMenu makes by itself; before, only a pull or reopening the app moved it.
 - Searching in a saved view on the Mac no longer changes the view's filter, so the search no longer shows up on your other devices. Edit View… changes the filter.
 - The list or view on screen is checked for changes made elsewhere every minute, on the Mac, iPhone and iPad; before, it could take 5 minutes, or on the Mac wait until you opened TaskMenu again.

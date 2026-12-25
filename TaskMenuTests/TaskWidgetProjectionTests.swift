@@ -207,6 +207,77 @@ final class TaskWidgetProjectionTests: XCTestCase {
         XCTAssertEqual(firstColumn("rs"), 1)
     }
 
+    // MARK: Layouts the view measures
+
+    private func arrangements(
+        _ pattern: String, remainder: Int = 0, stale: Bool = false, twoColumns: Bool = false, height: Double
+    ) -> [TaskWidgetArrangement] {
+        TaskWidgetArrangements.candidates(
+            rows: columnRows(pattern), remainderCount: remainder, showsLastUpdated: stale,
+            allowsTwoColumns: twoColumns, rowSpacing: 8, height: height
+        )
+    }
+
+    /// Every layout costs the extension memory for each of its rows, and iOS
+    /// ends it above about 30 MB: the widget then keeps its old picture. One
+    /// layout per row count built 156 rows for two full lists, 48 MB.
+    func testTheWidestWidgetsBuildFewRows() {
+        let paired = String(repeating: "Rr", count: TaskWidgetProjectionConstants.extraLargePairedRowBudget / 2)
+        let single = String(repeating: "Rr", count: TaskWidgetProjectionConstants.extraLargeRowBudget / 2)
+        for height in stride(from: 100.0, through: 900, by: 25) {
+            let two = 2 * arrangements(paired, remainder: 5, height: height).map(\.visibleCount).reduce(0, +)
+            XCTAssertLessThanOrEqual(two, 72, "\(height)")
+            let one = arrangements(single, remainder: 5, twoColumns: true, height: height)
+            XCTAssertLessThanOrEqual(one.map(\.visibleCount).reduce(0, +), 72, "\(height)")
+        }
+    }
+
+    func testLayoutsGoFromTheMostRowsThatMayFitToNone() {
+        // Header 26, rows of 21.5 with 8 between, "+N more" 21.
+        XCTAssertEqual(arrangements("rrrrrrrrrrrr", height: 200).map(\.visibleCount), [6, 5, 4, 0])
+        XCTAssertEqual(arrangements("rrr", height: 200).map(\.visibleCount), [3, 2, 1, 0])
+        XCTAssertEqual(arrangements("rrr", height: 10).map(\.visibleCount), [0])
+        XCTAssertEqual(arrangements("", height: 200).map(\.visibleCount), [0])
+    }
+
+    /// The estimates may be off by a point or so per row: with the real
+    /// heights of either system, the best layout must be among those measured.
+    func testTheBestLayoutIsAlwaysMeasured() {
+        for (undated, dated, header, spacing) in [(21.0, 32.5, 19.5, 8.0), (21.0, 32.5, 24.0, 8.0), (22.0, 33.0, 19.0, 4.0), (22.0, 33.0, 23.0, 4.0)] {
+            for pattern in ["r", "R", "Rr", "rrR"].map({ String(repeating: $0, count: 24 / $0.count) }) {
+                let rows = columnRows(pattern)
+                func height(_ count: Int) -> Double {
+                    let tall = rows.prefix(count).map { $0.dueTreatment == .undated ? undated : dated }.reduce(0, +)
+                    return header + 6 + tall + spacing * Double(count - 1) + (count < rows.count ? 6 + 14.5 : 0)
+                }
+                for available in stride(from: 60.0, through: 900, by: 1) {
+                    let best = (1...rows.count).last { height($0) <= available } ?? 0
+                    let measured = TaskWidgetArrangements.candidates(
+                        rows: rows, remainderCount: 0, showsLastUpdated: false,
+                        allowsTwoColumns: false, rowSpacing: spacing, height: available
+                    )
+                    XCTAssertTrue(measured.contains { $0.visibleCount == best }, "\(pattern) \(available): \(best) not in \(measured)")
+                }
+            }
+        }
+    }
+
+    func testDueDatesAndTheFooterLeaveRoomForFewerRows() {
+        XCTAssertEqual(arrangements("RRRRRRRRRRRR", height: 200).first?.visibleCount, 4)
+        XCTAssertEqual(arrangements("rrrrrr", height: 180).first?.visibleCount, 6)
+        XCTAssertEqual(arrangements("rrrrrr", remainder: 1, stale: true, height: 180).first?.visibleCount, 4)
+    }
+
+    func testTwoColumnsOnlyOnceTheRowsDoNotFitInOne() {
+        XCTAssertEqual(
+            arrangements("rrrr", twoColumns: true, height: 300).first, TaskWidgetArrangement(visibleCount: 4)
+        )
+        XCTAssertEqual(
+            arrangements("rrrrrrrrrrrr", twoColumns: true, height: 200).first,
+            TaskWidgetArrangement(visibleCount: 12, firstColumnCount: 6)
+        )
+    }
+
     func testRowBudgetTruncatesMidSubtaskGroupAndReportsRemainder() {
         let root1 = makeTask(id: "root1", position: "1")
         let sub1a = makeTask(id: "sub1a", parent: "root1", position: "1")
