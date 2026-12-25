@@ -1,0 +1,857 @@
+From 077e9f79c3fbf2285f63d3f5e862b67d0be9e67d Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 14:28:59 +0000
+Subject: [PATCH] Show "Due date" as "Scheduled" (#45)
+
+Next to a deadline, "due date" was ambiguous: it is the day a task is
+planned for. Labels only; saved keys and values are unchanged, and
+the settings text keeps its words so older versions can read it.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01WBAuryq7UcZf5aukcSms5L
+---
+ AGENTS.md                                     |  2 +-
+ CHANGELOG.md                                  | 15 ++++++-----
+ README.md                                     | 20 +++++++-------
+ TaskMenu/Models/MenuBarCounter.swift          |  2 +-
+ TaskMenu/Models/PendingEditQueue.swift        |  2 +-
+ TaskMenu/Models/README.md                     |  2 +-
+ TaskMenu/Models/SavedView.swift               |  2 +-
+ .../Models/SettingsSyncPresentation.swift     |  9 +++++--
+ TaskMenu/Models/SettingsText.swift            | 26 +++++++++++++++----
+ TaskMenu/Models/SettingsTransfer.swift        |  2 +-
+ TaskMenu/Models/TaskSortOrder.swift           |  2 +-
+ TaskMenu/README.md                            |  2 +-
+ .../Services/DueDateNotificationService.swift |  4 +--
+ TaskMenu/StatusBarController.swift            |  2 +-
+ TaskMenu/Testing/TestingWindowFakes.swift     |  4 +--
+ TaskMenu/Views/README.md                      |  4 +--
+ TaskMenu/Views/SettingsView.swift             |  2 +-
+ TaskMenu/Views/TaskDates.swift                |  2 +-
+ .../TaskDetailAppKitViewController.swift      |  4 +--
+ .../Views/TaskListContentAppKitView.swift     |  2 +-
+ TaskMenu/Views/TaskQuickAddView.swift         |  8 +++---
+ TaskMenuTests/AppStateSavedViewsTests.swift   |  2 +-
+ .../DueDateNotificationServiceTests.swift     | 10 +++----
+ TaskMenuTests/MenuBarCounterTests.swift       |  2 +-
+ TaskMenuTests/SettingsSyncTests.swift         |  4 +--
+ TaskMenuTests/SettingsTextTests.swift         | 24 +++++++++++++++++
+ TaskMenuTests/SettingsTransferTests.swift     |  6 ++---
+ TaskMenuTests/TaskDeadlineTests.swift         |  2 +-
+ TaskMenuTests/TaskListViewTests.swift         |  4 +--
+ TaskMenuTests/TinyTierTests.swift             |  2 +-
+ .../TaskListWidgetConfiguration.swift         |  2 +-
+ TaskMenuiOS/Screens/DueDateMenu.swift         |  2 +-
+ TaskMenuiOS/Screens/NewTaskSheet.swift        |  2 +-
+ TaskMenuiOS/Screens/SettingsScreen.swift      |  4 +--
+ TaskMenuiOS/Screens/TaskDetailScreen.swift    |  2 +-
+ TaskMenuiOS/Screens/TaskRowView.swift         |  2 +-
+ TaskMenuiOSTests/IOSAppTests.swift            |  4 +--
+ docs/privacy.html                             |  2 +-
+ 38 files changed, 120 insertions(+), 74 deletions(-)
+
+diff --git a/AGENTS.md b/AGENTS.md
+index 440dea3..818a4c1 100644
+--- a/AGENTS.md
++++ b/AGENTS.md
+@@ -84,7 +84,7 @@ Remember to always run the full UI verification loop first before working on any
+ any issues early (e.g., macOS permission issues).
+ 
+ - The task UI opens in a regular window (signed-in state, seeded fake tasks) instead of the menu bar popover.
+-- Seeded data covers four lists: "Seeded Tasks" (subtasks, completed section, delete target, a title and notes with clickable links, notes previews on a parent, a subtask and a completed task, and "Prepare launch review" with Markdown notes: heading, bold, checklist, code, link, quote), "Due Dates" (overdue/today/tomorrow/future due dates on parents and subtasks, plus standalone due-today (with a note long enough to truncate) and undated roots so "Sort by" → "Due date" visibly reorders it; also rows with a later, tomorrow, today, passed or only a deadline, and one that refuses a deadline the way Google does on repeating tasks), "Long Subtasks" (a parent with 12 subtasks for scroll behavior), and "Empty List" (empty state). Switch lists with the picker at the top.
++- Seeded data covers four lists: "Seeded Tasks" (subtasks, completed section, delete target, a title and notes with clickable links, notes previews on a parent, a subtask and a completed task, and "Prepare launch review" with Markdown notes: heading, bold, checklist, code, link, quote), "Due Dates" (overdue/today/tomorrow/future due dates on parents and subtasks, plus standalone due-today (with a note long enough to truncate) and undated roots so "Sort by" → "Scheduled" visibly reorders it; also rows with a later, tomorrow, today, passed or only a deadline, and one that refuses a deadline the way Google does on repeating tasks), "Long Subtasks" (a parent with 12 subtasks for scroll behavior), and "Empty List" (empty state). Switch lists with the picker at the top.
+ - Adding `--signed-out` starts on the sign-in screen instead of a seeded signed-in state, which is how to reach the "Explore the Demo" button and exercise demo mode.
+ - Adding `--demo` opens directly in demo mode on the realistic sample lists (Today/Work/Personal). This is the state the App Store preview sources are captured from.
+ - Adding `--side-by-side` starts with the two-pane layout on; `--secondary-list <id>` picks the right pane's seeded list.
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index f8a3dd3..580df1e 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -13,33 +13,33 @@
+ - **Keyboard shortcuts on iPad.** With a keyboard, ↑ and ↓ go through the tasks, Return opens one, Space marks it done and ⌫ deletes it after asking. ⌘N, ⌘F, ⌘R, ⌘A and the keys that move a task work as on the Mac; hold ⌘ to see them.
+ - **Tappable links on iPhone and iPad.** Web and email addresses in a task's title open with a tap in the list, and have a row of their own in the open task. With Markdown off, addresses in the notes open with a tap too.
+ - **Support and Privacy in Settings on iPhone and iPad**, the same pages as on the Mac.
+-- **Notes and a due date while adding a task on the Mac.** Start typing in the add field and two buttons appear: a calendar (Today, Tomorrow, Next Week, Pick a Date…) and notes. Return still adds the title alone; in the notes, ⌘Return adds the task. A task Google refuses goes back in the field instead of being lost.
++- **Notes and a scheduled date while adding a task on the Mac.** Start typing in the add field and two buttons appear: a calendar (Today, Tomorrow, Next Week, Pick a Date…) and notes. Return still adds the title alone; in the notes, ⌘Return adds the task. A task Google refuses goes back in the field instead of being lost.
+ - **Open-task counts in the Mac's list picker**, next to each list and saved view that is loaded.
+ - **Account names, colors, icons and order on iPhone and iPad.** With two or more accounts, tap one in Settings to give it a short name, a color and an icon, and touch and hold to drag it into another place.
+ - **Add Subtask on iPhone and iPad.** Touch and hold a task, tap Add Subtask and type; Return adds it and stays ready for the next one.
+-- **Reminders for every list on the Mac.** With due date notifications on, reminders now come from every list of every account, not only the lists on screen. With the menu bar count off, TaskMenu checks the lists every 15 minutes for them. Clicking a reminder opens its task.
++- **Reminders for every list on the Mac.** With scheduled task notifications on, reminders now come from every list of every account, not only the lists on screen. With the menu bar count off, TaskMenu checks the lists every 15 minutes for them. Clicking a reminder opens its task.
+ - **Deleting a task on the Mac asks first**, from the right-click menu and from the editor.
+-- **Deadlines** — see and set the day a task has to be done by, next to the due date you plan it for. Task rows mark a deadline with a flag, and show its day in orange when it is today or tomorrow and in red once it has passed. Set, change or clear it in the task editor. Google doesn't allow deadlines on repeating tasks. Sorting, reminders and the menu bar count still follow the due date. Deadlines set, moved or cleared offline are sent with the rest of the change, and a saved view, the Tiny window and Review show them too. The iPhone and iPad app keeps deadlines but does not show them yet.
++- **Deadlines** — see and set the day a task has to be done by, next to the day it is scheduled for. Task rows mark a deadline with a flag, and show its day in orange when it is today or tomorrow and in red once it has passed. Set, change or clear it in the task editor. Google doesn't allow deadlines on repeating tasks. Sorting, reminders and the menu bar count still follow the scheduled date. Deadlines set, moved or cleared offline are sent with the rest of the change, and a saved view, the Tiny window and Review show them too. The iPhone and iPad app keeps deadlines but does not show them yet.
+ 
+-- **iPhone and iPad app (source builds only so far).** Sign in with Google, add more accounts, browse every account's lists with their open-task counts, and search. Add, tick, edit and delete tasks and subtasks, set due dates and deadlines, fold subtasks, drag tasks into order, move them to another list of the same account, sort a list, and create, rename and delete lists. Saved views sit above the lists: make one from lists of one account or several, with its own sort, reverse order, completed switch, filter and list for new tasks. Searching in a view on the phone or iPad is for now only; Edit View… changes its filter. Changes made without a connection are kept on the device and sent when Google is back; Review settles one that clashes with an edit made elsewhere. Notes show formatted, with checklist boxes you can tick; Edit shows them as typed, with buttons for bold, lists, links and more above the keyboard, and Return continues a list. Settings can turn the formatting off. On iPad the lists, the tasks and the open task sit side by side. It opens on your saved tasks when offline. Tasks with a due date get a reminder at 9:00 that day, from every list; opening one shows its task, and Settings can turn them off. When iOS allows it, the app refreshes in the background, so tasks added elsewhere get their reminder too. It shares its models and services with the Mac app, which works as before. On iPad, drag the divider between the tasks and the open task, and in an upright window put the task below its list. An iPhone on its side shows lists and tasks, or tasks and the open task, side by side.
++- **iPhone and iPad app (source builds only so far).** Sign in with Google, add more accounts, browse every account's lists with their open-task counts, and search. Add, tick, edit and delete tasks and subtasks, set scheduled dates and deadlines, fold subtasks, drag tasks into order, move them to another list of the same account, sort a list, and create, rename and delete lists. Saved views sit above the lists: make one from lists of one account or several, with its own sort, reverse order, completed switch, filter and list for new tasks. Searching in a view on the phone or iPad is for now only; Edit View… changes its filter. Changes made without a connection are kept on the device and sent when Google is back; Review settles one that clashes with an edit made elsewhere. Notes show formatted, with checklist boxes you can tick; Edit shows them as typed, with buttons for bold, lists, links and more above the keyboard, and Return continues a list. Settings can turn the formatting off. On iPad the lists, the tasks and the open task sit side by side. It opens on your saved tasks when offline. Tasks with a scheduled date get a reminder at 9:00 that day, from every list; opening one shows its task, and Settings can turn them off. When iOS allows it, the app refreshes in the background, so tasks added elsewhere get their reminder too. It shares its models and services with the Mac app, which works as before. On iPad, drag the divider between the tasks and the open task, and in an upright window put the task below its list. An iPhone on its side shows lists and tasks, or tasks and the open task, side by side.
+ - **iPhone and iPad widget (source builds only so far).** Put a list or a saved view on the Home Screen, small, medium or large, or on the Lock Screen: the next task above the clock, a circle with the number of open tasks, or a rectangle with the next tasks. Touch and hold it, then Edit Widget, to choose what it shows and a list's sort order. Tick a task right in the Home Screen widget; in a saved view it is completed in its own list and account. Tap a task to open it in the app, or the title for the list or view; the small and Lock Screen sizes open the list or view. The widget updates after a change in the app, and otherwise when iOS allows it. Without a connection it shows the last saved tasks, and a task ticked there is sent to Google the next time the app runs.
+ - **Text size in the window.** ⌘+ (or ⌘=) makes the window's task rows and editor bigger, ⌘− smaller and ⌘0 goes back to normal, from 80% to 200%. The same commands are under "…" > Text Size and, when the window isn't kept on top, in the View menu. The size is remembered; the menu bar popover keeps its normal size.
+ - **Panes in the window.** Any window bigger than Tiny is split into panes: task lists and at most one editor (at least one list stays). Each pane's "…" menu (and the View menu) offers Split Right ⌘D, Split Down ⇧⌘D, Move Pane, Show as Editor / Show as List and Close Pane ⌥⌘W; ⌃⌥ + arrow keys move between panes. Drag the line between two panes to resize both, or drag a pane by its header onto another pane's edge to dock it there. The editor pane edits the task selected in the list used last; with no editor pane, a list opens its editor over itself. A window too small for its panes shows the list used last, and the layout comes back when the window grows. The layout is remembered. The window no longer shows the two-lists button; "Show two lists side by side" now applies to the menu bar popover (a window that used it starts with two lists and the editor).
+ 
+ - **Rename and delete task lists** from the "…" menu (from upstream #31). With several accounts each account's default list can't be deleted. Both wait until Google is reachable and no changes are waiting to sync; a view's "…" menu keeps Edit View… and Delete View… instead.
+ - Several Google accounts at once. Settings > Accounts lists them; Add Account opens Google's account chooser, and each account can be removed, reordered by dragging, or made the default. Lists from every account appear together, grouped under each account's email in the list picker, and either pane can show a list from any account.
+-- The menu bar count adds up every account, and due-date reminders come from every account (naming the account when there are several).
++- The menu bar count adds up every account, and reminders for scheduled tasks come from every account (naming the account when there are several).
+ - When one account's sign-in expires, only that account asks to sign in again; the others keep working.
+ - Each desktop widget can show any of your accounts: its settings now ask for an Account, then offer that account's lists. Widgets added earlier keep working and follow their list's account. A widget set to an account you have removed says "Account removed — edit widget".
+ - **Open with your tasks when offline** — TaskMenu now saves your lists and tasks in its Caches folder and shows them as soon as it launches, before Google answers. With no connection, the saved tasks stay on screen with a note saying when they were saved, and everything refreshes from Google once you are back online. Signing out deletes the saved copy.
+ - **Edit while offline** — with no connection, completing, editing, deleting, adding, reordering and moving tasks, and creating lists, all work and show at once. The changes wait in a queue that survives quitting, each task shows a "Waiting to sync" marker until Google confirms it, and a strip under the list says how many are waiting. When the Mac is back online they are sent to Google in order, with a progress bar. If a task was changed or deleted on another device in the meantime, your change is not sent over it: the strip offers Review, where you choose Keep Mine or Keep Google's for each. If Google is briefly unavailable, or a reply is lost on the way back, the changes keep waiting and are tried again without being sent twice; TaskMenu says so, and sets a change aside if Google keeps failing on it for over an hour. A list can’t be deleted while changes to it are waiting. Signing out with unsynced changes asks first and offers Sync and Sign Out, which sends them, then signs out (waiting for the connection if needed, and cancellable from the strip). If your session expires or access is revoked, the waiting changes are kept and sent when you sign back in to the same account. If changes made elsewhere conflict with yours, or Google can’t save changes for now, TaskMenu says so and stays signed in. The widget's Complete button queues too: a task completed in the widget with no connection disappears from it at once, and TaskMenu sends the completion, with the task's own account and the same check, once it is back online. The task stays out of the widget until Google has it.
+ - **One status line for offline and sync** — being offline, changes waiting, sync progress, conflicts to review and a pending Sync and Sign Out now share a single grey line under the list (for example "Offline · 3 changes waiting · saved 07:15"), instead of a red "Offline" error strip stacked over the sync strip. When the last change reaches Google it says "All changes synced" for 3 seconds. The red strip is kept for real errors, and the Tiny window shows a shorter line ("Offline · 3 waiting").
+ - **Offline with several accounts** — each account's saved tasks and waiting changes are kept separately, so an offline launch shows every account's lists, and each change goes to its own account when you're back online. If one account has to sign in again, its changes wait for it while the others sync. Review says which account a conflict is in, and removing an account warns about that account's unsynced changes only.
+-- **Saved views** — a view shows tasks from lists you choose, across one account or several, in one list. Make one with New View… in the list picker: pick its lists (ticking a whole account also picks up lists you add there later), a filter, whether completed tasks show, a sort (Due date, Title, List, or By list, which keeps each list's own order and lets you drag within a list), and the list new tasks go to; the button by the add field sends one task to another of its lists. Each row is tagged with its list, plus the account's initial when the view spans accounts. Changing the sort or completed switch while in a view saves it to the view; the search field starts with the view's filter, which Edit View… changes. Edit View… and Delete View… are in the "…" menu. Every change goes to the task's own list and account, offline too. Views keep only settings, and a view whose list or account is gone keeps working with a note saying so. Either pane can show a view.
++- **Saved views** — a view shows tasks from lists you choose, across one account or several, in one list. Make one with New View… in the list picker: pick its lists (ticking a whole account also picks up lists you add there later), a filter, whether completed tasks show, a sort (Scheduled, Title, List, or By list, which keeps each list's own order and lets you drag within a list), and the list new tasks go to; the button by the add field sends one task to another of its lists. Each row is tagged with its list, plus the account's initial when the view spans accounts. Changing the sort or completed switch while in a view saves it to the view; the search field starts with the view's filter, which Edit View… changes. Edit View… and Delete View… are in the "…" menu. Every change goes to the task's own list and account, offline too. Views keep only settings, and a view whose list or account is gone keeps working with a note saying so. Either pane can show a view.
+ - **Account colors and short names** — with two or more accounts, each gets a color (new accounts take a distinct one automatically) and can have a short name of up to 12 characters, such as "Work", set in Settings > Accounts. The list picker groups lists under the short name with the account's color (the email shows as a tooltip), the list header shows the account's color dot, and reminders name the account by its short name. With one account nothing changes.
+ - **Account icons** — each account can also pick one of 12 icons (person, briefcase, house, building, graduation cap, heart, star, cart, airplane, hammer, leaf, sparkles), tinted with its color, from the icon button in Settings > Accounts. With two or more accounts the icon replaces the color dot in the list picker and the list header. In a saved view that mixes accounts, every row shows its account's icon before the checkbox and its tag names the account by short name ("Projects · Work"); a view of one account shows the icon once in its header.
+ - Resizable task window, opened from the popover's "…" > Open in Window or a global shortcut. It floats above other windows (turn off with "…" > Keep on Top), shows on every Space, remembers its size and position, and has a short title bar. With Keep on Top off, TaskMenu appears in the Dock and ⌘Tab while the window is open. The popover is unchanged.
+-- Tiny layout for a small window (under 480 pt wide or 200 pt tall): the list name, its open-task count, and one-line rows with a due-date dot. Everything else stays in "…" and the right-click menu, and the header is shorter with a smaller title.
++- Tiny layout for a small window (under 480 pt wide or 200 pt tall): the list name, its open-task count, and one-line rows with a dot for the scheduled date. Everything else stays in "…" and the right-click menu, and the header is shorter with a smaller title.
+ - Global show/hide-window shortcut, ⌥⇧⌘T by default, changeable or clearable in Settings › General › Window shortcut. A combination macOS uses itself (such as ⌃⌥Space for switching input sources) is refused as "Used by macOS", and one another app holds as "Shortcut unavailable". The default is not the ⌘⇧T from the old TODO entry, because browsers use ⌘⇧T to reopen a closed tab and a global shortcut would take it from them.
+ - Wide window layout (560 pt and wider): the task editor sits beside the list and follows the selection; switching tasks keeps what was typed, Return moves into the editor, and Done saves.
+ - In the window the task editor fills its space: fields span the width, subtasks show every row that fits, and notes take the rest of the height. In the wide layout a divider between the list and the editor can be dragged; it starts at half the window and is remembered. In the popover the notes take the editor's spare height. A subtask's editor fills the same way as its parent's.
+@@ -90,6 +90,7 @@
+ - Opening a task's editor no longer leaves a blank strip on the left of the popover or window, or pushes two side-by-side lists sideways: the editor fills its list's full width.
+ 
+ ### Changed
++- **"Due date" is now called "Scheduled"**, to tell the day you plan to do a task from its deadline: in the task editor, the sort menu, the menu bar count, reminders, Settings, Review, the widget, and the iPhone and iPad app. The settings text and the settings sync keep their old wording, so other versions can still read them.
+ - Reordering (drag-and-drop and the new Move commands) also works when My order is reversed; up and down always follow the screen.
+ - **Circles tick at once** — clicking a circle fills it right away, in the desktop widget and in the lists. In the lists the task then stays in place for half a second before it moves, and a second click in that time undoes it, subtasks included. If the change is refused, the circle opens again. The iPhone and iPad lists do the same.
+ - A long task title wraps onto up to three lines in the task editor instead of scrolling sideways. Return in the title saves and closes the editor, and a pasted line break becomes a space.
+diff --git a/README.md b/README.md
+index 732809b..d138bc2 100644
+--- a/README.md
++++ b/README.md
+@@ -7,7 +7,7 @@
+ <p align="center">
+   A free, open-source Google Tasks app for the Mac menu bar.
+   <br />
+-  TaskMenu lets you quickly add tasks, manage subtasks, set due-date reminders, and view two lists side by side.
++  TaskMenu lets you quickly add tasks, manage subtasks, get reminders for scheduled tasks, and view two lists side by side.
+ </p>
+ 
+ <p align="center">
+@@ -30,16 +30,16 @@ TaskMenu keeps your Google Tasks a click away while you work. Open a compact pop
+ 
+ <p align="center">
+   <img src="screenshots/task-list.png" alt="TaskMenu task list popover with quick add and filtering" width="320" />
+-  <img src="screenshots/task-detail.png" alt="TaskMenu edit task view with due date and subtasks" width="320" />
++  <img src="screenshots/task-detail.png" alt="TaskMenu edit task view with scheduled date and subtasks" width="320" />
+ </p>
+ 
+ ## Features
+ 
+ - Menu bar-first design with no Dock icon or main window in normal launches
+ - Google sign-in with OAuth 2.0 and PKCE
+-- Quick add with notes and a due date, inline filtering, list switching, and refresh from the popover
++- Quick add with notes and a scheduled date, inline filtering, list switching, and refresh from the popover
+ - Create, edit, complete, and delete Google Tasks
+-- Due dates, subtasks, and local due-date reminders
++- Scheduled dates, deadlines, subtasks, and local reminders for scheduled tasks
+ - Secure token storage in the macOS Keychain
+ - Optional launch at login
+ - Native Settings window with update checks, support links, and account controls
+@@ -47,8 +47,8 @@ TaskMenu keeps your Google Tasks a click away while you work. Open a compact pop
+ - Optional resizable window that floats on every Space, shrinks to a tiny glanceable list, and toggles with a global shortcut (⌥⇧⌘T by default)
+ - In the window: the task editor beside the list when wide, two lists side by side when wider, and multi-select with bulk Mark Done, Move and Delete
+ - Create task lists and move tasks with their subtasks between lists
+-- Drag-and-drop task reordering and nesting, or Move commands from the right-click menu and keyboard (⌥⌘↑/↓, ⌘]/⌘[), plus sorting by due date or last modified, in either direction
+-- Optional menu bar count of open tasks or tasks due today, including overdue tasks
++- Drag-and-drop task reordering and nesting, or Move commands from the right-click menu and keyboard (⌥⌘↑/↓, ⌘]/⌘[), plus sorting by scheduled date or last modified, in either direction
++- Optional menu bar count of open tasks or tasks scheduled today, including overdue tasks
+ - Export and import settings, saved views and account names as text you can edit, from Settings, or as JSON from the command line (`--export-settings`, `--import-settings`), with a preview before anything changes
+ - Keyboard shortcuts: ⌘N to add a task, ⌘F to filter, and ⌘, to open Settings
+ - Demo mode with sample lists, available before signing in
+@@ -75,7 +75,7 @@ After opening TaskMenu, sign in with Google or choose **Explore the Demo** to tr
+ 
+ TaskMenu connects directly to Google for OAuth 2.0 sign-in with PKCE and task sync. Sign-in tokens are stored in the macOS Keychain. There is no TaskMenu account or TaskMenu-operated server storing your tasks, and no third-party analytics SDK.
+ 
+-Due-date reminders are local macOS notifications. Apple's MetricKit diagnostics are saved locally and are not uploaded. Direct-download builds also contact GitHub for release update checks; App Store builds leave out that update path. The optional settings sync keeps your saved views, account names and settings in a list named "TaskMenu settings" in your own Google Tasks. That list is only made when you say so; a new device uses one that is already there. TaskMenu keeps a copy of your task lists and tasks in its Caches folder so it can open offline; signing out deletes it. Edits made offline are kept in TaskMenu's Application Support folder until they reach Google; signing out deletes them, while an expired session keeps them for the same account's next sign-in. Source builds with the desktop widget keep a minimized task snapshot locally in the shared App Group so the widget can display cached content. A task completed in the widget with no connection also waits there, with its title, until Google has it; signing out deletes it.
++Reminders for scheduled tasks are local macOS notifications. Apple's MetricKit diagnostics are saved locally and are not uploaded. Direct-download builds also contact GitHub for release update checks; App Store builds leave out that update path. The optional settings sync keeps your saved views, account names and settings in a list named "TaskMenu settings" in your own Google Tasks. That list is only made when you say so; a new device uses one that is already there. TaskMenu keeps a copy of your task lists and tasks in its Caches folder so it can open offline; signing out deletes it. Edits made offline are kept in TaskMenu's Application Support folder until they reach Google; signing out deletes them, while an expired session keeps them for the same account's next sign-in. Source builds with the desktop widget keep a minimized task snapshot locally in the shared App Group so the widget can display cached content. A task completed in the widget with no connection also waits there, with its title, until Google has it; signing out deletes it.
+ 
+ Read the [privacy policy](https://taskmenu.crazytan.dev/privacy).
+ 
+@@ -141,17 +141,17 @@ xcodebuild test -project TaskMenu.xcodeproj -scheme TaskMenu \
+ 
+ ### Why does TaskMenu not match every feature in the Google Tasks web app?
+ 
+-TaskMenu uses the public Google Tasks API, which is smaller than the Google Tasks and Google Calendar web interfaces. The API can manage task lists and core task fields such as title, notes, completion status, ordering, subtasks, due dates, and deadlines, but not every first-party UI feature is exposed as a public read/write field.
++TaskMenu uses the public Google Tasks API, which is smaller than the Google Tasks and Google Calendar web interfaces. The API can manage task lists and core task fields such as title, notes, completion status, ordering, subtasks, scheduled dates, and deadlines, but not every first-party UI feature is exposed as a public read/write field.
+ 
+ For reference, Google documents the public task resource in the [Tasks API reference](https://developers.google.com/workspace/tasks/reference/rest/v1/tasks), while the web app can also create tasks with features like date/time, repeating schedules, and notifications in [Google Tasks Help](https://support.google.com/tasks/answer/7675838?co=GENIE.Platform%3DDesktop&hl=en).
+ 
+ ### Why can I set a date, but not an exact task time?
+ 
+-The API's `due` field is date-only. Google accepts it as an RFC 3339 timestamp, but discards the time portion when the due date is set, and the API cannot read or write the time a task is due. TaskMenu therefore syncs calendar days, not task times. Deadlines are calendar days too, and Google doesn't allow them on repeating tasks.
++The date TaskMenu shows as Scheduled is the API's `due` field, which is date-only. Google accepts it as an RFC 3339 timestamp, but discards the time portion when that field is set, and the API cannot read or write the time a task is due. TaskMenu therefore syncs calendar days, not task times. Deadlines are calendar days too, and Google doesn't allow them on repeating tasks.
+ 
+ ### Are TaskMenu reminders the same as Google Tasks notifications?
+ 
+-No. Google Tasks and Google Calendar can send their own notifications for tasks, including tasks with a date and time. TaskMenu can only see the date-only value exposed by the API, so its due-date reminders are local macOS notifications scheduled by TaskMenu. They do not create or edit Google Tasks notification settings.
++No. Google Tasks and Google Calendar can send their own notifications for tasks, including tasks with a date and time. TaskMenu can only see the date-only value exposed by the API, so its reminders are local macOS notifications scheduled by TaskMenu. They do not create or edit Google Tasks notification settings.
+ 
+ ### Can TaskMenu create or edit repeating tasks?
+ 
+diff --git a/TaskMenu/Models/MenuBarCounter.swift b/TaskMenu/Models/MenuBarCounter.swift
+index 4ff89b0..e50a33f 100644
+--- a/TaskMenu/Models/MenuBarCounter.swift
++++ b/TaskMenu/Models/MenuBarCounter.swift
+@@ -13,7 +13,7 @@ enum MenuBarCounterMode: String, Codable, Sendable, CaseIterable, Identifiable {
+         switch self {
+         case .off: "Off"
+         case .openTasks: "Open tasks"
+-        case .dueToday: "Due today"
++        case .dueToday: "Scheduled today"
+         }
+     }
+ 
+diff --git a/TaskMenu/Models/PendingEditQueue.swift b/TaskMenu/Models/PendingEditQueue.swift
+index 33478c0..c15b098 100644
+--- a/TaskMenu/Models/PendingEditQueue.swift
++++ b/TaskMenu/Models/PendingEditQueue.swift
+@@ -628,7 +628,7 @@ struct PendingEditConflict: Codable, Sendable, Equatable, Identifiable {
+                 parts.append("Notes changed")
+             }
+             if before.due != after.due {
+-                parts.append(after.due == nil ? "Due date removed" : "Due date changed")
++                parts.append(after.due == nil ? "Scheduled date removed" : "Scheduled date changed")
+             }
+             if before.deadline?.date != after.deadline?.date {
+                 parts.append(after.deadline?.date == nil ? "Deadline removed" : "Deadline changed")
+diff --git a/TaskMenu/Models/README.md b/TaskMenu/Models/README.md
+index 0a04c0e..20a2a4c 100644
+--- a/TaskMenu/Models/README.md
++++ b/TaskMenu/Models/README.md
+@@ -19,7 +19,7 @@ Models hold the app's main state container and Google Tasks data shapes. Keep th
+ - `GlobalShortcut.swift` - the global show/hide-window shortcut (key code, modifiers, label; default ⌥⇧⌘T, not ⌘⇧T, which browsers use to reopen a tab), its stored form and `GlobalShortcutRefusal`. Foundation only, so a settings file with a shortcut can be read on any platform.
+ - `GlobalShortcut+AppKit.swift` - Mac only: `GlobalShortcut` to and from `NSEvent.ModifierFlags`, and `ShortcutRecorderInput.interpret`, the recorder's reading of a key press.
+ - `MarkdownParsing.swift` - the platform-independent half of Markdown in task notes (#42). `MarkdownNotesParser` classifies lines (headings, bullets, numbered items, checklist items with their `[ ]` range, quotes, rules, fenced code) and finds inline spans (bold, italic, strikethrough, code, links limited to http/https/mailto/`www.`) with UTF-16 ranges; `MarkdownEditing` holds the pure text transforms behind the editor's formatting buttons, ⌘B/⌘I/⌘K/⇧⌘X, Return continuing a list, and checkbox toggling. The AppKit renderer is `Views/MarkdownNotes.swift`, the iOS one `TaskMenuiOS/MarkdownText.swift`.
+-- `MenuBarCounter.swift` - `MenuBarCounterMode` (Off / Open tasks / Due today) and the pure `pendingTaskCount(in:mode:now:calendar:)` used for the menu-bar counter.
++- `MenuBarCounter.swift` - `MenuBarCounterMode` (Off / Open tasks / Scheduled today) and the pure `pendingTaskCount(in:mode:now:calendar:)` used for the menu-bar counter.
+ - `TaskSortOrder.swift` - root-task sort preference (`myOrder`/`dueDate`/`lastModified`) and the pure `tasksSortedByDueDate(_:reversed:calendar:)` / `tasksSortedByLastModified(_:reversed:)` / `tasksSorted(_:by:reversed:calendar:)` sorters. The Tasks API has no creation time, so `lastModified` (Google's `updated`) is the "recent" sort.
+ - `SettingsSyncModel.swift` - the pure part of the settings sync (`Services/SettingsSync.swift` runs it): `SettingsSyncPage` (which task of the "TaskMenu settings" list holds what, and which settings are shared by all devices or by Macs only), the settings as single comparable values (`SettingsText.syncValues(of:includingMacs:)`), `SettingsSyncRemote` (reads the tasks, their mistakes and repeated ones), `SettingsSyncMerge` (last synced, here, there), `SettingsSyncViewClash` (two views with one name) and `SettingsSyncNotes` (changes a task's notes line by line, so hand edits and a newer version's lines stay). A new shared setting needs its key in `SettingsSyncPage`.
+ - `SettingsSyncPresentation.swift` - the sync's status, mistakes and questions in words, for both Settings screens.
+diff --git a/TaskMenu/Models/SavedView.swift b/TaskMenu/Models/SavedView.swift
+index fe37417..e529950 100644
+--- a/TaskMenu/Models/SavedView.swift
++++ b/TaskMenu/Models/SavedView.swift
+@@ -11,7 +11,7 @@ enum SavedViewSort: String, Codable, Sendable, CaseIterable {
+     var displayName: String {
+         switch self {
+         case .lastModified: "Last modified"
+-        case .dueDate: "Due date"
++        case .dueDate: "Scheduled"
+         case .title: "Title"
+         case .list: "List"
+         case .byList: "By list"
+diff --git a/TaskMenu/Models/SettingsSyncPresentation.swift b/TaskMenu/Models/SettingsSyncPresentation.swift
+index 0bd4015..3d26b79 100644
+--- a/TaskMenu/Models/SettingsSyncPresentation.swift
++++ b/TaskMenu/Models/SettingsSyncPresentation.swift
+@@ -69,7 +69,7 @@ enum SettingsSyncPresentation {
+         return "Not synced until you choose, because a synced view has the same name: \(names)."
+     }
+ 
+-    /// Such as "3 lists in 2 accounts, by due date".
++    /// Such as "3 lists in 2 accounts, sorted by scheduled date".
+     private static func describe(_ view: SavedView, in state: AppState) -> String {
+         let found = view.resolve(taskLists: state.taskLists, knownAccountIDs: Set(state.accounts.map(\.id)))
+         let accounts = view.members.count
+@@ -78,7 +78,12 @@ enum SettingsSyncPresentation {
+         if found.missingAccountCount > 0 {
+             parts.append("\(count(found.missingAccountCount, "account")) not signed in here")
+         }
+-        parts.append("sorted by " + (view.sort == .byList ? "list" : view.sort.displayName.lowercased())
++        let sort = switch view.sort {
++        case .byList: "list"
++        case .dueDate: "scheduled date"
++        default: view.sort.displayName.lowercased()
++        }
++        parts.append("sorted by \(sort)"
+             + (view.isSortReversed ? " in reverse" : ""))
+         if view.showsCompleted { parts.append("with completed tasks") }
+         if !view.searchText.isEmpty { parts.append("filtered by \u{201C}\(view.searchText)\u{201D}") }
+diff --git a/TaskMenu/Models/SettingsText.swift b/TaskMenu/Models/SettingsText.swift
+index 07f2e59..fd14d02 100644
+--- a/TaskMenu/Models/SettingsText.swift
++++ b/TaskMenu/Models/SettingsText.swift
+@@ -23,6 +23,22 @@ import Foundation
+ // skipped, with its number, without touching the others. A view's `List:`
+ // lines are the exception: together they are the view's lists, unless one of
+ // them can't be read; then the view keeps the lists it has.
++//
++// The names and values are a file format, also shared with synced devices
++// that run older versions: "Due date" and "Due today" stay here although the
++// app now says "Scheduled".
++
++private extension SavedViewSort {
++    var textName: String { self == .dueDate ? "Due date" : displayName }
++}
++
++private extension TaskSortOrder {
++    var textName: String { self == .dueDate ? "Due date" : displayName }
++}
++
++private extension MenuBarCounterMode {
++    var textName: String { self == .dueToday ? "Due today" : title }
++}
+ 
+ /// Names shown beside the IDs in the text and in the import preview.
+ struct SettingsNames: Sendable, Equatable {
+@@ -66,7 +82,7 @@ enum SettingsText {
+         var lines = [
+             "View: \(oneLine(view.name))",
+             "ID: \(view.id.uuidString)",
+-            "Sort: \(view.sort.displayName)",
++            "Sort: \(view.sort.textName)",
+             "Reverse order: \(onOff(view.isSortReversed))",
+             "Show completed: \(onOff(view.showsCompleted))",
+             "Search: \(oneLine(view.searchText))"
+@@ -294,7 +310,7 @@ enum SettingsText {
+                 guard let id = UUID(uuidString: unquoted(value)) else { return .invalid }
+                 view.id = id
+             case "sort":
+-                guard let sort = SavedViewSort.allCases.first(where: { folded($0.displayName) == folded(value) })
++                guard let sort = SavedViewSort.allCases.first(where: { folded($0.textName) == folded(value) })
+                 else { return .invalid }
+                 view.changes.append { $0.sort = sort }
+             case "reverse order":
+@@ -392,10 +408,10 @@ enum SettingsText {
+         flag("notesPreviewEnabled", "Show notes in the task list", { $0.notesPreviewEnabled }) { $0.notesPreviewEnabled = $1 },
+         flag("markdownNotesEnabled", "Format notes as Markdown", { $0.markdownNotesEnabled }) { $0.markdownNotesEnabled = $1 },
+         flag("dueDateNotifications", "Due date notifications", { $0.dueDateNotifications }) { $0.dueDateNotifications = $1 },
+-        choice("primarySortOrder", "Sort order", TaskSortOrder.allCases, { $0.displayName }, { $0.primarySortOrder }) { $0.primarySortOrder = $1 },
++        choice("primarySortOrder", "Sort order", TaskSortOrder.allCases, { $0.textName }, { $0.primarySortOrder }) { $0.primarySortOrder = $1 },
+         flag("primarySortReversed", "Reverse order", { $0.primarySortReversed }) { $0.primarySortReversed = $1 },
+         list("primaryListId", "Selected list", { $0.primaryListId }) { $0.primaryListId = $1 },
+-        choice("menuBarCounter", "Show in menu bar", MenuBarCounterMode.allCases, { $0.title }, { $0.menuBarCounter }) { $0.menuBarCounter = $1 },
++        choice("menuBarCounter", "Show in menu bar", MenuBarCounterMode.allCases, { $0.textName }, { $0.menuBarCounter }) { $0.menuBarCounter = $1 },
+         flag("reduceTransparency", "Reduce transparency", { $0.reduceTransparency }) { $0.reduceTransparency = $1 },
+         flag("windowKeepsOnTop", "Keep on Top", { $0.windowKeepsOnTop }) { $0.windowKeepsOnTop = $1 },
+         percent("windowTextScale", "Text size", { $0.windowTextScale }, SettingsTransfer.textScale) { $0.windowTextScale = $1 },
+@@ -412,7 +428,7 @@ enum SettingsText {
+         flag("automaticUpdateChecks", "Automatically check for updates", { $0.automaticUpdateChecks }) { $0.automaticUpdateChecks = $1 },
+         flag("sideBySideLists", "Show two lists side by side", { $0.sideBySideLists }) { $0.sideBySideLists = $1 },
+         percent("windowEditorFraction", "Editor width", { $0.windowEditorFraction }, SettingsTransfer.editorFraction) { $0.windowEditorFraction = $1 },
+-        choice("secondarySortOrder", "Second list sort order", TaskSortOrder.allCases, { $0.displayName }, { $0.secondarySortOrder }) { $0.secondarySortOrder = $1 },
++        choice("secondarySortOrder", "Second list sort order", TaskSortOrder.allCases, { $0.textName }, { $0.secondarySortOrder }) { $0.secondarySortOrder = $1 },
+         flag("secondarySortReversed", "Second list reverse order", { $0.secondarySortReversed }) { $0.secondarySortReversed = $1 },
+         list("secondaryListId", "Second list selection", { $0.secondaryListId }) { $0.secondaryListId = $1 }
+     ]
+diff --git a/TaskMenu/Models/SettingsTransfer.swift b/TaskMenu/Models/SettingsTransfer.swift
+index bf944ff..d35b03c 100644
+--- a/TaskMenu/Models/SettingsTransfer.swift
++++ b/TaskMenu/Models/SettingsTransfer.swift
+@@ -474,7 +474,7 @@ enum SettingsTransfer {
+         compare(\.sideBySideLists, "Show two lists side by side", onOff)
+         compare(\.primaryListId, "Selected list", listID)
+         compare(\.secondaryListId, "Second list selection", listID)
+-        compare(\.dueDateNotifications, "Due date notifications", onOff)
++        compare(\.dueDateNotifications, "Scheduled task notifications", onOff)
+         compare(\.reduceTransparency, "Reduce transparency", onOff)
+         compare(\.automaticUpdateChecks, "Automatically check for updates", onOff)
+         compare(\.primarySortReversed, "Reverse order", onOff)
+diff --git a/TaskMenu/Models/TaskSortOrder.swift b/TaskMenu/Models/TaskSortOrder.swift
+index 74ce841..90a1776 100644
+--- a/TaskMenu/Models/TaskSortOrder.swift
++++ b/TaskMenu/Models/TaskSortOrder.swift
+@@ -17,7 +17,7 @@ enum TaskSortOrder: String, Codable, Sendable, CaseIterable {
+     var displayName: String {
+         switch self {
+         case .myOrder: "My order"
+-        case .dueDate: "Due date"
++        case .dueDate: "Scheduled"
+         case .lastModified: "Last modified"
+         }
+     }
+diff --git a/TaskMenu/README.md b/TaskMenu/README.md
+index 1dd8df7..da66054 100644
+--- a/TaskMenu/README.md
++++ b/TaskMenu/README.md
+@@ -27,7 +27,7 @@ This folder is the macOS application target. Launches install an `NSStatusItem`,
+ - `StatusBarController` calls `refreshForMenuPresentation()` when the popover opens. Keep this fast and tolerant of cached data.
+ - `TaskMenuAppDelegate.applicationWillFinishLaunching` registers the `kAEGetURL` Apple Event handler as early as possible, so a `taskmenu://widget/list?id=...` link that cold-launches the app is not missed — this only happens for a real `.menuBar` launch (`!TaskMenuApp.isUnitTesting`), so `--testing-window` and `TaskMenuAppTests` never register a handler. Every received link goes through `DeepLinkColdStartBuffer`, which holds at most one URL (a second link before the buffer is ready replaces it, never queues) until `configureUserInterface(for: .menuBar)` finishes constructing `statusBarController` and calls `flushBufferedDeepLink()`. From there `TaskWidgetDeepLinkRouter.route(url:activate:appState:popover:)` makes the routing decision; `TaskMenuAppDelegate` supplies `NSApp.activate`, the real `AppState`, and `statusBarController` (as `DeepLinkPopoverPresenting`) as the only AppKit-touching glue.
+ - `TaskMenuAppDelegate` also observes `TaskWidgetChangeSignal` (the Darwin notification the widget posts after `CompleteTaskIntent` commits) while running as `.menuBar`, debounces a burst of notifications by ~500ms, and then calls `AppState.refreshTasks()` for the visible pane(s) — never a blocking alert on failure, same as any other background refresh.
+-- The status item's count re-renders on every observed `AppState` change (plus `NSCalendarDayChanged` for the midnight rollover of "Due today"); the count itself is kept fresh by `AppState`'s background sweep and 5-minute loop, not by the status bar. Nothing about the counter animates.
++- The status item's count re-renders on every observed `AppState` change (plus `NSCalendarDayChanged` for the midnight rollover of "Scheduled today"); the count itself is kept fresh by `AppState`'s background sweep and 5-minute loop, not by the status bar. Nothing about the counter animates.
+ - `--testing-window` launches the same task UI in a regular AppKit window with a fully in-memory `AppState`: seeded fake tasks, an in-memory keychain (no real Keychain access), no Google credentials or network, no notifications, no update checks, an in-memory login item behind Settings' "Launch at login" switch (`TestingWindowLaunchAtLoginService`, so the build is never registered with `SMAppService`), and throwaway UserDefaults. The fakes live in `Testing/TestingWindowFakes.swift` (the `--offline-queue` ones in `TaskMenuApp.swift`); their `createTask` mirrors the real API (new task first among siblings, siblings renumbered, 20-digit positions) so add-task and add-subtask ordering behaves as it does on a Google account, and their `moveTask` moves a task tree between the seeded lists when given a destination list. `--list <id>` (e.g. `seeded-due-dates`) switches to that seeded list once the first load lands, `--sort-due-date` starts sorted by due date, and the "Due Dates" list carries dated and undated roots so the two sort orders visibly differ. Adding `--side-by-side` starts with the two-pane layout on (`Seeded Tasks` | `Due Dates`, or `Today` | `Work` with `--demo`), `--secondary-list <id>` puts that seeded list in the right pane (so both panes on one list needs no clicking), and the Settings window inside the testing window can toggle the layout live. `--offline` restores the seeded lists from a saved task cache (`FileTaskCacheStore` in a temporary directory, saved 25 minutes earlier) and swaps in `OfflineTestingWindowTasksAPI`, whose every call fails with `APIError.networkError`, so the launch shows the saved tasks with the "Offline · showing tasks saved at …" status line. `--offline-queue` loads the seeded lists through `QueueTestingWindowTasksAPI` (a network switch over the seeded fake, 0.7 s writes, `updated` stamps), then cuts the fake network and makes three edits, so the queued-changes strip shows; the window's Go Online button replays them with the progress bar, and `--conflict` also changes one of them on "another device" so the Review strip follows. Normal launches remain menu-bar-only.
+ - Debug builds only: the popover's "…" menu has a Force Offline item for trying offline mode on a real account while the Mac stays online. It sets `AppState.forcesOffline` (not saved), which counts the network path as down on top of what `SystemNetworkPathMonitor` reports, so edits queue and the queue strip shows; it also keeps a refresh from starting the sync. Unchecking it is handled like the path returning. The item and the property are compiled only under `#if DEBUG`.
+ 
+diff --git a/TaskMenu/Services/DueDateNotificationService.swift b/TaskMenu/Services/DueDateNotificationService.swift
+index 621dd3e..9136781 100644
+--- a/TaskMenu/Services/DueDateNotificationService.swift
++++ b/TaskMenu/Services/DueDateNotificationService.swift
+@@ -511,10 +511,10 @@ struct DueDateNotificationService: DueDateNotificationServicing, Sendable {
+         return prefixes
+     }
+ 
+-    /// "Due today" or "Due in <list>", followed by the account in
++    /// "Scheduled today" or "Scheduled in <list>", followed by the account in
+     /// parentheses when one is named (two or more accounts).
+     static func body(listTitle: String, firesToday: Bool, accountName: String?) -> String {
+-        let base = firesToday ? "Due today" : "Due in \(listTitle)"
++        let base = firesToday ? "Scheduled today" : "Scheduled in \(listTitle)"
+         guard let accountName, !accountName.isEmpty else { return base }
+         return "\(base) (\(accountName))"
+     }
+diff --git a/TaskMenu/StatusBarController.swift b/TaskMenu/StatusBarController.swift
+index 358b268..510a5f4 100644
+--- a/TaskMenu/StatusBarController.swift
++++ b/TaskMenu/StatusBarController.swift
+@@ -57,7 +57,7 @@ final class StatusBarController: NSObject {
+         }
+     }
+ 
+-    /// A "Due today" count rolls over at midnight without waiting for the
++    /// A "Scheduled today" count rolls over at midnight without waiting for the
+     /// next periodic tick.
+     private func observeDayChanges() {
+         dayChangeObserver = NotificationCenter.default.addObserver(
+diff --git a/TaskMenu/Testing/TestingWindowFakes.swift b/TaskMenu/Testing/TestingWindowFakes.swift
+index 5fcd020..6a152fd 100644
+--- a/TaskMenu/Testing/TestingWindowFakes.swift
++++ b/TaskMenu/Testing/TestingWindowFakes.swift
+@@ -255,8 +255,8 @@ actor TestingWindowTasksAPI: TasksAPIProtocol {
+                 task("due-today", "Standalone due today", notes: "A long note that runs past the edge of the row, so the preview ends with an ellipsis in the popover and wraps onto more lines in a wide window.", dueInDays: 0, position: 3, updatedHoursAgo: 72),
+                 task("due-none", "Standalone without a due date", position: 4, updatedHoursAgo: 9),
+                 task("due-completed-root", "Completed root due last week", status: .completed, dueInDays: -7, position: 5, updatedHoursAgo: 400),
+-                task("deadline-later", "Due today, deadline later", dueInDays: 0, deadlineInDays: 16, position: 6),
+-                task("deadline-tomorrow", "Due today, deadline tomorrow", dueInDays: 0, deadlineInDays: 1, position: 7),
++                task("deadline-later", "Today, deadline later", dueInDays: 0, deadlineInDays: 16, position: 6),
++                task("deadline-tomorrow", "Today, deadline tomorrow", dueInDays: 0, deadlineInDays: 1, position: 7),
+                 task("deadline-today", "Deadline today", deadlineInDays: 0, position: 8),
+                 task("deadline-passed", "Deadline yesterday", dueInDays: -3, deadlineInDays: -1, position: 9),
+                 task("deadline-only", "Only a deadline", deadlineInDays: 20, position: 10),
+diff --git a/TaskMenu/Views/README.md b/TaskMenu/Views/README.md
+index 0027b53..db17c9d 100644
+--- a/TaskMenu/Views/README.md
++++ b/TaskMenu/Views/README.md
+@@ -32,7 +32,7 @@ Views render the AppKit menu-bar popover and settings UI. Keep business behavior
+ - `TaskSelection.swift` - `TaskSelectionRules`: a plain click on one task opens it (⌘/⇧-clicks and clicks within a multi-selection only select), and the bulk toggle marks done unless everything is already done.
+ - `TaskDeleteConfirmation.swift` - the question before tasks are deleted, from a row's menu, the editor and a multi-selection: its words and the alert, shown as a sheet on the window or the popover. Controllers take it as `confirmDeletion`, which tests replace.
+ - `ShortcutRecorderButton.swift` - Settings' shortcut field: click to record, Escape cancels, Delete clears, a combination without ⌘, ⌥ or ⌃ beeps and keeps listening (`ShortcutRecorderInput`).
+-- `SettingsView.swift` - AppKit settings window/controller with native grouped section boxes (switch rows, a pop-up row, update status row showing the version and build commit, accounts section), notification preference, Reduce transparency switch, menu-bar counter pop-up (Off / Open tasks / Due today), the "Show notes in the task list", "Format notes as Markdown" and "Show two lists side by side" switches in General (both build variants), launch-at-login (through the injected `LaunchAtLoginServicing`, `SystemLaunchAtLoginService` by default), update checks, signed-in account email display, tips/support/about links, account disconnect confirmation, and quit controls. Accounts: signed out or in demo mode it is the single row it always was; with one account the same row plus "Add Account…"; with two or more a draggable list (email, then under it an icon button opening a 12-preset grid (`AccountIconButton` in `SettingsAccountsListView.swift`), a color well and a "Short name" field, "Default" or "Needs to sign in again", a "Sign In Again" button when needed, and a "…" menu with Sign In Again, Make Default, Move Up/Down and Remove… behind a confirmation) plus "Add Account…" and "Disconnect All…". `AppState.accountErrorMessage` appears in red under the buttons, so a failed Add Account is explained where it was started. General also has the Window shortcut row (`ShortcutRecorderButton`). `SettingsWindowController.showSettings()` calls `prepareToShow()` (page back at the top, profile refreshed) before showing and activating; tests call `prepareToShow()` directly. The Settings Sync section is rebuilt alone when a sync starts or ends, so a name being typed in Accounts keeps the keyboard.
++- `SettingsView.swift` - AppKit settings window/controller with native grouped section boxes (switch rows, a pop-up row, update status row showing the version and build commit, accounts section), notification preference, Reduce transparency switch, menu-bar counter pop-up (Off / Open tasks / Scheduled today), the "Show notes in the task list", "Format notes as Markdown" and "Show two lists side by side" switches in General (both build variants), launch-at-login (through the injected `LaunchAtLoginServicing`, `SystemLaunchAtLoginService` by default), update checks, signed-in account email display, tips/support/about links, account disconnect confirmation, and quit controls. Accounts: signed out or in demo mode it is the single row it always was; with one account the same row plus "Add Account…"; with two or more a draggable list (email, then under it an icon button opening a 12-preset grid (`AccountIconButton` in `SettingsAccountsListView.swift`), a color well and a "Short name" field, "Default" or "Needs to sign in again", a "Sign In Again" button when needed, and a "…" menu with Sign In Again, Make Default, Move Up/Down and Remove… behind a confirmation) plus "Add Account…" and "Disconnect All…". `AppState.accountErrorMessage` appears in red under the buttons, so a failed Add Account is explained where it was started. General also has the Window shortcut row (`ShortcutRecorderButton`). `SettingsWindowController.showSettings()` calls `prepareToShow()` (page back at the top, profile refreshed) before showing and activating; tests call `prepareToShow()` directly. The Settings Sync section is rebuilt alone when a sync starts or ends, so a name being typed in Accounts keeps the keyboard.
+ - `SettingsSyncAlerts.swift` - the settings sync's two questions as alerts: a new device's, and which of two views with one name to keep. The popover or window asks when it is on screen; Settings has a Choose… button.
+ - `SettingsImportViewController` (in `SettingsView.swift`) is the import sheet presented on the settings window (never a separate app window): an editable JSON text view pre-filled from the pasteboard (smart quotes and dashes off), a live preview from `AppState.previewSettingsImport(_:)` (or the error in red), and Cancel / Apply; Apply is enabled only when something would change and goes through `AppState.applySettingsImport(_:)`. `SettingsWindowController(appState:pasteboard:now:)` takes the pasteboard and clock so tests use a private pasteboard and a fixed `exportedAt`.
+ - Under `APP_STORE_BUILD` the settings window drops the "Automatically check for updates" switch and the "Support TaskMenu" section, and Updates becomes a read-only "Version" section. Keep both variants building.
+@@ -66,7 +66,7 @@ Views render the AppKit menu-bar popover and settings UI. Keep business behavior
+ - Active (incomplete) task rows support drag-and-drop reordering through `AppState.moveTask`: reorder top-level tasks, reorder subtasks within their parent, drop a leaf task onto a top-level row to nest it as its last subtask, and drag a subtask into a top-level gap to promote it. Dragging is disabled while searching, under Due date and Last modified, and for completed rows; the gap directly below an expanded parent resolves to the first-subtask position. In reversed My order the top-level rows run bottom to top, so a drop's previous sibling comes from `taskMovePreviousTaskID(visibleSiblingIDs:insertionIndex:reversed:)` (the row below the gap there); subtask groups are never reversed.
+ - Open task rows in My order (either direction) get a Move group in the context menu: Move Up, Move Down, Move to Top, Move to Bottom, then Make Subtask on a top-level row or Move Out of Parent on a subtask, each showing its shortcut and dimmed when `taskMoveDestination` says it cannot apply. The group is left out when none applies, while searching, and while the inline subtask field is open. `TaskListOutlineView` maps ⌥⌘↑/↓, ⇧⌥⌘↑/↓, ⌘] and ⌘[ (`TaskMoveCommand(keyCode:characters:modifierFlags:)`, taken in `performKeyEquivalent` while the list has focus and in `keyDown`) to `performMoveCommand(_:)` on the selected row. Both call `onMoveTaskCommand`, which the pane controller routes to `AppState.moveTask(_:by:in:)`; the moved task is remembered and re-selected and scrolled into view after each render until the user selects another row. The pane's tasks and sort direction are snapshotted in `render` so the menu stays synchronous and testable.
+ - The header's two-column layout button beside Refresh mirrors the Settings switch (both write `AppState.sideBySideListsEnabled`); both panes show it, and toggling from either pane collapses back to one pane while the primary keeps its selection. Its tooltip describes the next action and its toggle state is exposed to accessibility; the popover re-renders and resizes on the change (a pushed detail page is dropped by that re-render, along with unsaved edits in it; that is reachable from Settings while the popover is open, or from the other pane's layout button while one pane shows its editor).
+-- The header's sort button (between the layout button and "…") pops a menu of My order / Due date / Last modified, then a separator and a checkable "Reverse order" item, and calls `AppState.setSortOrder(_:in:)` or `AppState.setSortReversed(_:in:)` for that pane, so each pane sorts independently; a change closes the inline subtask field and re-renders through the plain-reload path (the pane's sort is part of the content view's render context key). The button takes the accent tint and a "Sorted by …" tooltip whenever the pane is not in plain My order. Dragging and the Move commands are disabled unless that pane is in My order, either direction (`AppState.canReorderTasks(in:)`), on top of the search and composer rules. `sortMenu()` builds it separately from `showSortMenu()` so tests can inspect the items; the menu is part of the same `NSMenu.popUp` tracking session, not a new window, so it does not close the transient popover.
++- The header's sort button (between the layout button and "…") pops a menu of My order / Scheduled / Last modified, then a separator and a checkable "Reverse order" item, and calls `AppState.setSortOrder(_:in:)` or `AppState.setSortReversed(_:in:)` for that pane, so each pane sorts independently; a change closes the inline subtask field and re-renders through the plain-reload path (the pane's sort is part of the content view's render context key). The button takes the accent tint and a "Sorted by …" tooltip whenever the pane is not in plain My order. Dragging and the Move commands are disabled unless that pane is in My order, either direction (`AppState.canReorderTasks(in:)`), on top of the search and composer rules. `sortMenu()` builds it separately from `showSortMenu()` so tests can inspect the items; the menu is part of the same `NSMenu.popUp` tracking session, not a new window, so it does not close the transient popover.
+ - The list picker ends with a separator and "New List…", and it stays enabled with one list or none. Choosing it swaps the picker for an inline field in the header (never an alert, sheet, or nested popover — a separate window closes the transient popover). Enter with a title closes the field, resets the per-list UI like a list switch (`resetPerListUIState()`), and calls `AppState.createTaskList(title:)`, which selects the new list; an empty Enter or Escape restores the picker and hands focus to quick add. The field also closes on a list switch, a detail push, and in `viewDidDisappear`. `TaskListHeaderView` keeps the picker and the field in one container (so hiding one keeps the header height) and only toggles them on `isComposingNewList` transitions, so background re-renders never clear what is being typed; a low-priority width constraint activated while composing lets the field take the width the picker's title leaves. AppKit can dispatch "New List…" through the item's action, the popup's action, or both, so the controller's open path is idempotent.
+ - The "…" menu names the pane's list in "Rename List “…”…" and "Delete List “…”…" between Settings and Sign out, and leaves both out when the pane has no list. Delete is disabled, with the default-list note as its subtitle, for `AppState.defaultTaskListID`. Rename reuses the header's inline field with the current title selected: Enter with a new title closes it and calls `AppState.renameTaskList(_:to:)`; Escape, or Enter with a blank or unchanged title, cancels. Delete first awaits `AppState.deletionSummary(forList:)`, then swaps the header row for `TaskListDeleteConfirmationView` (the outer stack view drops the hidden one), which takes focus; Cancel is the default button, Return and Escape cancel, and only a click on Delete calls `AppState.deleteTaskList(_:)`. The question is dropped when the pane leaves the list (list switch, detail push, `viewDidDisappear`, or the list deleted elsewhere).
+ - ⌘N focuses the quick-add field and ⌘F focuses the filter field. Both come from the main menu (`TaskMenuMainMenu`) and reach `TaskListAppKitViewController` through the responder chain, so they work from any focused field on the list page. They are scoped to the list page by a guard in each action plus `validateMenuItem`, which greys them out while the detail page is pushed; the guard is the load-bearing half, since a disabled item can still claim its key equivalent.
+diff --git a/TaskMenu/Views/SettingsView.swift b/TaskMenu/Views/SettingsView.swift
+index b8b556a..8569d76 100644
+--- a/TaskMenu/Views/SettingsView.swift
++++ b/TaskMenu/Views/SettingsView.swift
+@@ -288,7 +288,7 @@ private final class SettingsViewController: NSViewController {
+                 }
+             ),
+             switchRow(
+-                title: "Due date notifications",
++                title: "Scheduled task notifications",
+                 isOn: appState.dueDateNotificationsEnabled,
+                 onChange: { [appState] isOn in
+                     appState.dueDateNotificationsEnabled = isOn
+diff --git a/TaskMenu/Views/TaskDates.swift b/TaskMenu/Views/TaskDates.swift
+index 3c9a2aa..29af537 100644
+--- a/TaskMenu/Views/TaskDates.swift
++++ b/TaskMenu/Views/TaskDates.swift
+@@ -57,7 +57,7 @@ struct TaskRowDateLabel: Equatable {
+             showsDeadline = true
+         }
+         fullDescription = [
+-            due.map { "Due date: \(DateFormatting.displayString($0))" },
++            due.map { "Scheduled: \(DateFormatting.displayString($0))" },
+             "Deadline: \(DateFormatting.displayString(deadline))"
+         ].compactMap { $0 }.joined(separator: "\n")
+     }
+diff --git a/TaskMenu/Views/TaskDetailAppKitViewController.swift b/TaskMenu/Views/TaskDetailAppKitViewController.swift
+index 8b968df..6f87b7e 100644
+--- a/TaskMenu/Views/TaskDetailAppKitViewController.swift
++++ b/TaskMenu/Views/TaskDetailAppKitViewController.swift
+@@ -217,7 +217,7 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
+         self.pane = pane ?? appState.primaryPane
+         self.task = task
+         self.openedListID = appState.listID(ofTaskID: task.id, in: self.pane)
+-        self.dueDateField = TaskDetailDateField(date: task.dueDate, calendarLabel: "Choose a due date")
++        self.dueDateField = TaskDetailDateField(date: task.dueDate, calendarLabel: "Choose a scheduled date")
+         self.deadlineField = TaskDetailDateField(date: task.deadlineDate, calendarLabel: "Choose a deadline")
+         self.originalDeadline = task.deadlineDate
+         self.backTitle = backTitle
+@@ -830,7 +830,7 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
+         group.setContentCompressionResistancePriority(.required, for: .vertical)
+         fixWidthUnlessFilling(group)
+ 
+-        group.addArrangedSubview(metaRow(label: "Due date", control: dueDateField.controls))
++        group.addArrangedSubview(metaRow(label: "Scheduled", control: dueDateField.controls))
+         group.addArrangedSubview(TaskMenuAppKit.separator())
+         group.addArrangedSubview(metaRow(label: "Deadline", control: deadlineField.controls))
+         group.addArrangedSubview(TaskMenuAppKit.separator())
+diff --git a/TaskMenu/Views/TaskListContentAppKitView.swift b/TaskMenu/Views/TaskListContentAppKitView.swift
+index 8da2b7a..389c895 100644
+--- a/TaskMenu/Views/TaskListContentAppKitView.swift
++++ b/TaskMenu/Views/TaskListContentAppKitView.swift
+@@ -1976,7 +1976,7 @@ private final class TaskOutlineTaskCellView: NSTableCellView {
+     /// color, a flag in the deadline's, or both. The tooltip has the dates.
+     private func tinyDateView(_ dates: TaskRowDateLabel) -> NSView {
+         let description = dates.fullDescription ?? dates.text
+-        let spoken = dates.fullDescription?.replacingOccurrences(of: "\n", with: ", ") ?? "Due \(dates.text)"
++        let spoken = dates.fullDescription?.replacingOccurrences(of: "\n", with: ", ") ?? "Scheduled \(dates.text)"
+         var views: [NSView] = []
+         if let flagTone = dates.flagTone {
+             let flag = makeDeadlineFlag(tone: flagTone, pointSize: 8)
+diff --git a/TaskMenu/Views/TaskQuickAddView.swift b/TaskMenu/Views/TaskQuickAddView.swift
+index 7b5eb21..fbb6a92 100644
+--- a/TaskMenu/Views/TaskQuickAddView.swift
++++ b/TaskMenu/Views/TaskQuickAddView.swift
+@@ -33,7 +33,7 @@ final class TaskQuickAddView: NSView, NSTextViewDelegate {
+         symbolName: "calendar",
+         pointSize: 12,
+         weight: .medium,
+-        accessibilityDescription: "Due date"
++        accessibilityDescription: "Scheduled date"
+     )
+     let notesButton = TaskMenuActionButton(
+         symbolName: "text.alignleft",
+@@ -442,14 +442,14 @@ final class TaskQuickAddDateChip: NSView {
+         symbolName: "xmark",
+         pointSize: 8,
+         weight: .semibold,
+-        accessibilityDescription: "Remove due date"
++        accessibilityDescription: "Remove scheduled date"
+     )
+ 
+     var title: String {
+         get { button.title }
+         set {
+             button.title = newValue
+-            button.setAccessibilityLabel("Due \(newValue)")
++            button.setAccessibilityLabel("Scheduled \(newValue)")
+         }
+     }
+ 
+@@ -460,7 +460,7 @@ final class TaskQuickAddDateChip: NSView {
+         layer?.cornerRadius = 8
+ 
+         button.font = .systemFont(ofSize: 11)
+-        button.toolTip = "Change the due date"
++        button.toolTip = "Change the scheduled date"
+         button.onPress = { [weak self] in self?.onPress?() }
+         removeButton.contentTintColor = .secondaryLabelColor
+         removeButton.onPress = { [weak self] in self?.onRemove?() }
+diff --git a/TaskMenuTests/AppStateSavedViewsTests.swift b/TaskMenuTests/AppStateSavedViewsTests.swift
+index d2884c3..348d3d6 100644
+--- a/TaskMenuTests/AppStateSavedViewsTests.swift
++++ b/TaskMenuTests/AppStateSavedViewsTests.swift
+@@ -348,7 +348,7 @@ final class AppStateSavedViewsTests: XCTestCase {
+ 
+         let items = header.sortMenu().items.filter { !$0.isSeparatorItem }
+         XCTAssertEqual(items.map(\.title), [
+-            "Due date", "Title", "List", "By list", "Last modified", "Reverse order", "Show Completed Tasks",
++            "Scheduled", "Title", "List", "By list", "Last modified", "Reverse order", "Show Completed Tasks",
+         ])
+         XCTAssertEqual(items.map(\.state), [.off, .on, .off, .off, .off, .off, .off])
+     }
+diff --git a/TaskMenuTests/DueDateNotificationServiceTests.swift b/TaskMenuTests/DueDateNotificationServiceTests.swift
+index 4cbe21b..984d989 100644
+--- a/TaskMenuTests/DueDateNotificationServiceTests.swift
++++ b/TaskMenuTests/DueDateNotificationServiceTests.swift
+@@ -17,7 +17,7 @@ final class DueDateNotificationServiceTests: XCTestCase {
+         XCTAssertEqual(addedRequests.count, 1)
+         XCTAssertEqual(addedRequests[0].identifier, DueDateNotificationService.identifier(forTaskID: "task1", listID: "list1"))
+         XCTAssertEqual(addedRequests[0].title, "File taxes")
+-        XCTAssertEqual(addedRequests[0].body, "Due in Work")
++        XCTAssertEqual(addedRequests[0].body, "Scheduled in Work")
+         XCTAssertEqual(
+             addedRequests[0].trigger,
+             .calendar(DateComponents(calendar: calendar, timeZone: calendar.timeZone, year: 2026, month: 3, day: 11, hour: 9, minute: 0, second: 0))
+@@ -56,7 +56,7 @@ final class DueDateNotificationServiceTests: XCTestCase {
+ 
+         let addedRequests = await center.addedRequests()
+         XCTAssertEqual(addedRequests.count, 1)
+-        XCTAssertEqual(addedRequests[0].body, "Due today")
++        XCTAssertEqual(addedRequests[0].body, "Scheduled today")
+         XCTAssertEqual(addedRequests[0].trigger, .timeInterval(1))
+     }
+ 
+@@ -211,7 +211,7 @@ final class DueDateNotificationServiceTests: XCTestCase {
+         )
+ 
+         // Post-9AM sync after the user dismissed the delivered notification
+-        // (empty delivered list) must not fire a second "Due today".
++        // (empty delivered list) must not fire a second "Scheduled today".
+         let laterNow = DateFormatting.parseRFC3339("2026-03-10T10:00:00.000Z")!
+         let secondCenter = TestUserNotificationCenterClient(authorizationStatus: .authorized)
+         let secondService = DueDateNotificationService(center: secondCenter, calendar: calendar, now: { laterNow }, defaults: defaults)
+@@ -930,7 +930,7 @@ extension DueDateNotificationServiceTests {
+         XCTAssertEqual(added.map(\.identifier), [
+             DueDateNotificationService.identifier(forTaskID: "task1", listID: "list1", accountID: accountID),
+         ])
+-        XCTAssertEqual(added.first?.body, "Due in Work (\(AccountTestData.emailB))")
++        XCTAssertEqual(added.first?.body, "Scheduled in Work (\(AccountTestData.emailB))")
+     }
+ 
+     func testSyncReplacesAReminderScheduledBeforeAccounts() async {
+@@ -952,7 +952,7 @@ extension DueDateNotificationServiceTests {
+             DueDateNotificationService.identifier(forTaskID: "task1", listID: "list1", accountID: accountID),
+         ])
+         let addedBody = await center.addedRequests().first?.body
+-        XCTAssertEqual(addedBody, "Due in Work")
++        XCTAssertEqual(addedBody, "Scheduled in Work")
+     }
+ 
+     func testAReminderDeliveredBeforeAccountsIsNotFiredAgain() async {
+diff --git a/TaskMenuTests/MenuBarCounterTests.swift b/TaskMenuTests/MenuBarCounterTests.swift
+index 228cdc6..287a8aa 100644
+--- a/TaskMenuTests/MenuBarCounterTests.swift
++++ b/TaskMenuTests/MenuBarCounterTests.swift
+@@ -43,7 +43,7 @@ final class MenuBarCounterTests: XCTestCase {
+ 
+     func testModeCasesAreOrderedOffOpenDue() {
+         XCTAssertEqual(MenuBarCounterMode.allCases, [.off, .openTasks, .dueToday])
+-        XCTAssertEqual(MenuBarCounterMode.allCases.map(\.title), ["Off", "Open tasks", "Due today"])
++        XCTAssertEqual(MenuBarCounterMode.allCases.map(\.title), ["Off", "Open tasks", "Scheduled today"])
+         for mode in MenuBarCounterMode.allCases {
+             XCTAssertEqual(MenuBarCounterMode(rawValue: mode.rawValue), mode)
+         }
+diff --git a/TaskMenuTests/SettingsSyncTests.swift b/TaskMenuTests/SettingsSyncTests.swift
+index b4ea1e2..a526f21 100644
+--- a/TaskMenuTests/SettingsSyncTests.swift
++++ b/TaskMenuTests/SettingsSyncTests.swift
+@@ -951,10 +951,10 @@ final class SettingsSyncTests: XCTestCase {
+             return SettingsSyncPresentation.question(about: clash, in: app)
+         }
+         XCTAssertEqual(try question().title, "Two views are named “Week”")
+-        XCTAssertTrue(try question().message.hasPrefix("Both show the same: 1 list, sorted by due date."))
++        XCTAssertTrue(try question().message.hasPrefix("Both show the same: 1 list, sorted by scheduled date."))
+         second.sort = .title
+         XCTAssertTrue(try question().message.hasPrefix("""
+-            This device’s: 1 list, sorted by due date.
++            This device’s: 1 list, sorted by scheduled date.
+             The synced one: 1 list, sorted by title.
+             """))
+     }
+diff --git a/TaskMenuTests/SettingsTextTests.swift b/TaskMenuTests/SettingsTextTests.swift
+index 7c5202c..40b7458 100644
+--- a/TaskMenuTests/SettingsTextTests.swift
++++ b/TaskMenuTests/SettingsTextTests.swift
+@@ -57,6 +57,30 @@ final class SettingsTextTests: XCTestCase {
+         try SettingsTransfer.preview(file(lines), against: makeStore())
+     }
+ 
++    /// The app says "Scheduled", but texts saved or synced by other versions
++    /// have the old words, and those versions must read what this one writes.
++    func testTextKeepsItsWordsForTheScheduledDate() throws {
++        var settings = AppSettings()
++        settings.dueDateNotifications = true
++        settings.primarySortOrder = .dueDate
++        settings.menuBarCounter = .dueToday
++        var view = makeView()
++        view.sort = .dueDate
++        settings.views = [view]
++
++        let text = SettingsText.export(settings, names: SettingsNames(), now: now)
++
++        for line in ["Due date notifications: on", "Sort order: Due date", "Show in menu bar: Due today", "Sort: Due date"] {
++            XCTAssertTrue(text.contains("\n\(line)\n"), "\(line) missing in \(text)")
++        }
++        let read = try SettingsTransfer.parse(text)
++        XCTAssertEqual(read.skipped, [])
++        XCTAssertEqual(read.app.dueDateNotifications, true)
++        XCTAssertEqual(read.app.primarySortOrder, .dueDate)
++        XCTAssertEqual(read.app.menuBarCounter, .dueToday)
++        XCTAssertEqual(read.app.views?.first?.sort, .dueDate)
++    }
++
+     // MARK: Export
+ 
+     func testExportWritesOneSettingPerLineWithAccountsAndViews() {
+diff --git a/TaskMenuTests/SettingsTransferTests.swift b/TaskMenuTests/SettingsTransferTests.swift
+index f6dcf57..f1f0a77 100644
+--- a/TaskMenuTests/SettingsTransferTests.swift
++++ b/TaskMenuTests/SettingsTransferTests.swift
+@@ -351,10 +351,10 @@ final class SettingsTransferTests: XCTestCase {
+         let preview = try SettingsTransfer.preview(file, against: makeStore())
+ 
+         XCTAssertEqual(preview.text, """
+-        Will change: Sort order: Due date → My order
+-        Will change: Show in menu bar: Due today → Open tasks
++        Will change: Sort order: Scheduled → My order
++        Will change: Show in menu bar: Scheduled today → Open tasks
+         Will change: Selected list: list-primary → list-other
+-        Will change: Due date notifications: Off → On
++        Will change: Scheduled task notifications: Off → On
+         Skipped: window (unknown section)
+         Skipped: app.fontSize (unknown setting)
+         """)
+diff --git a/TaskMenuTests/TaskDeadlineTests.swift b/TaskMenuTests/TaskDeadlineTests.swift
+index fe74e87..c2c9e1c 100644
+--- a/TaskMenuTests/TaskDeadlineTests.swift
++++ b/TaskMenuTests/TaskDeadlineTests.swift
+@@ -84,7 +84,7 @@ final class TaskDeadlineTests: XCTestCase {
+         XCTAssertEqual(label.flagTone, .normal)
+         XCTAssertEqual(
+             label.fullDescription,
+-            "Due date: \(DateFormatting.displayString(day(0)))\nDeadline: \(DateFormatting.displayString(day(2)))"
++            "Scheduled: \(DateFormatting.displayString(day(0)))\nDeadline: \(DateFormatting.displayString(day(2)))"
+         )
+     }
+ 
+diff --git a/TaskMenuTests/TaskListViewTests.swift b/TaskMenuTests/TaskListViewTests.swift
+index 3f74467..f1fe5cf 100644
+--- a/TaskMenuTests/TaskListViewTests.swift
++++ b/TaskMenuTests/TaskListViewTests.swift
+@@ -664,7 +664,7 @@ final class TaskListViewTests: XCTestCase {
+         header.render(listTitle: "Tasks", taskLists: [], selectedListID: nil, sortOrder: .dueDate, isLoading: false)
+ 
+         let sortMenu = header.sortMenu()
+-        XCTAssertEqual(sortMenu.items.map(\.title), ["My order", "Due date", "Last modified", "", "Reverse order"])
++        XCTAssertEqual(sortMenu.items.map(\.title), ["My order", "Scheduled", "Last modified", "", "Reverse order"])
+         XCTAssertTrue(sortMenu.items[3].isSeparatorItem)
+         XCTAssertEqual(sortMenu.items.map(\.state), [.off, .on, .off, .off, .off])
+     }
+@@ -709,7 +709,7 @@ final class TaskListViewTests: XCTestCase {
+             listTitle: "Tasks", taskLists: [], selectedListID: nil,
+             sortOrder: .dueDate, isSortReversed: true, isLoading: false
+         )
+-        XCTAssertEqual(button.toolTip, "Sorted by Due date, reversed")
++        XCTAssertEqual(button.toolTip, "Sorted by Scheduled, reversed")
+         XCTAssertEqual(button.contentTintColor, .controlAccentColor)
+ 
+         header.render(
+diff --git a/TaskMenuTests/TinyTierTests.swift b/TaskMenuTests/TinyTierTests.swift
+index f767ca2..093a97b 100644
+--- a/TaskMenuTests/TinyTierTests.swift
++++ b/TaskMenuTests/TinyTierTests.swift
+@@ -147,7 +147,7 @@ final class TinyTierTests: XCTestCase {
+         let texts = WindowTestSupport.descendants(of: NSTextField.self, in: row).map(\.stringValue)
+         XCTAssertFalse(texts.contains(relative), "\(texts)")
+         let dot = try XCTUnwrap(WindowTestSupport.view(identifier: "dueDateDot", in: row))
+-        XCTAssertEqual(dot.accessibilityLabel(), "Due \(relative)")
++        XCTAssertEqual(dot.accessibilityLabel(), "Scheduled \(relative)")
+ 
+         content.isTiny = false
+         content.render(appState: state, showCompleted: false, expandedCompletedSubtaskParentIDs: [])
+diff --git a/TaskMenuWidget/TaskListWidgetConfiguration.swift b/TaskMenuWidget/TaskListWidgetConfiguration.swift
+index 1767e65..4d58e1d 100644
+--- a/TaskMenuWidget/TaskListWidgetConfiguration.swift
++++ b/TaskMenuWidget/TaskListWidgetConfiguration.swift
+@@ -306,7 +306,7 @@ enum TaskWidgetSortOrderOption: String, AppEnum {
+     static let typeDisplayRepresentation: TypeDisplayRepresentation = "Sort Order"
+     static let caseDisplayRepresentations: [TaskWidgetSortOrderOption: DisplayRepresentation] = [
+         .myOrder: "My order",
+-        .dueDate: "Due date",
++        .dueDate: "Scheduled",
+         .lastModified: "Last modified",
+     ]
+ 
+diff --git a/TaskMenuiOS/Screens/DueDateMenu.swift b/TaskMenuiOS/Screens/DueDateMenu.swift
+index 66e6781..feee094 100644
+--- a/TaskMenuiOS/Screens/DueDateMenu.swift
++++ b/TaskMenuiOS/Screens/DueDateMenu.swift
+@@ -3,7 +3,7 @@ import SwiftUI
+ /// Today, tomorrow, next week, a date from a calendar, or none: for the due
+ /// date, or for the deadline.
+ struct DueDateMenu<Label: View>: View {
+-    var name: LocalizedStringResource = "Due Date"
++    var name: LocalizedStringResource = "Scheduled Date"
+     @Binding var date: Date?
+     /// The day the calendar opens on when there is no date yet.
+     var firstDate = Date()
+diff --git a/TaskMenuiOS/Screens/NewTaskSheet.swift b/TaskMenuiOS/Screens/NewTaskSheet.swift
+index 5fc39b2..2b6edb3 100644
+--- a/TaskMenuiOS/Screens/NewTaskSheet.swift
++++ b/TaskMenuiOS/Screens/NewTaskSheet.swift
+@@ -84,7 +84,7 @@ struct NewTaskSheet: View {
+                 .accessibilityLabel("List")
+                 .accessibilityValue(state.taskLists.first { $0.id == listID }?.title ?? "")
+                 DueDateMenu(date: $dueDate) {
+-                    Label(dueDate.map { DateFormatting.relativeString(from: $0) } ?? "Due Date", systemImage: "calendar")
++                    Label(dueDate.map { DateFormatting.relativeString(from: $0) } ?? "Scheduled", systemImage: "calendar")
+                 }
+             }
+             .buttonStyle(.bordered)
+diff --git a/TaskMenuiOS/Screens/SettingsScreen.swift b/TaskMenuiOS/Screens/SettingsScreen.swift
+index ac154b3..8b3f728 100644
+--- a/TaskMenuiOS/Screens/SettingsScreen.swift
++++ b/TaskMenuiOS/Screens/SettingsScreen.swift
+@@ -159,7 +159,7 @@ struct SettingsScreen: View {
+ 
+     private var remindersSection: some View {
+         Section {
+-            Toggle("Due date reminders", isOn: $state.dueDateNotificationsEnabled)
++            Toggle("Scheduled task reminders", isOn: $state.dueDateNotificationsEnabled)
+             if state.dueDateNotificationsEnabled, notificationsAreOff {
+                 Button("Allow Notifications in Settings…") {
+                     if let url = URL(string: UIApplication.openNotificationSettingsURLString) { openURL(url) }
+@@ -168,7 +168,7 @@ struct SettingsScreen: View {
+         } header: {
+             Text("Reminders")
+         } footer: {
+-            Text("At 9:00 on the day a task is due.")
++            Text("At 9:00 on the day a task is scheduled.")
+         }
+         // Also when coming back from the Settings app.
+         .task(id: scenePhase) {
+diff --git a/TaskMenuiOS/Screens/TaskDetailScreen.swift b/TaskMenuiOS/Screens/TaskDetailScreen.swift
+index 91f2669..eda66e5 100644
+--- a/TaskMenuiOS/Screens/TaskDetailScreen.swift
++++ b/TaskMenuiOS/Screens/TaskDetailScreen.swift
+@@ -57,7 +57,7 @@ struct TaskDetailScreen: View {
+             }
+             Section {
+                 DueDateMenu(date: $editor.dueDate) {
+-                    valueRow("Due date", editor.dueDate.map { DateFormatting.relativeString(from: $0) } ?? "None")
++                    valueRow("Scheduled", editor.dueDate.map { DateFormatting.relativeString(from: $0) } ?? "None")
+                 }
+                 DueDateMenu(
+                     name: "Deadline", date: $editor.deadline,
+diff --git a/TaskMenuiOS/Screens/TaskRowView.swift b/TaskMenuiOS/Screens/TaskRowView.swift
+index 05f7551..cf32456 100644
+--- a/TaskMenuiOS/Screens/TaskRowView.swift
++++ b/TaskMenuiOS/Screens/TaskRowView.swift
+@@ -210,7 +210,7 @@ extension TaskRowDateLabel {
+     /// For VoiceOver: both dates in full when there is a deadline.
+     var spoken: String {
+         if let fullDescription { return fullDescription.replacingOccurrences(of: "\n", with: ", ") }
+-        return tone == .overdue ? "Overdue, \(text)" : "Due \(text)"
++        return tone == .overdue ? "Overdue, \(text)" : "Scheduled \(text)"
+     }
+ }
+ 
+diff --git a/TaskMenuiOSTests/IOSAppTests.swift b/TaskMenuiOSTests/IOSAppTests.swift
+index 10ba2c9..2be7610 100644
+--- a/TaskMenuiOSTests/IOSAppTests.swift
++++ b/TaskMenuiOSTests/IOSAppTests.swift
+@@ -236,10 +236,10 @@ final class LabelTests: XCTestCase {
+             id: "t", title: "t", notes: nil, status: .needsAction,
+             due: DateFormatting.formatGoogleTaskDueDate(now), selfLink: nil, parent: nil, position: nil, updated: nil
+         )
+-        XCTAssertEqual(TaskRowDateLabel(task: task, now: now)?.spoken, "Due Today")
++        XCTAssertEqual(TaskRowDateLabel(task: task, now: now)?.spoken, "Scheduled Today")
+         task.deadlineDate = Calendar.current.date(byAdding: .day, value: 1, to: now)
+         let spoken = try XCTUnwrap(TaskRowDateLabel(task: task, now: now)?.spoken)
+-        XCTAssertTrue(spoken.hasPrefix("Due date: "))
++        XCTAssertTrue(spoken.hasPrefix("Scheduled: "))
+         XCTAssertTrue(spoken.contains(", Deadline: "))
+     }
+ 
+diff --git a/docs/privacy.html b/docs/privacy.html
+index 13830f7..aa60385 100644
+--- a/docs/privacy.html
++++ b/docs/privacy.html
+@@ -29,7 +29,7 @@
+         <li><strong>OAuth tokens</strong> are stored in the macOS Keychain, protected by your system's security.</li>
+         <li><strong>Task data</strong> is fetched from Google on demand and displayed in the app. A copy of your task lists and tasks is kept in the app's Caches folder on your Mac so TaskMenu can show them when it launches without a connection. Edits you make without a connection are kept in the app's Application Support folder until they reach Google; signing out deletes them, while an expired session keeps them, with your account's email address, until you sign back in to the same account or TaskMenu finds that you signed in to another one. With several accounts, an account's edits are kept until that account is back or you sign out. If you use the desktop widget, a task you complete in it without a connection is also kept, with its title and due date, in a file the widget shares with the app on your Mac, until Google has the completion. That file names your account by its Google account number or a hash of its email address, not the address itself, and signing out deletes your account's entries. None of these files leaves your Mac or is ever stored on TaskMenu-operated servers.</li>
+         <li><strong>Settings sync</strong> is optional and off until you turn it on. It keeps your settings in a task list named "TaskMenu settings" in the Google account you choose, so your other devices with the sync on can read them. The list holds your saved views (their names, search words, and the names and Google IDs of their lists), your accounts' Google ID numbers with the short names, colors and icons you gave them, and settings such as text size and the window shortcut. If you use several Google accounts, this puts the ID numbers of all of them, and names of lists from any of them, in the account you chose. It holds no sign-in, no email address unless you typed one as a name, and no copy of your tasks. TaskMenu hides the list, but Google's own apps show it, and any app you allowed to use your Google Tasks can read or change it. Each device also remembers the settings it last synced, the list and the account. An account you remove from one device keeps its ID number, name, color and icon in the list and on your devices.</li>
+-        <li><strong>Due date notifications</strong> are optional. If you enable them, macOS may temporarily store notification content locally so reminders can be displayed.</li>
++        <li><strong>Scheduled task notifications</strong> are optional. If you enable them, macOS may temporarily store notification content locally so reminders can be displayed.</li>
+         <li><strong>Diagnostic reports</strong> may be saved locally on your Mac using Apple's MetricKit framework. TaskMenu does not upload these reports or send them to the developer.</li>
+     </ul>
+ 
+-- 
+2.43.0
+
