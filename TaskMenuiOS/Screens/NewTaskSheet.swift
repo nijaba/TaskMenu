@@ -84,7 +84,7 @@ struct NewTaskSheet: View {
                 .accessibilityLabel("List")
                 .accessibilityValue(state.taskLists.first { $0.id == listID }?.title ?? "")
                 DueDateMenu(date: $dueDate) {
-                    Label(dueDate.map { DateFormatting.relativeString(from: $0) } ?? "Due Date", systemImage: "calendar")
+                    Label(dueDate.map { DateFormatting.relativeString(from: $0) } ?? "Scheduled", systemImage: "calendar")
                 }
             }
             .buttonStyle(.bordered)

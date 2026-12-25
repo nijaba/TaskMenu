@@ -3,7 +3,7 @@ import SwiftUI
 /// Today, tomorrow, next week, a date from a calendar, or none: for the due
 /// date, or for the deadline.
 struct DueDateMenu<Label: View>: View {
-    var name: LocalizedStringResource = "Due Date"
+    var name: LocalizedStringResource = "Scheduled Date"
     @Binding var date: Date?
     /// The day the calendar opens on when there is no date yet.
     var firstDate = Date()

@@ -628,7 +628,7 @@ struct PendingEditConflict: Codable, Sendable, Equatable, Identifiable {
                 parts.append("Notes changed")
             }
             if before.due != after.due {
-                parts.append(after.due == nil ? "Due date removed" : "Due date changed")
+                parts.append(after.due == nil ? "Scheduled date removed" : "Scheduled date changed")
             }
             if before.deadline?.date != after.deadline?.date {
                 parts.append(after.deadline?.date == nil ? "Deadline removed" : "Deadline changed")

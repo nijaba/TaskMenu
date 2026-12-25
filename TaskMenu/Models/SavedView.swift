@@ -11,7 +11,7 @@ enum SavedViewSort: String, Codable, Sendable, CaseIterable {
     var displayName: String {
         switch self {
         case .lastModified: "Last modified"
-        case .dueDate: "Due date"
+        case .dueDate: "Scheduled"
         case .title: "Title"
         case .list: "List"
         case .byList: "By list"

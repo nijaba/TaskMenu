@@ -348,7 +348,7 @@ final class AppStateSavedViewsTests: XCTestCase {
 
         let items = header.sortMenu().items.filter { !$0.isSeparatorItem }
         XCTAssertEqual(items.map(\.title), [
-            "Due date", "Title", "List", "By list", "Last modified", "Reverse order", "Show Completed Tasks",
+            "Scheduled", "Title", "List", "By list", "Last modified", "Reverse order", "Show Completed Tasks",
         ])
         XCTAssertEqual(items.map(\.state), [.off, .on, .off, .off, .off, .off, .off])
     }

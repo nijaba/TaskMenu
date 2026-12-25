@@ -57,7 +57,7 @@ struct TaskDetailScreen: View {
             }
             Section {
                 DueDateMenu(date: $editor.dueDate) {
-                    valueRow("Due date", editor.dueDate.map { DateFormatting.relativeString(from: $0) } ?? "None")
+                    valueRow("Scheduled", editor.dueDate.map { DateFormatting.relativeString(from: $0) } ?? "None")
                 }
                 DueDateMenu(
                     name: "Deadline", date: $editor.deadline,

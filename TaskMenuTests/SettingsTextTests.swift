@@ -57,6 +57,36 @@ final class SettingsTextTests: XCTestCase {
         try SettingsTransfer.preview(file(lines), against: makeStore())
     }
 
+    /// The app says "Scheduled", but texts saved or synced by other versions
+    /// have the old words, and those versions must read what this one writes.
+    func testTextKeepsItsWordsForTheScheduledDate() throws {
+        var settings = AppSettings()
+        settings.dueDateNotifications = true
+        settings.primarySortOrder = .dueDate
+        settings.menuBarCounter = .dueToday
+        var view = makeView()
+        view.sort = .dueDate
+        settings.views = [view]
+
+        let text = SettingsText.export(settings, names: SettingsNames(), now: now)
+
+        var lines = ["Due date notifications: on", "Sort order: Due date", "Sort: Due date"]
+        #if os(macOS)
+        lines.append("Show in menu bar: Due today")
+        #endif
+        for line in lines {
+            XCTAssertTrue(text.contains("\n\(line)\n"), "\(line) missing in \(text)")
+        }
+        let read = try SettingsTransfer.parse(text)
+        XCTAssertEqual(read.skipped, [])
+        XCTAssertEqual(read.app.dueDateNotifications, true)
+        XCTAssertEqual(read.app.primarySortOrder, .dueDate)
+        #if os(macOS)
+        XCTAssertEqual(read.app.menuBarCounter, .dueToday)
+        #endif
+        XCTAssertEqual(read.app.views?.first?.sort, .dueDate)
+    }
+
     // MARK: Export
 
     func testExportWritesOneSettingPerLineWithAccountsAndViews() {

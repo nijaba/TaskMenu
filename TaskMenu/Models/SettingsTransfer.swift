@@ -474,7 +474,7 @@ enum SettingsTransfer {
         compare(\.sideBySideLists, "Show two lists side by side", onOff)
         compare(\.primaryListId, "Selected list", listID)
         compare(\.secondaryListId, "Second list selection", listID)
-        compare(\.dueDateNotifications, "Due date notifications", onOff)
+        compare(\.dueDateNotifications, "Scheduled task notifications", onOff)
         compare(\.reduceTransparency, "Reduce transparency", onOff)
         compare(\.automaticUpdateChecks, "Automatically check for updates", onOff)
         compare(\.primarySortReversed, "Reverse order", onOff)

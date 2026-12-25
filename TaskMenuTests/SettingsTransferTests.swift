@@ -351,10 +351,10 @@ final class SettingsTransferTests: XCTestCase {
         let preview = try SettingsTransfer.preview(file, against: makeStore())
 
         XCTAssertEqual(preview.text, """
-        Will change: Sort order: Due date → My order
-        Will change: Show in menu bar: Due today → Open tasks
+        Will change: Sort order: Scheduled → My order
+        Will change: Show in menu bar: Scheduled today → Open tasks
         Will change: Selected list: list-primary → list-other
-        Will change: Due date notifications: Off → On
+        Will change: Scheduled task notifications: Off → On
         Skipped: window (unknown section)
         Skipped: app.fontSize (unknown setting)
         """)
