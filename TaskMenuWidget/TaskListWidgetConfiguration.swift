@@ -346,9 +346,10 @@ struct TaskListWidgetConfigurationIntent: WidgetConfigurationIntent {
     /// (`TaskWidgetIntentMetadataTests`). It matches
     /// `TaskWidgetSource.viewIdentifierPrefix`; "list:" is the lists' one.
     /// Only the wide Extra Large shows a second list, but Large is asked for
-    /// one too, hence the name of the setting: iPadOS 26.4 calls an Extra Large widget `systemLarge` here, so
-    /// a rule for `systemExtraLarge` alone never offers it. The sort is for
-    /// every list the widget shows, so it is there when either is a list.
+    /// one too, hence the name of the setting: iPadOS 26.4 calls an Extra
+    /// Large widget `systemLarge` here, so a rule for `systemExtraLarge` alone
+    /// never offers it. The sort is for every list the widget shows, so it is
+    /// there when either is a list.
     static var parameterSummary: some ParameterSummary {
         When(widgetFamily: .oneOf, [
             .systemSmall, .systemMedium, .accessoryInline, .accessoryCircular, .accessoryRectangular,

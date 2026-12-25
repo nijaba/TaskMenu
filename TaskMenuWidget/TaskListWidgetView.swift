@@ -9,7 +9,8 @@ import WidgetKit
 /// TaskMenu on the view (`TaskWidgetDeepLink.url(forViewID:)`). On iOS each
 /// task opens itself, and the Lock Screen sizes are `LockScreenWidgetView`.
 /// The wide Extra Large shows one list in two columns, or two lists or views
-/// side by side (`TaskListWidgetEntry.secondContent`).
+/// side by side (`TaskListWidgetEntry.secondContent`), where a tap on empty
+/// space opens the list or view on that side.
 struct TaskListWidgetView: View {
     let entry: TaskListWidgetEntry
 
@@ -168,6 +169,14 @@ private struct TaskListPane: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background {
+            // The widget has one link for a tap outside every other, so
+            // beside another list the empty space needs its own.
+            if isPaired, let deepLinkURL {
+                Link(destination: deepLinkURL) { Color.clear.contentShape(.rect) }
+                    .accessibilityHidden(true)
+            }
+        }
     }
 
     private var rowCount: Int {
