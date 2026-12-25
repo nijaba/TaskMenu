@@ -42,7 +42,7 @@ final class IOSSubtaskComposerTests: XCTestCase {
         XCTAssertTrue(composer.add(in: state))
         XCTAssertEqual(subtaskTitles(of: "active-parent"), ["Second", "First"] + before)
         await state.waitForPendingEditSync()
-        await state.refreshShownList()
+        await state.refreshShownList(in: state.primaryPane)
         XCTAssertEqual(subtaskTitles(of: "active-parent"), ["Second", "First"] + before, "Google has them too")
         XCTAssertNil(state.errorMessage)
     }
@@ -80,7 +80,7 @@ final class IOSSubtaskComposerTests: XCTestCase {
         await state.deleteTask(parent.task)
         XCTAssertFalse(composer.add(in: state))
         await state.waitForPendingEditSync()
-        await state.refreshShownList()
+        await state.refreshShownList(in: state.primaryPane)
         XCTAssertFalse(state.tasks.contains { $0.title == "Too late" })
         XCTAssertNil(state.errorMessage)
     }

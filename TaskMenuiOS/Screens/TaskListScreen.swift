@@ -2,7 +2,8 @@ import SwiftUI
 
 /// The tasks of one list or saved view.
 struct TaskListScreen: View {
-    @Bindable var state: AppState
+    let state: AppState
+    @Bindable var pane: TaskListPane
     let openTask: OpenTask
     let picks: TaskPicks
     @Binding var selectedTaskID: String?
@@ -10,6 +11,12 @@ struct TaskListScreen: View {
     var showLists: (() -> Void)?
     /// Keeps the button at the bottom off a divider below it.
     var bottomGap: CGFloat = 0
+    /// Of two lists, the one used last gets the keys.
+    var takesKeys = true
+    /// Set where a second list has room.
+    var showsTwoLists: Binding<Bool>?
+    /// Set with two lists on screen: the title then picks what this one shows.
+    var choose: ((Selection) -> Void)?
     @AppStorage("showsCompletedTasks") private var listsShowCompleted = true
     /// Whether the section with the completed tasks is open. As on the Mac it
     /// starts folded.
@@ -30,11 +37,11 @@ struct TaskListScreen: View {
     @ScaledMetric(relativeTo: .body) private var checkboxWidth: CGFloat = 28
 
     var body: some View {
-        let held = tickPause.rows(for: TickPause.Shown(state: state, showsCompleted: showsCompleted))
-        let rows = held ?? TaskRows(state: state, showsCompleted: showsCompleted)
+        let held = tickPause.rows(for: TickPause.Shown(state: state, pane: pane, showsCompleted: showsCompleted))
+        let rows = held ?? TaskRows(state: state, pane: pane, showsCompleted: showsCompleted)
         // A search shows every match.
-        let active = state.isSearching ? rows.active : rows.active(folding: state.collapsedTaskIDs)
-        let shown = active.map(\.task) + (expandsCompleted || state.isSearching ? rows.completed.map(\.task) : [])
+        let active = pane.isSearching ? rows.active : rows.active(folding: pane.collapsedTaskIDs)
+        let shown = active.map(\.task) + (expandsCompleted || pane.isSearching ? rows.completed.map(\.task) : [])
         list(rows, active: active, isHeld: held != nil)
         // One flat list without lines between the tasks, as on the Mac.
         .listStyle(.plain)
@@ -47,35 +54,37 @@ struct TaskListScreen: View {
             },
             including: composer == nil ? .subviews : .all
         )
-        .onChange(of: state.primaryPane.selectedListId) { closeComposer() }
-        .onChange(of: state.primaryPane.selectedViewID) { closeComposer() }
-        .onChange(of: state.searchText) { closeComposer() }
+        .onChange(of: pane.selectedListId) { closeComposer() }
+        .onChange(of: pane.selectedViewID) { closeComposer() }
+        .onChange(of: pane.searchText) { closeComposer() }
         .onDisappear { closeComposer() }
         .overlay { if rows.isEmpty { emptyState } }
-        .refreshable { await state.refreshShownList() }
-        .searchable(text: $state.searchText, isPresented: $isSearchOpen, prompt: searchPrompt)
-        .navigationTitle(picks.isSelecting ? selectionTitle(shown) : state.paneTitle(state.primaryPane))
+        .refreshable { await state.refreshShownList(in: pane) }
+        .searchable(text: $pane.searchText, isPresented: $isSearchOpen, prompt: searchPrompt)
+        .navigationTitle(picks.isSelecting ? selectionTitle(shown) : state.paneTitle(pane))
         .navigationBarBackButtonHidden(picks.isSelecting)
         .navigationBarTitleDisplayMode(.inline)
+        .modifier(TitleMenu(state: state, pane: pane, choose: choose))
         .barSubtitle(picks.isSelecting ? nil : subtitle)
         .onChange(of: selectedTaskID) { if selectedTaskID != nil { picks.clear() } }
         .onChange(of: keys?.pressCount) { performKeys(on: shown) }
+        .onChange(of: picks.wantsCursor) { picks.placeCursor(in: shown.map(\.id)) }
         .toolbar { toolbar(shown) }
         .safeAreaInset(edge: .bottom) { bottomBar(shown) }
         .holdsLayout(while: addsTask || !tasksToDelete.isEmpty || composer != nil)
-        .sheet(isPresented: $addsTask) { NewTaskSheet(state: state) }
+        .sheet(isPresented: $addsTask) { NewTaskSheet(state: state, pane: pane) }
         .deleteConfirmation(
             of: tasksToDelete,
             isPresented: asksToDelete
         ) { [tasksToDelete] in
             if picks.isSelecting { withAnimation { picks.clear() } }
             openTask.save(in: state)
-            _ = await state.deleteTasks(tasksToDelete)
+            _ = await state.deleteTasks(tasksToDelete, in: pane)
         }
     }
 
     private func list(_ rows: TaskRows, active: [TaskListTaskEntry], isHeld: Bool) -> some View {
-        let parentIDs = state.isSearching ? [] : rows.parentIDs
+        let parentIDs = pane.isSearching ? [] : rows.parentIDs
         let mixesAccounts = (rows.active + rows.completed).contains { $0.account != nil }
         return ScrollViewReader { proxy in
             List(selection: $selectedTaskID) {
@@ -94,7 +103,7 @@ struct TaskListScreen: View {
                     : nil)
                 if !rows.completed.isEmpty {
                     completedHeader(count: rows.completed.count)
-                    if expandsCompleted || state.isSearching {
+                    if expandsCompleted || pane.isSearching {
                         ForEach(rows.completed, id: \.task.id) {
                             row($0, isParent: false, mixesAccounts: mixesAccounts)
                         }
@@ -123,10 +132,10 @@ struct TaskListScreen: View {
         }
         if !picks.isSelecting {
             ToolbarItem(placement: .primaryAction) {
-                if let view = state.shownView {
-                    ViewMenu(state: state, view: view, select: select)
+                if let view = state.savedView(in: pane) {
+                    ViewMenu(state: state, pane: pane, view: view, showsTwoLists: showsTwoLists, select: select)
                 } else {
-                    ListMenu(state: state, showsCompleted: $listsShowCompleted, select: select)
+                    ListMenu(state: state, pane: pane, showsCompleted: $listsShowCompleted, showsTwoLists: showsTwoLists, select: select)
                 }
             }
         }
@@ -139,7 +148,7 @@ struct TaskListScreen: View {
             let tasks = picks.targets(in: shown, openTask: nil)
             SelectionBar(tasks: tasks, destinations: destinations(for: tasks)) { done in
                 withAnimation { picks.clear() }
-                Task { _ = await state.setTasksCompleted(done, tasks) }
+                Task { _ = await state.setTasksCompleted(done, tasks, in: pane) }
             } move: { list in
                 move(tasks, to: list)
             } delete: {
@@ -156,14 +165,14 @@ struct TaskListScreen: View {
                 .buttonStyle(.borderedProminent)
                 .buttonBorderShape(.circle)
                 .accessibilityLabel("New Task")
-                .disabled(state.listsForNewTask.isEmpty)
+                .disabled(state.listsForNewTask(in: pane).isEmpty)
                 .padding(.trailing, 20)
             }
             .padding(.bottom, bottomGap)
         }
     }
 
-    private var searchPrompt: String { state.shownView == nil ? "Search this list" : "Search this view" }
+    private var searchPrompt: String { state.savedView(in: pane) == nil ? "Search this list" : "Search this view" }
 
     private var asksToDelete: Binding<Bool> {
         Binding { !tasksToDelete.isEmpty } set: { if !$0 { tasksToDelete = [] } }
@@ -184,36 +193,36 @@ struct TaskListScreen: View {
     /// Subtasks only move with their parent.
     private func destinations(for tasks: [TaskItem]) -> [TaskList] {
         guard tasks.contains(where: { $0.parent == nil }) else { return [] }
-        return state.bulkMoveDestinations(for: tasks, in: state.primaryPane)
+        return state.bulkMoveDestinations(for: tasks, in: pane)
     }
 
     private func move(_ tasks: [TaskItem], to list: TaskList) {
         withAnimation { picks.clear() }
         openTask.save(in: state)
-        Task { _ = await state.moveTasks(tasks, toList: list.id) }
+        Task { _ = await state.moveTasks(tasks, toList: list.id, from: pane) }
     }
 
     // MARK: - Keyboard
 
     private func performKeys(on rows: [TaskItem]) {
-        guard let keys else { return }
-        for command in keys.take(where: { $0 != .settings }) { perform(command, on: rows) }
+        guard takesKeys, let keys else { return }
+        for command in keys.take(where: { !$0.isForMainScreen }) { perform(command, on: rows) }
     }
 
     private func perform(_ command: KeyCommand, on rows: [TaskItem]) {
         let tasks = picks.targets(in: rows, openTask: selectedTaskID)
         switch command {
         case .settings: break
-        case .newTask: if !state.listsForNewTask.isEmpty { addsTask = true }
+        case .newTask: if !state.listsForNewTask(in: pane).isEmpty { addsTask = true }
         case .search: isSearchOpen = true
-        case .refresh: Task { await state.refreshShownList() }
+        case .refresh: Task { await state.refreshShownList(in: pane) }
         case .previousTask: picks.moveCursor(by: -1, in: rows.map(\.id), openTask: selectedTaskID)
         case .nextTask: picks.moveCursor(by: 1, in: rows.map(\.id), openTask: selectedTaskID)
         case .open: if tasks.count == 1 { selectedTaskID = tasks[0].id }
         case .toggleDone:
             if picks.isSelecting {
                 let done = marksDone(tasks)
-                Task { _ = await state.setTasksCompleted(done, tasks) }
+                Task { _ = await state.setTasksCompleted(done, tasks, in: pane) }
             } else {
                 tasks.forEach(toggle)
             }
@@ -224,31 +233,31 @@ struct TaskListScreen: View {
         case .endSelection: withAnimation { picks.clear() }
         default:
             // As in the menu: on one list's own order.
-            guard let move = command.move, tasks.count == 1, canDrag, state.shownView == nil, applies(move, to: tasks[0])
+            guard let move = command.move, tasks.count == 1, canDrag, state.savedView(in: pane) == nil, applies(move, to: tasks[0])
             else { return }
-            Task { await state.moveTask(tasks[0], by: move) }
+            Task { await state.moveTask(tasks[0], by: move, in: pane) }
         }
     }
 
-    private var showsCompleted: Bool { state.shownView?.showsCompleted ?? listsShowCompleted }
+    private var showsCompleted: Bool { state.savedView(in: pane)?.showsCompleted ?? listsShowCompleted }
 
     private func toggle(_ task: TaskItem) {
-        tickPause.toggle(task, in: state, showsCompleted: showsCompleted)
+        tickPause.toggle(task, in: state, pane: pane, showsCompleted: showsCompleted)
     }
 
     /// Under the title: a view's lists, or whose list this is where that is
     /// not clear.
     private var subtitle: String? {
-        if let summary = state.viewSummary { return summary }
+        if let summary = state.viewSummary(in: pane) { return summary }
         guard state.hasMultipleAccounts else { return nil }
-        return state.paneAccount(state.primaryPane)?.displayName
+        return state.paneAccount(pane)?.displayName
     }
 
     @ViewBuilder
     private var header: some View {
         // Bars have room for a second line only from iOS 26 on.
         let line = if #available(iOS 26, *) { String?.none } else { subtitle }
-        let note = state.shownView == nil ? nil : state.viewResolution(in: state.primaryPane)?.note
+        let note = state.savedView(in: pane) == nil ? nil : state.viewResolution(in: pane)?.note
         if line != nil || note != nil {
             VStack(alignment: .leading, spacing: 2) {
                 if let line { Text(line) }
@@ -263,7 +272,7 @@ struct TaskListScreen: View {
     }
 
     private func completedHeader(count: Int) -> some View {
-        let isOpen = expandsCompleted || state.isSearching
+        let isOpen = expandsCompleted || pane.isSearching
         return Button { withAnimation { expandsCompleted.toggle() } } label: {
             HStack(spacing: 4) {
                 FoldChevron(isFolded: !isOpen)
@@ -274,7 +283,7 @@ struct TaskListScreen: View {
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .disabled(state.isSearching)
+        .disabled(pane.isSearching)
         .accessibilityValue(isOpen ? "Expanded" : "Collapsed")
         .listRowInsets(TaskRowMetrics.insets)
         .listRowSeparator(.hidden)
@@ -291,8 +300,8 @@ struct TaskListScreen: View {
     private func row(_ entry: TaskListTaskEntry, isParent: Bool, mixesAccounts: Bool) -> some View {
         let task = entry.task
         return HStack(alignment: .firstTextBaseline, spacing: 9) {
-            FoldButton(isFolded: isParent ? state.collapsedTaskIDs.contains(task.id) : nil, title: task.title) {
-                withAnimation { state.toggleCollapsed(task.id) }
+            FoldButton(isFolded: isParent ? pane.collapsedTaskIDs.contains(task.id) : nil, title: task.title) {
+                withAnimation { pane.toggleCollapsed(task.id) }
             }
             .padding(.trailing, -5)
             // Whose task this is, in a view that mixes accounts. Subtasks keep
@@ -381,10 +390,10 @@ struct TaskListScreen: View {
 
     private func openComposer(under entry: TaskListTaskEntry) {
         closeComposer()
-        guard let opened = SubtaskComposer(under: entry, in: state) else { return }
+        guard let opened = SubtaskComposer(under: entry, in: state, pane: pane) else { return }
         withAnimation {
             // Its subtasks, the new one too, would stay out of sight.
-            if state.collapsedTaskIDs.contains(entry.task.id) { state.toggleCollapsed(entry.task.id) }
+            if pane.collapsedTaskIDs.contains(entry.task.id) { pane.toggleCollapsed(entry.task.id) }
             composer = opened
         }
     }
@@ -400,22 +409,22 @@ struct TaskListScreen: View {
     private func menu(for entry: TaskListTaskEntry) -> some View {
         let task = entry.task
         // A search could hide the new subtask at once.
-        if SubtaskComposer.canAdd(under: entry), !state.isSearching {
+        if SubtaskComposer.canAdd(under: entry), !pane.isSearching {
             Button("Add Subtask", systemImage: "plus") { openComposer(under: entry) }
         }
         // They work on one list's order, so not in a view.
-        if canDrag, state.shownView == nil {
+        if canDrag, state.savedView(in: pane) == nil {
             ForEach(TaskMoveCommand.allCases.filter { applies($0, to: task) }, id: \.self) { command in
-                Button(command.title) { Task { await state.moveTask(task, by: command) } }
+                Button(command.title) { Task { await state.moveTask(task, by: command, in: pane) } }
             }
         }
-        let destinations = task.parent == nil ? state.moveDestinationLists(for: task, in: state.primaryPane) : []
+        let destinations = task.parent == nil ? state.moveDestinationLists(for: task, in: pane) : []
         if !destinations.isEmpty {
             Menu("Move to List", systemImage: "list.bullet") {
                 ForEach(destinations) { list in
                     Button(list.title) {
                         openTask.save(in: state)
-                        Task { await state.moveTask(task, toList: list.id) }
+                        Task { await state.moveTask(task, toList: list.id, from: pane) }
                     }
                 }
             }
@@ -426,14 +435,14 @@ struct TaskListScreen: View {
 
     private func applies(_ command: TaskMoveCommand, to task: TaskItem) -> Bool {
         taskMoveDestination(
-            for: command, taskID: task.id, in: state.tasks, rootsReversed: state.isTaskSortReversed
+            for: command, taskID: task.id, in: pane.tasks, rootsReversed: pane.isSortReversed
         ) != nil
     }
 
     // MARK: - Dragging
 
     /// Search hides rows, so a drop between two results has no clear place.
-    private var canDrag: Bool { state.canReorderTasks && !state.isSearching }
+    private var canDrag: Bool { state.canReorderTasks(in: pane) && !pane.isSearching }
 
     private func move(_ rows: [TaskListTaskEntry], from source: IndexSet, to offset: Int, isHeld: Bool) {
         var dropped = rows
@@ -443,22 +452,22 @@ struct TaskListScreen: View {
         guard !isHeld, let source = source.first,
               let destination = taskDropDestination(
                 in: rows, from: source, to: offset,
-                reversed: state.shownView == nil && state.isTaskSortReversed,
-                listIDs: state.shownView == nil ? nil : state.primaryPane.viewListIDByTaskID
+                reversed: state.savedView(in: pane) == nil && pane.isSortReversed,
+                listIDs: state.savedView(in: pane) == nil ? nil : pane.viewListIDByTaskID
               )
         else { return }
         Task {
-            await state.moveTask(rows[source].task, toParent: destination.parentID, after: destination.previousTaskID)
+            await state.moveTask(rows[source].task, toParent: destination.parentID, after: destination.previousTaskID, in: pane)
         }
     }
 
     @ViewBuilder
     private var emptyState: some View {
-        switch EmptyTaskList.reason(in: state) {
+        switch EmptyTaskList.reason(in: state, pane: pane) {
         case .loading:
             ProgressView()
         case .noSearchResults:
-            ContentUnavailableView.search(text: state.searchText)
+            ContentUnavailableView.search(text: pane.searchText)
         case .noTasks:
             ContentUnavailableView("No Tasks", systemImage: "checkmark.circle")
         case .noLists:
@@ -471,7 +480,43 @@ struct TaskListScreen: View {
                 description: Text("\(account) needs to sign in again. Open Settings.")
             )
         case .notLoaded:
-            CantLoadView(title: state.shownView == nil ? "Can't Load This List" : "Can't Load This View") { await state.refreshShownList() }
+            CantLoadView(title: state.savedView(in: pane) == nil ? "Can't Load This List" : "Can't Load This View") { await state.refreshShownList(in: pane) }
         }
+    }
+}
+
+/// The lists and views under the title of one of two lists.
+private struct TitleMenu: ViewModifier {
+    let state: AppState
+    let pane: TaskListPane
+    let choose: ((Selection) -> Void)?
+
+    func body(content: Content) -> some View {
+        if let choose {
+            content.toolbarTitleMenu {
+                if !state.isDemoMode, !state.savedViews.isEmpty {
+                    Picker("Views", selection: selection(choose)) {
+                        ForEach(state.savedViews) { Text($0.name).tag(Selection.view($0.id) as Selection?) }
+                    }
+                    .pickerStyle(.inline)
+                }
+                ForEach(ListSections.make(taskLists: state.taskLists, accounts: state.accounts)) { section in
+                    // This menu shows no headings, so the account goes with the name.
+                    Picker(section.title ?? "Lists", selection: selection(choose)) {
+                        ForEach(section.lists) { list in
+                            Text(state.title(of: list, namesAccount: state.hasMultipleAccounts))
+                                .tag(Selection.list(list.id) as Selection?)
+                        }
+                    }
+                    .pickerStyle(.inline)
+                }
+            }
+        } else {
+            content
+        }
+    }
+
+    private func selection(_ choose: @escaping (Selection) -> Void) -> Binding<Selection?> {
+        Binding { state.selection(in: pane) } set: { if let selection = $0 { choose(selection) } }
     }
 }

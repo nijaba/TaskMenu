@@ -96,9 +96,9 @@ final class SubtaskComposer {
     var title = ""
 
     /// Nil where Google takes no subtask: under a subtask or a done task.
-    init?(under entry: TaskListTaskEntry, in state: AppState) {
+    init?(under entry: TaskListTaskEntry, in state: AppState, pane: TaskListPane? = nil) {
         guard Self.canAdd(under: entry),
-              let listID = state.listID(ofTaskID: entry.task.id, in: state.primaryPane)
+              let listID = state.listID(ofTaskID: entry.task.id, in: pane ?? state.primaryPane)
         else { return nil }
         editor = TaskEditor(task: entry.task, listID: listID)
     }
@@ -166,10 +166,10 @@ final class OpenTask {
         for draft in drafts.values { draft.save(in: state) }
     }
 
-    /// Saves and forgets every task but the one open now.
-    func close(allBut id: String?, in state: AppState) {
-        let closed = drafts.filter { $0.key != id }
-        drafts = drafts.filter { $0.key == id }
+    /// Saves and forgets every task but those open now.
+    func close(allBut ids: Set<String>, in state: AppState) {
+        let closed = drafts.filter { !ids.contains($0.key) }
+        drafts = drafts.filter { ids.contains($0.key) }
         for draft in closed.values {
             draft.isClosed = true
             draft.save(in: state)

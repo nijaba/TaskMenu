@@ -75,7 +75,7 @@ final class OpenTaskTests: XCTestCase {
         draft.editor.title = "Typed"
         draft.newSubtask = "Half a subt"
 
-        openTask.close(allBut: task.id, in: state)
+        openTask.close(allBut: [task.id], in: state)
 
         XCTAssertTrue(openTask.draft(task.id, task: task, listID: listID) === draft)
         XCTAssertEqual(draft.newSubtask, "Half a subt")
@@ -89,7 +89,7 @@ final class OpenTaskTests: XCTestCase {
         draft.editor.title = "Typed"
         draft.newSubtask = "New subtask"
 
-        openTask.close(allBut: nil, in: state)
+        openTask.close(allBut: [], in: state)
         openTask.save(in: state)
 
         XCTAssertEqual(try self.task(task.id).title, "Typed")
@@ -104,7 +104,7 @@ final class OpenTaskTests: XCTestCase {
         openTask.draft(first.id, task: first, listID: listID).editor.title = "Typed"
         let draft = openTask.draft(second.id, task: second, listID: listID)
 
-        openTask.close(allBut: second.id, in: state)
+        openTask.close(allBut: [second.id], in: state)
 
         XCTAssertEqual(try task(first.id).title, "Typed")
         XCTAssertTrue(openTask.draft(second.id, task: second, listID: listID) === draft)

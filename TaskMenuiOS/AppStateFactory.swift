@@ -92,6 +92,7 @@ enum AppStateFactory {
             ))
             state.restoreSavedTasks()
         }
+        state.sideBySideListsEnabled = options.showsTwoLists
         if options.showsView, hasTwoAccounts { state.saveView(TestingWindowAccountProvider.seededView) }
         if options.syncsSettings, hasTwoAccounts {
             if options.hasViewClash { state.saveView(TestingWindowAccountProvider.clashingView) }

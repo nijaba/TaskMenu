@@ -16,12 +16,13 @@ final class TickPause {
         var showsCompleted: Bool
 
         @MainActor
-        init(state: AppState, showsCompleted: Bool) {
-            selection = state.selection
-            view = state.shownView
-            search = state.searchText
-            sort = state.primaryPane.sortOrder
-            isSortReversed = state.primaryPane.isSortReversed
+        init(state: AppState, pane: TaskListPane? = nil, showsCompleted: Bool) {
+            let pane = pane ?? state.primaryPane
+            selection = state.selection(in: pane)
+            view = state.savedView(in: pane)
+            search = pane.searchText
+            sort = pane.sortOrder
+            isSortReversed = pane.isSortReversed
             self.showsCompleted = showsCompleted
         }
     }
@@ -53,16 +54,17 @@ final class TickPause {
     }
 
     /// A tap on the circle of `task`, a row of what the list shows now.
-    func toggle(_ task: TaskItem, in state: AppState, showsCompleted: Bool) {
-        let shown = Shown(state: state, showsCompleted: showsCompleted)
+    func toggle(_ task: TaskItem, in state: AppState, pane: TaskListPane? = nil, showsCompleted: Bool) {
+        let pane = pane ?? state.primaryPane
+        let shown = Shown(state: state, pane: pane, showsCompleted: showsCompleted)
         var hold = hold.flatMap { $0.shown == shown ? $0 : nil }
-            ?? Hold(shown: shown, rows: TaskRows(state: state, showsCompleted: showsCompleted))
+            ?? Hold(shown: shown, rows: TaskRows(state: state, pane: pane, showsCompleted: showsCompleted))
         let completes = !(hold.completion[task.id] ?? task.isCompleted)
         var changed = [task]
         hold.completion[task.id] = completes
         if completes {
             // As `AppState.toggleTask` does, also those a search hides.
-            let subtasks = state.tasks.filter {
+            let subtasks = pane.tasks.filter {
                 $0.parent == task.id && !(hold.completion[$0.id] ?? $0.isCompleted)
             }
             hold.tickedWithParent[task.id] = subtasks
@@ -76,7 +78,7 @@ final class TickPause {
         }
         self.hold = hold
         for task in changed {
-            Task { await state.toggleTask(task) }
+            Task { await state.toggleTask(task, in: pane) }
         }
 
         end?.cancel()

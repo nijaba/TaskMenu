@@ -17,6 +17,7 @@ The iOS app target, in SwiftUI. It has only screens and launch code: `AppState`,
 - `TaskLinks.swift` - web and email addresses in titles and plain notes, found by the Mac's `taskTextLinks`. In the list a tap on one opens it (`TaskRowText.linksTitle`); the open task lists its title's links in rows of their own.
 - `TaskPicks.swift` - the tasks picked in Select Tasks, or the one the arrow keys are on.
 - `KeyCommands.swift` - the keys of a hardware keyboard: `KeyCommands` carries a key to the screen that acts on it, `TaskCommands` are those in the app's menus, `KeyCatcher` gets the others.
+- `TouchWatcher.swift` - tells which of two lists was touched last, without taking the touch.
 - `TaskEditor.swift` - the fields of one open task and how they are saved, the field for new subtasks in the list (`SubtaskComposer`), and the open task's draft (`OpenTask`).
 - `MainLayout.swift` - which of the three layouts fits the window, the sizes of two panes (`PaneSplit`), and `LayoutHold`, which keeps the layout while a sheet is open.
 - `MarkdownText.swift` - Markdown notes as SwiftUI text: the blocks of the formatted view and the preview line, on the shared parser and preview rules.
@@ -40,6 +41,7 @@ The iOS app target, in SwiftUI. It has only screens and launch code: `AppState`,
 - Keys: New Task ⌘N, Refresh ⌘R, Settings ⌘, and the moves (⌥⌘↑ ⌥⌘↓, with ⇧ to the top or bottom, ⌘] ⌘[) are menu commands. iPadOS drops a whole menu with a key that its own menus have, so ⌘A and ⌘F are the system's Select All and Find, answered by `KeyCatcherView`. Arrows, Space, Return, ⌫ and Esc go there too, because the list would take them for its own focus. It is first responder while nothing is being typed and no sheet or question is open.
 - Keys queue in `KeyCommands`, since a held key repeats faster than SwiftUI calls `onChange`.
 - XCUITest's `typeKey` does not deliver Return, ⌫ and Esc on the simulator; real key events do.
+- Two lists on iPad are `AppState.primaryPane` and `secondaryPane`, as in the Mac's popover, with the same switch (`sideBySideListsEnabled`), which is not in the settings sync. Whatever a list screen reads or changes goes through its `pane`. The sidebar, reminders and widgets open in the first one. The keys go to the list touched last. Each side is a `NavigationStack` that pushes its open task, and `OpenTask` keeps both drafts.
 - Accounts have a name, color and icon only with two or more, as on the Mac. Those are shared by the settings sync; the order, changed by dragging in Settings, stays on the device.
 - Notes open formatted, and a task without notes opens ready to type; View / Edit switches. Ticking a checklist box saves at once. With "Format notes as Markdown" off there is only the plain field, without format buttons. New Task has a plain notes field.
 - `NotesField` is a `UITextView`, because SwiftUI's fields tell the selection only from iOS 18 on. It grows with its text and does not scroll, so it scrolls the form to the cursor itself.
@@ -69,6 +71,7 @@ xcrun simctl launch <udid> dev.crazytan.TaskMenu.iOS --testing-window --accounts
 - `--accounts 2` adds `work@example.com`; Add Account then adds a third fake one.
 - `--list <id>` opens a seeded list (`seeded-list`, `seeded-due-dates`, `seeded-long-subtasks`, `seeded-empty`, `work-projects`, `work-team`).
 - `--task <id>` opens a task of that list, such as `markdown-task` in `seeded-list`.
+- `--side-by-side` shows two lists on iPad, `--secondary-list <id>` picks the right one.
 - `--view` adds the second account and opens a saved view across both.
 - `--sync-question` asks a new device's one question about the settings sync.
 - `--view-clash` asks which of two views with one name to keep.

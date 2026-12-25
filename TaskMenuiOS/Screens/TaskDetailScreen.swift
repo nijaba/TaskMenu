@@ -4,6 +4,8 @@ import SwiftUI
 /// changes are saved by Done, by leaving the screen and by leaving the app.
 struct TaskDetailScreen: View {
     let state: AppState
+    /// The list it was opened from.
+    let pane: TaskListPane
     let task: TaskItem
     let listID: String
     @Binding var selectedTaskID: String?
@@ -71,7 +73,7 @@ struct TaskDetailScreen: View {
                     .deleteConfirmation(of: [task], isPresented: $confirmsDeletion) {
                         save()
                         selectedTaskID = nil
-                        await state.deleteTask(task)
+                        await state.deleteTask(task, in: pane)
                     }
             }
         }
@@ -150,7 +152,7 @@ struct TaskDetailScreen: View {
     private var listRow: some View {
         let title = state.taskLists.first { $0.id == listID }
             .map { state.title(of: $0, namesAccount: state.hasMultipleAccounts) } ?? ""
-        let destinations = state.moveDestinationLists(for: task, in: state.primaryPane)
+        let destinations = state.moveDestinationLists(for: task, in: pane)
         if destinations.isEmpty {
             LabeledContent("List", value: title)
         } else {
@@ -168,7 +170,7 @@ struct TaskDetailScreen: View {
         // The move takes the task as it is, so what was typed goes first.
         save()
         selectedTaskID = nil
-        Task { await state.moveTask(task, toList: list.id) }
+        Task { await state.moveTask(task, toList: list.id, from: pane) }
     }
 
     private var subtasksSection: some View {

@@ -3,6 +3,7 @@ import SwiftUI
 /// Adds a task, to the list on screen unless another one is picked.
 struct NewTaskSheet: View {
     let state: AppState
+    let pane: TaskListPane
     @Environment(\.dismiss) private var dismiss
     @State private var title = ""
     @State private var notes = ""
@@ -12,13 +13,14 @@ struct NewTaskSheet: View {
     @State private var error: String?
     @FocusState private var isTitleFocused: Bool
 
-    init(state: AppState) {
+    init(state: AppState, pane: TaskListPane) {
         self.state = state
-        _listID = State(initialValue: Self.defaultListID(in: state))
+        self.pane = pane
+        _listID = State(initialValue: Self.defaultListID(in: state, pane: pane))
     }
 
-    private static func defaultListID(in state: AppState) -> String? {
-        state.selectedListId ?? state.addTarget(in: state.primaryPane, selectedTaskIDs: [])?.id
+    private static func defaultListID(in state: AppState, pane: TaskListPane) -> String? {
+        pane.selectedListId ?? state.addTarget(in: pane, selectedTaskIDs: [])?.id
     }
 
     private var trimmedTitle: String { title.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -62,7 +64,7 @@ struct NewTaskSheet: View {
         // The picked list got its real ID from Google, or is gone.
         .onChange(of: state.taskLists) { _, lists in
             guard let id = listID, !lists.contains(where: { $0.id == id }) else { return }
-            listID = state.syncedListIDs[id] ?? Self.defaultListID(in: state)
+            listID = state.syncedListIDs[id] ?? Self.defaultListID(in: state, pane: pane)
         }
     }
 
@@ -70,7 +72,7 @@ struct NewTaskSheet: View {
         ScrollView(.horizontal) {
             HStack {
                 Menu {
-                    ForEach(ListSections.make(taskLists: state.listsForNewTask, accounts: state.accounts)) { section in
+                    ForEach(ListSections.make(taskLists: state.listsForNewTask(in: pane), accounts: state.accounts)) { section in
                         Picker(section.title ?? "List", selection: $listID) {
                             ForEach(section.lists) { Text($0.title).tag(Optional($0.id)) }
                         }

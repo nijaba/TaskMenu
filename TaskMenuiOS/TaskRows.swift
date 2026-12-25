@@ -9,21 +9,21 @@ struct TaskRows {
 
     var isEmpty: Bool { active.isEmpty && completed.isEmpty }
 
-    init(state: AppState, showsCompleted: Bool = true) {
-        let pane = state.primaryPane
-        for task in TaskListPresentation.incompleteRootTasks(from: state) {
+    init(state: AppState, pane: TaskListPane? = nil, showsCompleted: Bool = true) {
+        let pane = pane ?? state.primaryPane
+        for task in TaskListPresentation.incompleteRootTasks(from: state, pane: pane) {
             active.append(TaskListTaskEntry(
                 task: task, indentLevel: 0, section: .active,
                 listTag: state.listTag(for: task, in: pane), account: state.rowAccount(for: task, in: pane)
             ))
             // A completed subtask stays under its open parent, after the open ones.
-            let subtasks = TaskListPresentation.displaySubtasks(of: task.id, from: state)
+            let subtasks = TaskListPresentation.displaySubtasks(of: task.id, from: state, pane: pane)
             active += subtasksWithCompletedLast(subtasks).filter { showsCompleted || !$0.isCompleted }.map {
                 TaskListTaskEntry(task: $0, indentLevel: 1, section: .active)
             }
         }
         guard showsCompleted else { return }
-        let source = TaskListPresentation.completedSectionSourceTasks(from: state)
+        let source = TaskListPresentation.completedSectionSourceTasks(from: state, pane: pane)
         let sourceIDs = Set(source.map(\.id))
         completed = completedTasksForFinalSection(source).map { task in
             let isSubtask = task.parent.map(sourceIDs.contains) ?? false
@@ -76,19 +76,20 @@ enum EmptyTaskList: Equatable {
     case signInAgain(String)
 
     @MainActor
-    static func reason(in state: AppState) -> EmptyTaskList {
-        if state.primaryPane.isLoading { return .loading }
-        let listIDs = state.viewResolution(in: state.primaryPane)?.lists.map(\.id)
-            ?? [state.selectedListId].compactMap(\.self)
+    static func reason(in state: AppState, pane: TaskListPane? = nil) -> EmptyTaskList {
+        let pane = pane ?? state.primaryPane
+        if pane.isLoading { return .loading }
+        let listIDs = state.viewResolution(in: pane)?.lists.map(\.id)
+            ?? [pane.selectedListId].compactMap(\.self)
         if listIDs.isEmpty {
-            guard let view = state.shownView else { return .notLoaded }
+            guard let view = state.savedView(in: pane) else { return .notLoaded }
             let expired = state.accounts.first { account in
                 account.needsSignIn && view.members.contains { $0.accountID == account.id }
             }
             return expired.map { .signInAgain($0.displayName) } ?? .noLists
         }
         if listIDs.contains(where: { state.cachedTasks(forListID: $0) == nil }) { return .notLoaded }
-        return state.isSearching ? .noSearchResults : .noTasks
+        return pane.isSearching ? .noSearchResults : .noTasks
     }
 }
 

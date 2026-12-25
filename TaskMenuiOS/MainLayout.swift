@@ -17,6 +17,9 @@ enum MainLayout {
         }
     }
 
+    /// Whether two lists fit side by side.
+    static func hasRoomForTwoLists(in window: CGSize) -> Bool { window.width >= 700 }
+
     /// Whether the lists fit beside two panes that keep their minimum width.
     static func hasRoomForSidebar(in window: CGSize, sidebarWidth: CGFloat) -> Bool {
         window.width > window.height
