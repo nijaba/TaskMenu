@@ -36,7 +36,8 @@ tasks in the header, bigger tap targets, and contents marked private.
   `TaskListWidgetConfigurationIntent` (`WidgetConfigurationIntent`: `show`,
   the main choice; `second`, the list or view beside it, `TaskWidgetSecondSourceEntity.none`
   by default: only the wide Extra Large shows it, but Edit Widget offers it for
-  Large too, because iPadOS 26.4 reports an Extra Large widget as Large there; `account` and `list`, hidden older
+  Large too, because iPadOS 26.4 reports an Extra Large widget as Large there, and an iPhone's
+  widgets leave it out, their only choice being `TaskWidgetSecondSourceEntity.phone`; `account` and `list`, hidden older
   choices that a widget without `show` keeps using (`account` `nil` for
   widgets added before accounts, which follow their list's account);
   `sortOrder` defaulting to `.myOrder` and `sortReversed` defaulting to

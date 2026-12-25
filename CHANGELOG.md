@@ -7,7 +7,7 @@
 ## Unreleased
 
 ### Added
-- **Extra Large widget.** On iPad and Mac, the wide Extra Large size shows one list or saved view in two columns, or two of them side by side: Edit Widget › Second List (Extra Large). With iOS 27 and macOS 27, iPhone and Mac also have a tall one with a single long list.
+- **Extra Large widget.** On iPad and Mac, the wide Extra Large size shows one list or saved view in two columns, or two of them side by side: Edit Widget › Second List (Extra Large), which an iPhone does not have. With iOS 27 and macOS 27, iPhone and Mac also have a tall one with a single long list.
 - **Two lists side by side on iPad.** “…” › Show Two Lists. Tap a title to pick its list or saved view; each side has its own search, sort and “+”, and a task opens over its own list. Drag the line between them to resize both. A narrower window shows the first list until there is room again. ⌃⌥← and ⌃⌥→ move the keyboard to the other list.
 - **Select several tasks on iPhone and iPad.** “…” › Select Tasks, tap the tasks, then mark them done, move them to another list or delete them.
 - **Keyboard shortcuts on iPad.** With a keyboard, ↑ and ↓ go through the tasks, Return opens one, Space marks it done and ⌫ deletes it after asking. ⌘N, ⌘F, ⌘R, ⌘A and the keys that move a task work as on the Mac; hold ⌘ to see them.

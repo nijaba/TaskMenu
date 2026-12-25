@@ -52,6 +52,28 @@ final class TaskWidgetIntentMetadataTests: XCTestCase {
         XCTAssertTrue(try text("otherwise").contains("\"second\""), "Extra Large does not ask for a second list")
     }
 
+    /// An iPhone has no size that shows a second list, and a rule cannot ask for
+    /// the device: its widgets hold "phone" there (`TaskWidgetSecondSourceEntity.phone`),
+    /// which leaves the setting out and keeps the sort. Any other value keeps it.
+    func testAnIPhonesWidgetHasNoSecondList() throws {
+        func rule(_ value: Any?) throws -> [String: Any] {
+            let clause = try XCTUnwrap((value as? [String: Any])?["whenClause"] as? [String: Any])
+            return try XCTUnwrap(clause["wrapper"] as? [String: Any])
+        }
+        func text(_ value: Any?) throws -> String {
+            String(decoding: try JSONSerialization.data(withJSONObject: XCTUnwrap(value)), as: UTF8.self)
+        }
+        let actions = try XCTUnwrap(widgetActionsData()["actions"] as? [String: Any])
+        let intent = try XCTUnwrap(actions["TaskListWidgetConfigurationIntent"] as? [String: Any])
+        let phone = try rule(rule(intent["actionConfiguration"])["otherwise"])
+        let condition = try text(phone["condition"])
+        XCTAssertTrue(condition.contains("\"parameterIdentifier\":\"second\""), condition)
+        XCTAssertTrue(condition.contains("\"phone\""), "the rule lost its comparison text: \(condition)")
+        XCTAssertFalse(try text(phone["when"]).contains("\"second\""), "an iPhone's widget asks for a second list")
+        XCTAssertTrue(try text(phone["when"]).contains("\"sortOrder\""), "an iPhone's widget lost its sort")
+        XCTAssertTrue(try text(phone["otherwise"]).contains("\"second\""), "an iPad's widget does not ask for a second list")
+    }
+
     func testTheShowMenuIsTheFirstSetting() throws {
         let actions = try XCTUnwrap(widgetActionsData()["actions"] as? [String: Any])
         let intent = try XCTUnwrap(actions["TaskListWidgetConfigurationIntent"] as? [String: Any])
