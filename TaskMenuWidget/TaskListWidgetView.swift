@@ -120,53 +120,46 @@ private struct TaskListPane: View {
         #endif
     }
 
-    /// One way to lay out the first `visibleCount` rows: in one column, or
-    /// with the first `firstColumnCount` of them in the first of two.
-    private struct Arrangement: Hashable {
-        let visibleCount: Int
-        var firstColumnCount: Int? = nil
-    }
-
-    /// From the most rows to none. Two columns only where there is width for
-    /// them, and only once the rows do not fit in one.
-    private var arrangements: [Arrangement] {
-        let rows = content.projection?.rows ?? []
-        guard family == .systemExtraLarge, !isPaired, rowCount > 1 else {
-            return (0...rowCount).reversed().map { Arrangement(visibleCount: $0) }
-        }
-        let hasRemainder = (content.projection?.remainderCount ?? 0) > 0
-        let split = (2...rowCount).reversed().map { count in
-            Arrangement(visibleCount: count, firstColumnCount: TaskWidgetColumns.firstColumnCount(
-                of: Array(rows.prefix(count)), hasFooter: hasRemainder || count < rowCount
-            ))
-        }
-        return [Arrangement(visibleCount: rowCount)] + split + [Arrangement(visibleCount: 1), Arrangement(visibleCount: 0)]
+    /// The layouts to measure in `height`, from the most rows to none.
+    private func arrangements(height: CGFloat) -> [TaskWidgetArrangement] {
+        TaskWidgetArrangements.candidates(
+            rows: shownRows,
+            remainderCount: content.projection?.remainderCount ?? 0,
+            showsLastUpdated: showsLastUpdated,
+            allowsTwoColumns: family == .systemExtraLarge && !isPaired,
+            rowSpacing: rowSpacing,
+            height: height
+        )
     }
 
     var body: some View {
-        ViewThatFits(in: .vertical) {
-            // Measure complete layouts, including due dates and the remainder
-            // footer. A family row budget alone cannot predict their height.
-            ForEach(arrangements, id: \.self) { arrangement in
-                VStack(alignment: .leading, spacing: 6) {
-                    header
-                    if let firstCount = arrangement.firstColumnCount, let projection = content.projection {
-                        HStack(alignment: .top, spacing: Self.columnSpacing) {
-                            rows(projection.rows.prefix(firstCount))
+        GeometryReader { geometry in
+            ViewThatFits(in: .vertical) {
+                // Complete layouts, with due dates and the remainder footer: the
+                // heights they were picked by are only estimates. Keep them few,
+                // see `TaskWidgetArrangements`.
+                ForEach(arrangements(height: geometry.size.height), id: \.self) { arrangement in
+                    VStack(alignment: .leading, spacing: 6) {
+                        header
+                        if let firstCount = arrangement.firstColumnCount, let projection = content.projection {
+                            HStack(alignment: .top, spacing: Self.columnSpacing) {
+                                rows(projection.rows.prefix(firstCount))
+                                    .frame(maxWidth: .infinity, alignment: .topLeading)
+                                VStack(alignment: .leading, spacing: 6) {
+                                    rows(projection.rows.prefix(arrangement.visibleCount).dropFirst(firstCount))
+                                    footer(hiddenRows: rowCount - arrangement.visibleCount)
+                                }
                                 .frame(maxWidth: .infinity, alignment: .topLeading)
-                            VStack(alignment: .leading, spacing: 6) {
-                                rows(projection.rows.prefix(arrangement.visibleCount).dropFirst(firstCount))
-                                footer(hiddenRows: rowCount - arrangement.visibleCount)
                             }
-                            .frame(maxWidth: .infinity, alignment: .topLeading)
+                        } else {
+                            statusContent(visibleCount: arrangement.visibleCount)
+                            footer(hiddenRows: rowCount - arrangement.visibleCount)
                         }
-                    } else {
-                        statusContent(visibleCount: arrangement.visibleCount)
-                        footer(hiddenRows: rowCount - arrangement.visibleCount)
                     }
+                    .fixedSize(horizontal: false, vertical: true)
                 }
-                .fixedSize(horizontal: false, vertical: true)
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background {
@@ -179,11 +172,18 @@ private struct TaskListPane: View {
         }
     }
 
-    private var rowCount: Int {
+    private var shownRows: [TaskWidgetProjectedRow] {
         switch content.status {
-        case .live, .stale: content.projection?.rows.count ?? 0
-        default: 0
+        case .live, .stale: content.projection?.rows ?? []
+        default: []
         }
+    }
+
+    private var rowCount: Int { shownRows.count }
+
+    private var showsLastUpdated: Bool {
+        if case .stale = content.status { return family != .systemSmall }
+        return false
     }
 
     // MARK: Header — always a Link to the configured list when known.

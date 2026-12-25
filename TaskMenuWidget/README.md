@@ -62,7 +62,8 @@ tasks in the header, bigger tap targets, and contents marked private.
   `secondContent` is the list beside it in a wide Extra Large set to show two.
 - `TaskListWidgetView.swift` - `TaskListWidgetView` places one or two `TaskListPane`s; one alone in the wide Extra Large
   breaks into two columns (`TaskWidgetColumns`) once its rows do not fit in one. Side by side, each one links to its own list or view,
-  empty space included. Pure SwiftUI rendering of one
+  empty space included. `ViewThatFits` measures only the few layouts of `TaskWidgetArrangements`: it builds each one whole, and iOS
+  ends an extension above about 30 MB (a simulator does not). Pure SwiftUI rendering of one
   `TaskListWidgetEntry` (the header shows the account icon in its color in
   place of the checklist icon when the entry has an `accountLook`): no file/Keychain/network access, only `Link`s (via
   `TaskWidgetDeepLink.url(forListID:)`) and `Toggle(isOn:intent:)`s backed by
