@@ -5,8 +5,16 @@ import Foundation
 /// calendar, or none.
 @MainActor
 final class DateButton {
+    enum Style {
+        /// Its name and the date.
+        case named
+        /// The date alone, or "Set": the name is beside it.
+        case value
+    }
+
     let widget = Button().cssClass(.flat)
     private let name: String
+    private let style: Style
     private let label = Label("").halign(.start)
     private let onChange: @MainActor () -> Void
     /// The day the calendar opens on when there is no date yet.
@@ -16,8 +24,9 @@ final class DateButton {
         didSet { showDate() }
     }
 
-    init(name: String, onChange: @escaping @MainActor () -> Void) {
+    init(name: String, style: Style = .named, onChange: @escaping @MainActor () -> Void) {
         self.name = name
+        self.style = style
         self.onChange = onChange
         widget.child = label
         label.ellipsize = .end
@@ -26,7 +35,10 @@ final class DateButton {
     }
 
     private func showDate() {
-        label.text = date.map { "\(name): \(DateFormatting.relativeString(from: $0))" } ?? "\(name): none"
+        let value = date.map { DateFormatting.relativeString(from: $0) }
+        let named = "\(name): \(value ?? "none")"
+        label.text = style == .named ? named : value ?? "Set"
+        widget.setAccessibleLabel(named)
         label.removeCSSClass(.dimLabel)
         if date == nil { label.addCSSClass(.dimLabel) }
     }

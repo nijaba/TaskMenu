@@ -64,6 +64,8 @@ private final class Session {
             row.drop-below { box-shadow: inset 0 -2px @accent_bg_color; }
             .tasks:drop(active) { box-shadow: none; }
             .drop-list { background: alpha(@accent_bg_color, 0.12); }
+            .task-title { font-weight: 500; }
+            .format-button { min-width: 20px; padding-left: 6px; padding-right: 6px; }
             .menu-item { font-weight: normal; padding: 4px 8px; min-height: 22px; }
             \(MainWindow.textScaleStyles)
             """)
