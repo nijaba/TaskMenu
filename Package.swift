@@ -79,6 +79,29 @@ let sharedFiles = [
     "TaskMenu/WidgetSupport/TaskWidgetTimelineLoader.swift",
 ]
 
+/// The parts of the iPhone app that draw nothing.
+let iPhoneFiles = ["TaskMenuiOS/TaskEditor.swift", "TaskMenuiOS/TaskRows.swift"]
+
+/// The Mac's tests that run on Ubuntu as they are. The others use Mac screens,
+/// or are synchronous tests of main actor classes, which XCTest crashes on here.
+let sharedTests = [
+    "TaskMenuTests/AccountKeychainFixtures.swift",
+    "TaskMenuTests/DateFormattingTests.swift",
+    "TaskMenuTests/GoogleAccountKeychainTests.swift",
+    "TaskMenuTests/GoogleTasksAPITests.swift",
+    "TaskMenuTests/InMemoryKeychainService.swift",
+    "TaskMenuTests/KeychainServiceTests.swift",
+    "TaskMenuTests/PendingEditPresentationTests.swift",
+    "TaskMenuTests/PendingEditQueueTests.swift",
+    "TaskMenuTests/TaskCacheStoreTests.swift",
+    "TaskMenuTests/TaskItemModelTests.swift",
+    "TaskMenuTests/TaskWidgetDeepLinkTests.swift",
+    "TaskMenuTests/TaskWidgetPendingCompletionStoreTests.swift",
+    "TaskMenuTests/TaskWidgetProjectionTests.swift",
+    "TaskMenuTests/TaskWidgetProviderTests.swift",
+    "TaskMenuTests/TaskWidgetSnapshotStoreTests.swift",
+]
+
 /// Apple frameworks the shared files import, on top of what Ubuntu has.
 let frameworks = ["AuthenticationServices", "CryptoKit", "Network", "Security", "UserNotifications", "WidgetKit", "os"]
 let onLinuxServices: Set = ["CryptoKit", "Network", "Security"]
@@ -100,7 +123,13 @@ let package = Package(
                 .product(name: "Adwaita", package: "swift-adwaita"),
             ],
             path: ".",
-            sources: sharedFiles + ["TaskMenuUbuntu/Core", "TaskMenuUbuntu/App"]
+            sources: sharedFiles + iPhoneFiles + ["TaskMenuUbuntu/Core", "TaskMenuUbuntu/App"]
+        ),
+        .testTarget(
+            name: "TaskMenuTests",
+            dependencies: ["TaskMenu"] + frameworks.map { .init(stringLiteral: $0) },
+            path: ".",
+            sources: sharedTests + ["TaskMenuUbuntu/Tests"]
         ),
     ] + frameworks.map { name in
         .target(

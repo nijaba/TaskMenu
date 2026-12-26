@@ -1,3 +1,72 @@
 import Adwaita
+import AuthenticationServices
+import CAdwaita
 import Foundation
-@main struct TaskMenuApp { @MainActor static func main() { print(AppState().isSignedIn) } }
+
+@main
+struct TaskMenuApp {
+    /// Also the name of the .desktop file and the icon.
+    static let id = "dev.nijaba.TaskMenu"
+
+    @MainActor
+    static func main() {
+        let options = LaunchOptions(arguments: CommandLine.arguments)
+        // The testing window does not hand over to an app already running.
+        let application = Application(
+            id: options.isTesting ? "\(id).Testing" : id,
+            flags: options.isTesting ? [.handlesOpen, .nonUnique] : .handlesOpen
+        )
+        let session = Session(application: application, options: options)
+        application.onActivate { session.show() }
+        // The browser opens Google's answer with the app, which hands it to
+        // the one already running.
+        application.onOpen { links, _ in
+            for link in links { ASWebAuthenticationSession.handleCallback(link) }
+            session.show()
+        }
+        exit(Int32(application.run(arguments: options.applicationArguments)))
+    }
+}
+
+/// What lives as long as the app runs.
+@MainActor
+private final class Session {
+    private let application: Application
+    private let options: LaunchOptions
+    private var state: AppState?
+    private var window: MainWindow?
+
+    init(application: Application, options: LaunchOptions) {
+        self.application = application
+        self.options = options
+    }
+
+    func show() {
+        if let window {
+            window.present()
+            return
+        }
+        CSSProvider.loadGlobal("""
+            .tiny-list, .tiny-list row { background: transparent; }
+            .tiny-list row { border-radius: 6px; min-height: 0; }
+            .fold { min-width: 16px; min-height: 16px; padding: 2px; }
+            .menu-item { font-weight: normal; padding: 4px 8px; min-height: 22px; }
+            """)
+        gtk_window_set_default_icon_name(TaskMenuApp.id)
+        ASWebAuthenticationSession.openPage = { page in
+            g_app_info_launch_default_for_uri(page.absoluteString, nil, nil) != 0
+        }
+        let state = AppStateFactory.make(options)
+        let window = MainWindow(application: application, state: state, options: options) { [application] in
+            application.quit()
+        }
+        self.state = state
+        self.window = window
+        window.present()
+        state.keepShownTasksFresh { [weak window] in window?.window.visible ?? false }
+        Task {
+            if !options.hasConflict { await state.refreshEverything() }
+            if let listID = options.listID { await state.selectList(listID) }
+        }
+    }
+}

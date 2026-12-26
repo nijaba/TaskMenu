@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 
 /// The fields of one task while they are being edited. Saves only what the
 /// user changed, against the task as it is by then, so a refresh or a tick

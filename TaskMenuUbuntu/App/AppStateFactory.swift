@@ -1,0 +1,118 @@
+import Foundation
+
+/// Builds the one `AppState` of a launch.
+@MainActor
+enum AppStateFactory {
+    static func make(_ options: LaunchOptions) -> AppState {
+        options.isTesting ? testing(options) : live()
+    }
+
+    /// The desktop's password store and Google. The lists, and changes that
+    /// have not reached Google, are saved in the home folder.
+    private static func live() -> AppState {
+        let userDefaults = UserDefaults.standard
+        // The settings sync has no screen here yet, so a new install must not
+        // join it by itself, as an iPhone does.
+        if userDefaults.object(forKey: Constants.UserDefaults.settingsSyncDecidedKey) == nil {
+            userDefaults.set(true, forKey: Constants.UserDefaults.settingsSyncDecidedKey)
+        }
+        return AppState(
+            userDefaults: userDefaults,
+            dueDateNotificationService: NoOpDueDateNotificationService(),
+            updateChecker: DisabledUpdateChecker(),
+            widgetSnapshotPublisher: TaskWidgetSnapshotPublisher(store: TaskWidgetSnapshotStore(directoryURL: nil)),
+            taskCacheStore: FileTaskCacheStore(),
+            pendingEditStore: FilePendingEditStore(),
+            networkMonitor: SystemNetworkPathMonitor(),
+            accountProvider: KeychainGoogleAccountProvider()
+        )
+    }
+
+    /// Seeded fake lists, all in memory: no password store, no Google.
+    private static func testing(_ options: LaunchOptions) -> AppState {
+        let suiteName = "TaskMenu.TestingWindow"
+        let userDefaults = UserDefaults(suiteName: suiteName) ?? .standard
+        userDefaults.removePersistentDomain(forName: suiteName)
+        let queueAPI = options.hasConflict ? QueueTestingWindowTasksAPI() : nil
+        let api: any TasksAPIProtocol = if let queueAPI {
+            queueAPI
+        } else if options.isOffline {
+            OfflineTestingWindowTasksAPI()
+        } else {
+            TestingWindowTasksAPI()
+        }
+        let taskCacheStore = FileTaskCacheStore(
+            directoryURL: FileManager.default.temporaryDirectory
+                .appendingPathComponent("TaskMenu.TestingWindow.TaskCache.\(UUID().uuidString)")
+        )
+        let state = AppState(
+            authService: GoogleAuthService(keychain: TestingWindowKeychainService(), legacyKeychain: nil),
+            api: api,
+            userDefaults: userDefaults,
+            dueDateNotificationService: NoOpDueDateNotificationService(),
+            updateChecker: DisabledUpdateChecker(),
+            widgetSnapshotPublisher: TaskWidgetSnapshotPublisher(store: TaskWidgetSnapshotStore(directoryURL: nil)),
+            taskCacheStore: taskCacheStore,
+            accountProvider: options.hasTwoAccounts ? TestingWindowAccountProvider() : nil,
+            accountSessions: options.hasTwoAccounts
+                ? [
+                    GoogleAccountSession(
+                        accountID: TestingWindowAccountProvider.firstAccountID,
+                        email: "testing-window@example.com",
+                        api: api
+                    ),
+                    GoogleAccountSession(
+                        accountID: TestingWindowAccountProvider.secondAccountID,
+                        email: "work@example.com",
+                        api: TestingWindowTasksAPI(secondAccount: true)
+                    ),
+                ]
+                : [GoogleAccountSession(accountID: nil, email: "testing-window@example.com", api: api)]
+        )
+        // The session list above marks the app signed in.
+        state.isSignedIn = false
+        if options.isSignedOut { return state }
+        if options.isDemo {
+            state.enterDemoMode()
+            return state
+        }
+        state.isSignedIn = true
+        state.googleAccountProfile = GoogleAccountProfile(email: "testing-window@example.com")
+        if options.isOffline {
+            taskCacheStore.save(TaskCacheSnapshot(
+                accountEmail: nil,
+                savedAt: Date().addingTimeInterval(-25 * 60),
+                taskLists: TestingWindowTasksAPI.seededLists,
+                tasksByListID: TestingWindowTasksAPI.seededTasksByListID()
+            ))
+            state.restoreSavedTasks()
+        }
+        if let queueAPI {
+            Task { await makeConflict(in: state, api: queueAPI) }
+        }
+        return state
+    }
+
+    private static func makeConflict(in state: AppState, api: QueueTestingWindowTasksAPI) async {
+        await state.loadTaskLists()
+        let taskID = "active-standalone"
+        guard var task = state.tasks.first(where: { $0.id == taskID }), let listID = state.selectedListId else { return }
+        await api.setOffline(true)
+        task.title = "Edited offline"
+        await state.updateTask(task)
+        await api.editElsewhere(taskID: taskID, in: listID, title: "Edited on another device")
+        await api.setOffline(false)
+        await state.syncPendingEdits()
+    }
+}
+
+extension AppState {
+    /// The lists, the list on screen and the counts.
+    func refreshEverything() async {
+        guard isSignedIn, !isLoading else { return }
+        errorMessage = nil
+        await loadTaskLists()
+        // The email lookup can fail at sign-in. Add Account waits for it.
+        await refreshGoogleAccountProfileIfNeeded()
+    }
+}
