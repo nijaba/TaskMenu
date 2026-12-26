@@ -35,6 +35,7 @@ final class ListPaneView {
     private let demoBanner = Banner(title: "Demo mode — sample data")
     private lazy var headerButtons = ListHeaderButtons(
         onRefresh: { [weak self] in self?.window.refresh() },
+        onTwoLists: { [state] in state.sideBySideListsEnabled.toggle() },
         onSort: { [weak self] in self?.openSortMenu(from: $0) }
     )
     private let note = Label("").cssClass(.caption).cssClass(.dimLabel).margins(12)
@@ -118,6 +119,7 @@ final class ListPaneView {
         }
         header.packEnd(menuButton)
         header.packEnd(headerButtons.sort)
+        header.packEnd(headerButtons.twoLists)
         header.packEnd(headerButtons.refresh)
         header.packEnd(searchButton)
         header.packEnd(count)
@@ -288,7 +290,10 @@ final class ListPaneView {
         searchRow.visible = showsSearch || isSearchOpen
         headerButtons.refresh.visible = room.hasHeaderButtons
         headerButtons.sort.visible = room.hasHeaderButtons
+        // A window has its panes instead.
+        headerButtons.twoLists.visible = room.hasHeaderButtons && window.isPanel
         headerButtons.show(
+            hasTwoLists: state.sideBySideListsEnabled,
             isLoading: state.isLoading || pane.isLoading,
             sortTitle: view?.sort.displayName ?? pane.sortOrder.displayName,
             isReversed: view?.isSortReversed ?? pane.isSortReversed,
@@ -328,7 +333,7 @@ final class ListPaneView {
             empty.description = "Choose its lists with Edit View in the menu."
         case .signInAgain(let account):
             empty.title = "\(account) is signed out"
-            empty.description = "Sign it in again in Accounts."
+            empty.description = "Sign it in again in Settings."
         case .notLoaded:
             empty.title = state.isLoading ? "Loading…" : "Tasks not loaded"
             retry.visible = !state.isLoading
@@ -806,32 +811,62 @@ final class ListPaneView {
         }
     }
 
+    /// The Mac's menu, in its order. First come the things that a small window
+    /// here has no buttons or fields for.
     private func openMenu() {
         let menu = MenuPopover()
-        menu.item("New Task") { [weak self] in self?.startNewTask() }
-        // What has no button in a small window.
         if !room.hasHeaderButtons {
-            if !showsSearch { menu.item("Search") { [weak self] in self?.toggleSearch() } }
-            menu.item("Refresh") { [weak self] in self?.window.refresh() }
+            if room.isCramped { menu.item("New Task", keys: "<Control>n") { [weak self] in self?.startNewTask() } }
+            if !showsSearch { menu.item("Search", keys: "<Control>f") { [weak self] in self?.toggleSearch() } }
+            menu.item("Refresh", keys: "<Control>r") { [weak self] in self?.window.refresh() }
+            menu.submenu("Sort by") { addSortItems(to: $0) }
             menu.separator()
-            addSortItems(to: menu)
         }
         let view = state.savedView(in: pane)
-        menu.separator()
-        menu.item("Show completed", isChecked: showsCompleted) { [weak self] in self?.toggleShowsCompleted() }
-        menu.item("Show notes", isChecked: state.notesPreviewEnabled) { [state] in state.notesPreviewEnabled.toggle() }
-        menu.item("Format notes", isChecked: state.markdownNotesEnabled) { [state] in state.markdownNotesEnabled.toggle() }
         if let view {
-            menu.separator()
             menu.item("Edit View…") { [weak self] in self?.editView(view) }
             menu.item("Delete View…") { [weak self] in self?.delete(view) }
-        } else if let list = state.selectedList(in: pane) {
             menu.separator()
-            menu.item("Rename List…", isEnabled: state.canManageTaskList(list.id)) { [weak self] in self?.rename(list) }
-            menu.item("Delete List…", isEnabled: state.canDeleteTaskList(list.id)) { [weak self] in self?.delete(list) }
         }
-        window.addItems(for: self, to: menu, from: menuButton)
+        addSelectionItems(to: menu)
+        window.addWindowItems(for: self, to: menu)
+        menu.separator()
+        menu.item("Settings…", keys: "<Control>comma") { [weak self] in self?.window.openSettings() }
+        menu.separator()
+        if view == nil, let list = state.selectedList(in: pane) {
+            menu.item(
+                TaskListManagementPresentation.renameMenuTitle(listTitle: list.title),
+                isEnabled: state.canManageTaskList(list.id)
+            ) { [weak self] in self?.rename(list) }
+            let isDefault = state.isDefaultTaskList(list.id)
+            menu.item(
+                TaskListManagementPresentation.deleteMenuTitle(listTitle: list.title),
+                isEnabled: state.canDeleteTaskList(list.id),
+                note: isDefault ? TaskListManagementPresentation.defaultListDeleteNote : nil
+            ) { [weak self] in self?.delete(list) }
+            menu.separator()
+        }
+        window.addLastItems(to: menu)
         menu.open(from: menuButton)
+    }
+
+    private func addSelectionItems(to menu: MenuPopover) {
+        let tasks = selectedTasks
+        guard tasks.count > 1 else { return }
+        let count = tasks.count
+        for isDone in [true, false] {
+            menu.item("Mark \(count) \(isDone ? "Done" : "Not Done")") { [weak self] in
+                self?.withTasks(tasks) { state, tasks, pane in _ = await state.setTasksCompleted(isDone, tasks, in: pane) }
+            }
+        }
+        let lists = state.bulkMoveDestinations(for: tasks, in: pane)
+        if !lists.isEmpty {
+            menu.submenu("Move \(count) to") { submenu in
+                for list in lists { submenu.item(list.title) { [weak self] in self?.move(tasks, to: list.id) } }
+            }
+        }
+        menu.item("Delete \(count)…") { [weak self] in self?.askToDelete(tasks) }
+        menu.separator()
     }
 
     private func openSortMenu(from button: Widget) {
@@ -841,22 +876,24 @@ final class ListPaneView {
     }
 
     private func addSortItems(to menu: MenuPopover) {
-        menu.header("Sort by")
         if let view = state.savedView(in: pane) {
             for sort in SavedViewSort.allCases {
                 menu.item(sort.displayName, isChecked: view.sort == sort) { [state, pane] in
                     state.setViewSort(sort, in: pane)
                 }
             }
+            menu.separator()
             menu.item("Reverse order", isChecked: view.isSortReversed) { [state, pane] in
                 state.setViewSortReversed(!view.isSortReversed, in: pane)
             }
+            menu.item("Show Completed Tasks", isChecked: view.showsCompleted) { [weak self] in self?.toggleShowsCompleted() }
         } else {
             for order in TaskSortOrder.allCases {
                 menu.item(order.displayName, isChecked: pane.sortOrder == order) { [state, pane] in
                     state.setSortOrder(order, in: pane)
                 }
             }
+            menu.separator()
             menu.item("Reverse order", isChecked: pane.isSortReversed) { [state, pane] in
                 state.setSortReversed(!pane.isSortReversed, in: pane)
             }

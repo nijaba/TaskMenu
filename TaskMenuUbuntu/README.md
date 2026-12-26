@@ -35,7 +35,7 @@ and no password store. It also takes `--demo`, `--signed-out`, `--offline`,
 `--conflict`, `--accounts 2`, `--list <id>`, `--size WxH`, `--two-lists`,
 `--panes column|lists` (other ways to split the window),
 `--view` (opens a saved view), `--settings-sync`, `--view-clash` (with it),
-`--sync-question`, `--update` (a newer version to offer) and `--reminders` (real notifications for the seeded tasks).
+`--sync-question`, `--settings` (opens Settings), `--update` (a newer version to offer) and `--reminders` (real notifications for the seeded tasks).
 `--background`, which Start at login uses, starts without a window.
 
 ## Files
@@ -61,15 +61,17 @@ and no password store. It also takes `--demo`, `--signed-out`, `--offline`,
   `FormattedNotes`), `EditorDetails` (the dates, each a `DateButton`, and the
   list) and `EditorSubtasks`. `TextBox` is a field whose text wraps, and
   `NotesMarkup` turns links and Markdown
-  into Pango markup. `ViewEditorDialog`, `SettingsDialog`,
-  `SettingsSyncQuestions`, `ShortcutsDialog`, `AccountsDialog`, `AccountBadge`,
-  `SignInPage`, `Questions` and `MenuPopover` do what they say.
-  `SettingsDialog` gets its last parts from `SettingsTransferSection` (settings
-  to and from the clipboard) and `UpdatesSection` (version, updates, links).
+  into Pango markup. `ViewEditorDialog`, `SettingsSyncQuestions`,
+  `ShortcutsDialog`, `AccountBadge`, `SignInPage`, `Questions`,
+  `SignOutQuestion` and `MenuPopover` (with submenus) do what they say.
+  `SettingsWindow` has the parts, names and order of the Mac's Settings, with
+  `AccountsSection`, `SettingsTransferSection` (settings to and from the
+  clipboard) and `UpdatesSection` (version, updates, links). The "…" menus have
+  the Mac's items in the Mac's order; keep them so.
   `StatusMarks` has the status line's icon and sync progress.
   `AppLinks` asks the desktop which app opens `claude://` and the like.
   `GnomeAddOn` talks to the add-on below for `TaskPanel`, `WindowOnTop` (Keep on
-  Top) and `DesktopShortcut`.
+  Top), `WindowFrost` (the see-through background) and `DesktopShortcut`.
   `DesktopPresence` has the top bar icon (`TopBarIcon`, over D-Bus) and Start at
   login, `DesktopReminders` the notifications. `Observing` reruns code when
   `AppState` changes.
@@ -124,7 +126,10 @@ next login. It does what an app may not do itself on Wayland:
   second `MainWindow` of the app, under it. A right click gives Settings and
   Quit. A click on the dock, the top bar or the empty desktop closes the panel.
 - Keep on Top: the window stays over the others and on every workspace, but
-  behind another app's window that fills the screen, as on the Mac.
+  behind another app in full screen. The Mac's also gives way to a maximized
+  window; here most windows are maximized, and it would hardly ever be on top.
+- the frosted background: the app draws its window see-through and the add-on
+  blurs what is behind, unless Reduce transparency is on.
 - the shortcut that shows and hides the window from any app. It is the Mac's
   setting (Command is Super, Option is Alt), stored by the key's place on the
   keyboard.

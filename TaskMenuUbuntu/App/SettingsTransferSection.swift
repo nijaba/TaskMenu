@@ -1,14 +1,14 @@
 import Adwaita
 import Foundation
 
-/// Settings to and from the clipboard, as text.
+/// The row of Settings that copies them to the clipboard and back, as text.
 @MainActor
 final class SettingsTransferSection {
     private static let hint = "Copy settings as text, or paste them from another device."
 
     private(set) lazy var widget = makeWidget()
     private let store: UbuntuSettingsStore
-    private let status = SettingsDialog.text().cssClass(.dimLabel)
+    private let status = SettingsWindow.text().cssClass(.dimLabel)
     private var importing: SettingsImportDialog?
 
     init(state: AppState, desktop: DesktopPresence) {
@@ -25,7 +25,9 @@ final class SettingsTransferSection {
         let buttons = Box(orientation: .horizontal, spacing: 8)
         buttons.appendAll([export, paste])
         status.text = Self.hint
-        return SettingsDialog.section("Copy Settings", [buttons, status])
+        let row = Box(orientation: .vertical, spacing: 6).margins(12)
+        row.appendAll([buttons, status])
+        return row
     }
 
     private func export() {
@@ -50,13 +52,13 @@ private final class SettingsImportDialog {
     private let onApplied: @MainActor (Int) -> Void
     private let dialog = Adwaita.Dialog()
     private let text = TextView()
-    private let result = SettingsDialog.text()
+    private let result = SettingsWindow.text()
     private let apply = Button(label: "Apply").cssClass(.suggestedAction)
 
     init(store: UbuntuSettingsStore, onApplied: @escaping @MainActor (Int) -> Void) {
         self.store = store
         self.onApplied = onApplied
-        let help = SettingsDialog.text().cssClass(.dimLabel)
+        let help = SettingsWindow.text().cssClass(.dimLabel)
         help.text = "Paste exported settings below. Only the settings in the text are changed."
         text.monospace = true
         text.wrapMode = .wordChar

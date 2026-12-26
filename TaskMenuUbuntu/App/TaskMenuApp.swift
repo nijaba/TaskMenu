@@ -41,6 +41,7 @@ private final class Session {
     private var window: MainWindow?
     private var panel: MainWindow?
     private var reminders: DesktopReminders?
+    private var frosts: [WindowFrost] = []
 
     init(application: Application, options: LaunchOptions) {
         self.application = application
@@ -69,6 +70,7 @@ private final class Session {
             \(PanelGrips.styles)
             \(PaneSplit.styles)
             \(PaneFrame.styles)
+            \(WindowFrost.styles)
             .task-list row:selected { background: alpha(@accent_bg_color, 0.22); color: inherit; }
             row.drop-above { box-shadow: inset 0 2px @accent_bg_color; }
             row.drop-below { box-shadow: inset 0 -2px @accent_bg_color; }
@@ -115,11 +117,20 @@ private final class Session {
         let onTop = WindowOnTop(state: state, addOn: addOn, window: window.window)
         (window.onTop, window.shortcut) = (onTop, shortcut)
         (panel.onTop, panel.shortcut) = (onTop, shortcut)
+        // Kept while there is an add-on to talk to, like the windows.
+        frosts = [window, panel].map { WindowFrost(state: state, addOn: addOn, window: $0.window) }
+        panel.placeAgain = { [weak panel] resize in
+            addOn?.call("Place") { answer in
+                resize()
+                // An earlier add-on puts it there only as it opens.
+                if answer == nil { panel?.reopen() }
+            }
+        }
         shortcut.pressed = { [weak window] in window?.toggleByShortcut(token: $0) }
         state.activateGlobalShortcut {}
         desktop.open = { [weak window] in window?.present(token: $0) }
         desktop.newTask = { [weak window] in window?.presentNewTask(token: $0) }
-        desktop.openSettings = { [weak window] in window?.presentSettings(token: $0) }
+        desktop.openSettings = { [weak window] in window?.openSettings(token: $0) }
         desktop.quit = { [weak window] in window?.quitApp() }
         desktop.start(panel: taskPanel)
         reminders.onOpen = { [weak window] in window?.openReminder($0) }
@@ -133,6 +144,7 @@ private final class Session {
         Task {
             if !options.hasConflict { await state.refreshEverything() }
             if let listID = options.listID { await state.selectList(listID) }
+            if options.opensSettings { window.openSettings() }
             if options.showsView { await state.selectView(TestingWindowAccountProvider.seededView.id) }
         }
     }

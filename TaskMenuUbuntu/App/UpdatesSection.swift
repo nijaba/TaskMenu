@@ -6,11 +6,9 @@ import Foundation
 final class UpdatesSection {
     private(set) lazy var widget = makeWidget()
     private let state: AppState
-    private let status = SettingsDialog.text()
+    private let status = SettingsWindow.text()
     private let check = Button(label: "Check Now")
     private let download = Button(label: "Download").cssClass(.suggestedAction)
-    private let checksByItself = Switch()
-    private var isShowing = false
 
     init(state: AppState) { self.state = state }
 
@@ -21,25 +19,17 @@ final class UpdatesSection {
             state.markUpdateAlertShown(for: update)
             UpdateQuestion.open(update.releaseURL)
         }
-        checksByItself.onActiveChanged { [weak self] (isOn: Bool) in
-            guard let self, !isShowing else { return }
-            state.automaticUpdateChecksEnabled = isOn
-        }
         let version = InstalledVersion.shared.version == nil
             ? "Development build" : "Version \(state.currentAppVersionDisplay)"
         let buttons = Box(orientation: .horizontal, spacing: 8)
         buttons.appendAll([download, check])
-        let row = SettingsDialog.row(version, buttons, wraps: false)
-        return SettingsDialog.section("Updates", [
-            row, status, SettingsDialog.row("Automatically check for updates", checksByItself),
+        return SettingsWindow.section("Updates", [
+            SettingsWindow.group([SettingsWindow.row(version, buttons, note: status)]),
         ])
     }
 
-    /// Reads what it shows from `state`, inside the dialog's observation.
+    /// Reads what it shows from `state`, inside the window's observation.
     func show() {
-        isShowing = true
-        defer { isShowing = false }
-        checksByItself.active = state.automaticUpdateChecksEnabled
         check.label = state.isCheckingForUpdates ? "Checking…" : "Check Now"
         check.sensitive = !state.isCheckingForUpdates
         download.visible = state.latestAvailableUpdate != nil
@@ -66,16 +56,22 @@ final class UpdatesSection {
         return count < 1 ? "just now" : "\(count) \(unit)\(count == 1 ? "" : "s") ago"
     }
 
+    static func makeSupport() -> Widget {
+        let coffee = Button(label: "Buy Me a Coffee").cssClass(.suggestedAction).halign(.center)
+        coffee.onClicked { UriLauncher(uri: "https://buymeacoffee.com/crazytan").launch() }
+        let text = SettingsWindow.note("TaskMenu is free and developed by one person. Tips keep it going.")
+        return SettingsWindow.section("Support TaskMenu", [text, coffee])
+    }
+
     /// The pages the Mac's Settings links to.
-    static func makeAbout() -> Widget {
+    static func makeLinks() -> Widget {
         let links = [
             ("GitHub", "https://github.com/crazytan/TaskMenu"), ("Discord", "https://discord.gg/2QaR8xVJJm"),
             ("Support", Constants.supportURL.absoluteString), ("Privacy", Constants.privacyURL.absoluteString),
-            ("Buy Me a Coffee", "https://buymeacoffee.com/crazytan"),
         ]
-        let label = SettingsDialog.text()
+        let label = SettingsWindow.text()
         label.markup = links.map { "<a href=\"\(PangoMarkup.escape($1))\">\($0)</a>" }.joined(separator: "   ")
-        return SettingsDialog.section("About", [label])
+        return label
     }
 }
 

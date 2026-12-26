@@ -26,8 +26,9 @@ const PATH = '/dev/nijaba/TaskMenu/Panel';
 //
 // Attach: show the icon, with a text beside it, for this panel window.
 // SetMenu: the menu of a right click, as ids and titles; no title for a line.
-// KeepOnTop: also on every workspace, but not over another app's window that
-//   fills the screen.
+// Place: put the panel under the icon again once it has its next size.
+// KeepOnTop: also on every workspace, but not over another app in full screen.
+// Frost: blur what is behind a window, which draws itself see-through.
 // GrabShortcut: as GTK writes it, in place of the last one; empty for none.
 //   False when it is taken.
 // Clicked: the icon. Dismissed: a click on GNOME itself, outside the panel.
@@ -36,7 +37,9 @@ const INTERFACE = `
   <method name="Attach"><arg name="window" type="o" direction="in"/><arg name="label" type="s" direction="in"/></method>
   <method name="Detach"/>
   <method name="SetMenu"><arg name="items" type="a(ss)" direction="in"/></method>
+  <method name="Place"/>
   <method name="KeepOnTop"><arg name="window" type="o" direction="in"/><arg name="on" type="b" direction="in"/></method>
+  <method name="Frost"><arg name="window" type="o" direction="in"/><arg name="on" type="b" direction="in"/></method>
   <method name="GrabShortcut">
     <arg name="accelerator" type="s" direction="in"/><arg name="succeeded" type="b" direction="out"/>
   </method>
@@ -47,14 +50,16 @@ const INTERFACE = `
 </interface></node>`;
 
 const GAP = 4;
-// How much of the screen a window covers for the one on top to give way.
-const FILLS = 0.9;
+const BLUR = 60;
+// A blur is square. This far in, its corners stay inside the window's round ones.
+const BLUR_INSET = 4;
 
 export default class TaskMenuPanelExtension extends Extension {
     enable() {
         this._app = null;
         this._menuItems = [];
         this._windowSignals = new Map();
+        this._frosted = new Map();
         this._service = Gio.DBusExportedObject.wrapJSObject(INTERFACE, this);
         this._service.export(Gio.DBus.session, PATH);
         global.display.connectObject(
@@ -100,6 +105,25 @@ export default class TaskMenuPanelExtension extends Extension {
         this._answer(invocation, () => {
             this._menuItems = items;
             this._fillMenu();
+        });
+    }
+
+    PlaceAsync(_parameters, invocation) {
+        this._answer(invocation, () => {
+            if (!this._panel)
+                throw new Error('No panel is open');
+            this._isPlacing = true;
+        });
+    }
+
+    FrostAsync([path, on], invocation) {
+        this._answer(invocation, () => {
+            this._unfrost(path);
+            if (!on)
+                return;
+            this._frosted.set(path, null);
+            for (const actor of global.get_window_actors())
+                this._frost(actor.meta_window);
         });
     }
 
@@ -159,6 +183,8 @@ export default class TaskMenuPanelExtension extends Extension {
             Gio.bus_unwatch_name(this._app.watch);
         this._removeButton();
         this._release();
+        for (const path of [...this._frosted.keys()])
+            this._unfrost(path);
         this._ungrab();
         this._menuItems = [];
         this._app = null;
@@ -256,6 +282,7 @@ export default class TaskMenuPanelExtension extends Extension {
         const id = window.connect('shown', () => {
             window.disconnect(id);
             this._windowSignals.delete(window);
+            this._frost(window);
             if (this._button && this._isApps(window, this._app.panel)) {
                 this._opened(window);
                 this._place(window);
@@ -292,7 +319,21 @@ export default class TaskMenuPanelExtension extends Extension {
     _opened(window) {
         this._closed();
         this._panel = window;
-        window.connectObject('unmanaged', () => this._closed(), this);
+        const last = global.display.focus_window;
+        // Closed by itself, and not for another window: GNOME would give the
+        // focus to the window on top, and not to the one in use before.
+        window.connectObject(
+            'unmanaging', () => {
+                if (last && window.has_focus() && global.get_window_actors().some(actor => actor.meta_window === last))
+                    last.activate(global.get_current_time());
+            },
+            'unmanaged', () => this._closed(),
+            'size-changed', () => {
+                if (!this._isPlacing)
+                    return;
+                this._isPlacing = false;
+                this._place(window);
+            }, this);
         global.stage.connectObject('captured-event', (_stage, event) => {
             const type = event.type();
             if ((type === Clutter.EventType.BUTTON_PRESS || type === Clutter.EventType.TOUCH_BEGIN) &&
@@ -305,6 +346,7 @@ export default class TaskMenuPanelExtension extends Extension {
     _closed() {
         this._panel?.disconnectObject(this);
         this._panel = null;
+        this._isPlacing = false;
         global.stage.disconnectObject(this);
     }
 
@@ -345,6 +387,9 @@ export default class TaskMenuPanelExtension extends Extension {
     }
 
     _focusChanged() {
+        // Opening the panel must not bring the window along.
+        if (this._panel && global.display.focus_window === this._panel)
+            return;
         this._focus?.disconnectObject(this);
         this._focus = null;
         const focus = global.display.focus_window;
@@ -360,12 +405,12 @@ export default class TaskMenuPanelExtension extends Extension {
         this._step();
     }
 
-    // Behind the window in use while that fills the screen, else on top.
+    // Behind the window in use while that is in full screen, else on top.
     _step() {
         const window = this._kept?.window;
         if (!window)
             return;
-        const isBehind = this._focus !== null && this._fillsScreen(this._focus, window.get_monitor());
+        const isBehind = !!this._focus?.is_fullscreen() && this._focus.get_monitor() === window.get_monitor();
         if (isBehind === this._kept.isBehind)
             return;
         this._kept.isBehind = isBehind;
@@ -377,12 +422,70 @@ export default class TaskMenuPanelExtension extends Extension {
         }
     }
 
-    _fillsScreen(window, monitor) {
-        if (window.get_monitor() !== monitor || window.get_window_type() === Meta.WindowType.DESKTOP)
-            return false;
-        const area = Main.layoutManager.getWorkAreaForMonitor(monitor);
-        const frame = window.get_frame_rect();
-        return window.is_fullscreen() || frame.width * frame.height >= FILLS * area.width * area.height;
+    // MARK: - The blur behind a window
+
+    _frost(window) {
+        const path = [...this._frosted.keys()].find(next => this._isApps(window, next));
+        if (!path || this._frosted.get(path))
+            return;
+        const blur = new Clutter.Actor();
+        blur.add_effect(new Shell.BlurEffect({mode: Shell.BlurMode.BACKGROUND, radius: BLUR, brightness: 1}));
+        const fit = () => {
+            const [frame, buffer] = [window.get_frame_rect(), window.get_buffer_rect()];
+            const inset = (window.is_maximized?.() ?? window.get_maximized() === Meta.MaximizeFlags.BOTH) || window.is_fullscreen() ? 0 : BLUR_INSET;
+            blur.set_position(frame.x - buffer.x + inset, frame.y - buffer.y + inset);
+            blur.set_size(Math.max(frame.width - 2 * inset, 0), Math.max(frame.height - 2 * inset, 0));
+        };
+        fit();
+        window.get_compositor_private().insert_child_below(blur, null);
+        const signals = [window.connect('size-changed', fit), window.connect('unmanaged', () => {
+            this._frosted.set(path, null);
+            this._watchDamage();
+        })];
+        this._frosted.set(path, {window, blur, signals});
+        this._watchDamage();
+    }
+
+    _unfrost(path) {
+        const frost = this._frosted.get(path);
+        this._frosted.delete(path);
+        if (!frost)
+            return;
+        frost.signals.forEach(id => frost.window.disconnect(id));
+        frost.blur.destroy();
+        this._watchDamage();
+    }
+
+    // The blur reads what is on the screen in all of its place, but GNOME draws
+    // only the parts that change, and the rest there still has the window
+    // itself. So a change in any part draws all of it anew.
+    _watchDamage() {
+        global.window_group.disconnectObject(this);
+        for (const actor of global.window_group.get_children())
+            this._watched?.delete(actor) && actor.disconnectObject(this);
+        this._watched = null;
+        if (![...this._frosted.values()].some(frost => frost))
+            return;
+        this._watched = new Set();
+        const watch = actor => {
+            if (!(actor instanceof Meta.WindowActor) || this._watched.has(actor))
+                return;
+            this._watched.add(actor);
+            actor.connectObject(
+                'damaged', () => this._damaged(actor),
+                'notify::allocation', () => this._damaged(actor),
+                'destroy', () => this._watched?.delete(actor), this);
+        };
+        global.window_group.get_children().forEach(watch);
+        global.window_group.connectObject('child-added', (_group, actor) => watch(actor), this);
+    }
+
+    _damaged(actor) {
+        const changed = actor.meta_window?.get_buffer_rect();
+        for (const frost of this._frosted.values()) {
+            if (changed && frost?.window.get_buffer_rect().overlap(changed))
+                frost.blur.queue_redraw();
+        }
     }
 
     // MARK: - The shortcut

@@ -288,7 +288,8 @@ final class TaskPanes {
         menu.onClicked { [weak self, weak menu] in
             guard let self, let menu, let id = shown.editorLeaf?.paneID else { return }
             let popover = MenuPopover()
-            addItems(for: id, to: popover, from: menu)
+            window.addTextSizeItem(to: popover)
+            addItems(for: id, to: popover)
             popover.open(from: menu)
         }
         header.packEnd(menu)
@@ -347,37 +348,36 @@ final class TaskPanes {
     }
 
     /// The end of a pane's menu. Nothing where only one list has room.
-    func addItems(for view: ListPaneView, to menu: MenuPopover, from button: Widget) {
+    func addItems(for view: ListPaneView, to menu: MenuPopover) {
         guard showsAll, let id = lists.first(where: { $0.value.view === view })?.key else { return }
-        menu.separator()
-        addItems(for: id, to: menu, from: button)
+        addItems(for: id, to: menu)
     }
 
-    private func addItems(for id: TaskListPaneID, to menu: MenuPopover, from button: Widget) {
+    private func addItems(for id: TaskListPaneID, to menu: MenuPopover) {
         guard showsAll, let leaf = shown.leaf(id) else { return }
+        menu.separator()
         for direction in [WindowPaneDirection.right, .down] {
-            menu.item("Split \(direction.title)", isEnabled: shown.canSplit(id, toward: direction, in: size)) { [weak self] in
-                self?.split(id, toward: direction)
-            }
+            menu.item(
+                "Split \(direction.title)", isEnabled: shown.canSplit(id, toward: direction, in: size),
+                keys: direction == .right ? "<Control>d" : "<Control><Shift>d"
+            ) { [weak self] in self?.split(id, toward: direction) }
         }
-        let moves = WindowPaneDirection.allCases.filter { shown.neighbor(of: id, toward: $0) != nil }
-        menu.item("Move Pane…", isEnabled: !moves.isEmpty) { [weak self, weak button] in
-            guard let button else { return }
-            let directions = MenuPopover()
-            for direction in moves {
-                directions.item(direction.title) { [weak self] in
+        let canMove = { [shown] in shown.neighbor(of: id, toward: $0) != nil }
+        menu.submenu("Move Pane", isEnabled: WindowPaneDirection.allCases.contains(where: canMove)) { submenu in
+            for direction in WindowPaneDirection.allCases {
+                submenu.item(direction.title, isEnabled: canMove(direction)) { [weak self] in
                     self?.saveOpenTask()
                     self?.state.moveWindowPane(id, toward: direction)
                 }
             }
-            directions.open(from: button)
         }
         let role: WindowPaneRole = leaf.role == .list ? .editor : .list
         menu.item(role == .editor ? "Show as Editor" : "Show as List", isEnabled: shown.canSetRole(id, to: role)) { [weak self] in
             self?.saveOpenTask()
             self?.state.setWindowPaneRole(id, to: role)
         }
-        menu.item("Close Pane", isEnabled: shown.canClose(id)) { [weak self] in self?.close(id) }
+        menu.separator()
+        menu.item("Close Pane", isEnabled: shown.canClose(id), keys: "<Control><Alt>w") { [weak self] in self?.close(id) }
     }
 
     private func split(_ id: TaskListPaneID, toward direction: WindowPaneDirection) {

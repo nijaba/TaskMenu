@@ -7,7 +7,6 @@ import Foundation
 final class UbuntuSettingsStore: SettingsTransferStore {
     /// By the name the import preview gives them.
     private static let macOnly: [(name: String, clear: @MainActor (inout AppSettings) -> Void)] = [
-        ("Reduce transparency", { $0.reduceTransparency = nil }),
         ("Editor width", { $0.windowEditorFraction = nil }),
     ]
 

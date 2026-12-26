@@ -2,7 +2,7 @@ import Adwaita
 import Observation
 
 /// Keep on Top: the window stays over the others and on every workspace, but
-/// behind another app's window that fills the screen. Only the add-on for GNOME
+/// behind another app in full screen. Only the add-on for GNOME
 /// can do this.
 @MainActor
 @Observable

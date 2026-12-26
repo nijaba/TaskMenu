@@ -3,6 +3,14 @@ import XCTest
 
 /// Sharing the window among its panes. The layout itself is tested on the Mac.
 final class PanesTests: XCTestCase {
+    func testThePanelGetsTwiceAsWideForTwoLists() async {
+        await MainActor.run {
+            XCTAssertEqual(MainWindow.twoListsWidth(from: 380), 761)
+            XCTAssertEqual(MainWindow.twoListsWidth(from: 200), 600)
+            XCTAssertEqual(MainWindow.twoListsWidth(from: 700), 700)
+        }
+    }
+
     func testPanesShareTheLengthWithoutTheLinesBetween() {
         let lengths = PaneSplit.lengths(of: 1000 + PaneSplit.line, fractions: [0.25, 0.75], minimums: [100, 100])
         XCTAssertEqual(lengths, [250, 750])

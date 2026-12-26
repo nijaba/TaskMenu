@@ -14,10 +14,13 @@ final class MainWindow {
         static let height = "ubuntuWindowHeight"
         static let panelWidth = "ubuntuPanelWidth"
         static let panelHeight = "ubuntuPanelHeight"
+        /// The panel's before it got wider for two lists; 0 while it has one.
+        static let oneListWidth = "ubuntuPanelOneListWidth"
         static let showsCompleted = "ubuntuShowsCompleted"
     }
 
     let window: ApplicationWindow
+    private let application: Application
     private let state: AppState
     private let desktop: DesktopPresence
     /// Both need the add-on for GNOME.
@@ -25,6 +28,8 @@ final class MainWindow {
     var shortcut: DesktopShortcut?
     /// Closes when something else is clicked, and is never the only window.
     let isPanel: Bool
+    /// Puts the panel under its icon again once it has the size `resize` gives.
+    var placeAgain: @MainActor (_ resize: @escaping @MainActor () -> Void) -> Void = { $0() }
     private let userDefaults: UserDefaults
     private let quit: @MainActor () -> Void
     private let pages = Stack()
@@ -38,8 +43,7 @@ final class MainWindow {
     private let statusMarks = StatusMarks()
 
     private var observations: [Observing] = []
-    private var accounts: AccountsDialog?
-    private var settings: SettingsDialog?
+    private var settings: SettingsWindow?
     private var syncQuestions: SettingsSyncQuestions?
     private(set) var tier: TaskLayoutTier = .compact
     /// Too small for more than the list's name and its tasks.
@@ -59,6 +63,7 @@ final class MainWindow {
         application: Application, state: AppState, options: LaunchOptions, desktop: DesktopPresence,
         isPanel: Bool = false, quit: @escaping @MainActor () -> Void
     ) {
+        self.application = application
         self.state = state
         self.desktop = desktop
         self.isPanel = isPanel
@@ -107,16 +112,18 @@ final class MainWindow {
     /// desktop, for a click outside the app; without one GNOME says "TaskMenu
     /// is ready" instead.
     func present(token: String? = nil) {
-        if let token, !token.isEmpty {
-            let pointer = UnsafeMutableRawPointer(window.widgetPointer).assumingMemoryBound(to: CAdwaita.GtkWindow.self)
-            gtk_window_set_startup_id(pointer, token)
-        }
-        window.present()
+        window.present(token: token)
     }
 
     /// The panel, by a click on its icon.
     func toggle() {
         if window.visible { close() } else { present() }
+    }
+
+    /// The panel, which GNOME places only as it opens.
+    func reopen() {
+        window.visible = false
+        present()
     }
 
     /// The panel, by a click on the dock, the top bar or the empty desktop.
@@ -194,11 +201,11 @@ final class MainWindow {
         (["<Alt><Shift>Right"], "Go to the pane on the right", { $0.panes.focusPane(toward: .right) }),
         (["<Alt><Shift>Up"], "Go to the pane above", { $0.panes.focusPane(toward: .up) }),
         (["<Alt><Shift>Down"], "Go to the pane below", { $0.panes.focusPane(toward: .down) }),
-        (["<Control>plus", "<Control>equal", "<Control>KP_Add"], "Bigger text", { $0.state.increaseWindowTextSize() }),
-        (["<Control>minus", "<Control>KP_Subtract"], "Smaller text", { $0.state.decreaseWindowTextSize() }),
-        (["<Control>0", "<Control>KP_0"], "Normal text size", { $0.state.resetWindowTextSize() }),
+        (["<Control>plus", "<Control>equal", "<Control>KP_Add"], "Bigger text", { $0.changeTextSize { $0.increaseWindowTextSize() } }),
+        (["<Control>minus", "<Control>KP_Subtract"], "Smaller text", { $0.changeTextSize { $0.decreaseWindowTextSize() } }),
+        (["<Control>0", "<Control>KP_0"], "Default text size", { $0.changeTextSize { $0.resetWindowTextSize() } }),
         (["<Control>comma"], "Settings", { $0.openSettings() }),
-        (["<Control>question", "<Control>slash"], "Keyboard shortcuts", { $0.openShortcuts() }),
+        (["<Control>question", "<Control>slash"], "Keyboard shortcuts", { $0.openShortcuts(over: $0.window) }),
         (["<Control>w"], "Close the window", { $0.close() }),
         (["<Control>q"], "Quit", { $0.quitApp() }),
     ]
@@ -243,13 +250,42 @@ final class MainWindow {
     /// Whether the panel is wide enough for a second list.
     var hasRoomForTwoLists: Bool { tier == .wide || tier == .twoLists }
 
-    private func toggleTwoLists() {
-        guard hasRoomForTwoLists else { return }
-        state.sideBySideListsEnabled.toggle()
+    private func splitRight() {
+        if isPanel { state.sideBySideListsEnabled.toggle() } else { panes.splitFocused(toward: .right) }
     }
 
-    private func splitRight() {
-        if isPanel { toggleTwoLists() } else { panes.splitFocused(toward: .right) }
+    /// The panel gets twice as wide for a second list, as on the Mac, and goes
+    /// back to its width before when that goes.
+    private func fitTwoLists() {
+        let oneListWidth = userDefaults.integer(forKey: DefaultsKey.oneListWidth)
+        guard state.sideBySideListsEnabled != (oneListWidth > 0) else { return }
+        let size = window.visible ? (window.width, window.height) : defaultSize
+        let width: Int
+        if state.sideBySideListsEnabled {
+            width = Self.twoListsWidth(from: size.0)
+            userDefaults.set(size.0, forKey: DefaultsKey.oneListWidth)
+        } else {
+            width = oneListWidth
+            userDefaults.set(0, forKey: DefaultsKey.oneListWidth)
+        }
+        guard width != size.0 else { return }
+        guard window.visible else { return window.setDefaultSize(width: width, height: size.1) }
+        placeAgain { [weak self] in self?.window.setDefaultSize(width: width, height: size.1) }
+    }
+
+    private var defaultSize: (Int, Int) {
+        let pointer = UnsafeMutableRawPointer(window.widgetPointer).assumingMemoryBound(to: CAdwaita.GtkWindow.self)
+        var (width, height): (CInt, CInt) = (0, 0)
+        gtk_window_get_default_size(pointer, &width, &height)
+        return (Int(width), Int(height))
+    }
+
+    /// Wide enough already, it stays.
+    static func twoListsWidth(from width: Int) -> Int { width >= 640 ? width : max(2 * width + 1, 600) }
+
+    /// Only the window has a size for its text, as on the Mac.
+    private func changeTextSize(_ change: (AppState) -> Void) {
+        if !isPanel { change(state) }
     }
 
     // MARK: - Showing
@@ -263,9 +299,11 @@ final class MainWindow {
             return
         }
         pages.visibleChildName = "tasks"
+        if isPanel { fitTwoLists() }
         panes.layOut()
         showStatus()
-        panes.setTextScale(Self.textScaleClass(WindowTextScale.snapped(state.windowTextScale)))
+        let scale = isPanel ? WindowTextScale.defaultScale : state.windowTextScale
+        panes.setTextScale(Self.textScaleClass(WindowTextScale.snapped(scale)))
     }
 
     /// The steps of the text size, as style classes.
@@ -338,10 +376,6 @@ final class MainWindow {
         if state.isSignedIn { panes.uncovered.startNewTask() }
     }
 
-    func presentSettings(token: String?) {
-        present(token: token)
-        openSettings()
-    }
 
     /// A clicked reminder: its list, and the task open.
     func openReminder(_ identifier: String) {
@@ -361,50 +395,63 @@ final class MainWindow {
 
     // MARK: - Menu
 
-    /// The end of every list's menu: what is not about the list.
-    func addItems(for list: ListPaneView, to menu: MenuPopover, from button: Widget) {
-        panes.addItems(for: list, to: menu, from: button)
-        menu.separator()
-        if isPanel {
-            menu.item("Two Lists", isChecked: state.sideBySideListsEnabled, isEnabled: hasRoomForTwoLists) { [weak self] in
-                self?.toggleTwoLists()
-            }
-        }
-        menu.item(
-            "Bigger Text (\(WindowTextScale.percentLabel(state.windowTextScale)))", isEnabled: state.canIncreaseWindowTextSize
-        ) { [state] in state.increaseWindowTextSize() }
-        menu.item("Smaller Text", isEnabled: state.canDecreaseWindowTextSize) { [state] in state.decreaseWindowTextSize() }
-        if !state.isWindowTextSizeDefault {
-            menu.item("Normal Text Size") { [state] in state.resetWindowTextSize() }
-        }
-        menu.separator()
-        if isPanel {
+    /// What is about the window or panel, in every list's menu.
+    func addWindowItems(for list: ListPaneView, to menu: MenuPopover) {
+        guard !isPanel else {
             menu.item("Open in Window") { [desktop] in desktop.open(nil) }
-        } else if onTop?.isPossible ?? false {
-            menu.item("Keep on Top", isChecked: state.windowKeepsOnTop) { [state] in state.windowKeepsOnTop.toggle() }
+            return
         }
-        menu.item("Accounts…") { [weak self] in self?.openAccounts() }
-        menu.item("Settings…") { [weak self] in self?.openSettings() }
-        menu.item("Keyboard Shortcuts…") { [weak self] in self?.openShortcuts() }
-        menu.item("Quit") { [weak self] in self?.quitApp() }
+        let canStay = onTop?.isPossible ?? false
+        menu.item(
+            "Keep on Top", isChecked: canStay && state.windowKeepsOnTop, isEnabled: canStay,
+            note: canStay ? nil : "This needs TaskMenu's add-on for GNOME"
+        ) { [state] in state.windowKeepsOnTop.toggle() }
+        addTextSizeItem(to: menu)
+        panes.addItems(for: list, to: menu)
     }
 
-    private func openAccounts() {
-        guard accounts == nil else { return }
-        let dialog = AccountsDialog(state: state)
-        accounts = dialog
-        dialog.present(over: window) { [weak self] in self?.accounts = nil }
+    func addTextSizeItem(to menu: MenuPopover) {
+        menu.submenu("Text Size") { [state] submenu in
+            submenu.item("Bigger", isEnabled: state.canIncreaseWindowTextSize, keys: "<Control>plus") {
+                state.increaseWindowTextSize()
+            }
+            submenu.item("Smaller", isEnabled: state.canDecreaseWindowTextSize, keys: "<Control>minus") {
+                state.decreaseWindowTextSize()
+            }
+            submenu.item("Default Size", isEnabled: !state.isWindowTextSizeDefault, keys: "<Control>0") {
+                state.resetWindowTextSize()
+            }
+            submenu.separator()
+            submenu.item("Now \(WindowTextScale.percentLabel(state.windowTextScale))", isEnabled: false) {}
+        }
     }
 
-    private func openSettings() {
-        guard settings == nil else { return }
-        let dialog = SettingsDialog(state: state, desktop: desktop, shortcut: shortcut)
-        settings = dialog
-        dialog.present(over: window) { [weak self] in self?.settings = nil }
+    func addLastItems(to menu: MenuPopover) {
+        menu.item(state.isDemoMode ? "Exit demo" : "Sign out") { [weak self] in
+            guard let self else { return }
+            if state.isDemoMode { return state.exitDemoMode() }
+            Task { await SignOutQuestion.ask(self.state, disconnecting: false, over: self.window) }
+        }
+        menu.item("Quit", keys: "<Control>q") { [weak self] in self?.quitApp() }
     }
 
-    private func openShortcuts() {
-        ShortcutsDialog.present(windowKeys: Self.shortcuts.map { ($0.keys[0], $0.title) }, over: window)
+    /// The panel closes for them, as on the Mac.
+    func openSettings(token: String? = nil) {
+        guard !isPanel else {
+            close()
+            return desktop.openSettings(nil)
+        }
+        if let settings { return settings.window.present(token: token) }
+        guard state.isSignedIn else { return present(token: token) }
+        let settings = SettingsWindow(application: application, state: state, desktop: desktop, shortcut: shortcut) { [weak self] in
+            self?.openShortcuts(over: $0)
+        }
+        self.settings = settings
+        settings.present(over: window.visible ? window : nil, token: token) { [weak self] in self?.settings = nil }
+    }
+
+    private func openShortcuts(over parent: Widget) {
+        ShortcutsDialog.present(windowKeys: Self.shortcuts.map { ($0.keys[0], $0.title) }, over: parent)
     }
 
     // MARK: - Sync
@@ -473,5 +520,16 @@ final class MainWindow {
         guard !window.isMaximized else { return }
         userDefaults.set(window.width, forKey: isPanel ? DefaultsKey.panelWidth : DefaultsKey.width)
         userDefaults.set(window.height, forKey: isPanel ? DefaultsKey.panelHeight : DefaultsKey.height)
+    }
+}
+
+extension ApplicationWindow {
+    /// With the desktop's leave to come to the front, if it gave one.
+    func present(token: String?) {
+        if let token, !token.isEmpty {
+            let pointer = UnsafeMutableRawPointer(widgetPointer).assumingMemoryBound(to: CAdwaita.GtkWindow.self)
+            gtk_window_set_startup_id(pointer, token)
+        }
+        present()
     }
 }
