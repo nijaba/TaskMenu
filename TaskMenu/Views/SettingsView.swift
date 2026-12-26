@@ -336,15 +336,17 @@ private final class SettingsViewController: NSViewController {
 
         // No update loop to toggle in Mac App Store builds.
         #if !APP_STORE_BUILD
-        rows.append(
-            switchRow(
-                title: "Automatically check for updates",
-                isOn: appState.automaticUpdateChecksEnabled,
-                onChange: { [appState] isOn in
-                    appState.automaticUpdateChecksEnabled = isOn
-                }
+        if appState.canSignIn {
+            rows.append(
+                switchRow(
+                    title: "Automatically check for updates",
+                    isOn: appState.automaticUpdateChecksEnabled,
+                    onChange: { [appState] isOn in
+                        appState.automaticUpdateChecksEnabled = isOn
+                    }
+                )
             )
-        )
+        }
         #endif
 
         rows.append(settingsTransferRow())

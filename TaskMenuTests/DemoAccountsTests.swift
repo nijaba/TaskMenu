@@ -77,6 +77,10 @@ final class DemoAccountsTests: XCTestCase {
 
         await enterDemo(state)
         XCTAssertEqual(state.savedViews.map(\.name), ["This Week"])
+        await state.selectList("demo-today")
+        XCTAssertNil(defaults.string(forKey: Constants.UserDefaults.primarySelectedListIdKey))
+        await state.selectView(DemoAccounts.view.id)
+        XCTAssertNil(defaults.string(forKey: Constants.UserDefaults.primarySelectedListIdKey))
         state.setAccountShortName("Changed", for: DemoAccounts.workID)
         state.deleteView(DemoAccounts.view.id)
         state.setDefaultAccount(DemoAccounts.workID)
@@ -104,6 +108,18 @@ final class DemoAccountsTests: XCTestCase {
 
         XCTAssertTrue(state.tasks.contains { $0.title == "Written offline" })
         XCTAssertEqual(state.unsyncedChangeCount, 0)
+    }
+
+    func testGoingOfflineAloneLeavesTheTourAsItIs() async throws {
+        let state = makeState(defaults: try makeDefaults())
+        await enterDemo(state)
+        let titles = state.tasks.map(\.title)
+
+        await state.setDemoOffline(true)
+        await state.setDemoOffline(false)
+        await state.refreshTasks()
+
+        XCTAssertEqual(state.tasks.map(\.title), titles)
     }
 
     /// The tour's task, renamed offline, was renamed elsewhere too.

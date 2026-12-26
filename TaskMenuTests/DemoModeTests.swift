@@ -224,7 +224,7 @@ final class DemoModeTests: XCTestCase {
         guard var invoice = state.tasks.first(where: { $0.id == "today-invoice" }) else {
             return XCTFail("The demo Today list has an invoice task")
         }
-        invoice.title = "Send the March invoice to accounting"
+        invoice.title = "Send the invoice to accounting"
         await state.updateTask(invoice)
 
         XCTAssertEqual(openRootIDs(in: state).first, "today-invoice")
