@@ -8,6 +8,7 @@ Entry point for coding agents working on TaskMenu. Keep this file short and repo
 - Swift 6, AppKit UI, macOS 14.4+, `@Observable`, strict concurrency.
 - XcodeGen build graph targeting Xcode 26.4 project settings: edit `project.yml`, then regenerate `TaskMenu.xcodeproj`.
 - Targets: `TaskMenu`, `TaskMenuWidget` and `TaskMenuTests` (Mac); `TaskMenuiOS`, `TaskMenuiOSWidget` and `TaskMenuiOSTests` (iOS). Both widget targets compile the `TaskMenuWidget` folder. The iOS targets list each shared file by path in `project.yml`: a new file the iOS app needs has to be added there too, and a shared file must not import AppKit outside `#if os(macOS)`.
+- Ubuntu app: built by the root `Package.swift` (not by Xcode) from the same shared files plus `TaskMenuUbuntu/`. A new shared file has to be added to its file list too, and a shared file must keep building on Linux: guard Apple-only code with `#if canImport(…)` or `#if os(…)`.
 - Configurations: `Debug`, `Release` (direct-download DMG), and `AppStore`. Only `AppStore` defines `APP_STORE_BUILD`, which compiles out the GitHub update checker and the donation link for App Review guidelines 2.4.5(vii) and 3.1.1. Changes near either feature must keep both variants building; see `docs/RELEASING.md`.
 - App shape: no Dock icon and no main app window; UI is presented from an AppKit status item popover.
 - External surface area: Google OAuth 2.0 with PKCE, Google Tasks REST API, Keychain token storage, UserNotifications for due-date reminders, GitHub release update checks, MetricKit payload persistence.
@@ -21,6 +22,7 @@ Entry point for coding agents working on TaskMenu. Keep this file short and repo
 - `TaskMenu/Utilities/README.md` - constants, OAuth config values, and date formatting expectations.
 - `TaskMenu/Resources/README.md` - Info.plist, entitlements, URL schemes, app icons, and generated asset notes.
 - `TaskMenuTests/README.md` - unit-test map, test doubles, and focused test selection.
+- `TaskMenuUbuntu/README.md` - the Ubuntu app: building, installing, window, stand-ins for Apple frameworks.
 - `TaskMenuiOS/README.md` - the iPhone and iPad app: screens, launch, testing switches.
 - `TaskMenuiOSTests/README.md` - iOS tests and which Mac tests also run on iOS.
 - `AppStorePreviews/README.md` - generated marketing/App Store preview assets.

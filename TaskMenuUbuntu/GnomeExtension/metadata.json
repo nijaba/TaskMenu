@@ -1,0 +1,7 @@
+{
+    "uuid": "taskmenu-panel@nijaba.dev",
+    "name": "TaskMenu Panel",
+    "description": "Opens TaskMenu's tasks under its icon in the top bar. Without it TaskMenu shows a plain icon with a menu.",
+    "url": "https://github.com/nijaba/TaskMenu",
+    "shell-version": ["46", "47", "48", "49", "50", "51"]
+}

@@ -1,4 +1,8 @@
+#if canImport(CoreGraphics)
 import CoreGraphics
+#else
+import Foundation
+#endif
 
 /// Layout of the resizable window, chosen from its content size. The
 /// popover is always `.compact`.

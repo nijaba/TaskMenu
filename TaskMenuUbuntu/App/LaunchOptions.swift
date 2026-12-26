@@ -1,0 +1,65 @@
+import Foundation
+
+/// The testing switches, a subset of the Mac's and the iPhone's.
+struct LaunchOptions: Equatable {
+    struct Size: Equatable { var width: Int, height: Int }
+
+    var isTesting = false
+    var isDemo = false
+    var isSignedOut = false
+    var isOffline = false
+    var hasConflict = false
+    var hasTwoAccounts = false
+    /// A saved view over both accounts, opened at the start.
+    var showsView = false
+    /// Settings shared by "another device", and with it a view that clashes.
+    var syncsSettings = false
+    var hasViewClash = false
+    var asksAboutSync = false
+    var showsTwoLists = false
+    /// `column` or `lists`, as in the Mac's testing window.
+    var panes: String?
+    /// Real notifications for the seeded lists.
+    var hasReminders = false
+    /// A newer version to offer.
+    var hasUpdate = false
+    /// Started at login: no window until it is asked for.
+    var isInBackground = false
+    /// Started by the desktop's scheduler: shows the reminders due, and ends.
+    var onlyReminds = false
+    var listID: String?
+    /// The window's content size, for screenshots.
+    var size: Size?
+    /// What GTK gets: the program, and the link that opened it.
+    var applicationArguments: [String] = []
+
+    init(arguments: [String]) {
+        applicationArguments = Array(arguments.prefix(1))
+        var rest = arguments.dropFirst()
+        while let argument = rest.popFirst() {
+            switch argument {
+            case "--testing-window": isTesting = true
+            case "--demo": isDemo = true
+            case "--signed-out": isSignedOut = true
+            case "--offline": isOffline = true
+            case "--conflict": hasConflict = true
+            case "--accounts": hasTwoAccounts = rest.popFirst() == "2"
+            case "--view": (showsView, hasTwoAccounts) = (true, true)
+            case "--settings-sync": (syncsSettings, hasTwoAccounts) = (true, true)
+            case "--view-clash": hasViewClash = true
+            case "--sync-question": (asksAboutSync, hasTwoAccounts) = (true, true)
+            case "--two-lists": showsTwoLists = true
+            case "--panes": panes = rest.popFirst()
+            case "--reminders": hasReminders = true
+            case "--update": hasUpdate = true
+            case "--background": isInBackground = true
+            case "--remind": onlyReminds = true
+            case "--list": listID = rest.popFirst()
+            case "--size":
+                let sides = (rest.popFirst() ?? "").split(separator: "x").compactMap { Int($0) }
+                if sides.count == 2 { size = Size(width: sides[0], height: sides[1]) }
+            default: applicationArguments.append(argument)
+            }
+        }
+    }
+}

@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 enum APIError: Error, Sendable {
     case unauthorized
@@ -262,7 +265,9 @@ extension URLSession {
     static let googleAPI: URLSession = {
         let configuration = URLSessionConfiguration.default
         configuration.timeoutIntervalForRequest = 15
+        #if !os(Linux)
         configuration.waitsForConnectivity = false
+        #endif
         return URLSession(configuration: configuration)
     }()
 }
