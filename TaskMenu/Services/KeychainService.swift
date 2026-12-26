@@ -160,6 +160,26 @@ struct KeychainService: KeychainServiceProtocol, Sendable {
         return "\(service)#\(accessGroup)"
     }
 
+    #if os(Linux)
+    // Ubuntu keeps them in the desktop's password store (`SecretStore`).
+    // Everything stored here is text.
+    private func addItem(key: String, data: Data, useDataProtection: Bool) throws {
+        guard let text = String(data: data, encoding: .utf8) else { throw KeychainError.unexpectedData }
+        let status = SecretStore.save(service: service, key: key, text: text)
+        guard status == errSecSuccess else { throw KeychainError.saveFailed(status) }
+    }
+
+    private func copyItem(key: String, useDataProtection: Bool) throws -> Data? {
+        let (status, text) = SecretStore.read(service: service, key: key)
+        if status == errSecItemNotFound { return nil }
+        guard status == errSecSuccess else { throw KeychainError.readFailed(status) }
+        return text.map { Data($0.utf8) }
+    }
+
+    private func deleteItem(key: String, useDataProtection: Bool) -> OSStatus {
+        SecretStore.delete(service: service, key: key)
+    }
+    #else
     // The released pre-widget app lacked an application-identifier entitlement
     // and saved to the login keychain. Keep that migration source disjoint
     // from all shared data-protection items, including on subsequent launches.
@@ -214,4 +234,5 @@ struct KeychainService: KeychainServiceProtocol, Sendable {
     private func deleteItem(key: String, useDataProtection: Bool) -> OSStatus {
         SecItemDelete(baseQuery(key: key, useDataProtection: useDataProtection) as CFDictionary)
     }
+    #endif
 }

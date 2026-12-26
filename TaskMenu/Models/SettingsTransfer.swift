@@ -1,4 +1,7 @@
 import Foundation
+#if os(Linux)
+import CoreFoundation
+#endif
 
 // Settings export and import: the JSON format (the plain text one is in
 // `SettingsText.swift`), parsing and validation, the "Will change / Skipped"
@@ -727,7 +730,7 @@ enum SettingsTransfer {
 
     /// A JSON `true`/`false` only; numbers are not booleans here.
     private static func boolean(_ value: Any) -> Bool? {
-        guard let number = value as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() else { return nil }
+        guard let number = value as? NSNumber, isJSONBoolean(number) else { return nil }
         return number.boolValue
     }
 
@@ -753,14 +756,14 @@ enum SettingsTransfer {
 
     /// A finite JSON number (not a boolean).
     private static func number(_ value: Any) -> Double? {
-        guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
+        guard let number = value as? NSNumber, !isJSONBoolean(number) else { return nil }
         let double = number.doubleValue
         return double.isFinite ? double : nil
     }
 
     /// A whole JSON number (not a boolean).
     private static func integer(_ value: Any?) -> Int? {
-        guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
+        guard let number = value as? NSNumber, !isJSONBoolean(number) else { return nil }
         let double = number.doubleValue
         guard double.rounded() == double, abs(double) < Double(Int32.max) else { return nil }
         return Int(double)
@@ -789,4 +792,12 @@ enum SettingsTransfer {
         if value is [String: Any] { return "an object" }
         return "this value"
     }
+}
+
+private func isJSONBoolean(_ number: NSNumber) -> Bool {
+    #if os(Linux)
+    CFGetTypeID(unsafeBitCast(number, to: CFTypeRef.self)) == CFBooleanGetTypeID()
+    #else
+    CFGetTypeID(number) == CFBooleanGetTypeID()
+    #endif
 }

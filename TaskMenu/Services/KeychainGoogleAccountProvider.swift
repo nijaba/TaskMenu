@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 /// `GoogleAccountProviding` backed by the per-account Keychain items and
 /// the account index (`GoogleAccountKeychain`).

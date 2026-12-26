@@ -1,12 +1,20 @@
 #if os(macOS)
 import AppKit
-#else
+#elseif os(iOS)
 import UIKit
 #endif
 import AuthenticationServices
 import CryptoKit
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+import Security
+#if os(Linux)
+import os
+#else
 import os.log
+#endif
 
 private let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "TaskMenu", category: "Auth")
 
@@ -738,6 +746,8 @@ private final class AuthenticationPresentationContextProvider: NSObject, ASWebAu
         fallbackWindow = window
         return window
     }
+    #elseif os(Linux)
+    func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor { ASPresentationAnchor() }
     #else
     func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
         // The set is unordered: with two iPad windows, take the active one.

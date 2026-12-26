@@ -1839,8 +1839,8 @@ final class AppState {
 
         // Its unsynced changes and saved tasks go with it (Settings warned).
         let leaving = accountSessions[index]
-        pendingEdits = PendingEditQueue(edits: pendingEdits.edits.filter { session(for: $0) !== leaving })
-        pendingEditConflicts.removeAll { session(for: $0.edit) === leaving }
+        pendingEdits = PendingEditQueue(edits: pendingEdits.edits.filter { self.session(for: $0) !== leaving })
+        pendingEditConflicts.removeAll { self.session(for: $0.edit) === leaving }
         pendingEditStore.clear(accountID: accountID)
         taskCacheStore.clear(accountID: accountID)
         let widgetCompletionIDs = Set(
