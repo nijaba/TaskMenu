@@ -281,7 +281,7 @@ final class ListPaneView {
 
         count.text = "\(rows.active.count { !hold.task($0.task).isCompleted })"
         // Two lists side by side leave the names little room.
-        count.visible = !isFiltering && !(showsControls && state.sideBySideListsEnabled)
+        count.visible = !window.isNarrow && !isFiltering && !(showsControls && state.sideBySideListsEnabled)
         searchCount.visible = isFiltering
         searchCount.text = searchResultCountText(state.searchMatchCount(in: pane))
         let missing = isCramped ? nil : state.viewResolution(in: pane)?.note

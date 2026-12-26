@@ -67,6 +67,8 @@ final class MainWindow {
     private(set) var tier: TaskLayoutTier = .compact
     /// Too small for more than the list's name and its tasks.
     private(set) var isCramped = false
+    /// Too narrow for the number of tasks beside the list's name.
+    private(set) var isNarrow = false
     private var layout = Layout()
     private var shownTextScale: String?
     var showsCompleted: Bool {
@@ -278,11 +280,13 @@ final class MainWindow {
         // The panel shows dates and notes at any size, like the Mac's.
         if isPanel, tier.isTiny { tier = .compact }
         let isCramped = width < 300 || height < 260
-        guard tier != self.tier || isCramped != self.isCramped else { return }
+        let isNarrow = width < 200
+        guard tier != self.tier || isCramped != self.isCramped || isNarrow != self.isNarrow else { return }
         // Not inside GTK's layout pass.
         Task { @MainActor in
             self.tier = tier
             self.isCramped = isCramped
+            self.isNarrow = isNarrow
             self.show()
             self.showLists()
         }
