@@ -156,6 +156,6 @@ final class TaskEditorView {
 
 extension Questions {
     static func confirmDelete(title: String, over parent: Widget) async -> Bool {
-        await confirm("Delete “\(title)”?", detail: "Its subtasks go with it. This can't be undone.", button: "Delete", over: parent)
+        await confirm("Delete “\(title)”?", detail: "Any subtasks go with it. This can't be undone.", button: "Delete", over: parent)
     }
 }

@@ -55,14 +55,31 @@ final class DateButton {
         if let year = shown.year, let month = shown.month, let day = shown.day {
             _ = calendar.setDate(year: year, month: month, day: day)
         }
-        calendar.onDaySelected { [weak calendar] in
-            guard let calendar else { return }
-            let day = DateComponents(year: calendar.year, month: calendar.month, day: calendar.day)
-            pick(Foundation.Calendar.current.date(from: day))
+        let shownDate: @MainActor () -> Date? = { [weak calendar] in
+            guard let calendar else { return nil }
+            return Foundation.Calendar.current.date(
+                from: DateComponents(year: calendar.year, month: calendar.month, day: calendar.day)
+            )
         }
+        calendar.onDaySelected { pick(shownDate()) }
+        // A click on the day that is already marked tells nothing, so after a
+        // change of month that day has a button.
+        let use = Button(label: "").cssClass(.flat)
+        use.onClicked { pick(shownDate()) }
+        let offerShownDate: @MainActor () -> Void = { [weak self, weak use] in
+            guard let use, let shown = shownDate() else { return }
+            use.label = "Use \(DateFormatting.relativeString(from: shown))"
+            use.visible = self?.date.map { !Foundation.Calendar.current.isDate($0, inSameDayAs: shown) } ?? true
+        }
+        calendar.onNextMonth(offerShownDate)
+        calendar.onPrevMonth(offerShownDate)
+        calendar.onNextYear(offerShownDate)
+        calendar.onPrevYear(offerShownDate)
+        offerShownDate()
         box.append(calendar)
+        box.append(use)
         if date != nil {
-            let none = Button(label: "No \(name)").cssClass(.flat)
+            let none = Button(label: "No Date").cssClass(.flat)
             none.onClicked { pick(nil) }
             box.append(none)
         }

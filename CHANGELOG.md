@@ -7,6 +7,7 @@
 ## Unreleased
 
 ### Added
+- **Ubuntu app, first version (source builds only so far).** A small resizable window for Ubuntu 24.04 and later: sign in with Google through your browser, use several accounts, switch lists, and add, tick, edit, search, sort, move and delete tasks and subtasks, with scheduled dates and deadlines. Changes made offline wait and are sent when Google is back. Sign-ins are kept in the desktop's password store. It shares its models and services with the Mac app, which works as before.
 - **Pick up where you were on iPhone.** TaskMenu opens on the list or saved view you last had on screen, or on the lists if that is where you left. iPad already did this. A widget or a reminder still opens its own list or task.
 - **Extra Large widget.** On iPad and Mac, the wide Extra Large size shows one list or saved view in two columns, or two of them side by side: Edit Widget › Second List (Extra Large), which an iPhone does not have. With iOS 27 and macOS 27, iPhone and Mac also have a tall one with a single long list.
 - **Two lists side by side on iPad.** “…” › Show Two Lists. Tap a title to pick its list or saved view; each side has its own search, sort and “+”, and a task opens over its own list. Drag the line between them to resize both. A narrower window shows the first list until there is room again. ⌃⌥← and ⌃⌥→ move the keyboard to the other list.

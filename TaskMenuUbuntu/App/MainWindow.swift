@@ -1,5 +1,6 @@
 import Adwaita
 import Foundation
+import Security
 
 /// The one window: the sign-in page, or a list's tasks. In a small window the
 /// rows are one line each, and below that the fields around them go too.
@@ -258,6 +259,11 @@ final class MainWindow {
             statusText.removeCSSClass(.error)
             statusButton.visible = line.action != nil
             statusButton.label = line.action == .cancelSignOut ? "Cancel" : "Review"
+        } else if let failure = SecretStore.saveFailure {
+            statusText.text = "Sign-in not saved: the password store refused"
+            statusText.tooltipText = "\(failure)\nYou will have to sign in again next time."
+            statusText.removeCSSClass(.error)
+            statusButton.visible = false
         } else {
             statusLine.visible = false
             return

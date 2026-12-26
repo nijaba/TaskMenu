@@ -35,6 +35,7 @@ enum Questions {
         entry.text = initial
         entry.activatesDefault = true
         dialog.extraChild = entry
+        dialog.focusWidget = entry
         dialog.addResponse(cancel, label: "Cancel")
         dialog.addResponse("ok", label: button, appearance: .suggested)
         dialog.defaultResponse = "ok"

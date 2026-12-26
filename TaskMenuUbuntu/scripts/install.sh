@@ -24,6 +24,12 @@ else
     config=${1:-$root/Config.xcconfig}
 fi
 
+packages="libadwaita-1-0 libgtksourceview-5-0 libsecret-1-0 libcurl4 libxml2"
+if ldd "$program" | grep "not found" >&2; then
+    echo "Some libraries are missing. Run: sudo apt install $packages" >&2
+    exit 1
+fi
+
 scheme=
 if [ -f "$config" ]; then
     scheme=$(sed -nE 's/^GOOGLE_REDIRECT_SCHEME *= *([A-Za-z0-9.+-]+).*/\1/p' "$config" | head -1)
@@ -39,13 +45,17 @@ for size in 16 32 64 128 256 512; do
     install -Dm644 "$icons/AppIcon_$size.png" "$prefix/share/icons/hicolor/${size}x$size/apps/$id.png"
 done
 
+# Quoted only when it has to be: xdg-open does not understand quotes here.
+exec=$prefix/bin/taskmenu
+case $exec in *[!A-Za-z0-9/._+-]*) exec="\"$exec\"" ;; esac
+
 mkdir -p "$prefix/share/applications"
 cat > "$prefix/share/applications/$id.desktop" <<EOF
 [Desktop Entry]
 Type=Application
 Name=TaskMenu
 Comment=Google Tasks in a small window
-Exec="$prefix/bin/taskmenu" %u
+Exec=$exec %u
 Icon=$id
 Terminal=false
 Categories=GNOME;GTK;Office;ProjectManagement;
