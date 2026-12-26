@@ -16,6 +16,7 @@ final class TaskRowsTests: XCTestCase {
             switch $0 {
             case .task(let entry): entry.task.id
             case let .completedSubtasks(parentID, count, isOpen): "\(parentID):\(count)\(isOpen ? " open" : "")"
+            case .newSubtask(let parentID): "\(parentID)+"
             }
         }
     }
@@ -44,6 +45,59 @@ final class TaskRowsTests: XCTestCase {
         XCTAssertEqual(
             names(ListRow.rows(entries, folded: [], open: [], isSearching: true)), ["a", "a1", "a2", "a3", "b", "b1", "c"]
         )
+    }
+
+    func testTheFieldForSubtasksIsRightUnderItsTask() {
+        XCTAssertEqual(
+            names(ListRow.rows(entries, folded: ["a"], open: [], isSearching: false, addingUnder: "b")), ["a", "b", "b+", "b:1", "c"]
+        )
+    }
+
+    // MARK: - Dropping
+
+    /// Rows: 0 a, 1 a1, 2 a:2, 3 b, 4 b:1, 5 c.
+    private func destination(
+        _ drop: TaskRowDrop, of id: String, hasSubtasks: Bool = false, folded: Set<String> = [],
+        reversed: Bool = false, listIDs: [String: String]? = nil
+    ) -> TaskMoveDestination? {
+        drop.destination(
+            of: entries.first { $0.task.id == id }!.task,
+            in: ListRow.rows(entries, folded: folded, open: [], isSearching: false), entries: entries,
+            hasSubtasks: hasSubtasks, reversed: reversed, listIDs: listIDs
+        )
+    }
+
+    func testATaskDroppedOnAnotherBecomesItsLastSubtask() {
+        XCTAssertEqual(destination(.onto(row: 0), of: "c"), .init(parentID: "a", previousTaskID: "a1"))
+        XCTAssertEqual(destination(.onto(row: 0), of: "c", folded: ["a"]), .init(parentID: "a", previousTaskID: "a1"))
+        XCTAssertEqual(destination(.onto(row: 5), of: "a1"), .init(parentID: "c", previousTaskID: nil))
+    }
+
+    func testOneLevelOfSubtasksOnly() {
+        XCTAssertNil(destination(.onto(row: 1), of: "c"), "on a subtask")
+        XCTAssertNil(destination(.onto(row: 2), of: "c"), "on the line over completed ones")
+        XCTAssertNil(destination(.onto(row: 5), of: "a", hasSubtasks: true), "with subtasks of its own")
+        XCTAssertNil(destination(.onto(row: 5), of: "c"), "on itself")
+    }
+
+    func testATaskDroppedAmongSubtasksJoinsThem() {
+        XCTAssertEqual(destination(.above(row: 1), of: "c"), .init(parentID: "a", previousTaskID: nil))
+        XCTAssertEqual(destination(.above(row: 2), of: "c"), .init(parentID: "a", previousTaskID: "a1"))
+        // One with subtasks stays a task of its own.
+        XCTAssertEqual(destination(.above(row: 1), of: "b", hasSubtasks: true), .init(parentID: nil, previousTaskID: "a"))
+    }
+
+    func testBetweenTasksItKeepsItsLevel() {
+        XCTAssertEqual(destination(.above(row: 0), of: "c"), .init(parentID: nil, previousTaskID: nil))
+        XCTAssertEqual(destination(.above(row: 3), of: "c"), .init(parentID: nil, previousTaskID: "a"))
+        XCTAssertEqual(destination(.above(row: 3), of: "c", reversed: true), .init(parentID: nil, previousTaskID: "b"))
+        XCTAssertEqual(destination(.above(row: 6), of: "a1"), .init(parentID: "c", previousTaskID: nil))
+    }
+
+    func testInAViewOnlyUnderATaskOfTheSameList() {
+        let listIDs = ["a": "one", "a1": "one", "b": "two", "c": "two"]
+        XCTAssertNil(destination(.onto(row: 0), of: "c", listIDs: listIDs))
+        XCTAssertEqual(destination(.onto(row: 3), of: "c", listIDs: listIDs), .init(parentID: "b", previousTaskID: nil))
     }
 
     // MARK: - Holding

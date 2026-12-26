@@ -58,10 +58,12 @@ private final class Session {
             .task-list { background: transparent; }
             .task-list row { border-radius: 6px; min-height: 0; padding: 0; }
             .fold { min-width: 14px; min-height: 14px; padding: 2px; }
+            \(SlidingRow.styles)
             \(TaskRowWidget.styles)
             .task-list row:selected { background: alpha(@accent_bg_color, 0.22); color: inherit; }
             row.drop-above { box-shadow: inset 0 2px @accent_bg_color; }
             row.drop-below { box-shadow: inset 0 -2px @accent_bg_color; }
+            .task-list row.drop-onto { background: alpha(@accent_bg_color, 0.22); box-shadow: inset 0 0 0 2px @accent_bg_color; }
             .tasks:drop(active) { box-shadow: none; }
             .drop-list { background: alpha(@accent_bg_color, 0.12); }
             .menu-item { font-weight: normal; padding: 4px 8px; min-height: 22px; }
