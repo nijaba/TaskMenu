@@ -21,11 +21,13 @@ enum NotesMarkup {
 
     private static let styleKey = NSAttributedString.Key("taskmenu.style")
     private static let linkKey = NSAttributedString.Key("taskmenu.link")
+    /// The app that opens a link, for an app link.
+    private static let appKey = NSAttributedString.Key("taskmenu.app")
 
-    /// `text` as typed, its web and email addresses as links.
-    static func linked(_ text: String) -> String {
+    /// `text` as typed, its web, email and app addresses as links.
+    static func linked(_ text: String, appResolver: TaskAppLinkResolver = .desktop) -> String {
         let output = NSMutableAttributedString(string: text)
-        linkAddresses(in: output)
+        linkAddresses(in: output, appResolver: appResolver)
         return markup(of: output)
     }
 
@@ -99,13 +101,17 @@ enum NotesMarkup {
     }
 
     /// Addresses typed as they are, outside links that are there already.
-    private static func linkAddresses(in output: NSMutableAttributedString) {
-        for link in taskTextLinks(in: output.string) {
+    private static func linkAddresses(
+        in output: NSMutableAttributedString, appResolver: TaskAppLinkResolver = .desktop
+    ) {
+        for link in taskTextLinks(in: output.string, appResolver: appResolver) {
             var isLinked = false
             output.enumerateAttribute(linkKey, in: link.range, options: []) { value, _, _ in
                 if value != nil { isLinked = true }
             }
-            if !isLinked { output.addAttribute(linkKey, value: link.url.absoluteString, range: link.range) }
+            guard !isLinked else { continue }
+            output.addAttribute(linkKey, value: link.url.absoluteString, range: link.range)
+            if let app = link.appName { output.addAttribute(appKey, value: app, range: link.range) }
         }
     }
 
@@ -129,7 +135,13 @@ enum NotesMarkup {
             if style.contains(.strikethrough) { run = "<s>\(run)</s>" }
             if style.contains(.italic) { run = "<i>\(run)</i>" }
             if style.contains(.bold) { run = "<b>\(run)</b>" }
-            if let link = attributes[linkKey] as? String { run = "<a href=\"\(PangoMarkup.escape(link))\">\(run)</a>" }
+            if let link = attributes[linkKey] as? String {
+                // The label shows a link's title on hover, itself read as markup.
+                let title = (attributes[appKey] as? String).map {
+                    " title=\"\(PangoMarkup.escape("Open in \(PangoMarkup.escape($0))"))\""
+                }
+                run = "<a href=\"\(PangoMarkup.escape(link))\"\(title ?? "")>\(run)</a>"
+            }
             output += run
         }
         return output

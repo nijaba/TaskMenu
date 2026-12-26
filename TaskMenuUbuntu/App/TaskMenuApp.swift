@@ -62,7 +62,7 @@ private final class Session {
             .task-list { background: transparent; }
             .task-list row { border-radius: 6px; min-height: 0; padding: 0; }
             .fold { min-width: 14px; min-height: 14px; padding: 2px; }
-            .task-check check { min-width: 1.4em; min-height: 1.4em; padding: 0; -gtk-icon-size: 1em; }
+            \(TaskRowWidget.styles)
             .task-list row:selected { background: alpha(@accent_bg_color, 0.22); color: inherit; }
             row.drop-above { box-shadow: inset 0 2px @accent_bg_color; }
             row.drop-below { box-shadow: inset 0 -2px @accent_bg_color; }
@@ -114,6 +114,9 @@ private final class Session {
         desktop.start(panel: taskPanel)
         reminders.onOpen = { [weak window] in window?.openReminder($0) }
         if !options.isTesting || options.hasReminders { Task { await reminders.schedule.run() } }
+        if !options.isTesting || options.hasUpdate {
+            Task { [window = window.window] in await UpdateQuestion.run(state: state, window: window) }
+        }
         state.keepShownTasksFresh { [weak window, weak panel] in
             window?.window.visible ?? false || panel?.window.visible ?? false
         }

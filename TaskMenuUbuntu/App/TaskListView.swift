@@ -15,6 +15,8 @@ final class TaskSectionView {
         let selectionChanged: @MainActor (TaskSectionView) -> Void
         let toggle: @MainActor (_ id: String) -> Void
         let fold: @MainActor (_ id: String) -> Void
+        /// The line over a task's completed subtasks, by its row's ID.
+        let toggleCompleted: @MainActor (_ rowID: String) -> Void
         let menu: @MainActor (_ id: String, Widget, _ x: Int, _ y: Int) -> Void
         /// Keys on the row with the focus. False when it has no use for the key.
         let key: @MainActor (_ id: String, RowKey) -> Bool
@@ -36,8 +38,22 @@ final class TaskSectionView {
 
     let list = ListBox()
     private let actions: Actions
-    private var rows: [String: TaskRowWidget] = [:]
+    private enum Row {
+        case task(TaskRowWidget)
+        case completedSubtasks(CompletedSubtasksRow)
+
+        @MainActor var widget: ListBoxRow {
+            switch self {
+            case .task(let row): row.widget
+            case .completedSubtasks(let row): row.widget
+            }
+        }
+    }
+
+    private var rows: [String: Row] = [:]
+    /// Every row, in order; `taskIDs` leaves out those that are no tasks.
     private(set) var shownIDs: [String] = []
+    private(set) var taskIDs: [String] = []
     private var isUpdating = false
     private var marked: (id: String, style: String)?
 
@@ -57,10 +73,10 @@ final class TaskSectionView {
         }
     }
 
-    func show(_ models: [TaskRowModel], layout: TaskRowLayout, selected: Set<String>) {
+    func show(_ models: [ListRowModel], layout: TaskRowLayout, selected: Set<String>) {
         isUpdating = true
         defer { isUpdating = false }
-        let focused = shownIDs.firstIndex { rows[$0]?.hasFocus == true }
+        let focused = shownIDs.firstIndex { rows[$0]?.widget.containsFocus == true }
         let focusedID = focused.map { shownIDs[$0] }
         var lostFocus = false
 
@@ -72,7 +88,7 @@ final class TaskSectionView {
         }
         shownIDs.removeAll { !kept.contains($0) }
         for (index, model) in models.enumerated() {
-            let row = rows[model.id] ?? makeRow(model.id)
+            let row = rows[model.id] ?? makeRow(for: model)
             rows[model.id] = row
             if index >= shownIDs.count || shownIDs[index] != model.id {
                 if let old = shownIDs.firstIndex(of: model.id) {
@@ -83,8 +99,13 @@ final class TaskSectionView {
                 shownIDs.insert(model.id, at: index)
                 list.insert(row.widget, position: index)
             }
-            row.update(model, layout: layout)
+            switch (row, model) {
+            case let (.task(row), .task(model)): row.update(model, layout: layout)
+            case let (.completedSubtasks(row), .completedSubtasks(_, count, isOpen)): row.update(count: count, isOpen: isOpen)
+            default: break
+            }
         }
+        taskIDs = models.filter(\.isTask).map(\.id)
         list.visible = !models.isEmpty
         list.setMargins(layout.isTiny ? 0 : 6)
         select(selected)
@@ -98,29 +119,36 @@ final class TaskSectionView {
     // MARK: - Selection
 
     var selectedIDs: [String] {
-        shownIDs.filter { rows[$0].map { gtk_list_box_row_is_selected($0.rowPointer) != 0 } ?? false }
+        taskIDs.filter { rows[$0]?.widget.isSelected ?? false }
     }
 
     func select(_ ids: Set<String>) {
         let wasUpdating = isUpdating
         isUpdating = true
         defer { isUpdating = wasUpdating }
-        for id in shownIDs {
-            guard let row = rows[id]?.rowPointer else { continue }
-            let isSelected = gtk_list_box_row_is_selected(row) != 0
+        for id in taskIDs {
+            guard let widget = rows[id]?.widget else { continue }
+            let row = UnsafeMutableRawPointer(widget.widgetPointer).assumingMemoryBound(to: GtkListBoxRow.self)
+            let isSelected = widget.isSelected
             if ids.contains(id), !isSelected { gtk_list_box_select_row(list.opaquePointer, row) }
             if !ids.contains(id), isSelected { gtk_list_box_unselect_row(list.opaquePointer, row) }
         }
     }
 
     func focusFirstRow() -> Bool {
-        guard let first = shownIDs.first else { return false }
+        guard let first = taskIDs.first else { return false }
         return rows[first]?.widget.grabFocus() ?? false
     }
 
     func widget(of id: String) -> Widget? { rows[id]?.widget }
 
     // MARK: - Drops
+
+    /// How many tasks are above a place among the rows.
+    func taskIndex(atRow index: Int) -> Int {
+        let tasks = Set(taskIDs)
+        return shownIDs.prefix(index).count { tasks.contains($0) }
+    }
 
     /// The place among the rows, 0 for above the first, that `y` of this
     /// list points at.
@@ -146,7 +174,16 @@ final class TaskSectionView {
         marked = mark
     }
 
-    private func makeRow(_ id: String) -> TaskRowWidget {
+    private func makeRow(for model: ListRowModel) -> Row {
+        let id = model.id
+        return switch model {
+        case .task: .task(makeTaskRow(id))
+        case .completedSubtasks:
+            .completedSubtasks(CompletedSubtasksRow { [actions] in actions.toggleCompleted(id) })
+        }
+    }
+
+    private func makeTaskRow(_ id: String) -> TaskRowWidget {
         let actions = actions
         let row = TaskRowWidget(
             onClick: { actions.click(id) },

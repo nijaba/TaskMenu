@@ -34,7 +34,7 @@ second process hands the link to the running app. A build run without
 and no password store. It also takes `--demo`, `--signed-out`, `--offline`,
 `--conflict`, `--accounts 2`, `--list <id>`, `--size WxH`, `--two-lists`,
 `--view` (opens a saved view), `--settings-sync`, `--view-clash` (with it),
-`--sync-question` and `--reminders` (real notifications for the seeded tasks).
+`--sync-question`, `--update` (a newer version to offer) and `--reminders` (real notifications for the seeded tasks).
 `--background`, which Start at login uses, starts without a window.
 
 ## Files
@@ -44,22 +44,30 @@ and no password store. It also takes `--demo`, `--signed-out`, `--offline`,
   columns (one or two lists, the open task), the status line and the keys;
   `ListPaneView` is one list with its header, menu, selection, dragging and
   search, over `TaskListView`, `TaskRowWidget` (with `TaskTitleLine`) and `NewTaskField`.
+  `ListRow` says which rows there are, with a `CompletedSubtasksRow` over a
+  task's completed subtasks, and `TaskHold` keeps them still for half a second
+  after a click on a circle.
   `TaskEditorView` edits a task beside the list, or over it in `EditorPages`,
   with `DateButton`,
   `NotesEditor` and `FormattedNotes`; `NotesMarkup` turns links and Markdown
   into Pango markup. `ViewEditorDialog`, `SettingsDialog`,
   `SettingsSyncQuestions`, `ShortcutsDialog`, `AccountsDialog`, `AccountBadge`,
   `SignInPage`, `Questions` and `MenuPopover` do what they say.
+  `SettingsDialog` gets its last parts from `SettingsTransferSection` (settings
+  to and from the clipboard) and `UpdatesSection` (version, updates, links).
+  `AppLinks` asks the desktop which app opens `claude://` and the like.
+  `GnomeAddOn` talks to the add-on below for `TaskPanel`, `WindowOnTop` (Keep on
+  Top) and `DesktopShortcut`.
   `DesktopPresence` has the top bar icon (`TopBarIcon`, over D-Bus) and Start at
   login, `DesktopReminders` the notifications. `Observing` reruns code when
   `AppState` changes.
 - `Core/` - `InstalledConfig` (the values Info.plist holds on the Mac),
   `FileCoordinator` (a lock per file, in the runtime folder), `FoundationGaps`,
   `TaskWidgetChangeSignal`, `ReminderSchedule` (says when a reminder is due,
-  which on Apple's systems the system does), `LoginItem` and
+  which on Apple's systems the system does), `UbuntuSettingsStore` (the settings
+  this app shares as text), `InstalledVersion`, `UbuntuUpdateChecker`, `LoginItem` and
   `SavingUserDefaults` (writes the settings, `~/.config/taskmenu.plist`).
-- `App/TaskPanel.swift` and `GnomeExtension/` - the two halves of the task
-  panel, see below.
+- `GnomeExtension/` - the add-on for GNOME, see below.
 - `Resources/` - the top bar's icon.
 - `Shims/` - modules named like the Apple frameworks the shared files import,
   over the desktop's own libraries (`CLinuxServices`: GLib, GIO, libsecret).
@@ -69,7 +77,7 @@ and no password store. It also takes `--demo`, `--signed-out`, `--offline`,
 - `Tests/` - tests of these stand-ins. `swift test` also runs the shared tests
   listed in `Package.swift`. The password store test needs an unlocked store
   and `TASKMENU_TEST_SECRETS=1`.
-- `scripts/` - `install.sh`, `install-panel.sh` and `package.sh`.
+- `scripts/` - `install.sh`, `install-panel.sh`, `package.sh` and `version.sh`.
 
 ## Desktop
 
@@ -77,15 +85,40 @@ The top bar icon needs a place for such icons: Ubuntu's own AppIndicators
 extension, or KDE. With the icon shown, closing the window leaves the app
 running; without it, closing ends the app. The number beside it counts open
 tasks, or those scheduled for today, in every account (Settings); KDE shows the
-icon alone. Reminders come only while it runs.
+icon alone.
 
-## The task panel (experimental)
+While the app runs it shows the reminders itself. For when it does not,
+`ReminderTimer` keeps a systemd timer of the user's own
+(`dev.nijaba.TaskMenu.reminders`) with the times to come. It starts
+`taskmenu --remind`, which shows what is due, unless the app runs, and ends. A
+click on one starts the app through the D-Bus service that `install.sh` adds.
+A task scheduled on another device while TaskMenu is closed has no reminder
+until TaskMenu runs again.
 
-`scripts/install-panel.sh` installs an add-on for GNOME that opens the tasks
-under the icon in the top bar, as on the Mac; it starts at the next login. On
-Wayland only the desktop can place a window there. The add-on draws the icon
-and places the window, and the panel itself is a second `MainWindow` of the
-app. They talk over D-Bus (`dev.nijaba.TaskMenu.Panel`).
+## Updates
+
+`install.sh` and `package.sh` write the version from `project.yml` and the
+commit to `share/taskmenu/version`. Once a day, unless turned off in Settings,
+the app looks at the releases of github.com/nijaba/TaskMenu and offers the
+newest with a `taskmenu-ubuntu-*` file and a tag such as `v1.8.0`. Without one
+there is nothing to offer.
+
+## The add-on for GNOME (experimental)
+
+`scripts/install-panel.sh` installs an add-on for GNOME, which starts at the
+next login. It does what an app may not do itself on Wayland:
+
+- the task panel: it draws the icon in the top bar and places the panel, a
+  second `MainWindow` of the app, under it. A right click gives Settings and
+  Quit. A click on the dock, the top bar or the empty desktop closes the panel.
+- Keep on Top: the window stays over the others and on every workspace, but
+  behind another app's window that fills the screen, as on the Mac.
+- the shortcut that shows and hides the window from any app. It is the Mac's
+  setting (Command is Super, Option is Alt), stored by the key's place on the
+  keyboard.
+
+They talk over D-Bus (`dev.nijaba.TaskMenu.Panel`, described in
+`extension.js`). An add-on of an earlier version does what it can.
 
 - Without the add-on, or when it is off or fails to show its icon, the app
   shows its usual icon with a menu. When only the placing fails, the panel
@@ -93,10 +126,7 @@ app. They talk over D-Bus (`dev.nijaba.TaskMenu.Panel`).
 - GNOME turns off an add-on whose `metadata.json` does not name its version.
   So each new GNOME, every six months, needs a test and a new number there.
   Tested on 46, 49, 50 and 51.
-- A click on an empty desktop without Ubuntu's desktop icons does not close the
-  panel. A click on a window, the top bar or the icon does, and so does Escape.
 
 ## Not there yet
 
-Splitting panes freely as on the Mac, copying settings as text and a .deb
-package.
+Splitting panes freely as on the Mac and a .deb package.

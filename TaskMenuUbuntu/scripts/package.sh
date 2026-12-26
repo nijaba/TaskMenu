@@ -11,6 +11,7 @@ out=$root/build/$name
 mkdir -p "$out/icons" "$out/panel"
 install -m755 "$bin/taskmenu" "$out/taskmenu"
 strip "$out/taskmenu"
+TaskMenuUbuntu/scripts/version.sh > "$out/version"
 install -m755 TaskMenuUbuntu/scripts/install{,-panel}.sh "$out/"
 cp TaskMenuUbuntu/GnomeExtension/* "$out/panel/"
 cp TaskMenu/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon_{16,32,64,128,256,512}.png "$out/icons/"

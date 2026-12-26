@@ -16,6 +16,7 @@ if [ -x "$here/taskmenu" ]; then
     icons=$here/icons
     symbolic=$here/icons/$id-symbolic.svg
     config=${1:-$here/Config.xcconfig}
+    version=$here/version
 else
     root=$(cd "$here/../.." && pwd)
     cd "$root"
@@ -24,6 +25,9 @@ else
     icons=$root/TaskMenu/Resources/Assets.xcassets/AppIcon.appiconset
     symbolic=$root/TaskMenuUbuntu/Resources/$id-symbolic.svg
     config=${1:-$root/Config.xcconfig}
+    mkdir -p build
+    version=$root/build/version
+    "$here/version.sh" > "$version"
 fi
 
 packages="libadwaita-1-0 libgtksourceview-5-0 libsecret-1-0 libcurl4t64"
@@ -43,6 +47,7 @@ else
 fi
 
 install -Dm755 "$program" "$prefix/bin/taskmenu"
+install -Dm644 "$version" "$prefix/share/taskmenu/version"
 for size in 16 32 64 128 256 512; do
     install -Dm644 "$icons/AppIcon_$size.png" "$prefix/share/icons/hicolor/${size}x$size/apps/$id.png"
 done

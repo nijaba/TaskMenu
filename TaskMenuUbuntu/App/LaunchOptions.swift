@@ -19,6 +19,8 @@ struct LaunchOptions: Equatable {
     var showsTwoLists = false
     /// Real notifications for the seeded lists.
     var hasReminders = false
+    /// A newer version to offer.
+    var hasUpdate = false
     /// Started at login: no window until it is asked for.
     var isInBackground = false
     /// Started by the desktop's scheduler: shows the reminders due, and ends.
@@ -46,6 +48,7 @@ struct LaunchOptions: Equatable {
             case "--sync-question": (asksAboutSync, hasTwoAccounts) = (true, true)
             case "--two-lists": showsTwoLists = true
             case "--reminders": hasReminders = true
+            case "--update": hasUpdate = true
             case "--background": isInBackground = true
             case "--remind": onlyReminds = true
             case "--list": listID = rest.popFirst()
