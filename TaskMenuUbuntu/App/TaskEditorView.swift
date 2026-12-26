@@ -9,7 +9,7 @@ final class TaskEditorView {
     private let editor: TaskEditor
     private let onClose: @MainActor () -> Void
     private let title = Entry()
-    private let notes = TextView()
+    private let notes: NotesEditor
     private let newSubtask = Entry(placeholder: "Add a subtask")
     private lazy var dueDate = DateButton(name: "Scheduled") {}
     private lazy var deadline = DateButton(name: "Deadline") {}
@@ -21,11 +21,13 @@ final class TaskEditorView {
         self.state = state
         self.onClose = onClose
         editor = TaskEditor(task: task, listID: listID)
+        notes = NotesEditor(isFormatting: state.markdownNotesEnabled)
     }
 
     /// In the window where it fits, else in a window of its own.
     func present(over parent: ApplicationWindow, inOwnWindow: Bool) {
         show()
+        notes.openFormatted()
         let content = ToolbarView(content: makeContent(), topBar: HeaderBar(title: "Edit Task"))
         if inOwnWindow {
             let window = Adwaita.Window()
@@ -47,7 +49,7 @@ final class TaskEditorView {
             let dialog = Adwaita.Dialog()
             dialog.title = "Edit Task"
             dialog.contentWidth = 420
-            dialog.contentHeight = 440
+            dialog.contentHeight = 560
             dialog.child = content
             closePresentation = { [weak dialog] in _ = dialog?.close() }
             dialog.onClosed { [weak self] in self?.finish() }
@@ -84,21 +86,11 @@ final class TaskEditorView {
     }
 
     private func makeContent() -> Widget {
-        notes.wrapMode = .wordChar
-        notes.leftMargin = 10
-        notes.rightMargin = 10
-        notes.topMargin = 8
-        notes.bottomMargin = 8
-        // Tab goes on to the next field.
-        notes.acceptsTab = false
-        notes.setAccessibleLabel("Notes")
         title.setAccessibleLabel("Title")
         title.onActivate { [weak self] in self?.close() }
         newSubtask.onActivate { [weak self] in self?.addSubtask() }
         deadline.firstDate = { [weak self] in TaskDetailDeadline.defaultDate(dueDate: self?.dueDate.date) }
 
-        let notesFrame = ScrolledWindow(child: notes).vexpand().cssClass(.card)
-        notesFrame.minContentHeight = 60
         let dates = Box(orientation: .horizontal, spacing: 6)
         dates.appendAll([dueDate.widget, deadline.widget])
 
@@ -115,7 +107,7 @@ final class TaskEditorView {
         buttons.appendAll([delete, done])
 
         let box = Box(orientation: .vertical, spacing: 10).margins(12)
-        box.appendAll([title, notesFrame, dates])
+        box.appendAll([title, notes.widget, dates])
         // Google takes no subtask under a subtask or a completed task.
         if editor.original.parent == nil, !editor.original.isCompleted { box.append(newSubtask) }
         box.append(buttons)
@@ -148,7 +140,7 @@ final class TaskEditorView {
     private func show() {
         // Writing the same text again would move the cursor.
         if title.text != editor.title { title.text = editor.title }
-        if notes.text != editor.notes { notes.text = editor.notes }
+        notes.text = editor.notes
         dueDate.date = editor.dueDate
         deadline.date = editor.deadline
     }

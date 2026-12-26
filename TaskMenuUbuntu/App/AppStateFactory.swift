@@ -16,7 +16,7 @@ enum AppStateFactory {
         if userDefaults.object(forKey: Constants.UserDefaults.settingsSyncDecidedKey) == nil {
             userDefaults.set(true, forKey: Constants.UserDefaults.settingsSyncDecidedKey)
         }
-        return AppState(
+        let state = AppState(
             userDefaults: userDefaults,
             dueDateNotificationService: NoOpDueDateNotificationService(),
             updateChecker: DisabledUpdateChecker(),
@@ -26,6 +26,13 @@ enum AppStateFactory {
             networkMonitor: SystemNetworkPathMonitor(),
             accountProvider: KeychainGoogleAccountProvider()
         )
+        loadEveryList(in: state)
+        return state
+    }
+
+    /// For the counts in the list menu.
+    private static func loadEveryList(in state: AppState) {
+        state.menuBarCounterMode = .openTasks
     }
 
     /// Seeded fake lists, all in memory: no password store, no Google.
@@ -69,6 +76,7 @@ enum AppStateFactory {
                 ]
                 : [GoogleAccountSession(accountID: nil, email: "testing-window@example.com", api: api)]
         )
+        loadEveryList(in: state)
         // The session list above marks the app signed in.
         state.isSignedIn = false
         if options.isSignedOut { return state }

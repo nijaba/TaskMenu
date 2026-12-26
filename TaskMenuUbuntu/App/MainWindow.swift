@@ -22,6 +22,7 @@ final class MainWindow {
     private let header = HeaderBar()
     private let toolbar = ToolbarView()
     private let picker = Button().cssClass(.flat)
+    private let pickerBadge = AccountBadge(iconName: nil, colorHex: nil)
     private let pickerTitle = Label("").cssClass(.heading)
     private let count = Label("").cssClass(.dimLabel)
     private let menuButton = Button(icon: .viewMore).cssClass(.flat)
@@ -94,7 +95,7 @@ final class MainWindow {
     private func makePage() {
         pickerTitle.ellipsize = .end
         let pickerContent = Box(orientation: .horizontal, spacing: 4)
-        pickerContent.appendAll([pickerTitle, Image(icon: .custom("pan-down-symbolic"))])
+        pickerContent.appendAll([pickerBadge.widget, pickerTitle, Image(icon: .custom("pan-down-symbolic"))])
         picker.child = pickerContent
         picker.onClicked { [weak self] in self?.openPicker() }
         menuButton.setAccessibleLabel("Main Menu")
@@ -198,7 +199,10 @@ final class MainWindow {
         }
         pages.visibleChildName = "tasks"
         pickerTitle.text = state.selectedList(in: pane)?.title ?? "TaskMenu"
-        picker.tooltipText = state.paneAccount(pane)?.email
+        let account = state.paneAccount(pane)
+        picker.tooltipText = account.map { $0.shortName == nil ? $0.displayName : "\($0.displayName) · \($0.email ?? "")" }
+        pickerBadge.widget.visible = account != nil
+        pickerBadge.show(iconName: account?.iconName, colorHex: account?.colorHex)
 
         let isFiltering = pane.isSearching
         let rows = TaskRows(state: state, pane: pane)
@@ -411,9 +415,12 @@ final class MainWindow {
         let menu = MenuPopover()
         for entry in TaskListPicker.entries(taskLists: state.taskLists, accounts: state.accounts) {
             switch entry {
-            case let .header(title, _, _, _): menu.header(title)
+            case let .header(title, toolTip, colorHex, iconName):
+                let badge = colorHex.map { AccountBadge(iconName: iconName, colorHex: $0) }
+                menu.header(title, badge: badge, tooltip: toolTip)
             case let .list(id, title):
-                menu.item(title, isChecked: id == pane.selectedListId) { [weak self] in self?.select(id) }
+                let count = state.openTaskCount(ofListID: id)
+                menu.item(title, isChecked: id == pane.selectedListId, count: count) { [weak self] in self?.select(id) }
             case .separator: menu.separator()
             case let .newList(accountID, title):
                 menu.item(title) { [weak self] in self?.askForNewList(accountID: accountID) }
@@ -456,6 +463,7 @@ final class MainWindow {
             self?.show()
         }
         menu.item("Show notes", isChecked: state.notesPreviewEnabled) { [state] in state.notesPreviewEnabled.toggle() }
+        menu.item("Format notes", isChecked: state.markdownNotesEnabled) { [state] in state.markdownNotesEnabled.toggle() }
         if let list = state.selectedList(in: pane) {
             menu.separator()
             menu.item("Rename List…", isEnabled: state.canManageTaskList(list.id)) { [weak self] in self?.rename(list) }

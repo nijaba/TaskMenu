@@ -78,4 +78,26 @@ final class UbuntuServicesTests: XCTestCase {
         XCTAssertEqual(SecretStore.delete(service: service, key: "b"), errSecSuccess)
         XCTAssertNil(SecretStore.saveFailure)
     }
+
+    func testTitlesShowTheirLinksAndEscapeTheRest() {
+        XCTAssertEqual(
+            NotesMarkup.linked("R&D <b> https://example.com/a?b=1&c=2"),
+            "R&amp;D &lt;b&gt; <a href=\"https://example.com/a?b=1&amp;c=2\">https://example.com/a?b=1&amp;c=2</a>"
+        )
+    }
+
+    func testNotesAreDrawnWithoutTheirMarkers() {
+        let blocks = NotesMarkup.blocks(in: "# Plan\n\n\n**Bold _both_** & [doc](https://example.com)\n- [x] done\n```\na < b\nc\n```\n")
+        XCTAssertEqual(blocks.map(\.markup), [
+            "Plan", "", "<b>Bold </b><b><i>both</i></b> &amp; <a href=\"https://example.com\">doc</a>", "done", "a &lt; b\nc",
+        ])
+        XCTAssertEqual(NotesMarkup.preview(of: "# Plan\n- [x] a\n- [ ] b"), "<b>Plan</b> · ✓ 1/2 done")
+    }
+
+    @MainActor
+    func testPlacesInTheNotesCountCharactersTheTextFieldsWay() async {
+        let text = "a😀é"
+        XCTAssertEqual(NotesEditor.utf16Offset(2, in: text), 3)
+        XCTAssertEqual(NotesEditor.scalarOffset(3, in: text), 2)
+    }
 }

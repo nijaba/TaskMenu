@@ -19,17 +19,27 @@ final class MenuPopover {
         }
     }
 
-    func header(_ title: String) {
+    func header(_ title: String, badge: AccountBadge? = nil, tooltip: String? = nil) {
         let label = Label(title).halign(.start).cssClass(.captionHeading).cssClass(.dimLabel)
-        label.setMargins(6)
         label.ellipsize = .end
-        box.append(label)
+        let line = Box(orientation: .horizontal, spacing: 6)
+        line.setMargins(6)
+        if let badge { line.append(badge.widget) }
+        line.append(label)
+        line.tooltipText = tooltip
+        box.append(line)
     }
 
     func separator() { box.append(Separator(orientation: .horizontal)) }
 
-    /// `isChecked` nil: an item without a check mark.
-    func item(_ title: String, isChecked: Bool? = nil, isEnabled: Bool = true, action: @escaping @MainActor () -> Void) {
+    /// `isChecked` nil: an item without a check mark. `count` shows at its end.
+    func item(
+        _ title: String,
+        isChecked: Bool? = nil,
+        isEnabled: Bool = true,
+        count: Int? = nil,
+        action: @escaping @MainActor () -> Void
+    ) {
         let label = Label(title).halign(.start).hexpand()
         label.ellipsize = .end
         label.maxWidthChars = 40
@@ -38,6 +48,7 @@ final class MenuPopover {
             content.append(Image(icon: .custom("object-select-symbolic")).opacity(isChecked ? 1 : 0))
         }
         content.append(label)
+        if let count { content.append(Label("\(count)").cssClass(.dimLabel).cssClass(.numeric)) }
         let button = Button().cssClass(.flat).sensitive(isEnabled)
         button.child = content
         button.addCSSClass("menu-item")

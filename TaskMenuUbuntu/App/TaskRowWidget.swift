@@ -5,7 +5,9 @@ import Foundation
 struct TaskRowModel: Equatable {
     let id: String
     let title: String
-    let notes: String?
+    /// Pango markup: the title with its links, and the notes' preview.
+    let titleMarkup: String
+    let notesMarkup: String?
     let date: String?
     let dateTone: TaskRowDateLabel.Tone
     /// Nil without a deadline.
@@ -23,7 +25,14 @@ struct TaskRowModel: Equatable {
         // Stays the same when Google gives a new task its real ID.
         id = state.firstID(ofTask: task.id)
         title = task.title.isEmpty ? "(No title)" : task.title
-        notes = showsNotes && state.notesPreviewEnabled ? taskNotesPreview(for: task) : nil
+        titleMarkup = NotesMarkup.linked(title)
+        notesMarkup = if !showsNotes || !state.notesPreviewEnabled {
+            nil
+        } else if state.markdownNotesEnabled {
+            task.notes.flatMap(NotesMarkup.preview)
+        } else {
+            taskNotesPreview(for: task).map(PangoMarkup.escape)
+        }
         let label = TaskRowDateLabel(task: task)
         date = label?.text
         dateTone = task.isCompleted ? .normal : label?.tone ?? .normal
@@ -91,10 +100,10 @@ final class TaskRowWidget {
         guard model != self.model else { return }
         self.model = model
 
-        title.text = model.title
+        title.markup = model.titleMarkup
         set(title, .dimLabel, model.isDone)
-        notes.visible = model.notes != nil
-        notes.text = model.notes ?? ""
+        notes.visible = model.notesMarkup != nil
+        notes.markup = model.notesMarkup ?? ""
         check.active = model.isDone
         check.setAccessibleLabel(model.isDone ? "Completed: \(model.title)" : "Complete \(model.title)")
         pending.visible = model.isPending

@@ -14,6 +14,7 @@ final class AccountsDialog {
     private let message = Label("").cssClass(.error)
     private let add = Button(label: "Add Account…")
     private let cancel = Button(label: "Cancel Sign-In")
+    private var shown: [GoogleAccount] = []
     private var observing: Observing?
 
     init(state: AppState) {
@@ -54,27 +55,11 @@ final class AccountsDialog {
             Task { @MainActor in _ = self.dialog.close() }
             return
         }
-        list.removeAll()
-        let accounts = state.accounts
-        for account in accounts {
-            let line = Box(orientation: .horizontal, spacing: 8).margins(10)
-            let name = Label(account.email ?? account.displayName).halign(.start).hexpand()
-            name.ellipsize = .middle
-            line.append(name)
-            if account.needsSignIn {
-                let again = Button(label: "Sign In Again").cssClass(.suggestedAction)
-                again.onClicked { [state] in Task { await state.reauthenticateAccount(account.id) } }
-                line.append(again)
-            }
-            if accounts.count > 1 {
-                let remove = Button(label: "Remove…").cssClass(.flat)
-                remove.onClicked { [weak self] in self?.askToRemove(account) }
-                line.append(remove)
-            }
-            let row = ListBoxRow()
-            row.activatable = false
-            row.child = line
-            list.append(row)
+        // Kept while nothing changed: a name may be being typed.
+        if state.accounts != shown {
+            shown = state.accounts
+            list.removeAll()
+            for account in shown { list.append(row(account)) }
         }
         message.text = state.accountErrorMessage ?? ""
         message.visible = state.accountErrorMessage != nil
@@ -83,6 +68,150 @@ final class AccountsDialog {
         // An open dialog keeps the height it opened with, which would hide
         // the buttons once an account is added.
         dialog.contentHeight = content.measure(orientation: GTK_ORIENTATION_VERTICAL, forSize: Self.width).natural
+    }
+
+    /// With several accounts each has its icon, short name and place.
+    private func row(_ account: GoogleAccount) -> ListBoxRow {
+        let line = Box(orientation: .horizontal, spacing: 8).margins(10)
+        let isOneOfSeveral = shown.count > 1
+        if isOneOfSeveral { line.append(lookButton(account)) }
+
+        let email = Label(account.email ?? account.displayName).halign(.start)
+        email.ellipsize = .middle
+        let title = Box(orientation: .horizontal, spacing: 8)
+        title.append(email)
+        if isOneOfSeveral, account.isDefault {
+            title.append(Label("Default").cssClass(.caption).cssClass(.dimLabel))
+        }
+        let names = Box(orientation: .vertical, spacing: 4).hexpand().valign(.center)
+        names.append(title)
+        if isOneOfSeveral { names.append(nameField(account)) }
+        line.append(names)
+
+        if account.needsSignIn {
+            let again = Button(label: "Sign In Again").cssClass(.suggestedAction).valign(.center)
+            again.onClicked { [state] in Task { await state.reauthenticateAccount(account.id) } }
+            line.append(again)
+        }
+        if isOneOfSeveral {
+            let more = Button(icon: .viewMore).cssClass(.flat).valign(.center)
+            more.setAccessibleLabel("More for \(account.displayName)")
+            more.onClicked { [weak self, weak more] in
+                guard let more else { return }
+                self?.openMenu(account, from: more)
+            }
+            line.append(more)
+        }
+        let row = ListBoxRow()
+        row.activatable = false
+        row.child = line
+        return row
+    }
+
+    private func nameField(_ account: GoogleAccount) -> Widget {
+        let field = Entry(placeholder: "Short name").halign(.start)
+        field.maxLength = AccountShortName.maxLength
+        gtk_editable_set_width_chars(field.opaquePointer, 14)
+        gtk_editable_set_max_width_chars(field.opaquePointer, 14)
+        field.text = account.shortName ?? ""
+        let save: @MainActor () -> Void = { [state, weak field] in
+            guard let field, AccountShortName.normalized(field.text) != account.shortName else { return }
+            state.setAccountShortName(field.text, for: account.id)
+        }
+        field.onActivate(save)
+        let focus = EventControllerFocus()
+        focus.onLeave(save)
+        field.addController(focus)
+        return field
+    }
+
+    private func lookButton(_ account: GoogleAccount) -> Widget {
+        let button = Button().cssClass(.flat).valign(.center)
+        button.child = AccountBadge(iconName: account.iconName, colorHex: account.colorHex, size: 20).widget
+        button.tooltipText = "Icon and color"
+        button.setAccessibleLabel("Icon and color of \(account.displayName)")
+        button.onClicked { [weak self, weak button] in
+            guard let button else { return }
+            self?.openLook(account, from: button)
+        }
+        return button
+    }
+
+    private func openLook(_ account: GoogleAccount, from button: Widget) {
+        let popover = Popover()
+        popover.onClosed { [weak popover] in
+            Task { @MainActor in popover?.unparent() }
+        }
+        let icons = Grid(columnSpacing: 2, rowSpacing: 2)
+        for (index, name) in AccountIcon.presets.enumerated() {
+            let choice = Button().cssClass(.flat)
+            choice.child = AccountBadge(iconName: name, colorHex: account.colorHex, size: 20).widget
+            choice.tooltipText = AccountBadge.title(name)
+            choice.setAccessibleLabel(AccountBadge.title(name))
+            choice.onClicked { [state, weak popover] in
+                popover?.popdown()
+                state.setAccountIcon(name, for: account.id)
+            }
+            icons.attach(choice, column: index % 6, row: index / 6)
+        }
+        let colors = Grid(columnSpacing: 2, rowSpacing: 2)
+        for (index, hex) in AccountPalette.colors.enumerated() {
+            let choice = Button().cssClass(.flat)
+            choice.child = Self.swatch(hex)
+            choice.setAccessibleLabel("Color \(index + 1)")
+            choice.onClicked { [state, weak popover] in
+                popover?.popdown()
+                state.setAccountColor(hex, for: account.id)
+            }
+            colors.attach(choice, column: index % 6, row: index / 6)
+        }
+        let other = Button(label: "Other Color…").cssClass(.flat)
+        other.onClicked { [weak self, weak popover] in
+            popover?.popdown()
+            self?.askForColor(of: account)
+        }
+        let box = Box(orientation: .vertical, spacing: 6)
+        box.appendAll([icons, Separator(orientation: .horizontal), colors, other])
+        popover.child = box
+        _ = popover.present(from: button)
+    }
+
+    private static func swatch(_ hex: String) -> Widget {
+        let swatch = DrawingArea()
+        swatch.contentWidth = 20
+        swatch.contentHeight = 20
+        let color = AccountBadge.color(hex)
+        swatch.setDrawFunc { context, _, _ in
+            context.setSourceRGB(color.red, color.green, color.blue)
+            context.arc(centerX: 10, centerY: 10, radius: 8, startAngle: 0, endAngle: 2 * .pi)
+            context.fill()
+        }
+        return swatch
+    }
+
+    private func askForColor(of account: GoogleAccount) {
+        let chooser = ColorDialog()
+        chooser.withAlpha = false
+        Task {
+            guard let color = try? await chooser.chooseRGBA(
+                parent: dialog, initialColor: AccountBadge.color(account.colorHex)
+            ) else { return }
+            let parts = [color.red, color.green, color.blue].map { Int(($0 * 255).rounded()) }
+            state.setAccountColor("#" + parts.map { String(format: "%02X", $0) }.joined(), for: account.id)
+        }
+    }
+
+    private func openMenu(_ account: GoogleAccount, from button: Widget) {
+        let menu = MenuPopover()
+        let index = shown.firstIndex { $0.id == account.id } ?? 0
+        menu.item("Make Default", isEnabled: !account.isDefault) { [state] in state.setDefaultAccount(account.id) }
+        menu.item("Move Up", isEnabled: index > 0) { [state] in state.moveAccount(account.id, to: index - 1) }
+        menu.item("Move Down", isEnabled: index < shown.count - 1) { [state] in
+            state.moveAccount(account.id, to: index + 1)
+        }
+        menu.separator()
+        menu.item("Remove…") { [weak self] in self?.askToRemove(account) }
+        menu.open(from: button)
     }
 
     private func askToRemove(_ account: GoogleAccount) {
