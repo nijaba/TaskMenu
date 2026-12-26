@@ -81,7 +81,7 @@ final class MainWindow {
         gtk_stack_set_vhomogeneous(pages.opaquePointer, 0)
         pages.addNamed(signInPage.widget, name: "sign-in")
         pages.addNamed(page, name: "tasks")
-        window.setContent(pages)
+        window.setContent(isPanel ? PanelGrips.around(pages, of: window) : pages)
         addShortcuts()
 
         page.onSizeAllocate { [weak self] width, height in self?.resized(width: width, height: height) }
