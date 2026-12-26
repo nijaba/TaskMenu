@@ -55,8 +55,8 @@ and no password store. It also takes `--demo`, `--signed-out`, `--offline`,
 - `Core/` - `InstalledConfig` (the values Info.plist holds on the Mac),
   `FileCoordinator` (a lock per file, in the runtime folder), `FoundationGaps`,
   `TaskWidgetChangeSignal`, `ReminderSchedule` (says when a reminder is due,
-  which on Apple's systems the system does), `LoginItem` and `SettingsSyncStart`
-  (lets installs of the first version join the settings sync).
+  which on Apple's systems the system does), `LoginItem` and
+  `SavingUserDefaults` (writes the settings, `~/.config/taskmenu.plist`).
 - `Resources/` - the top bar's icon.
 - `Shims/` - modules named like the Apple frameworks the shared files import,
   over the desktop's own libraries (`CLinuxServices`: GLib, GIO, libsecret).

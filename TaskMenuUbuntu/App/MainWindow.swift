@@ -77,7 +77,7 @@ final class MainWindow {
         self.state = state
         self.desktop = desktop
         self.quit = quit
-        userDefaults = options.isTesting ? UserDefaults(suiteName: "TaskMenu.TestingWindow") ?? .standard : .standard
+        userDefaults = options.isTesting ? UserDefaults(suiteName: "TaskMenu.TestingWindow") ?? .standard : SavingUserDefaults.app
         showsCompleted = userDefaults.bool(forKey: DefaultsKey.showsCompleted)
         let savedWidth = userDefaults.integer(forKey: DefaultsKey.width)
         let savedHeight = userDefaults.integer(forKey: DefaultsKey.height)
@@ -537,6 +537,7 @@ final class MainWindow {
         window.visible = false
         Task {
             await state.waitForTaskCacheSave()
+            userDefaults.synchronize()
             quit()
         }
     }
