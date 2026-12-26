@@ -264,7 +264,7 @@ private final class SettingsViewController: NSViewController {
         let stack = verticalStack(spacing: 18)
 
         stack.addArrangedSubview(preferencesSection())
-        stack.addArrangedSubview(updatesSection())
+        if appState.canSignIn { stack.addArrangedSubview(updatesSection()) }
         stack.addArrangedSubview(accountSection())
         if !appState.settingsSyncAccounts.isEmpty || appState.settingsSync.isOn {
             renderSyncSection()
@@ -571,10 +571,10 @@ private final class SettingsViewController: NSViewController {
         // Demo mode holds no credentials, so there is nothing to revoke.
         let isDemoMode = appState.isDemoMode
         let accounts = appState.accounts
-        guard !isDemoMode, appState.isSignedIn, !accounts.isEmpty else {
-            return singleAccountSection(isDemoMode: isDemoMode)
+        guard appState.isSignedIn, !accounts.isEmpty else {
+            return singleAccountSection()
         }
-        guard accounts.count > 1 else {
+        guard isDemoMode || accounts.count > 1 else {
             return section("Accounts", views: [
                 singleAccountBox(),
                 accountButtons(showsDisconnectAll: false)
@@ -591,6 +591,9 @@ private final class SettingsViewController: NSViewController {
             }
         )
         let box = groupBox(rows: [list])
+        if isDemoMode {
+            return section("Accounts", views: [box, singleAccountBox()])
+        }
         return section("Accounts", views: [
             box,
             label(
@@ -609,8 +612,8 @@ private final class SettingsViewController: NSViewController {
         return [label(message, font: .callout, color: .systemRed, lines: 0)]
     }
 
-    /// Signed out or in demo mode: the one row Settings always had.
-    private func singleAccountSection(isDemoMode: Bool) -> NSView {
+    /// Signed out: the one row Settings always had.
+    private func singleAccountSection() -> NSView {
         section("Account", views: [singleAccountBox()])
     }
 
@@ -661,10 +664,13 @@ private final class SettingsViewController: NSViewController {
         actions.append(.init(title: "Move Down", isEnabled: index < accountCount - 1) { [appState] in
             appState.moveAccount(account.id, to: index + 1)
         })
-        actions.append(nil)
-        actions.append(.init(title: "Remove…", isDestructive: true) { [weak self] in
-            self?.confirmRemove(account)
-        })
+        // The demo's two accounts come and go with it.
+        if !appState.isDemoMode {
+            actions.append(nil)
+            actions.append(.init(title: "Remove…", isDestructive: true) { [weak self] in
+                self?.confirmRemove(account)
+            })
+        }
         let menuButton = SettingsActionsMenuButton(
             accessibilityLabel: "Actions for \(account.email ?? "Google Account")",
             actions: actions

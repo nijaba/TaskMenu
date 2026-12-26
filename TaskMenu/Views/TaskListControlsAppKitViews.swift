@@ -44,6 +44,9 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
     var onCancelDeleteList: (() -> Void)?
     /// Retitles the sign-out item, which leaves the demo instead.
     var isDemoMode = false
+    /// The demo's pretend lost connection, switched in the "…" menu too.
+    var isDemoOffline = false
+    var onToggleDemoOffline: (() -> Void)?
     /// Selected state of the two-column layout button.
     var isSideBySideEnabled = false {
         didSet { updateLayoutButton() }
@@ -882,6 +885,11 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
         menu.addItem(ClosureMenuItem(title: isDemoMode ? "Exit demo" : "Sign out") { [weak self] in
             self?.onSignOut?()
         })
+        if isDemoMode {
+            menu.addItem(ClosureMenuItem(title: DemoPresentation.offlineTitle(isOffline: isDemoOffline)) { [weak self] in
+                self?.onToggleDemoOffline?()
+            })
+        }
         #if DEBUG
         if !isDemoMode {
             let forceOffline = ClosureMenuItem(title: "Force Offline") { [weak self] in

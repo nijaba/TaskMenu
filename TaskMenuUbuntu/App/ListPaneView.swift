@@ -32,7 +32,7 @@ final class ListPaneView {
     private let searchCount = Label("").cssClass(.caption).cssClass(.dimLabel)
     private let searchRow = Box(orientation: .horizontal, spacing: 8)
     private let nameField = ListNameField()
-    private let demoBanner = Banner(title: "Demo mode — sample data")
+    private let demoBanner = Banner(title: "Sample data")
     private lazy var headerButtons = ListHeaderButtons(
         onRefresh: { [weak self] in self?.window.refresh() },
         onSort: { [weak self] in self?.openSortMenu(from: $0) }
@@ -815,6 +815,13 @@ final class ListPaneView {
             menu.item("Refresh") { [weak self] in self?.window.refresh() }
             menu.separator()
             addSortItems(to: menu)
+        }
+        if state.isDemoMode {
+            menu.separator()
+            menu.item(DemoPresentation.offlineTitle(isOffline: state.isDemoOffline)) { [state] in
+                let offline = !state.isDemoOffline
+                Task { await state.setDemoOffline(offline) }
+            }
         }
         let view = state.savedView(in: pane)
         menu.separator()

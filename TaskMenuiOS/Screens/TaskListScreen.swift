@@ -494,7 +494,7 @@ private struct TitleMenu: ViewModifier {
     func body(content: Content) -> some View {
         if let choose {
             content.toolbarTitleMenu {
-                if !state.isDemoMode, !state.savedViews.isEmpty {
+                if !state.savedViews.isEmpty {
                     Picker("Views", selection: selection(choose)) {
                         ForEach(state.savedViews) { Text($0.name).tag(Selection.view($0.id) as Selection?) }
                     }

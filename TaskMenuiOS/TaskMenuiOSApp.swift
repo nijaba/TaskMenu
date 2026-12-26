@@ -22,8 +22,12 @@ struct TaskMenuiOSApp: App {
         // Unit tests run inside the app: they get the fakes too, signed out,
         // so a test run never reads the real Keychain or reaches Google.
         let isUnitTesting = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
-        isLive = !isUnitTesting && !options.isTesting
-        if !isLive {
+        let isTesting = isUnitTesting || options.isTesting
+        isLive = !isTesting && SharedConstants.hasGoogleSignIn
+        if !isTesting, !isLive {
+            _state = State(initialValue: AppStateFactory.demoOnly())
+            metricKitService = nil
+        } else if !isLive {
             _state = State(initialValue: AppStateFactory.testing(isUnitTesting ? .unitTestHost : options))
             metricKitService = nil
         } else {

@@ -3,7 +3,7 @@ import XCTest
 
 /// Editing while Google cannot be reached: every kind of edit shows on
 /// screen at once and is queued instead of failing; the queue is saved,
-/// restored, explained in the strip, and cleared on sign-out; demo mode and
+/// restored, explained in the strip, and cleared on sign-out; the demo and
 /// another account's queue never take part.
 @MainActor
 final class AppStateOfflineEditTests: OfflineEditTestCase {
@@ -192,7 +192,8 @@ final class AppStateOfflineEditTests: OfflineEditTestCase {
         XCTAssertEqual(state.statusLine()?.text.hasPrefix("Offline · 3 changes waiting"), true)
     }
 
-    func testDemoModeNeverQueues() async throws {
+    /// The demo has a pretend connection of its own (`DemoAccountsTests`).
+    func testALostConnectionDoesNotReachTheDemo() async throws {
         let state = AppState(
             authService: GoogleAuthService(keychain: InMemoryKeychainService(), session: MockURLProtocol.mockSession()),
             api: api,

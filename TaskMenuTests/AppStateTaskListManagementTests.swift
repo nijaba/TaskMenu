@@ -362,7 +362,7 @@ final class AppStateTaskListManagementTests: XCTestCase {
             dueDateNotificationService: dueDateNotificationService
         )
         demoState.enterDemoMode()
-        await waitUntil { @MainActor in demoState.taskLists.count == 3 }
+        await waitUntil { @MainActor in demoState.taskLists.count == 5 }
 
         let renamed = await demoState.renameTaskList("demo-work", to: "Office")
         let deleted = await demoState.deleteTaskList("demo-personal")
@@ -370,7 +370,7 @@ final class AppStateTaskListManagementTests: XCTestCase {
 
         XCTAssertTrue(renamed)
         XCTAssertTrue(deleted)
-        XCTAssertEqual(demoState.taskLists.map(\.title), ["Today", "Office"], "the demo API kept both changes")
+        XCTAssertEqual(demoState.taskLists.map(\.title), ["Take the Tour", "Today", "Office", "Team"], "the demo API kept both changes")
     }
 }
 

@@ -16,13 +16,16 @@ struct ListsScreen: View {
         List(selection: $selection) {
             if state.isDemoMode {
                 Section {
+                    Button(DemoPresentation.offlineTitle(isOffline: state.isDemoOffline)) {
+                        let offline = !state.isDemoOffline
+                        Task { await state.setDemoOffline(offline) }
+                    }
                     Button("Exit the Demo") { state.exitDemoMode() }
                 } footer: {
                     Text("You're looking at sample data. Nothing here is saved.")
                 }
             }
-            // Demo mode saves nothing, so it has no views either.
-            if !state.isDemoMode, !state.taskLists.isEmpty {
+            if !state.taskLists.isEmpty {
                 Section {
                     ForEach(state.savedViews) { view in
                         row(view.name, icon: "square.stack", count: state.openTaskCount(of: view), tag: .view(view.id))

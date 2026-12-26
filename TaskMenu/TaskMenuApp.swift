@@ -176,6 +176,9 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
         if TaskMenuApp.currentUIMode == .testingWindow {
             return Self.makeTestingWindowAppState()
         }
+        if !SharedConstants.hasGoogleSignIn, !TaskMenuApp.isUnitTesting {
+            return Self.makeDemoOnlyAppState()
+        }
         return Self.makeLiveAppState()
     }()
 
@@ -199,6 +202,29 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
             state.forcesOffline = true
         }
         #endif
+        return state
+    }
+
+    /// The `AppState` of a build without Google sign-in values: the demo and
+    /// nothing else. It never opens the Keychain, where another TaskMenu on
+    /// this Mac may keep its sign-ins, and never looks for updates.
+    static func makeDemoOnlyAppState(userDefaults: UserDefaults = .standard) -> AppState {
+        let keychain = TestingWindowKeychainService()
+        let state = AppState(
+            authService: GoogleAuthService(
+                keychain: keychain,
+                legacyKeychain: keychain,
+                migration: KeychainMigration(legacyKeychain: keychain, sharedKeychain: nil)
+            ),
+            userDefaults: userDefaults,
+            dueDateNotificationService: NoOpDueDateNotificationService(),
+            updateChecker: DisabledUpdateChecker(),
+            widgetSnapshotPublisher: TaskWidgetSnapshotPublisher(store: TaskWidgetSnapshotStore(directoryURL: nil)),
+            globalHotKeys: CarbonGlobalHotKeyService(),
+            systemShortcuts: CarbonSystemShortcuts()
+        )
+        state.canSignIn = false
+        state.enterDemoMode()
         return state
     }
 
@@ -612,10 +638,12 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
                 self?.toggleTaskWindow()
             }
             #if !APP_STORE_BUILD
-            startAutomaticUpdateCheck()
+            if appState.canSignIn { startAutomaticUpdateCheck() }
             #endif
             flushBufferedDeepLink()
             startObservingWidgetChangeSignal()
+            // Someone trying the demo would not know to look in the menu bar.
+            if !appState.canSignIn { showTaskWindow() }
         case .testingWindow:
             _ = NSApp.setActivationPolicy(.regular)
             if let size = TaskMenuApp.windowSize(arguments: CommandLine.arguments) {

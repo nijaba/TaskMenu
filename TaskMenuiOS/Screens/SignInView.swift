@@ -11,7 +11,9 @@ struct SignInView: View {
                 .frame(width: 112, height: 112)
                 .accessibilityHidden(true)
             Text("TaskMenu").font(.largeTitle.bold())
-            Text("Sign in with Google to access your tasks, or explore the demo with sample data.")
+            Text(state.canSignIn
+                ? "Sign in with Google to access your tasks, or explore the demo with sample data."
+                : "This build has no Google sign-in. Explore the demo with sample data.")
                 .multilineTextAlignment(.center)
                 .foregroundStyle(.secondary)
             if let error = state.errorMessage {
@@ -21,16 +23,18 @@ struct SignInView: View {
                     .foregroundStyle(.red)
             }
             Spacer()
-            Button {
-                state.signIn()
-            } label: {
-                Group {
-                    if state.isLoading { ProgressView() } else { Text("Sign in with Google") }
+            if state.canSignIn {
+                Button {
+                    state.signIn()
+                } label: {
+                    Group {
+                        if state.isLoading { ProgressView() } else { Text("Sign in with Google") }
+                    }
+                    .frame(maxWidth: .infinity)
                 }
-                .frame(maxWidth: .infinity)
+                .buttonStyle(.borderedProminent)
+                .disabled(state.isLoading)
             }
-            .buttonStyle(.borderedProminent)
-            .disabled(state.isLoading)
             Button {
                 state.enterDemoMode()
             } label: {

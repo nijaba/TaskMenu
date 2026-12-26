@@ -140,6 +140,7 @@ final class TaskPopoverViewController: NSViewController {
 
     private func applyLayoutTier() {
         renderIfNeeded()
+        updateDemoBanner()
         listControllers.forEach {
             $0.isTiny = layoutTier.isTiny
             if !isShowingWindowPanes {
@@ -160,6 +161,10 @@ final class TaskPopoverViewController: NSViewController {
     private var editorPaneController: WindowEditorPaneViewController? {
         children.lazy.compactMap { $0 as? WindowEditorPaneViewController }.first
     }
+
+    /// The demo's banner and the line under it, and the banner's button.
+    private var demoBannerViews: [NSView] = []
+    private weak var demoOfflineButton: NSButton?
 
     private var isShowingWindowPanes: Bool {
         if case .signedIn(_, _, .some(.panes)) = currentMode { return true }
@@ -278,8 +283,10 @@ final class TaskPopoverViewController: NSViewController {
             // The banner and the error strip live in the root stack, so they
             // span the full width above and below the pane row.
             if isDemo {
-                rootStack.addArrangedSubview(demoBanner())
-                rootStack.addArrangedSubview(TaskMenuAppKit.separator())
+                let views = [demoBanner(), TaskMenuAppKit.separator()]
+                views.forEach(rootStack.addArrangedSubview)
+                demoBannerViews = views
+                updateDemoBanner()
             }
             paneLeafViews = [:]
             let paneRow: NSView
@@ -743,7 +750,9 @@ final class TaskPopoverViewController: NSViewController {
         ))
 
         let message = TaskMenuAppKit.label(
-            "Sign in with Google to access your tasks, or explore the demo with sample data.",
+            appState.canSignIn
+                ? "Sign in with Google to access your tasks, or explore the demo with sample data."
+                : "This build has no Google sign-in. Explore the demo with sample data.",
             font: .systemFont(ofSize: NSFont.systemFontSize),
             color: .secondaryLabelColor,
             lines: 3
@@ -758,9 +767,11 @@ final class TaskPopoverViewController: NSViewController {
         )
         signInButton.bezelStyle = .rounded
         signInButton.controlSize = .large
-        stack.addArrangedSubview(signInButton)
-        signInButton.widthAnchor.constraint(equalToConstant: 250).isActive = true
-        self.signInButton = signInButton
+        if appState.canSignIn {
+            stack.addArrangedSubview(signInButton)
+            signInButton.widthAnchor.constraint(equalToConstant: 250).isActive = true
+            self.signInButton = signInButton
+        }
 
         let demoButton = NSButton(
             title: "Explore the Demo",
@@ -812,11 +823,18 @@ final class TaskPopoverViewController: NSViewController {
         icon.contentTintColor = .secondaryLabelColor
         stack.addArrangedSubview(icon)
         stack.addArrangedSubview(TaskMenuAppKit.label(
-            "Demo mode — sample data",
+            "Sample data",
             font: .systemFont(ofSize: NSFont.smallSystemFontSize),
             color: .secondaryLabelColor
         ))
         stack.addArrangedSubview(TaskMenuAppKit.spacer())
+
+        let offlineButton = NSButton(title: "", target: self, action: #selector(toggleDemoOffline))
+        offlineButton.bezelStyle = .rounded
+        offlineButton.controlSize = .small
+        offlineButton.toolTip = "Try editing without a connection"
+        stack.addArrangedSubview(offlineButton)
+        demoOfflineButton = offlineButton
 
         let exitButton = NSButton(title: "Exit Demo", target: self, action: #selector(exitDemoMode))
         exitButton.bezelStyle = .rounded
@@ -824,6 +842,14 @@ final class TaskPopoverViewController: NSViewController {
         stack.addArrangedSubview(exitButton)
 
         return banner
+    }
+
+    /// The Tiny window has no room for the banner; its "…" menu has both
+    /// buttons' actions.
+    private func updateDemoBanner() {
+        let isHidden = host == .window && layoutTier.isTiny
+        demoBannerViews.forEach { $0.isHidden = isHidden }
+        demoOfflineButton?.title = DemoPresentation.offlineTitle(isOffline: appState.isDemoOffline)
     }
 
     /// Refreshes the signed-out controls in place. Sign-in progress and
@@ -1136,6 +1162,7 @@ final class TaskPopoverViewController: NSViewController {
             _ = appState.isSignedIn
             _ = appState.isDisconnecting
             _ = appState.isDemoMode
+            _ = appState.isDemoOffline
             _ = appState.sideBySideListsEnabled
             _ = appState.windowPaneLayout
             _ = appState.reduceTransparency
@@ -1149,6 +1176,7 @@ final class TaskPopoverViewController: NSViewController {
             _ = appState.settingsSync.clashToAskAbout
         } onChange: { [weak self] in
             self?.renderIfNeeded()
+            self?.updateDemoBanner()
             self?.askAboutSettingsSyncIfNeeded()
         }
     }
@@ -1185,6 +1213,11 @@ final class TaskPopoverViewController: NSViewController {
 
     @objc private func enterDemoMode() {
         appState.enterDemoMode()
+    }
+
+    @objc private func toggleDemoOffline() {
+        let offline = !appState.isDemoOffline
+        Task { [appState] in await appState.setDemoOffline(offline) }
     }
 
     @objc private func exitDemoMode() {

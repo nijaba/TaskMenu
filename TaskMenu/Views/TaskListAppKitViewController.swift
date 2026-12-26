@@ -282,6 +282,10 @@ final class TaskListAppKitViewController: NSViewController {
             }
         }
         headerView.isDemoMode = appState.isDemoMode
+        headerView.onToggleDemoOffline = { [appState] in
+            let offline = !appState.isDemoOffline
+            Task { await appState.setDemoOffline(offline) }
+        }
         headerView.onSignOut = { [appState] in
             guard appState.requiresSignOutConfirmation else {
                 appState.signOut()
@@ -1447,6 +1451,7 @@ final class TaskListAppKitViewController: NSViewController {
         // Lists only: a view's "…" menu has Edit View… and Delete View….
         let manageableListID = view == nil ? pane.selectedListId : nil
         headerView.isSideBySideEnabled = appState.sideBySideListsEnabled
+        headerView.isDemoOffline = appState.isDemoOffline
         #if DEBUG
         headerView.isForcingOffline = appState.forcesOffline
         #endif
@@ -1602,6 +1607,7 @@ final class TaskListAppKitViewController: NSViewController {
             _ = appState.sideBySideListsEnabled
             // Row markers clear as Google confirms each queued edit.
             _ = appState.pendingEdits
+            _ = appState.isDemoOffline
             #if DEBUG
             _ = appState.forcesOffline
             #endif

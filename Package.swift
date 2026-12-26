@@ -87,6 +87,7 @@ let iPhoneFiles = ["TaskMenuiOS/TaskDragging.swift", "TaskMenuiOS/TaskEditor.swi
 let sharedTests = [
     "TaskMenuTests/AccountKeychainFixtures.swift",
     "TaskMenuTests/DateFormattingTests.swift",
+    "TaskMenuTests/DemoAccountsTests.swift",
     "TaskMenuTests/GoogleAccountKeychainTests.swift",
     "TaskMenuTests/GoogleTasksAPITests.swift",
     "TaskMenuTests/InMemoryKeychainService.swift",

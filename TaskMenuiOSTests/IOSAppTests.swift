@@ -66,13 +66,13 @@ final class TestingStateTests: XCTestCase {
         )
     }
 
-    func testDemoHasListsAndNoAccounts() async {
+    func testDemoHasTheListsOfTwoAccounts() async {
         let state = AppStateFactory.testing(LaunchOptions(isTesting: true, isDemo: true))
         XCTAssertTrue(state.isDemoMode)
         for _ in 0..<200 where state.taskLists.isEmpty { try? await Task.sleep(for: .milliseconds(10)) }
         let sections = ListSections.make(taskLists: state.taskLists, accounts: state.accounts)
-        XCTAssertEqual(sections.map(\.title), [nil])
-        XCTAssertEqual(sections.first?.lists.count, 3)
+        XCTAssertEqual(sections.map(\.title), ["Home", "Work"])
+        XCTAssertEqual(sections.map(\.lists.count), [3, 2])
     }
 
     func testARefreshClearsAnEarlierErrorAndAFailedOneSaysSo() async {

@@ -3,7 +3,7 @@ import Foundation
 /// One account's lists on the lists screen.
 struct ListSection: Identifiable, Equatable {
     let id: String
-    /// The account's email or short name; nil in demo mode.
+    /// The account's email or short name; nil when signed out.
     var title: String?
     var colorHex: String?
     var iconName: String?

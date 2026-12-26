@@ -1,5 +1,12 @@
 import Foundation
 
+/// Wording of the demo's pretend lost connection.
+enum DemoPresentation {
+    static func offlineTitle(isOffline: Bool) -> String {
+        isOffline ? "Go Online" : "Go Offline"
+    }
+}
+
 /// Wording and choices for the offline edit queue's UI: the strip under the
 /// list, the conflict review alerts, and the sign-out confirmation. Kept
 /// free of AppKit so it can be tested.
