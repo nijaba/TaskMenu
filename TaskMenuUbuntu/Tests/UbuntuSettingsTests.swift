@@ -133,6 +133,22 @@ final class UbuntuSettingsTests: XCTestCase {
         }
     }
 
+    // MARK: - Status line
+
+    func testStatusMarksShowTheKindAndTheProgressOfASync() async {
+        await MainActor.run {
+            let line = PendingEditPresentation.statusLine(
+                isOffline: false, savedAt: nil, now: Date(), queuedCount: 3,
+                progress: PendingEditSyncProgress(completed: 1, total: 4), conflictCount: 0, isSigningOut: false, justSynced: false
+            )
+            XCTAssertEqual(line.map { StatusMarks.Mark.line($0.kind).fraction }, 0.25)
+            XCTAssertNil(StatusMarks.Mark.line(.offline).fraction)
+            XCTAssertNil(StatusMarks.Mark.problem.fraction)
+            XCTAssertEqual(StatusMarks.Mark.problem.style, .error)
+            XCTAssertEqual(StatusMarks.Mark.line(.conflicts).style, .warning)
+        }
+    }
+
     // MARK: - App links
 
     func testAppLinksAreLinksOnlyWithAnAppToOpenThem() {

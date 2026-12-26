@@ -26,11 +26,19 @@ final class ListPaneView {
     private let count = Label("").cssClass(.dimLabel)
     private let menuButton = Button(icon: .viewMore).cssClass(.flat)
     private let searchButton = Button(icon: .editFind).cssClass(.flat)
-    private let searchField = SearchEntry()
+    private let searchField = SearchEntry().hexpand()
+    private let searchCount = Label("").cssClass(.caption).cssClass(.dimLabel)
+    private let searchRow = Box(orientation: .horizontal, spacing: 8)
+    private let nameField = ListNameField()
+    private let demoBanner = Banner(title: "Demo mode — sample data")
+    private lazy var headerButtons = ListHeaderButtons(
+        onRefresh: { [weak self] in self?.window.refresh() },
+        onSort: { [weak self] in self?.openSortMenu(from: $0) }
+    )
     private let note = Label("").cssClass(.caption).cssClass(.dimLabel).margins(12)
     private let empty = StatusPage()
     private let retry = Button(label: "Try Again").cssClass(.pill).halign(.center)
-    private let completedToggle = Button(label: "").cssClass(.flat).halign(.center)
+    private lazy var completedHeader = CompletedHeader { [weak self] in self?.toggleShowsCompleted() }
     private let content = Box(orientation: .vertical)
     private let scroll = ScrolledWindow()
     private let selectionBar = Box(orientation: .horizontal, spacing: 6).margins(12)
@@ -63,7 +71,8 @@ final class ListPaneView {
             show()
         }
         widget.addTopBar(header)
-        widget.addTopBar(searchField)
+        widget.addTopBar(demoBanner)
+        widget.addTopBar(searchRow)
         widget.setContent(scroll)
         widget.addBottomBar(selectionBar)
         widget.addBottomBar(newTask.widget)
@@ -83,18 +92,36 @@ final class ListPaneView {
         searchButton.onClicked { [weak self] in self?.toggleSearch() }
         header.titleWidget = Label("")
         header.packStart(picker)
+        header.packStart(nameField.widget)
+        nameField.onChanged = { [weak self] in
+            guard let self else { return }
+            nameField.widget.visible = nameField.isOpen
+            picker.visible = !nameField.isOpen
+        }
         header.packEnd(menuButton)
+        header.packEnd(headerButtons.sort)
+        header.packEnd(headerButtons.refresh)
         header.packEnd(searchButton)
         header.packEnd(count)
 
-        searchField.placeholderText = "Search"
-        searchField.setMargins(6)
+        demoBanner.buttonLabel = "Exit Demo"
+        demoBanner.onButtonClicked { [state] in state.exitDemoMode() }
+
+        searchField.placeholderText = "Filter tasks…"
+        searchRow.setMargins(6)
+        searchRow.appendAll([searchField, searchCount])
         searchField.onSearchChanged { [weak self] in
             guard let self else { return }
             shownSearch = searchField.text
             pane.searchText = searchField.text
         }
-        searchField.onStopSearch { [weak self] in self?.closeSearch() }
+        searchField.onStopSearch { [weak self] in
+            guard let self else { return }
+            // The first Escape empties the field, the next one leaves it.
+            let isEmpty = searchField.text.isEmpty
+            closeSearch()
+            if isEmpty { focusTasks() }
+        }
     }
 
     private func makeContent() {
@@ -113,12 +140,10 @@ final class ListPaneView {
         completed = TaskSectionView(actions: actions)
         note.wrap = true
         note.xalign = 0
-        completedToggle.setMargins(6)
-        completedToggle.onClicked { [weak self] in self?.toggleShowsCompleted() }
         retry.onClicked { [weak self] in self?.window.refresh() }
         empty.child = retry
         empty.addCSSClass(.compact)
-        content.appendAll([note, active.list, empty, completedToggle, completed.list])
+        content.appendAll([note, active.list, empty, completedHeader.widget, completed.list])
         scroll.child = content
         scroll.addCSSClass("tasks")
         scroll.vexpand()
@@ -150,7 +175,7 @@ final class ListPaneView {
     }
 
     /// What the text size applies to: everything but the header.
-    var scaledWidgets: [Widget] { [content, searchField, newTask.widget, selectionBar] }
+    var scaledWidgets: [Widget] { [content, searchRow, newTask.widget, selectionBar] }
 
     /// The first pane has the window's status line, above its field.
     func addStatus(_ status: Widget) {
@@ -199,26 +224,41 @@ final class ListPaneView {
         active.show(activeRows.map(model), layout: layout, selected: selection)
         let showsDone = showsCompleted || isFiltering
         completed.show(showsDone ? rows.completed.map(model) : [], layout: layout, selected: selection)
-        completedToggle.visible = !rows.completed.isEmpty && !isFiltering && !isCramped
-        completedToggle.label = showsCompleted ? "Hide Completed" : "Show \(rows.completed.count) Completed"
+        completedHeader.widget.visible = !rows.completed.isEmpty && !isCramped
+        completedHeader.show(count: rows.completed.count, isExpanded: showsDone, isSearching: isFiltering)
         // Rows that went leave the selection.
         let left = selection.intersection(active.shownIDs + completed.shownIDs)
         if left != selection { selection = left }
 
-        count.text = isFiltering
-            ? searchResultCountText(state.searchMatchCount(in: pane))
-            : "\(rows.active.filter { !$0.task.isCompleted }.count)"
+        count.text = "\(rows.active.filter { !$0.task.isCompleted }.count)"
+        // Two lists side by side leave the names little room.
+        count.visible = !isFiltering && !(showsControls && state.sideBySideListsEnabled)
+        searchCount.visible = isFiltering
+        searchCount.text = searchResultCountText(state.searchMatchCount(in: pane))
         let missing = isCramped ? nil : state.viewResolution(in: pane)?.note
         note.visible = missing != nil
         note.text = missing ?? ""
         showEmpty(rows.active.isEmpty && !(showsDone && !rows.completed.isEmpty))
 
-        searchButton.visible = !isCramped
-        searchField.visible = isSearchOpen
+        demoBanner.revealed = state.isDemoMode && pane === state.primaryPane && !isCramped
+        searchButton.visible = !showsControls && !isCramped
+        searchRow.visible = showsControls || isSearchOpen
+        headerButtons.refresh.visible = showsControls
+        headerButtons.sort.visible = showsControls
+        headerButtons.show(
+            isLoading: state.isLoading || pane.isLoading,
+            sortTitle: view?.sort.displayName ?? pane.sortOrder.displayName,
+            isReversed: view?.isSortReversed ?? pane.isSortReversed,
+            isOwnOrder: view != nil || pane.sortOrder == .myOrder && !pane.isSortReversed
+        )
         // Without room for all three buttons, Close stays.
         header.decorationLayout = isCramped ? ":close" : nil
         showSelection()
     }
+
+    /// As on the Mac a tiny window has only its menu for refreshing and
+    /// sorting, and here a button for the search.
+    private var showsControls: Bool { !window.tier.isTiny && !window.isCramped }
 
     private var showsCompleted: Bool { state.savedView(in: pane)?.showsCompleted ?? window.showsCompleted }
 
@@ -590,7 +630,10 @@ final class ListPaneView {
                 menu.header(title, badge: badge, tooltip: toolTip)
             case let .list(id, title):
                 let isShown = pane.selectedViewID == nil && id == pane.selectedListId
-                menu.item(title, isChecked: isShown, count: state.openTaskCount(ofListID: id)) { [weak self] in
+                menu.item(
+                    title, isChecked: isShown, count: state.openTaskCount(ofListID: id),
+                    isPending: state.isPending(listID: id)
+                ) { [weak self] in
                     self?.select(id)
                 }
             case let .view(id, title):
@@ -609,12 +652,14 @@ final class ListPaneView {
     }
 
     private func select(_ listID: String) {
+        nameField.close()
         closeSearch()
         clearSelection()
         Task { await state.selectList(listID, in: pane) }
     }
 
     private func select(viewID: UUID) {
+        nameField.close()
         closeSearch()
         clearSelection()
         Task { await state.selectView(viewID, in: pane) }
@@ -638,21 +683,52 @@ final class ListPaneView {
     }
 
     private func askForNewList(accountID: String?) {
-        Task {
-            guard let title = await Questions.text("New List", button: "Create", over: window.window) else { return }
-            await state.createTaskList(title: title, in: pane, accountID: accountID)
+        nameField.open(renaming: nil) { [weak self] title in
+            guard let self else { return }
+            closeSearch()
+            clearSelection()
+            newTask.focus()
+            Task { await state.createTaskList(title: title, in: pane, accountID: accountID) }
         }
     }
 
     private func openMenu() {
         let menu = MenuPopover()
         menu.item("New Task") { [weak self] in self?.startNewTask() }
-        menu.item("Search") { [weak self] in self?.toggleSearch() }
-        menu.item("Refresh") { [weak self] in self?.window.refresh() }
-        menu.separator()
-        menu.header("Sort by")
+        // What has no button in a small window.
+        if !showsControls {
+            menu.item("Search") { [weak self] in self?.toggleSearch() }
+            menu.item("Refresh") { [weak self] in self?.window.refresh() }
+            menu.separator()
+            addSortItems(to: menu)
+        }
         let view = state.savedView(in: pane)
+        menu.separator()
+        menu.item("Show completed", isChecked: showsCompleted) { [weak self] in self?.toggleShowsCompleted() }
+        menu.item("Show notes", isChecked: state.notesPreviewEnabled) { [state] in state.notesPreviewEnabled.toggle() }
+        menu.item("Format notes", isChecked: state.markdownNotesEnabled) { [state] in state.markdownNotesEnabled.toggle() }
         if let view {
+            menu.separator()
+            menu.item("Edit View…") { [weak self] in self?.editView(view) }
+            menu.item("Delete View…") { [weak self] in self?.delete(view) }
+        } else if let list = state.selectedList(in: pane) {
+            menu.separator()
+            menu.item("Rename List…", isEnabled: state.canManageTaskList(list.id)) { [weak self] in self?.rename(list) }
+            menu.item("Delete List…", isEnabled: state.canDeleteTaskList(list.id)) { [weak self] in self?.delete(list) }
+        }
+        window.addItems(to: menu)
+        menu.open(from: menuButton)
+    }
+
+    private func openSortMenu(from button: Widget) {
+        let menu = MenuPopover()
+        addSortItems(to: menu)
+        menu.open(from: button)
+    }
+
+    private func addSortItems(to menu: MenuPopover) {
+        menu.header("Sort by")
+        if let view = state.savedView(in: pane) {
             for sort in SavedViewSort.allCases {
                 menu.item(sort.displayName, isChecked: view.sort == sort) { [state, pane] in
                     state.setViewSort(sort, in: pane)
@@ -671,29 +747,13 @@ final class ListPaneView {
                 state.setSortReversed(!pane.isSortReversed, in: pane)
             }
         }
-        menu.separator()
-        menu.item("Show completed", isChecked: showsCompleted) { [weak self] in self?.toggleShowsCompleted() }
-        menu.item("Show notes", isChecked: state.notesPreviewEnabled) { [state] in state.notesPreviewEnabled.toggle() }
-        menu.item("Format notes", isChecked: state.markdownNotesEnabled) { [state] in state.markdownNotesEnabled.toggle() }
-        if let view {
-            menu.separator()
-            menu.item("Edit View…") { [weak self] in self?.editView(view) }
-            menu.item("Delete View…") { [weak self] in self?.delete(view) }
-        } else if let list = state.selectedList(in: pane) {
-            menu.separator()
-            menu.item("Rename List…", isEnabled: state.canManageTaskList(list.id)) { [weak self] in self?.rename(list) }
-            menu.item("Delete List…", isEnabled: state.canDeleteTaskList(list.id)) { [weak self] in self?.delete(list) }
-        }
-        window.addItems(to: menu)
-        menu.open(from: menuButton)
     }
 
     private func rename(_ list: TaskList) {
-        Task {
-            guard let title = await Questions.text(
-                "Rename List", initial: list.title, button: "Rename", over: window.window
-            ) else { return }
-            _ = await state.renameTaskList(list.id, to: title)
+        nameField.open(renaming: list.title) { [weak self] title in
+            guard let self else { return }
+            focusTasks()
+            Task { _ = await state.renameTaskList(list.id, to: title) }
         }
     }
 
@@ -714,8 +774,10 @@ final class ListPaneView {
 
     // MARK: - Search
 
+    /// Goes to the field; where that only shows for a search, a second time
+    /// closes it.
     func toggleSearch() {
-        if isSearchOpen {
+        if isSearchOpen, !showsControls {
             closeSearch()
         } else {
             isSearchOpen = true
@@ -725,7 +787,7 @@ final class ListPaneView {
     }
 
     private func closeSearch() {
-        guard isSearchOpen else { return }
+        guard isSearchOpen || !searchField.text.isEmpty else { return }
         isSearchOpen = false
         shownSearch = ""
         searchField.text = ""
