@@ -256,10 +256,12 @@ export default class TaskMenuPanelExtension extends Extension {
         const id = window.connect('shown', () => {
             window.disconnect(id);
             this._windowSignals.delete(window);
-            if (this._button && this._isApps(window, this._app.panel))
+            if (this._button && this._isApps(window, this._app.panel)) {
+                this._opened(window);
                 this._place(window);
-            else
+            } else {
                 this._keep(window);
+            }
         });
         this._windowSignals.set(window, id);
         window.connect('unmanaged', () => this._windowSignals?.delete(window));
@@ -283,7 +285,6 @@ export default class TaskMenuPanelExtension extends Extension {
         window.make_above();
         window.hide_from_window_list?.(); // since GNOME 49
         window.activate(global.get_current_time());
-        this._opened(window);
     }
 
     // Until the panel closes: the app sees by the focus when another window is
