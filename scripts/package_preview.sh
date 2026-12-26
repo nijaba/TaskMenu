@@ -19,6 +19,10 @@ cmp -s Config.xcconfig Config.xcconfig.example || {
 }
 rm -rf "$out"
 mkdir -p "$out"
+# The apps are signed outside this folder: iCloud, where it syncs Documents,
+# adds attributes that codesign refuses.
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
 xcodegen generate --quiet
 
 xcodebuild build -quiet -project TaskMenu.xcodeproj -scheme TaskMenu -configuration Release \
@@ -44,8 +48,8 @@ prepare() {
   strip -Sx "$3"
 }
 
-mac="$out/$name.app"
-ditto "$build/mac/Build/Products/Release/TaskMenu.app" "$mac"
+mac="$work/$name.app"
+ditto --norsrc --noextattr "$build/mac/Build/Products/Release/TaskMenu.app" "$mac"
 prepare "$mac" "$mac/Contents/Info.plist" "$mac/Contents/MacOS/TaskMenu"
 cat > "$build/preview.entitlements" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
@@ -55,11 +59,11 @@ PLIST
 codesign --force --sign - --options runtime --entitlements "$build/preview.entitlements" "$mac"
 codesign --verify --strict "$mac"
 
-ios="$out/ios/$name.app"
-mkdir -p "$out/ios"
+ios="$work/ios/$name.app"
+mkdir -p "$work/ios"
 products=("$build"/ios/Build/Products/Release-iphonesimulator/*.app)
 [ ${#products[@]} = 1 ] || { echo "Expected one iPhone app." >&2; exit 1; }
-ditto "${products[0]}" "$ios"
+ditto --norsrc --noextattr "${products[0]}" "$ios"
 program=$(/usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$ios/Info.plist")
 prepare "$ios" "$ios/Info.plist" "$ios/$program"
 codesign --force --sign - "$ios"
