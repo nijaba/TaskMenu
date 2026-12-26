@@ -73,7 +73,7 @@ final class DemoModeTests: XCTestCase {
         XCTAssertTrue(state.isDemoMode)
         XCTAssertTrue(state.isSignedIn)
         XCTAssertNil(state.googleAccountProfile)
-        XCTAssertEqual(state.taskLists.map(\.title), ["Today", "Work", "Personal"])
+        XCTAssertEqual(state.taskLists.map(\.title), ["Take the Tour", "Today", "Personal", "Work", "Team"])
         XCTAssertFalse(state.tasks.isEmpty)
     }
 
@@ -94,7 +94,7 @@ final class DemoModeTests: XCTestCase {
         XCTAssertTrue(state.isSignedIn)
         XCTAssertFalse(state.isLoading)
         XCTAssertNil(state.errorMessage)
-        XCTAssertEqual(state.taskLists.map(\.title), ["Today", "Work", "Personal"])
+        XCTAssertEqual(state.taskLists.map(\.title), ["Take the Tour", "Today", "Personal", "Work", "Team"])
     }
 
     /// A late failure must not tear down the demo session already on screen.
@@ -113,7 +113,7 @@ final class DemoModeTests: XCTestCase {
         XCTAssertTrue(state.isDemoMode)
         XCTAssertTrue(state.isSignedIn)
         XCTAssertNil(state.errorMessage)
-        XCTAssertEqual(state.taskLists.map(\.title), ["Today", "Work", "Personal"])
+        XCTAssertEqual(state.taskLists.map(\.title), ["Take the Tour", "Today", "Personal", "Work", "Team"])
     }
 
     func testEnterDemoModeIsIgnoredWhenAlreadySignedIn() async {
@@ -149,10 +149,10 @@ final class DemoModeTests: XCTestCase {
         defer { state.menuBarCounterMode = .off }
 
         state.enterDemoMode()
-        await waitUntil { state.menuBarPendingCount == 16 }
+        await waitUntil { state.menuBarPendingCount == 26 }
 
-        // Today 6 + Work 5 + Personal 5 open tasks, subtasks included.
-        XCTAssertEqual(state.menuBarPendingCount, 16)
+        // Tour 7 + Today 6 + Personal 5 + Work 5 + Team 3 open tasks, subtasks included.
+        XCTAssertEqual(state.menuBarPendingCount, 26)
         XCTAssertTrue(state.isMenuBarCountRefreshLoopRunning)
 
         // Today 4 + Personal 2 due today or overdue; no fetch needed.
@@ -167,13 +167,14 @@ final class DemoModeTests: XCTestCase {
     func testCreateTaskListInDemoModeAddsAnInMemoryListWithoutNetwork() async {
         let state = makeState()
         state.enterDemoMode()
-        await waitUntil { state.taskLists.count == 3 }
+        await waitUntil { state.taskLists.count == 5 }
 
         await state.createTaskList(title: "Errands")
 
-        XCTAssertEqual(state.taskLists.count, 4)
-        XCTAssertEqual(state.taskLists.last?.title, "Errands")
-        XCTAssertEqual(state.selectedListId, state.taskLists.last?.id)
+        XCTAssertEqual(state.taskLists.count, 6)
+        let errands = state.taskLists.first { $0.title == "Errands" }
+        XCTAssertNotNil(errands)
+        XCTAssertEqual(state.selectedListId, errands?.id)
         XCTAssertTrue(state.tasks.isEmpty)
         XCTAssertTrue(MockURLProtocol.requestLog.isEmpty)
 
@@ -181,8 +182,8 @@ final class DemoModeTests: XCTestCase {
         state.exitDemoMode()
         XCTAssertTrue(state.taskLists.isEmpty)
         state.enterDemoMode()
-        await waitUntil { state.taskLists.count == 3 }
-        XCTAssertEqual(state.taskLists.map(\.title), ["Today", "Work", "Personal"])
+        await waitUntil { state.taskLists.count == 5 }
+        XCTAssertEqual(state.taskLists.map(\.title), ["Take the Tour", "Today", "Personal", "Work", "Team"])
     }
 
     // MARK: - Leaving
@@ -199,7 +200,7 @@ final class DemoModeTests: XCTestCase {
         let state = makeState()
         state.enterDemoMode()
         await waitUntil { !state.tasks.isEmpty }
-        XCTAssertEqual(state.selectedListId, "demo-today")
+        await state.selectList("demo-today")
 
         let myOrder = openRootIDs(in: state)
         XCTAssertEqual(myOrder, ["today-standup", "today-review", "today-invoice", "today-walk"])
@@ -216,6 +217,7 @@ final class DemoModeTests: XCTestCase {
         let state = makeState()
         state.enterDemoMode()
         await waitUntil { !state.tasks.isEmpty }
+        await state.selectList("demo-today")
         state.taskSortOrder = .lastModified
         XCTAssertEqual(openRootIDs(in: state).last, "today-invoice")
 

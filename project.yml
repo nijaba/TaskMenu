@@ -344,6 +344,7 @@ targets:
       - path: TaskMenuTests/BulkMoveAcrossAccountsTests.swift
       - path: TaskMenuTests/CompleteTaskIntentTests.swift
       - path: TaskMenuTests/DateFormattingTests.swift
+      - path: TaskMenuTests/DemoAccountsTests.swift
       - path: TaskMenuTests/DemoModeTests.swift
       - path: TaskMenuTests/DueDateNotificationServiceTests.swift
       - path: TaskMenuTests/GoogleAccountKeychainTests.swift

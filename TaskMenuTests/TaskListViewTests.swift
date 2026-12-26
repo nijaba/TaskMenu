@@ -736,7 +736,9 @@ final class TaskListViewTests: XCTestCase {
         XCTAssertEqual(menu.items.map(\.title), expected)
 
         header.isDemoMode = true
-        XCTAssertEqual(header.overflowMenu().items[1].title, "Exit demo")
+        XCTAssertEqual(header.overflowMenu().items.map(\.title), ["Settings…", "Exit demo", "Go Offline", "Quit"])
+        header.isDemoOffline = true
+        XCTAssertEqual(header.overflowMenu().items[2].title, "Go Online")
     }
 
     @MainActor

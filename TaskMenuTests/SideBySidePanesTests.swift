@@ -331,8 +331,8 @@ final class SideBySidePanesTests: XCTestCase {
         state.sideBySideListsEnabled = true
         state.enterDemoMode()
         await waitUntil { !self.state.secondaryPane.tasks.isEmpty && !self.state.primaryPane.tasks.isEmpty }
-        XCTAssertEqual(state.primaryPane.selectedListId, "demo-today")
-        XCTAssertEqual(state.secondaryPane.selectedListId, "demo-work")
+        XCTAssertEqual(state.primaryPane.selectedListId, "demo-tour")
+        XCTAssertEqual(state.secondaryPane.selectedListId, "demo-today")
 
         state.exitDemoMode()
 

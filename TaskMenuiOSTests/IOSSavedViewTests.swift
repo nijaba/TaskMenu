@@ -130,6 +130,7 @@ final class IOSSavedViewTests: XCTestCase {
         XCTAssertEqual(state.selection, .list("seeded-list"))
     }
 
+    /// The demo has a view of its own, and opens on its tour.
     func testDemoModeDoesNotOpenTheView() async {
         state.signOut()
         state.enterDemoMode()
