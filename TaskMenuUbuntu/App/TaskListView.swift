@@ -44,6 +44,7 @@ final class TaskSectionView {
     init(actions: Actions) {
         self.actions = actions
         list.selectionMode = .multiple
+        list.addCSSClass("task-list")
         // A click only selects; the rows say when one was clicked.
         list.activateOnSingleClick = false
         list.onRowActivated { [weak self] row in
@@ -85,9 +86,7 @@ final class TaskSectionView {
             row.update(model, layout: layout)
         }
         list.visible = !models.isEmpty
-        list.setMargins(layout.isTiny ? 0 : 12)
-        list.removeCSSClass(layout.isTiny ? "boxed-list" : "tiny-list")
-        list.addCSSClass(layout.isTiny ? "tiny-list" : "boxed-list")
+        list.setMargins(layout.isTiny ? 0 : 6)
         select(selected)
 
         guard lostFocus, let focused, !shownIDs.isEmpty else { return }

@@ -117,7 +117,16 @@ final class MainWindow {
         ]
     }
 
-    func present() { window.present() }
+    /// Under Wayland a window comes to the front only with a token from the
+    /// desktop, for a click outside the app; without one GNOME says "TaskMenu
+    /// is ready" instead.
+    func present(token: String? = nil) {
+        if let token, !token.isEmpty {
+            let pointer = UnsafeMutableRawPointer(window.widgetPointer).assumingMemoryBound(to: CAdwaita.GtkWindow.self)
+            gtk_window_set_startup_id(pointer, token)
+        }
+        window.present()
+    }
 
     // MARK: - Building
 
@@ -413,8 +422,8 @@ final class MainWindow {
 
     // MARK: - From the desktop
 
-    func presentNewTask() {
-        present()
+    func presentNewTask(token: String? = nil) {
+        present(token: token)
         if state.isSignedIn { first.startNewTask() }
     }
 

@@ -171,4 +171,40 @@ final class UbuntuServicesTests: XCTestCase {
         XCTAssertFalse(item.isOn)
         try item.set(false)
     }
+
+    @MainActor
+    func testAnInstallOfTheFirstVersionJoinsTheSyncUnlessTurnedOffSince() async throws {
+        let suite = "sync-start-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(true, forKey: Constants.UserDefaults.settingsSyncDecidedKey)
+
+        SettingsSyncStart.forgetAnswerNobodyGave(in: defaults)
+        let state = makeState(defaults)
+        await state.loadTaskLists()
+        for _ in 0..<100 where !state.settingsSync.isOn { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertEqual(state.settingsSync.accountID, TestingWindowAccountProvider.firstAccountID)
+
+        state.settingsSync.turnOff()
+        SettingsSyncStart.forgetAnswerNobodyGave(in: defaults)
+        let relaunched = makeState(defaults)
+        await relaunched.loadTaskLists()
+        await relaunched.settingsSync.decideIfNew()
+        XCTAssertFalse(relaunched.settingsSync.isOn)
+        XCTAssertEqual(relaunched.settingsSync.offeredAccountIDs, [])
+    }
+
+    @MainActor
+    private func makeState(_ defaults: UserDefaults) -> AppState {
+        let api = TestingWindowTasksAPI(syncedSettings: true)
+        let state = AppState(
+            authService: GoogleAuthService(keychain: TestingWindowKeychainService(), legacyKeychain: nil),
+            api: api, userDefaults: defaults, dueDateNotificationService: NoOpDueDateNotificationService(),
+            accountSessions: [GoogleAccountSession(
+                accountID: TestingWindowAccountProvider.firstAccountID, email: "testing-window@example.com", api: api
+            )]
+        )
+        state.isSignedIn = true
+        return state
+    }
 }

@@ -21,10 +21,22 @@ final class TopBarIcon {
 
     /// Whether the desktop shows it. False without a place for such icons.
     private(set) var isShown = false
+    /// Beside the icon, empty for the icon alone. Ubuntu's extension reads
+    /// this addition to the protocol; KDE shows the icon alone.
+    @ObservationIgnored var label = "" {
+        didSet {
+            guard label != oldValue, watch != 0 else { return }
+            g_dbus_connection_emit_signal(
+                connection, nil, Self.itemPath, "org.kde.StatusNotifierItem", "XAyatanaNewLabel",
+                Self.variant("('\(label)', '')", "(ss)"), nil
+            )
+        }
+    }
     @ObservationIgnored private let connection: OpaquePointer
     @ObservationIgnored private let items: [Item]
     @ObservationIgnored private var registrations: [guint] = []
     @ObservationIgnored private var watch: guint = 0
+    @ObservationIgnored private var token: String?
 
     init?(application: Application, items: [Item]) {
         let app = UnsafeMutableRawPointer(application.applicationPointer).assumingMemoryBound(to: GApplication.self)
@@ -90,8 +102,12 @@ final class TopBarIcon {
                 g_dbus_method_invocation_return_value(invocation, reply)
             }
         }
-        table.get_property = { _, _, _, _, property, _, _ in
+        table.get_property = { _, _, _, _, property, _, data in
             let property = String(cString: property!)
+            if property == "XAyatanaLabel" {
+                let label = MainActor.assumeIsolated { TopBarIcon.from(data).label }
+                return TopBarIcon.variant("'\(label)'", nil)
+            }
             return TopBarIcon.properties[property].flatMap { TopBarIcon.variant($0, nil) }
         }
         let registration = g_dbus_connection_register_object(
@@ -108,7 +124,7 @@ final class TopBarIcon {
         "Status": "'Active'",
         "IconName": "'\(TaskMenuApp.id)-symbolic'", "IconThemePath": "'\(iconFolder)'",
         "Menu": "objectpath '\(menuPath)'", "ItemIsMenu": "true",
-        "Version": "uint32 3", "TextDirection": "'ltr'",
+        "XAyatanaLabelGuide": "''", "Version": "uint32 3", "TextDirection": "'ltr'",
     ]
 
     /// Where install.sh puts the icon, which the desktop may not search.
@@ -146,12 +162,30 @@ final class TopBarIcon {
             return Self.variant("(false,)", "(b)")
         case "AboutToShowGroup":
             return Self.variant("(@ai [], @ai [])", "(aiai)")
+        case "ProvideXdgActivationToken":
+            // Comes right before a click, whose action runs with it.
+            token = parameters.map(Self.text)
+            return nil
         case "Activate":
             items.first?.action()
             return nil
         default:
             return nil
         }
+    }
+
+    /// The desktop's leave to take the focus, for the window an action shows.
+    /// Good for one use.
+    func takeToken() -> String? {
+        defer { token = nil }
+        return token
+    }
+
+    /// The text in a method's only argument.
+    private nonisolated static func text(_ parameters: OpaquePointer) -> String {
+        let value = g_variant_get_child_value(parameters, 0)!
+        defer { g_variant_unref(value) }
+        return String(cString: g_variant_get_string(value, nil))
     }
 
     private func properties(of index: Int) -> String {
@@ -192,12 +226,16 @@ final class TopBarIcon {
           <property name="IconThemePath" type="s" access="read"/>
           <property name="Menu" type="o" access="read"/>
           <property name="ItemIsMenu" type="b" access="read"/>
+          <property name="XAyatanaLabel" type="s" access="read"/>
+          <property name="XAyatanaLabelGuide" type="s" access="read"/>
           <method name="Activate"><arg type="i" direction="in"/><arg type="i" direction="in"/></method>
           <method name="SecondaryActivate"><arg type="i" direction="in"/><arg type="i" direction="in"/></method>
           <method name="ContextMenu"><arg type="i" direction="in"/><arg type="i" direction="in"/></method>
           <method name="Scroll"><arg type="i" direction="in"/><arg type="s" direction="in"/></method>
+          <method name="ProvideXdgActivationToken"><arg type="s" direction="in"/></method>
           <signal name="NewIcon"/>
           <signal name="NewStatus"><arg type="s"/></signal>
+          <signal name="XAyatanaNewLabel"><arg type="s"/><arg type="s"/></signal>
         </interface></node>
         """
 

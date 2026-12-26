@@ -20,6 +20,7 @@ struct TaskRowModel: Equatable {
     /// Nil without a deadline.
     let flagTone: TaskRowDateLabel.Tone?
     let dateDescription: String?
+    let showsDeadline: Bool
     let isDone: Bool
     let isIndented: Bool
     let isPending: Bool
@@ -27,6 +28,8 @@ struct TaskRowModel: Equatable {
     let tag: String?
     let accountIcon: String?
     let accountColor: String?
+    /// Whether the row starts after its parent's icon, which speaks for both.
+    let isPastIcon: Bool
     /// Nil for a row without subtasks to fold.
     let isFolded: Bool?
 
@@ -49,32 +52,41 @@ struct TaskRowModel: Equatable {
         dateTone = task.isCompleted ? .normal : label?.tone ?? .normal
         flagTone = label?.flagTone
         dateDescription = label?.fullDescription
+        showsDeadline = label?.showsDeadline ?? false
         isDone = task.isCompleted
         isIndented = entry.indentLevel > 0
         tag = entry.listTag
         accountIcon = entry.account?.iconName
         accountColor = entry.account?.colorHex
+        isPastIcon = entry.account == nil && state.rowAccount(for: task, in: pane) != nil
         isPending = state.isPending(taskID: task.id)
         isFolded = isParent ? pane.collapsedTaskIDs.contains(task.id) : nil
     }
 }
 
-/// One row: fold arrow, circle, title over notes, date. Kept while its task
-/// changes, so the keyboard focus stays.
+/// One row, laid out as on the Mac: fold arrow, account, circle, then the
+/// title, list and date on one line with the notes below it. Kept while its
+/// task changes, so the keyboard focus stays.
 @MainActor
 final class TaskRowWidget {
     let widget = ListBoxRow()
     private(set) var model: TaskRowModel?
-    private let line = Box(orientation: .horizontal, spacing: 8)
+    private let grid = Grid()
     private let fold = Button(iconName: "pan-down-symbolic").cssClass(.flat).valign(.center)
     private let check = CheckButton().cssClass(.selectionMode).valign(.center)
-    private let title = Label("").halign(.start)
+    private let title = Label("").valign(.center)
     private let notes = Label("").cssClass(.caption).cssClass(.dimLabel)
     private let pending = Image(icon: .custom("emblem-synchronizing-symbolic")).cssClass(.dimLabel)
-    private let flag = TaskRowWidget.makeFlag()
-    private let date = Label("").cssClass(.caption)
-    private let tag = Label("").cssClass(.caption).cssClass(.dimLabel)
-    private let place = Box(orientation: .horizontal, spacing: 4)
+    private let flag = TaskRowWidget.makeDrawing(width: 10, height: 12) { context in
+        context.rectangle(x: 1, y: 1, width: 1.2, height: 11)
+        context.rectangle(x: 2, y: 1, width: 7, height: 5.5)
+    }
+    private let date = Label("").cssClass(.caption).valign(.center)
+    /// Stands for the date in a tiny window.
+    private let dot = TaskRowWidget.makeDrawing(width: 7, height: 7) { context in
+        context.arc(centerX: 3.5, centerY: 3.5, radius: 3.5, startAngle: 0, endAngle: 2 * .pi)
+    }
+    private let tag = Label("").cssClass(.caption).cssClass(.dimLabel).valign(.center)
     private let badge = AccountBadge(iconName: nil, colorHex: nil)
     /// Its text is the task's title, for a drop in another app.
     var dragSource: DragSource?
@@ -91,17 +103,22 @@ final class TaskRowWidget {
         notes.ellipsize = .end
         pending.tooltipText = PendingEditPresentation.pendingMarkerLabel
         fold.addCSSClass("fold")
-        let text = Box(orientation: .vertical).valign(.center).hexpand()
-        text.appendAll([title, place, notes])
+        check.addCSSClass("task-check")
+        title.xalign = 0
         notes.xalign = 0
         // Also for one line: rows keep their old height when it changes later.
         notes.wrap = true
         notes.pangoWrapMode = PANGO_WRAP_WORD_CHAR
         tag.ellipsize = .end
-        place.appendAll([badge.widget, tag])
-        line.appendAll([fold, check, text, pending, flag, date])
-        line.marginEnd = 10
-        widget.child = line
+        let line = TaskTitleLine.make(title: title, tag: tag, others: [flag, dot, date, pending]).hexpand()
+        badge.widget.marginEnd = 4
+        check.marginEnd = 8
+        for (column, item) in [fold, badge.widget, check, line].enumerated() {
+            grid.attach(item, column: column, row: 0)
+        }
+        grid.attach(notes, column: 3, row: 1)
+        grid.marginEnd = 10
+        widget.child = grid
 
         check.onToggled { [weak self] in
             guard let self, !isUpdating else { return }
@@ -134,21 +151,23 @@ final class TaskRowWidget {
         isUpdating = true
         defer { isUpdating = false }
         let isTiny = layout.isTiny
-        place.visible = model.tag != nil && !isTiny
         if layout != self.layout {
             self.layout = layout
             notes.lines = max(layout.notesLines, 1)
         }
-        line.marginTop = isTiny ? 1 : 6
-        line.marginBottom = isTiny ? 1 : 6
-        // A subtask starts right of its parent's circle, which follows the arrow.
-        line.marginStart = model.isIndented ? (isTiny ? 48 : 62) : 10
+        grid.marginTop = isTiny ? 1 : 5
+        grid.marginBottom = isTiny ? 1 : 5
+        grid.marginStart = (model.isIndented ? 24 : 4) + (model.isPastIcon ? 20 : 0)
+        date.visible = model.date != nil && !isTiny
+        dot.visible = model.date != nil && !model.showsDeadline && isTiny
         guard model != self.model else { return }
         self.model = model
 
         title.markup = model.titleMarkup
         dragSource?.setTextContent(model.title)
+        tag.visible = model.tag != nil
         tag.text = model.tag ?? ""
+        tag.tooltipText = model.tag
         badge.widget.visible = model.accountColor != nil
         if model.accountColor != nil { badge.show(iconName: model.accountIcon, colorHex: model.accountColor) }
         set(title, .dimLabel, model.isDone)
@@ -157,34 +176,38 @@ final class TaskRowWidget {
         check.active = model.isDone
         check.setAccessibleLabel(model.isDone ? "Completed: \(model.title)" : "Complete \(model.title)")
         pending.visible = model.isPending
-        fold.visible = model.isFolded != nil
+        // Its place stays, so all circles line up.
+        fold.sensitive = model.isFolded != nil
+        fold.opacity = model.isFolded == nil ? 0 : 1
         fold.iconName = model.isFolded == true ? "pan-end-symbolic" : "pan-down-symbolic"
         fold.setAccessibleLabel(model.isFolded == true ? "Show subtasks" : "Hide subtasks")
-        date.visible = model.date != nil
         date.text = model.date ?? ""
         date.tooltipText = model.dateDescription
         apply(model.dateTone, to: date)
+        dot.tooltipText = model.dateDescription ?? model.date.map { "Scheduled \($0)" }
+        apply(model.dateTone, to: dot)
         flag.visible = model.flagTone != nil
         flag.tooltipText = model.dateDescription
         apply(model.flagTone ?? .normal, to: flag)
     }
 
     /// Drawn in the text's color: not every desktop has a font with a flag.
-    private static func makeFlag() -> DrawingArea {
-        let flag = DrawingArea()
-        flag.contentWidth = 10
-        flag.contentHeight = 12
-        _ = flag.valign(.center)
-        flag.setDrawFunc { [weak flag] context, _, _ in
-            guard let flag else { return }
+    private static func makeDrawing(
+        width: Int, height: Int, _ shape: @escaping @MainActor (CairoContext) -> Void
+    ) -> DrawingArea {
+        let area = DrawingArea()
+        area.contentWidth = width
+        area.contentHeight = height
+        _ = area.valign(.center)
+        area.setDrawFunc { [weak area] context, _, _ in
+            guard let area else { return }
             var color = GdkRGBA()
-            gtk_widget_get_color(flag.widgetPointer, &color)
+            gtk_widget_get_color(area.widgetPointer, &color)
             context.setSourceRGB(Double(color.red), Double(color.green), Double(color.blue))
-            context.rectangle(x: 1, y: 1, width: 1.2, height: 11)
-            context.rectangle(x: 2, y: 1, width: 7, height: 5.5)
+            shape(context)
             context.fill()
         }
-        return flag
+        return area
     }
 
     private func apply(_ tone: TaskRowDateLabel.Tone, to label: Widget) {

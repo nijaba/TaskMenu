@@ -10,6 +10,7 @@ final class SettingsDialog {
     private let desktop: DesktopPresence
     private let reminders = Switch()
     private let icon = Switch()
+    private let iconCount = DropDown(strings: MenuBarCounterMode.allCases.map(\.title))
     private let iconNote = SettingsDialog.text().cssClass(.dimLabel)
     private let login = Switch()
     private let loginError = SettingsDialog.text().cssClass(.error)
@@ -76,10 +77,10 @@ final class SettingsDialog {
         return section
     }
 
-    static func row(_ title: String, _ control: Widget) -> Box {
+    static func row(_ title: String, _ control: Widget, wraps: Bool = true) -> Box {
         let row = Box(orientation: .horizontal, spacing: 12)
         let label = Label(title).halign(.start).hexpand()
-        label.wrap = true
+        label.wrap = wraps
         row.appendAll([label, control.valign(.center)])
         control.setAccessibleLabel(title)
         return row
@@ -102,18 +103,25 @@ final class SettingsDialog {
             guard let self, !isShowing else { return }
             desktop.wantsIcon = isOn
         }
+        iconCount.onSelectedChanged { [weak self] in
+            guard let self, !isShowing, let index = iconCount.selectedIndex else { return }
+            desktop.iconCount = MenuBarCounterMode.allCases[index]
+        }
         login.onActiveChanged { [weak self] (isOn: Bool) in
             guard let self, !isShowing else { return }
             desktop.setStartsAtLogin(isOn)
         }
         return Self.section("Desktop", [
-            Self.row("Show an icon in the top bar", icon), iconNote, Self.row("Start at login", login), loginError,
+            Self.row("Show an icon in the top bar", icon), iconNote,
+            Self.row("Number beside the icon", iconCount, wraps: false), Self.row("Start at login", login), loginError,
         ])
     }
 
     private func showDesktop() {
         reminders.active = state.dueDateNotificationsEnabled
         icon.active = desktop.wantsIcon
+        iconCount.selected = MenuBarCounterMode.allCases.firstIndex(of: desktop.iconCount) ?? 0
+        iconCount.sensitive = desktop.wantsIcon
         iconNote.text = !desktop.wantsIcon
             ? "Closing the window ends TaskMenu."
             : desktop.isIconShown

@@ -11,6 +11,7 @@ enum AppStateFactory {
     /// have not reached Google, are saved in the home folder.
     private static func live(reminders: ReminderSchedule) -> AppState {
         let userDefaults = UserDefaults.standard
+        SettingsSyncStart.forgetAnswerNobodyGave(in: userDefaults)
         let state = AppState(
             userDefaults: userDefaults,
             dueDateNotificationService: DueDateNotificationService(center: reminders, defaults: userDefaults),

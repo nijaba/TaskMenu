@@ -43,7 +43,7 @@ and no password store. It also takes `--demo`, `--signed-out`, `--offline`,
   `LaunchOptions` and `AppStateFactory` set it up. `MainWindow` holds the
   columns (one or two lists, the open task), the status line and the keys;
   `ListPaneView` is one list with its header, menu, selection, dragging and
-  search, over `TaskListView`, `TaskRowWidget` and `NewTaskField`.
+  search, over `TaskListView`, `TaskRowWidget` (with `TaskTitleLine`) and `NewTaskField`.
   `TaskEditorView` edits a task beside the list or over it, with `DateButton`,
   `NotesEditor` and `FormattedNotes`; `NotesMarkup` turns links and Markdown
   into Pango markup. `ViewEditorDialog`, `SettingsDialog`,
@@ -55,7 +55,8 @@ and no password store. It also takes `--demo`, `--signed-out`, `--offline`,
 - `Core/` - `InstalledConfig` (the values Info.plist holds on the Mac),
   `FileCoordinator` (a lock per file, in the runtime folder), `FoundationGaps`,
   `TaskWidgetChangeSignal`, `ReminderSchedule` (says when a reminder is due,
-  which on Apple's systems the system does) and `LoginItem`.
+  which on Apple's systems the system does), `LoginItem` and `SettingsSyncStart`
+  (lets installs of the first version join the settings sync).
 - `Resources/` - the top bar's icon.
 - `Shims/` - modules named like the Apple frameworks the shared files import,
   over the desktop's own libraries (`CLinuxServices`: GLib, GIO, libsecret).
@@ -71,9 +72,11 @@ and no password store. It also takes `--demo`, `--signed-out`, `--offline`,
 
 The top bar icon needs a place for such icons: Ubuntu's own AppIndicators
 extension, or KDE. With the icon shown, closing the window leaves the app
-running; without it, closing ends the app. Reminders come only while it runs.
+running; without it, closing ends the app. The number beside it counts open
+tasks, or those scheduled for today, in every account (Settings); KDE shows the
+icon alone. Reminders come only while it runs.
 
 ## Not there yet
 
-Splitting panes freely as on the Mac, a count beside the top bar icon, copying
-settings as text and a .deb package.
+Splitting panes freely as on the Mac, copying settings as text and a .deb
+package.

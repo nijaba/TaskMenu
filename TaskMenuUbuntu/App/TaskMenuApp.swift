@@ -54,10 +54,11 @@ private final class Session {
 
     private func start() {
         CSSProvider.loadGlobal("""
-            .tiny-list, .tiny-list row { background: transparent; }
-            .tiny-list row { border-radius: 6px; min-height: 0; }
-            .fold { min-width: 16px; min-height: 16px; padding: 2px; }
-            .tiny-list row:selected, .boxed-list row:selected { background: alpha(@accent_bg_color, 0.22); color: inherit; }
+            .task-list { background: transparent; }
+            .task-list row { border-radius: 6px; min-height: 0; padding: 0; }
+            .fold { min-width: 14px; min-height: 14px; padding: 2px; }
+            .task-check check { min-width: 1.4em; min-height: 1.4em; padding: 0; -gtk-icon-size: 1em; }
+            .task-list row:selected { background: alpha(@accent_bg_color, 0.22); color: inherit; }
             row.drop-above { box-shadow: inset 0 2px @accent_bg_color; }
             row.drop-below { box-shadow: inset 0 -2px @accent_bg_color; }
             .tasks:drop(active) { box-shadow: none; }
@@ -73,14 +74,14 @@ private final class Session {
         let reminders = DesktopReminders(application: application, defaults: defaults)
         self.reminders = reminders
         let state = AppStateFactory.make(options, reminders: reminders.schedule)
-        let desktop = DesktopPresence(application: application, defaults: defaults)
+        let desktop = DesktopPresence(application: application, state: state, defaults: defaults)
         let window = MainWindow(application: application, state: state, options: options, desktop: desktop) { [application] in
             application.quit()
         }
         self.state = state
         self.window = window
-        desktop.open = { [weak window] in window?.present() }
-        desktop.newTask = { [weak window] in window?.presentNewTask() }
+        desktop.open = { [weak window] in window?.present(token: $0) }
+        desktop.newTask = { [weak window] in window?.presentNewTask(token: $0) }
         desktop.quit = { [weak window] in window?.quitApp() }
         desktop.start()
         reminders.onOpen = { [weak window] in window?.openReminder($0) }
