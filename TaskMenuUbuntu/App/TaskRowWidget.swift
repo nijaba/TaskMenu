@@ -15,6 +15,8 @@ struct TaskRowModel: Equatable {
     /// Pango markup: the title with its links, and the notes' preview.
     let titleMarkup: String
     let notesMarkup: String?
+    /// The notes in full, for when their preview is cut off.
+    let notesTooltip: String?
     let date: String?
     let dateTone: TaskRowDateLabel.Tone
     /// Nil without a deadline.
@@ -39,7 +41,8 @@ struct TaskRowModel: Equatable {
         // Stays the same when Google gives a new task its real ID.
         id = state.firstID(ofTask: task.id)
         title = task.title.isEmpty ? "(No title)" : task.title
-        titleMarkup = NotesMarkup.linked(title)
+        let linked = NotesMarkup.linked(title)
+        titleMarkup = task.isCompleted ? "<s>\(linked)</s>" : linked
         notesMarkup = if !showsNotes || !state.notesPreviewEnabled {
             nil
         } else if state.markdownNotesEnabled {
@@ -47,6 +50,7 @@ struct TaskRowModel: Equatable {
         } else {
             taskNotesPreview(for: task).map(PangoMarkup.escape)
         }
+        notesTooltip = notesMarkup == nil ? nil : task.notes.map(Self.tooltip)
         let label = TaskRowDateLabel(task: task)
         date = label?.text
         dateTone = task.isCompleted ? .normal : label?.tone ?? .normal
@@ -62,6 +66,13 @@ struct TaskRowModel: Equatable {
         isPending = state.isPending(taskID: task.id)
         isFolded = isParent ? pane.collapsedTaskIDs.contains(task.id) : nil
     }
+
+    /// Long notes are cut: a tooltip taller than the screen can't be read.
+    static func tooltip(_ notes: String) -> String {
+        let limit = 800
+        let notes = notes.trimmingCharacters(in: .whitespacesAndNewlines)
+        return notes.count > limit ? notes.prefix(limit).trimmingCharacters(in: .whitespacesAndNewlines) + "…" : notes
+    }
 }
 
 /// One row, laid out as on the Mac: fold arrow, account, circle, then the
@@ -69,13 +80,24 @@ struct TaskRowModel: Equatable {
 /// task changes, so the keyboard focus stays.
 @MainActor
 final class TaskRowWidget {
+    /// The Mac's circles: 18 points beside a 13 point title, 16 for a subtask
+    /// and 14 in a tiny window, in the color of secondary text.
+    static let styles = """
+        .task-check check { min-width: 1.4em; min-height: 1.4em; padding: 0; -gtk-icon-size: 1em; }
+        .task-check.subtask check { min-width: 1.24em; min-height: 1.24em; -gtk-icon-size: 0.9em; }
+        .task-check.tiny check { min-width: 1.1em; min-height: 1.1em; -gtk-icon-size: 0.8em; }
+        .task-check check:not(:checked) { box-shadow: inset 0 0 0 1.5px alpha(currentColor, 0.55); }
+        .task-check check:not(:checked):hover { box-shadow: inset 0 0 0 1.5px alpha(currentColor, 0.8); }
+        .completed-subtasks { min-height: 0; padding: 3px 8px 3px 4px; font-weight: normal; }
+        """
+
     let widget = ListBoxRow()
     private(set) var model: TaskRowModel?
     private let grid = Grid()
     private let fold = Button(iconName: "pan-down-symbolic").cssClass(.flat).valign(.center)
     private let check = CheckButton().cssClass(.selectionMode).valign(.center)
     private let title = Label("").valign(.center)
-    private let notes = Label("").cssClass(.caption).cssClass(.dimLabel)
+    private let notes = Label("").cssClass(.caption)
     private let pending = Image(icon: .custom("emblem-synchronizing-symbolic")).cssClass(.dimLabel)
     private let flag = TaskRowWidget.makeDrawing(width: 10, height: 12) { context in
         context.rectangle(x: 1, y: 1, width: 1.2, height: 11)
@@ -125,6 +147,9 @@ final class TaskRowWidget {
             onToggle()
         }
         fold.onClicked(onFold)
+        let pointer = EventControllerMotion()
+        pointer.onEnter { [weak self] _, _ in self?.explainCutOffText() }
+        widget.addController(pointer)
         let open = GestureClick()
         open.button = 1
         open.onReleased { [weak open] count, _, _ in
@@ -141,12 +166,6 @@ final class TaskRowWidget {
         widget.addController(click)
     }
 
-    var rowPointer: UnsafeMutablePointer<GtkListBoxRow> {
-        UnsafeMutableRawPointer(widget.widgetPointer).assumingMemoryBound(to: GtkListBoxRow.self)
-    }
-
-    var hasFocus: Bool { widget.containsFocus }
-
     func update(_ model: TaskRowModel, layout: TaskRowLayout) {
         isUpdating = true
         defer { isUpdating = false }
@@ -155,6 +174,8 @@ final class TaskRowWidget {
             self.layout = layout
             notes.lines = max(layout.notesLines, 1)
         }
+        check.setClass("tiny", isTiny)
+        check.setClass("subtask", model.isIndented)
         grid.marginTop = isTiny ? 1 : 5
         grid.marginBottom = isTiny ? 1 : 5
         grid.marginStart = (model.isIndented ? 24 : 4) + (model.isPastIcon ? 20 : 0)
@@ -173,6 +194,7 @@ final class TaskRowWidget {
         set(title, .dimLabel, model.isDone)
         notes.visible = model.notesMarkup != nil
         notes.markup = model.notesMarkup ?? ""
+        notes.opacity = model.isDone ? 0.4 : 0.55
         check.active = model.isDone
         check.setAccessibleLabel(model.isDone ? "Completed: \(model.title)" : "Complete \(model.title)")
         pending.visible = model.isPending
@@ -189,6 +211,13 @@ final class TaskRowWidget {
         flag.visible = model.flagTone != nil
         flag.tooltipText = model.dateDescription
         apply(model.flagTone ?? .normal, to: flag)
+    }
+
+    /// A title or notes without room for all of it show it in full under the
+    /// pointer.
+    private func explainCutOffText() {
+        title.tooltipText = title.isCutOff ? model?.title : nil
+        notes.tooltipText = notes.isCutOff ? model?.notesTooltip : nil
     }
 
     /// Drawn in the text's color: not every desktop has a font with a flag.
@@ -219,6 +248,12 @@ final class TaskRowWidget {
 
     private func set(_ widget: Widget, _ style: CSSClass, _ isOn: Bool) {
         if isOn { widget.addCSSClass(style) } else { widget.removeCSSClass(style) }
+    }
+}
+
+private extension Label {
+    var isCutOff: Bool {
+        gtk_label_get_layout(opaquePointer).map { pango_layout_is_ellipsized($0) != 0 } ?? false
     }
 }
 

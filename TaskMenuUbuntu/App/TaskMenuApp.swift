@@ -58,7 +58,7 @@ private final class Session {
             .task-list { background: transparent; }
             .task-list row { border-radius: 6px; min-height: 0; padding: 0; }
             .fold { min-width: 14px; min-height: 14px; padding: 2px; }
-            .task-check check { min-width: 1.4em; min-height: 1.4em; padding: 0; -gtk-icon-size: 1em; }
+            \(TaskRowWidget.styles)
             .task-list row:selected { background: alpha(@accent_bg_color, 0.22); color: inherit; }
             row.drop-above { box-shadow: inset 0 2px @accent_bg_color; }
             row.drop-below { box-shadow: inset 0 -2px @accent_bg_color; }
