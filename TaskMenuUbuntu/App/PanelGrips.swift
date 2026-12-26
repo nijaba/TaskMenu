@@ -22,7 +22,10 @@ enum PanelGrips {
     private static let reach = 6
     private static let corner = 18
 
-    static func around(_ content: Widget, of window: ApplicationWindow) -> Widget {
+    /// `began` runs as a drag starts: GNOME takes the focus until it ends.
+    static func around(
+        _ content: Widget, of window: ApplicationWindow, began: @escaping @MainActor () -> Void
+    ) -> Widget {
         let overlay = Overlay()
         overlay.child = content
         for (edge, cursor, across, down) in [
@@ -42,13 +45,15 @@ enum PanelGrips {
                 grip.setSizeRequest(width: across == .fill ? -1 : reach, height: down == .fill ? -1 : reach)
             }
             grip.setCursor(name: cursor)
-            addDragging(to: grip, edge: edge, window: window)
+            addDragging(to: grip, edge: edge, window: window, began: began)
             overlay.addOverlay(grip)
         }
         return overlay
     }
 
-    private static func addDragging(to grip: Widget, edge: GdkSurfaceEdge, window: ApplicationWindow) {
+    private static func addDragging(
+        to grip: Widget, edge: GdkSurfaceEdge, window: ApplicationWindow, began: @escaping @MainActor () -> Void
+    ) {
         let press = GestureDrag()
         press.onDragBegin { [weak grip, weak window, weak press] x, y in
             guard let grip, let window, let press else { return }
@@ -59,6 +64,7 @@ enum PanelGrips {
             guard gtk_widget_compute_point(grip.widgetPointer, window.widgetPointer, &start, &place) != 0 else { return }
             var (left, top) = (0.0, 0.0)
             gtk_native_get_surface_transform(native, &left, &top)
+            began()
             gdk_toplevel_begin_resize(
                 surface, edge, gtk_gesture_get_device(press.opaquePointer),
                 CInt(gtk_gesture_single_get_current_button(press.opaquePointer)),
