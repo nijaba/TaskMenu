@@ -7,10 +7,11 @@ import Foundation
 @MainActor
 final class NotesEditor {
     let widget = Box(orientation: .vertical, spacing: 6)
-    private let typed = TextView()
+    private let box = TextBox(name: "Notes", lines: 3...12)
+    private var typed: TextView { box.typed }
     private let stack = Stack()
     private let bar = Box(orientation: .horizontal, spacing: 4)
-    private let format = Box(orientation: .horizontal, spacing: 2).hexpand().halign(.end)
+    private lazy var format = NotesFormatBar { [weak self] in self?.apply($0) }
     private let view = ToggleButton(label: "View")
     private let edit = ToggleButton(label: "Edit")
     private lazy var formatted = FormattedNotes { [weak self] in self?.tick($0) }
@@ -19,29 +20,13 @@ final class NotesEditor {
     /// `isFormatting` off: only the text as typed.
     init(isFormatting: Bool) {
         self.isFormatting = isFormatting
-        typed.wrapMode = .wordChar
-        typed.leftMargin = 10
-        typed.rightMargin = 10
-        typed.topMargin = 8
-        typed.bottomMargin = 8
-        // Tab goes on to the next field.
-        typed.acceptsTab = false
-        typed.setAccessibleLabel("Notes")
-        let frame = ScrolledWindow(child: typed).vexpand().cssClass(.card)
-        frame.minContentHeight = 60
-        stack.addNamed(frame, name: "edit")
+        stack.addNamed(box.widget.vexpand(), name: "edit")
         stack.addNamed(formatted.widget, name: "view")
 
         edit.setGroup(view)
         let modes = Box(orientation: .horizontal).cssClass(.linked)
         modes.appendAll([view, edit])
-        bar.appendAll([modes, format])
-        format.appendAll([
-            button("<b>B</b>", "Bold (Ctrl+B)", .bold),
-            button("<i>I</i>", "Italic (Ctrl+I)", .italic),
-            button("☑", "Checklist", .line(.checklist)),
-            more(),
-        ])
+        bar.appendAll([modes, format.widget])
         bar.visible = isFormatting
         widget.appendAll([bar, stack])
         view.onToggled { [weak self] in self?.showMode() }
@@ -64,45 +49,18 @@ final class NotesEditor {
         if isFormatting, !text.isEmpty { view.active = true }
     }
 
+    func fitLines() { box.fitLines() }
+
     private func showMode() {
         if view.active { formatted.show(typed.text) }
         stack.visibleChildName = view.active ? "view" : "edit"
-        format.visible = !view.active
+        format.widget.visible = !view.active
     }
 
     private func tick(_ boxLocation: Int) -> String? {
         guard let ticked = MarkdownEditing.toggleCheckbox(in: typed.text, boxLocation: boxLocation) else { return nil }
         typed.text = ticked
         return ticked
-    }
-
-    private func button(_ markup: String, _ name: String, _ kind: TaskDetailNotesFormat) -> Widget {
-        let label = Label("")
-        label.markup = markup
-        let button = Button().cssClass(.flat)
-        button.child = label
-        button.tooltipText = name
-        button.setAccessibleLabel(name)
-        gtk_widget_set_focus_on_click(button.widgetPointer, 0)
-        button.onClicked { [weak self] in self?.apply(kind) }
-        return button
-    }
-
-    private func more() -> Widget {
-        let button = Button(label: "Aa").cssClass(.flat)
-        button.tooltipText = "More formatting"
-        gtk_widget_set_focus_on_click(button.widgetPointer, 0)
-        button.onClicked { [weak self, weak button] in
-            guard let self, let button else { return }
-            let menu = MenuPopover()
-            let kinds: [(String, TaskDetailNotesFormat)] = [
-                ("Heading", .line(.heading)), ("Bullet List", .line(.bullet)), ("Numbered List", .line(.numbered)),
-                ("Quote", .line(.quote)), ("Strikethrough", .strikethrough), ("Code", .code), ("Link (Ctrl+K)", .link),
-            ]
-            for (name, kind) in kinds { menu.item(name) { [weak self] in self?.apply(kind) } }
-            menu.open(from: button)
-        }
-        return button
     }
 
     private func addKeys() {
@@ -114,13 +72,16 @@ final class NotesEditor {
             let isControl = event.modifiers.rawValue & GDK_CONTROL_MASK.rawValue != 0
             let isPlain = event.modifiers.rawValue
                 & (GDK_CONTROL_MASK.rawValue | GDK_ALT_MASK.rawValue | GDK_SHIFT_MASK.rawValue) == 0
-            if isPlain, event.isKey(.return) {
+            if isPlain, event.isReturn {
                 guard let next = MarkdownEditing.continueList(in: typed.text, selection: selection) else { return false }
                 write(next)
                 return true
             }
             guard isControl else { return false }
-            if event.isKey(.b) { apply(.bold) } else if event.isKey(.i) { apply(.italic) }
+            if event.modifiers.rawValue & GDK_SHIFT_MASK.rawValue != 0 {
+                guard event.isKey(.x) else { return false }
+                apply(.strikethrough)
+            } else if event.isKey(.b) { apply(.bold) } else if event.isKey(.i) { apply(.italic) }
             else if event.isKey(.k) { apply(.link) } else { return false }
             return true
         }

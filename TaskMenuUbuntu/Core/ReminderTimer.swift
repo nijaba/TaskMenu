@@ -88,6 +88,7 @@ struct ReminderTimer: Sendable {
 
             [Service]
             Type=oneshot
+            TimeoutStartSec=60
             ExecStart="\(quoted)" --remind
 
             """

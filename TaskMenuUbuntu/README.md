@@ -47,9 +47,11 @@ and no password store. It also takes `--demo`, `--signed-out`, `--offline`,
   `ListRow` says which rows there are, with a `CompletedSubtasksRow` over a
   task's completed subtasks, and `TaskHold` keeps them still for half a second
   after a click on a circle.
-  `TaskEditorView` edits a task beside the list, or over it in `EditorPages`,
-  with `DateButton`,
-  `NotesEditor` and `FormattedNotes`; `NotesMarkup` turns links and Markdown
+  `TaskEditorView` edits a task beside the list or over it, both in `EditorPages`,
+  with `TaskTitleField`, `NotesEditor` (over `NotesFormatBar` and
+  `FormattedNotes`), `EditorDetails` (the dates, each a `DateButton`, and the
+  list) and `EditorSubtasks`. `TextBox` is a field whose text wraps, and
+  `NotesMarkup` turns links and Markdown
   into Pango markup. `ViewEditorDialog`, `SettingsDialog`,
   `SettingsSyncQuestions`, `ShortcutsDialog`, `AccountsDialog`, `AccountBadge`,
   `SignInPage`, `Questions` and `MenuPopover` do what they say.

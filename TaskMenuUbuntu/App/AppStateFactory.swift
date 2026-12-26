@@ -4,7 +4,7 @@ import Foundation
 @MainActor
 enum AppStateFactory {
     static func make(
-        _ options: LaunchOptions, reminders: ReminderSchedule, shortcut: any GlobalHotKeyRegistering
+        _ options: LaunchOptions, reminders: ReminderSchedule, shortcut: any GlobalHotKeyRegistering = UnavailableGlobalHotKeys()
     ) -> AppState {
         options.isTesting
             ? testing(options, reminders: reminders, shortcut: shortcut) : live(reminders: reminders, shortcut: shortcut)

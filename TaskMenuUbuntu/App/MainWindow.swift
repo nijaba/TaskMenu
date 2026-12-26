@@ -48,9 +48,10 @@ final class MainWindow {
     private let columns = Paned()
     private var first: ListPaneView!
     private var second: ListPaneView!
-    /// The lists with the editors over them.
+    /// The lists with the editors over them, and the column for the open task.
     private var firstPages: EditorPages!
     private var secondPages: EditorPages!
+    private var columnPages: EditorPages!
     private weak var lastUsed: ListPaneView?
     private let editorColumn = ToolbarView()
     private let noTask = StatusPage()
@@ -59,7 +60,6 @@ final class MainWindow {
     private let statusButton = Button(label: "").cssClass(.flat)
 
     private var observations: [Observing] = []
-    private var editor: TaskEditorView?
     private var accounts: AccountsDialog?
     private var settings: SettingsDialog?
     private var syncQuestions: SettingsSyncQuestions?
@@ -103,8 +103,11 @@ final class MainWindow {
         signInPage = SignInPage(state: state)
         first = ListPaneView(pane: state.primaryPane, state: state, window: self)
         second = ListPaneView(pane: state.secondaryPane, state: state, window: self)
-        firstPages = EditorPages(list: first, state: state) { [weak self] in self?.scale($0) }
-        secondPages = EditorPages(list: second, state: state) { [weak self] in self?.scale($0) }
+        let makePages = { [weak self] (root: Widget, isColumn: Bool) in
+            EditorPages(root: root, isColumn: isColumn, state: state) { self?.scale($0) }
+        }
+        (firstPages, secondPages) = (makePages(first.widget, false), makePages(second.widget, false))
+        columnPages = makePages(editorColumn, true)
         makePage()
         pages.addNamed(signInPage.widget, name: "sign-in")
         pages.addNamed(columns, name: "tasks")
@@ -291,7 +294,7 @@ final class MainWindow {
         guard new != layout else { return }
         let (hadEditor, layoutHadTwoLists) = (layout.hasEditor, layout.hasTwoLists)
         layout = new
-        if hadEditor, !new.hasEditor { editor?.close() }
+        if hadEditor, !new.hasEditor { columnPages.close() }
         if !hadEditor, new.hasEditor {
             // Goes on in the column.
             for list in [firstPages!, secondPages!] {
@@ -302,9 +305,13 @@ final class MainWindow {
         }
         if layoutHadTwoLists, !new.hasTwoLists { secondPages.close() }
         lists.endChild = new.hasTwoLists ? secondPages.widget : nil
-        columns.endChild = new.hasEditor ? editorColumn : nil
-        firstPages.showWindowButtons(start: true, end: !new.hasTwoLists && !new.hasEditor)
-        secondPages.showWindowButtons(start: false, end: !new.hasEditor)
+        columns.endChild = new.hasEditor ? columnPages.widget : nil
+        for (list, pages, start, end) in [
+            (first!, firstPages!, true, !new.hasTwoLists && !new.hasEditor), (second!, secondPages!, false, !new.hasEditor),
+        ] {
+            list.showWindowButtons(start: start, end: end)
+            pages.showWindowButtons(start: start, end: end)
+        }
         resizeCount += 1
         if new.hasEditor {
             let share = new.hasTwoLists
@@ -368,9 +375,9 @@ final class MainWindow {
     }
 
     private func focusNextColumn() {
-        if editorColumn.containsFocus { return first.focusTasks() }
+        if columnPages.widget.containsFocus { return first.focusTasks() }
         if layout.hasTwoLists, first.containsFocus { return second.focusTasks() }
-        if layout.hasEditor, let editor { return editor.focusTitle() }
+        if columnPages.hasEditor { return columnPages.focusTitle() }
         first.focusTasks()
     }
 
@@ -380,7 +387,7 @@ final class MainWindow {
     /// so it runs again when any of that changes.
     private func show() {
         guard state.isSignedIn else {
-            editor?.close()
+            columnPages.close()
             firstPages.close()
             secondPages.close()
             pages.visibleChildName = "sign-in"
@@ -427,7 +434,8 @@ final class MainWindow {
     }
 
     private var scaledWidgets: [Widget] {
-        first.scaledWidgets + second.scaledWidgets + [editorBox] + firstPages.scaledWidgets + secondPages.scaledWidgets
+        first.scaledWidgets + second.scaledWidgets + firstPages.scaledWidgets + secondPages.scaledWidgets
+            + columnPages.scaledWidgets
     }
 
     /// An editor over a list comes with the text size of the moment.
@@ -475,13 +483,6 @@ final class MainWindow {
 
     // MARK: - The open task
 
-    /// Holds the open task beside the list.
-    private lazy var editorBox: ScrolledWindow = {
-        let box = ScrolledWindow()
-        box.setPolicy(horizontal: .never, vertical: .automatic)
-        return box
-    }()
-
     /// A list's selection changed: only one list has one.
     func selectionChanged(in list: ListPaneView) {
         lastUsed = list
@@ -490,24 +491,14 @@ final class MainWindow {
 
     /// Shows a selected task in the column for it, if there is one.
     func showBesideList(_ task: TaskItem, listID: String) {
-        guard layout.hasEditor, editor?.taskID != state.firstID(ofTask: task.id) else { return }
-        editor?.close()
-        let editor = TaskEditorView(task: task, listID: listID, state: state) { [weak self] in
-            guard let self else { return }
-            self.editor = nil
-            editorColumn.setContent(noTask)
-        }
-        editor.onOpenSubtask = { [weak self] in self?.showBesideList($0, listID: $1) }
-        self.editor = editor
-        editorBox.child = editor.embed()
-        editorColumn.setContent(editorBox)
+        if layout.hasEditor { columnPages.show(task, listID: listID) }
     }
 
     /// Opens a task to edit it: beside the list, or else over it.
     func open(_ task: TaskItem, listID: String, in list: ListPaneView) {
         if layout.hasEditor {
             showBesideList(task, listID: listID)
-            editor?.focusTitle()
+            columnPages.focusTitle()
         } else {
             pages(of: list).show(task, listID: listID)
         }
@@ -515,7 +506,7 @@ final class MainWindow {
 
     /// Before its task is moved, deleted or ticked.
     func saveOpenTask() {
-        editor?.save()
+        columnPages.save()
         firstPages.save()
         secondPages.save()
     }
