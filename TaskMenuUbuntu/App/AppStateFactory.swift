@@ -15,12 +15,14 @@ enum AppStateFactory {
         let state = AppState(
             userDefaults: userDefaults,
             dueDateNotificationService: DueDateNotificationService(center: reminders, defaults: userDefaults),
-            updateChecker: DisabledUpdateChecker(),
+            updateChecker: UbuntuUpdateChecker(),
             widgetSnapshotPublisher: TaskWidgetSnapshotPublisher(store: TaskWidgetSnapshotStore(directoryURL: nil)),
             taskCacheStore: FileTaskCacheStore(),
             pendingEditStore: FilePendingEditStore(),
             networkMonitor: SystemNetworkPathMonitor(),
-            accountProvider: KeychainGoogleAccountProvider()
+            accountProvider: KeychainGoogleAccountProvider(),
+            currentAppVersion: InstalledVersion.shared.version ?? "dev",
+            currentBuildCommit: InstalledVersion.shared.commit
         )
         loadEveryList(in: state)
         return state
@@ -65,7 +67,7 @@ enum AppStateFactory {
             dueDateNotificationService: options.hasReminders
                 ? DueDateNotificationService(center: reminders, defaults: userDefaults) as any DueDateNotificationServicing
                 : NoOpDueDateNotificationService(),
-            updateChecker: DisabledUpdateChecker(),
+            updateChecker: options.hasUpdate ? TestingUpdateChecker() as any UpdateChecking : DisabledUpdateChecker(),
             widgetSnapshotPublisher: TaskWidgetSnapshotPublisher(store: TaskWidgetSnapshotStore(directoryURL: nil)),
             taskCacheStore: taskCacheStore,
             accountProvider: options.hasTwoAccounts ? TestingWindowAccountProvider() : nil,
@@ -82,7 +84,9 @@ enum AppStateFactory {
                         api: TestingWindowTasksAPI(secondAccount: true)
                     ),
                 ]
-                : [GoogleAccountSession(accountID: nil, email: "testing-window@example.com", api: api)]
+                : [GoogleAccountSession(accountID: nil, email: "testing-window@example.com", api: api)],
+            currentAppVersion: InstalledVersion.shared.version ?? "dev",
+            currentBuildCommit: InstalledVersion.shared.commit
         )
         if options.asksAboutSync { state.settingsSync.forgetDecision() }
         loadEveryList(in: state)

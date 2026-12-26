@@ -3,7 +3,8 @@ import AuthenticationServices
 import CAdwaita
 import Foundation
 
-/// The signed-in accounts: add one, sign one in again, remove one, sign out.
+/// The signed-in accounts: add one, sign one in again, remove one, sign out,
+/// or also take back TaskMenu's access at Google (Disconnect).
 @MainActor
 final class AccountsDialog {
     private let state: AppState
@@ -14,6 +15,9 @@ final class AccountsDialog {
     private let message = Label("").cssClass(.error)
     private let add = Button(label: "Add Account…")
     private let cancel = Button(label: "Cancel Sign-In")
+    private let signOutButton = Button(label: "Sign Out…").cssClass(.destructiveAction)
+    private let disconnect = Button(label: "Disconnect…").cssClass(.flat)
+    private let buttons = Box(orientation: .horizontal, spacing: 8)
     private var shown: [GoogleAccount] = []
     private var observing: Observing?
 
@@ -25,9 +29,9 @@ final class AccountsDialog {
         dialog.contentWidth = Self.width
         list.selectionMode = .none
         message.wrap = true
-        let signOut = Button(label: "Sign Out…").cssClass(.destructiveAction).halign(.start).hexpand()
-        let buttons = Box(orientation: .horizontal, spacing: 8)
-        buttons.appendAll([signOut, cancel, add])
+        disconnect.addCSSClass(.error)
+        disconnect.tooltipText = "Signs out and takes back TaskMenu's access to your Google account"
+        buttons.appendAll([signOutButton, disconnect.halign(.start).hexpand(), cancel, add])
         let box = Box(orientation: .vertical, spacing: 12).margins(12)
         box.appendAll([list, message, buttons])
         scroll.child = box
@@ -37,7 +41,8 @@ final class AccountsDialog {
 
         add.onClicked { Task { await state.addAccount() } }
         cancel.onClicked { ASWebAuthenticationSession.cancelCurrent() }
-        signOut.onClicked { [weak self] in self?.askToSignOut() }
+        signOutButton.onClicked { [weak self] in self?.askToSignOut(disconnecting: false) }
+        disconnect.onClicked { [weak self] in self?.askToSignOut(disconnecting: true) }
     }
 
     func present(over parent: Widget, onClosed: @escaping @MainActor () -> Void) {
@@ -65,6 +70,12 @@ final class AccountsDialog {
         message.visible = state.accountErrorMessage != nil
         add.visible = !state.isDemoMode && !state.isAddingAccount
         cancel.visible = state.isAddingAccount
+        // The demo has no access to take back.
+        disconnect.opacity = state.isDemoMode ? 0 : 1
+        disconnect.sensitive = !state.isDemoMode
+        disconnect.label = state.isDisconnecting ? "Disconnecting…" : shown.count > 1 ? "Disconnect All…" : "Disconnect…"
+        buttons.sensitive = !state.isDisconnecting
+        list.sensitive = !state.isDisconnecting
         // An open dialog keeps the height it opened with, which would hide
         // the buttons once an account is added.
         dialog.contentHeight = content.measure(orientation: GTK_ORIENTATION_VERTICAL, forSize: Self.width).natural
@@ -230,17 +241,29 @@ final class AccountsDialog {
         }
     }
 
-    private func askToSignOut() {
+    private func askToSignOut(disconnecting: Bool) {
         Task {
             guard state.requiresSignOutConfirmation else {
+                if disconnecting {
+                    let isMultiple = state.hasMultipleAccounts
+                    if await Questions.confirm(
+                        isMultiple ? "Disconnect All Google Accounts?" : "Disconnect Google Account?",
+                        detail: """
+                            TaskMenu will revoke its access at Google, clear its stored Google credentials and remove \
+                            local task data from this computer. This can also sign you out of TaskMenu on your other devices.
+                            """,
+                        button: isMultiple ? "Disconnect All" : "Disconnect", over: dialog
+                    ) { signOut(disconnecting: true) }
+                    return
+                }
                 let detail = state.isDemoMode ? "The sample tasks go away." : "Your tasks stay in Google Tasks."
-                if await Questions.confirm("Sign out?", detail: detail, button: "Sign Out", over: dialog) { signOut() }
+                if await Questions.confirm("Sign out?", detail: detail, button: "Sign Out", over: dialog) { signOut(disconnecting: false) }
                 return
             }
             let question = PendingEditPresentation.signOutConfirmation(
                 queuedCount: state.unsentChangeCount,
                 conflictCount: state.pendingEditConflicts.count,
-                action: "Sign Out"
+                action: disconnecting ? "Disconnect" : "Sign Out"
             )
             var choices = [Questions.Choice(id: "discard", title: question.discardTitle, appearance: .destructive)]
             if let syncFirst = question.syncFirstTitle {
@@ -251,18 +274,22 @@ final class AccountsDialog {
             ) {
             case "sync":
                 _ = dialog.close()
-                await state.signOutAfterSync()
+                await state.signOutAfterSync(disconnecting: disconnecting)
             case "discard":
-                signOut()
+                signOut(disconnecting: disconnecting)
             default:
                 break
             }
         }
     }
 
-    private func signOut() {
+    private func signOut(disconnecting: Bool) {
         // An old error would show on the sign-in screen.
         state.errorMessage = nil
-        state.signOut()
+        if disconnecting {
+            Task { await state.disconnectGoogleAccount() }
+        } else {
+            state.signOut()
+        }
     }
 }
