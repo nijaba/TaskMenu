@@ -35,38 +35,61 @@ private final class Session {
     private let options: LaunchOptions
     private var state: AppState?
     private var window: MainWindow?
+    private var reminders: DesktopReminders?
 
     init(application: Application, options: LaunchOptions) {
         self.application = application
         self.options = options
     }
 
+    /// The first time it starts the app, without a window at login.
     func show() {
         if let window {
             window.present()
-            return
+        } else {
+            start()
+            if !options.isInBackground { window?.present() }
         }
+    }
+
+    private func start() {
         CSSProvider.loadGlobal("""
             .tiny-list, .tiny-list row { background: transparent; }
             .tiny-list row { border-radius: 6px; min-height: 0; }
             .fold { min-width: 16px; min-height: 16px; padding: 2px; }
+            .tiny-list row:selected, .boxed-list row:selected { background: alpha(@accent_bg_color, 0.22); color: inherit; }
+            row.drop-above { box-shadow: inset 0 2px @accent_bg_color; }
+            row.drop-below { box-shadow: inset 0 -2px @accent_bg_color; }
+            .tasks:drop(active) { box-shadow: none; }
+            .drop-list { background: alpha(@accent_bg_color, 0.12); }
             .menu-item { font-weight: normal; padding: 4px 8px; min-height: 22px; }
+            \(MainWindow.textScaleStyles)
             """)
         gtk_window_set_default_icon_name(TaskMenuApp.id)
         ASWebAuthenticationSession.openPage = { page in
             g_app_info_launch_default_for_uri(page.absoluteString, nil, nil) != 0
         }
-        let state = AppStateFactory.make(options)
-        let window = MainWindow(application: application, state: state, options: options) { [application] in
+        let defaults = options.isTesting ? UserDefaults(suiteName: "TaskMenu.TestingWindow") ?? .standard : .standard
+        let reminders = DesktopReminders(application: application, defaults: defaults)
+        self.reminders = reminders
+        let state = AppStateFactory.make(options, reminders: reminders.schedule)
+        let desktop = DesktopPresence(application: application, defaults: defaults)
+        let window = MainWindow(application: application, state: state, options: options, desktop: desktop) { [application] in
             application.quit()
         }
         self.state = state
         self.window = window
-        window.present()
+        desktop.open = { [weak window] in window?.present() }
+        desktop.newTask = { [weak window] in window?.presentNewTask() }
+        desktop.quit = { [weak window] in window?.quitApp() }
+        desktop.start()
+        reminders.onOpen = { [weak window] in window?.openReminder($0) }
+        if !options.isTesting || options.hasReminders { Task { await reminders.schedule.run() } }
         state.keepShownTasksFresh { [weak window] in window?.window.visible ?? false }
         Task {
             if !options.hasConflict { await state.refreshEverything() }
             if let listID = options.listID { await state.selectList(listID) }
+            if options.showsView { await state.selectView(TestingWindowAccountProvider.seededView.id) }
         }
     }
 }

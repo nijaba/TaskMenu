@@ -1,62 +1,81 @@
 import Adwaita
+import CAdwaita
 import Foundation
 import Security
 
-/// The one window: the sign-in page, or a list's tasks. In a small window the
-/// rows are one line each, and below that the fields around them go too.
+/// The one window: the sign-in page, or tasks. With room for it, a second
+/// list and the open task are beside the first. In a small window the rows
+/// are one line each, and below that the fields around them go too.
 @MainActor
 final class MainWindow {
     private enum DefaultsKey {
         static let width = "ubuntuWindowWidth"
         static let height = "ubuntuWindowHeight"
         static let showsCompleted = "ubuntuShowsCompleted"
+        /// How much of the width is left of the open task.
+        static let listsShare = "ubuntuListsShare"
+        static let twoListsShare = "ubuntuTwoListsShare"
+        /// How much of the lists' width the first one has.
+        static let firstListShare = "ubuntuFirstListShare"
     }
+
+    /// What is side by side.
+    private struct Layout: Equatable {
+        var hasTwoLists = false
+        var hasEditor = false
+    }
+
+    /// The narrowest a pane gets by dragging the line beside it.
+    private static let narrowestPane = 230
 
     let window: ApplicationWindow
     private let state: AppState
+    private let desktop: DesktopPresence
     private let userDefaults: UserDefaults
     private let quit: @MainActor () -> Void
     private let pages = Stack()
     private let signInPage: SignInPage
 
-    private let header = HeaderBar()
-    private let toolbar = ToolbarView()
-    private let picker = Button().cssClass(.flat)
-    private let pickerBadge = AccountBadge(iconName: nil, colorHex: nil)
-    private let pickerTitle = Label("").cssClass(.heading)
-    private let count = Label("").cssClass(.dimLabel)
-    private let menuButton = Button(icon: .viewMore).cssClass(.flat)
-    private let searchButton = Button(icon: .editFind).cssClass(.flat)
-    private let searchField = SearchEntry()
-    private let newTask = Entry(placeholder: "Add a task")
-    private let empty = StatusPage()
-    private let retry = Button(label: "Try Again").cssClass(.pill).halign(.center)
-    private let completedToggle = Button(label: "").cssClass(.flat).halign(.center)
+    private let lists = Paned()
+    private let columns = Paned()
+    private var first: ListPaneView!
+    private var second: ListPaneView!
+    private weak var lastUsed: ListPaneView?
+    private let editorColumn = ToolbarView()
+    private let noTask = StatusPage()
     private let statusLine = Box(orientation: .horizontal, spacing: 8)
     private let statusText = Label("").cssClass(.caption).halign(.start).hexpand()
     private let statusButton = Button(label: "").cssClass(.flat)
-    private var active: TaskSectionView?
-    private var completed: TaskSectionView?
 
-    private var observing: Observing?
+    private var observations: [Observing] = []
     private var editor: TaskEditorView?
     private var accounts: AccountsDialog?
-    private var tier: TaskLayoutTier = .compact
+    private var settings: SettingsDialog?
+    private var syncQuestions: SettingsSyncQuestions?
+    private(set) var tier: TaskLayoutTier = .compact
     /// Too small for more than the list's name and its tasks.
-    private var isCramped = false
-    private var isSearchOpen = false
-    /// Opened from the menu or by key where there is no room for it.
-    private var isNewTaskOpen = false
-    private var showsCompleted: Bool {
-        didSet { userDefaults.set(showsCompleted, forKey: DefaultsKey.showsCompleted) }
+    private(set) var isCramped = false
+    private var layout = Layout()
+    private var shownTextScale: String?
+    var showsCompleted: Bool {
+        didSet {
+            userDefaults.set(showsCompleted, forKey: DefaultsKey.showsCompleted)
+            showLists()
+        }
     }
     private var lastRefresh = Date.distantPast
     private var isClosing = false
+    /// Tells a line that was dragged from one that moved with the window.
+    private var resizeCount = 0
+    /// The lists get their widths once their column has its own.
+    private var isPlacingLists = false
 
-    private var pane: TaskListPane { state.primaryPane }
-
-    init(application: Application, state: AppState, options: LaunchOptions, quit: @escaping @MainActor () -> Void) {
+    init(
+        application: Application, state: AppState, options: LaunchOptions, desktop: DesktopPresence,
+        quit: @escaping @MainActor () -> Void
+    ) {
         self.state = state
+        self.desktop = desktop
         self.quit = quit
         userDefaults = options.isTesting ? UserDefaults(suiteName: "TaskMenu.TestingWindow") ?? .standard : .standard
         showsCompleted = userDefaults.bool(forKey: DefaultsKey.showsCompleted)
@@ -70,13 +89,15 @@ final class MainWindow {
         )
         window.setSizeRequest(width: 200, height: 120)
         signInPage = SignInPage(state: state)
+        first = ListPaneView(pane: state.primaryPane, state: state, window: self)
+        second = ListPaneView(pane: state.secondaryPane, state: state, window: self)
         makePage()
         pages.addNamed(signInPage.widget, name: "sign-in")
-        pages.addNamed(toolbar, name: "tasks")
+        pages.addNamed(columns, name: "tasks")
         window.setContent(pages)
         addShortcuts()
 
-        toolbar.onSizeAllocate { [weak self] width, height in self?.resized(width: width, height: height) }
+        columns.onSizeAllocate { [weak self] width, height in self?.resized(width: width, height: height) }
         window.onCloseRequest { [weak self] in
             self?.close()
             return true
@@ -85,7 +106,15 @@ final class MainWindow {
             guard let self, window.isActive else { return }
             refreshIfStale()
         }
-        observing = Observing { [weak self] in self?.show() }
+        syncQuestions = SettingsSyncQuestions(state: state, window: window)
+        observations = [
+            Observing { [weak self] in self?.show() },
+            Observing { [weak self] in self?.showList(self?.first) },
+            Observing { [weak self] in
+                guard let self, state.sideBySideListsEnabled else { return }
+                showList(second)
+            },
+        ]
     }
 
     func present() { window.present() }
@@ -93,89 +122,75 @@ final class MainWindow {
     // MARK: - Building
 
     private func makePage() {
-        pickerTitle.ellipsize = .end
-        let pickerContent = Box(orientation: .horizontal, spacing: 4)
-        pickerContent.appendAll([pickerBadge.widget, pickerTitle, Image(icon: .custom("pan-down-symbolic"))])
-        picker.child = pickerContent
-        picker.onClicked { [weak self] in self?.openPicker() }
-        menuButton.setAccessibleLabel("Main Menu")
-        menuButton.onClicked { [weak self] in self?.openMenu() }
-        searchButton.setAccessibleLabel("Search")
-        searchButton.onClicked { [weak self] in self?.toggleSearch() }
-        header.titleWidget = Label("")
-        header.packStart(picker)
-        header.packEnd(menuButton)
-        header.packEnd(searchButton)
-        header.packEnd(count)
-
-        searchField.placeholderText = "Search"
-        searchField.setMargins(6)
-        searchField.onSearchChanged { [weak self] in
-            guard let self else { return }
-            pane.searchText = searchField.text
-        }
-        searchField.onStopSearch { [weak self] in self?.closeSearch() }
-
-        let actions = TaskSectionView.Actions(
-            open: { [weak self] in self?.open($0) },
-            toggle: { [weak self] id in self?.withTask(id) { state, task in await state.toggleTask(task) } },
-            fold: { [weak self] in self?.fold($0) },
-            menu: { [weak self] in self?.openRowMenu($0, from: $1, x: $2, y: $3) },
-            delete: { [weak self] in self?.askToDelete($0) }
-        )
-        let active = TaskSectionView(actions: actions)
-        let completed = TaskSectionView(actions: actions)
-        self.active = active
-        self.completed = completed
-        completedToggle.setMargins(6)
-        completedToggle.onClicked { [weak self] in
-            guard let self else { return }
-            showsCompleted.toggle()
-            show()
-        }
-        retry.onClicked { [weak self] in self?.refresh() }
-        empty.child = retry
-        empty.addCSSClass(.compact)
-        let content = Box(orientation: .vertical)
-        content.appendAll([active.list, empty, completedToggle, completed.list])
-        let scroll = ScrolledWindow(child: content).vexpand()
-        scroll.setPolicy(horizontal: .never, vertical: .automatic)
-
-        newTask.setMargins(12)
-        newTask.onActivate { [weak self] in self?.addTask() }
         statusText.ellipsize = .end
         statusLine.marginStart = 12
         statusLine.marginEnd = 6
         statusLine.appendAll([statusText, statusButton])
         statusButton.onClicked { [weak self] in self?.statusAction() }
+        first.addStatus(statusLine)
 
-        toolbar.addTopBar(header)
-        toolbar.addTopBar(searchField)
-        toolbar.setContent(scroll)
-        // Above the field, which stays in place when the line comes and goes.
-        toolbar.addBottomBar(statusLine)
-        toolbar.addBottomBar(newTask)
-    }
+        editorColumn.addTopBar(HeaderBar(title: "Task"))
+        noTask.title = "No task selected"
+        noTask.addCSSClass(.compact)
+        editorColumn.setContent(noTask)
 
-    private func addShortcuts() {
-        let shortcuts: [(String, @MainActor (MainWindow) -> Void)] = [
-            ("<Control>n", { $0.startNewTask() }),
-            ("<Control>f", { $0.toggleSearch() }),
-            ("<Control>r", { $0.refresh() }),
-            ("<Control>l", { $0.openPicker() }),
-            ("<Control>q", { $0.close() }),
-            ("<Control>w", { $0.close() }),
-        ]
-        for (keys, action) in shortcuts {
-            window.addKeyboardShortcut(keys) { [weak self] in
-                guard let self else { return false }
-                action(self)
-                return true
+        lists.startChild = first.widget
+        columns.startChild = lists
+        for paned in [lists, columns] {
+            // The window may get narrower than its columns, and then has fewer.
+            paned.shrinkStartChild = true
+            paned.shrinkEndChild = true
+            paned.onPositionChanged { [weak self, weak paned] in
+                guard let paned, paned.endChild != nil, paned.width > 2 * Self.narrowestPane else { return }
+                let range = Self.narrowestPane...(paned.width - Self.narrowestPane)
+                let position = min(max(paned.position, range.lowerBound), range.upperBound)
+                if position != paned.position { paned.position = position }
+                self?.sharesMayHaveChanged()
             }
         }
     }
 
+    private static let shortcuts: [(keys: [String], title: String, action: @MainActor (MainWindow) -> Void)] = [
+        (["<Control>n"], "New task", { $0.focusedList.startNewTask() }),
+        (["<Control><Shift>n"], "New subtask of the selected task", { $0.focusedList.startNewSubtask() }),
+        (["<Control>f"], "Search", { $0.focusedList.toggleSearch() }),
+        (["<Control>l"], "Choose a list or view", { $0.focusedList.openPicker() }),
+        (["<Control>r", "F5"], "Refresh", { $0.refresh() }),
+        (["<Control>d"], "Two lists", { $0.toggleTwoLists() }),
+        (["F6"], "Go to the next column", { $0.focusNextColumn() }),
+        (["<Control>plus", "<Control>equal", "<Control>KP_Add"], "Bigger text", { $0.state.increaseWindowTextSize() }),
+        (["<Control>minus", "<Control>KP_Subtract"], "Smaller text", { $0.state.decreaseWindowTextSize() }),
+        (["<Control>0", "<Control>KP_0"], "Normal text size", { $0.state.resetWindowTextSize() }),
+        (["<Control>comma"], "Settings", { $0.openSettings() }),
+        (["<Control>question", "<Control>slash"], "Keyboard shortcuts", { $0.openShortcuts() }),
+        (["<Control>w"], "Close the window", { $0.close() }),
+        (["<Control>q"], "Quit", { $0.quitApp() }),
+    ]
+
+    private func addShortcuts() {
+        for shortcut in Self.shortcuts {
+            for keys in shortcut.keys {
+                window.addKeyboardShortcut(keys) { [weak self] in
+                    guard let self, state.isSignedIn || keys == "<Control>q" || keys == "<Control>w" else { return false }
+                    shortcut.action(self)
+                    return true
+                }
+            }
+        }
+        // Text fields have their own use for these.
+        for list in [first!, second!] {
+            list.widget.addKeyboardShortcut("<Control>a") { [weak list] in
+                list?.selectAll()
+                return list != nil
+            }
+            list.widget.addKeyboardShortcut("Escape") { [weak list] in list?.clearSelection() ?? false }
+        }
+    }
+
+    // MARK: - Columns
+
     private func resized(width: Int, height: Int) {
+        resizeCount += 1
         let size = CGSize(width: width, height: height)
         let tier = TaskLayoutTier.tier(for: size, previous: tier)
         let isCramped = width < 300 || height < 260
@@ -185,68 +200,134 @@ final class MainWindow {
             self.tier = tier
             self.isCramped = isCramped
             self.show()
+            self.showLists()
         }
+    }
+
+    var hasEditorPane: Bool { layout.hasEditor }
+
+    /// Whether the window is wide enough for a second list.
+    private var hasRoomForTwoLists: Bool { tier == .wide || tier == .twoLists }
+
+    private func layOut() {
+        let hasTwoLists = state.sideBySideListsEnabled && hasRoomForTwoLists
+        let new = Layout(hasTwoLists: hasTwoLists, hasEditor: tier == .twoLists || tier == .wide && !hasTwoLists)
+        guard new != layout else { return }
+        let hadEditor = layout.hasEditor
+        layout = new
+        if hadEditor, !new.hasEditor { editor?.close() }
+        lists.endChild = new.hasTwoLists ? second.widget : nil
+        columns.endChild = new.hasEditor ? editorColumn : nil
+        first.showWindowButtons(start: true, end: !new.hasTwoLists && !new.hasEditor)
+        second.showWindowButtons(start: false, end: !new.hasEditor)
+        resizeCount += 1
+        if new.hasEditor {
+            let share = new.hasTwoLists
+                ? share(DefaultsKey.twoListsShare, default: 0.64) : share(DefaultsKey.listsShare, default: 0.5)
+            columns.position = Int(Double(columns.width) * share)
+        }
+        guard new.hasTwoLists else { return }
+        isPlacingLists = true
+        Task {
+            try? await Task.sleep(for: .milliseconds(50))
+            lists.position = Int(Double(lists.width) * share(DefaultsKey.firstListShare, default: 0.5))
+            isPlacingLists = false
+        }
+    }
+
+    private func sharesMayHaveChanged() {
+        guard !isPlacingLists else { return }
+        let count = resizeCount
+        Task {
+            try? await Task.sleep(for: .milliseconds(300))
+            if count == resizeCount { saveShares() }
+        }
+    }
+
+    private func share(_ key: String, default normal: Double) -> Double {
+        let saved = userDefaults.double(forKey: key)
+        return saved > 0.1 && saved < 0.9 ? saved : normal
+    }
+
+    private func saveShares() {
+        if layout.hasEditor, columns.width > 0 {
+            userDefaults.set(
+                Double(columns.position) / Double(columns.width),
+                forKey: layout.hasTwoLists ? DefaultsKey.twoListsShare : DefaultsKey.listsShare
+            )
+        }
+        if layout.hasTwoLists, lists.width > 0 {
+            userDefaults.set(Double(lists.position) / Double(lists.width), forKey: DefaultsKey.firstListShare)
+        }
+    }
+
+    private func toggleTwoLists() {
+        guard hasRoomForTwoLists else { return }
+        state.sideBySideListsEnabled.toggle()
+    }
+
+    /// The list with the focus, else the one last used.
+    private var focusedList: ListPaneView {
+        guard layout.hasTwoLists else { return first }
+        if second.containsFocus { return second }
+        return first.containsFocus ? first : lastUsed ?? first
+    }
+
+    private func focusNextColumn() {
+        if editorColumn.containsFocus { return first.focusTasks() }
+        if layout.hasTwoLists, first.containsFocus { return second.focusTasks() }
+        if layout.hasEditor, let editor { return editor.focusTitle() }
+        first.focusTasks()
     }
 
     // MARK: - Showing
 
-    /// Reads everything it shows from `state`, so it runs again when any of
-    /// that changes.
+    /// The window around the lists. Reads everything it shows from `state`,
+    /// so it runs again when any of that changes.
     private func show() {
         guard state.isSignedIn else {
+            editor?.close()
             pages.visibleChildName = "sign-in"
             return
         }
         pages.visibleChildName = "tasks"
-        pickerTitle.text = state.selectedList(in: pane)?.title ?? "TaskMenu"
-        let account = state.paneAccount(pane)
-        picker.tooltipText = account.map { $0.shortName == nil ? $0.displayName : "\($0.displayName) · \($0.email ?? "")" }
-        pickerBadge.widget.visible = account != nil
-        pickerBadge.show(iconName: account?.iconName, colorHex: account?.colorHex)
-
-        let isFiltering = pane.isSearching
-        let rows = TaskRows(state: state, pane: pane)
-        let parents = rows.parentIDs
-        let folded = isFiltering ? [] : pane.collapsedTaskIDs
-        let model: @MainActor (TaskListTaskEntry) -> TaskRowModel = { [state, pane, tier] entry in
-            TaskRowModel(
-                entry: entry, state: state, pane: pane,
-                isParent: !isFiltering && parents.contains(entry.task.id),
-                showsNotes: !tier.isTiny
-            )
-        }
-        active?.show(rows.active(folding: folded).map(model), isTiny: tier.isTiny)
-        let showsDone = showsCompleted || isFiltering
-        completed?.show(showsDone ? rows.completed.map(model) : [], isTiny: tier.isTiny)
-        completedToggle.visible = !rows.completed.isEmpty && !isFiltering && !isCramped
-        completedToggle.label = showsCompleted ? "Hide Completed" : "Show \(rows.completed.count) Completed"
-
-        count.text = isFiltering
-            ? searchResultCountText(state.searchMatchCount(in: pane))
-            : "\(rows.active.filter { !$0.task.isCompleted }.count)"
-        showEmpty(rows.active.isEmpty && !(showsDone && !rows.completed.isEmpty))
+        layOut()
         showStatus()
-
-        searchButton.visible = !isCramped
-        searchField.visible = isSearchOpen
-        newTask.visible = !isCramped || isNewTaskOpen
-        // Without room for all three buttons, Close stays.
-        header.decorationLayout = isCramped ? ":close" : nil
+        showTextScale()
     }
 
-    private func showEmpty(_ isEmpty: Bool) {
-        empty.visible = isEmpty
-        guard isEmpty else { return }
-        retry.visible = false
-        empty.description = nil
-        switch EmptyTaskList.reason(in: state, pane: pane) {
-        case .loading: empty.title = "Loading…"
-        case .noSearchResults: empty.title = "No results"
-        case .noTasks: empty.title = "No open tasks"
-        case .notLoaded, .noLists, .signInAgain:
-            empty.title = state.isLoading ? "Loading…" : "Tasks not loaded"
-            retry.visible = !state.isLoading
+    private func showList(_ list: ListPaneView?) {
+        guard state.isSignedIn, let list else { return }
+        list.show()
+    }
+
+    private func showLists() {
+        showList(first)
+        if layout.hasTwoLists { showList(second) }
+    }
+
+    /// The steps of the text size, as style classes.
+    static let textScaleStyles = WindowTextScale.steps.map {
+        ".\(textScaleClass($0)) { font-size: \(Int(($0 * 100).rounded()))%; }"
+    }.joined(separator: "\n") + """
+
+        .scaled .caption { font-size: 82%; }
+        .scaled .title-3 { font-size: 125%; }
+        .scaled .title-4 { font-size: 115%; }
+        .scaled .heading { font-size: 100%; }
+        """
+
+    private static func textScaleClass(_ scale: Double) -> String { "text-\(Int((scale * 100).rounded()))" }
+
+    private func showTextScale() {
+        let style = Self.textScaleClass(WindowTextScale.snapped(state.windowTextScale))
+        guard style != shownTextScale else { return }
+        for widget in first.scaledWidgets + second.scaledWidgets + [editorBox] {
+            if let shownTextScale { widget.removeCSSClass(shownTextScale) }
+            widget.addCSSClass(style)
+            widget.addCSSClass("scaled")
         }
+        shownTextScale = style
     }
 
     /// An error, changes waiting to sync, or being offline.
@@ -285,217 +366,93 @@ final class MainWindow {
         }
     }
 
-    // MARK: - Tasks
+    // MARK: - The open task
 
-    private func listAndTask(_ id: String) -> (task: TaskItem, listID: String)? {
-        guard let selected = pane.selectedListId else { return nil }
-        let (task, listID) = state.locateTask(id, lastListID: selected)
-        return task.map { ($0, listID) }
+    /// Holds the open task beside the list.
+    private lazy var editorBox: ScrolledWindow = {
+        let box = ScrolledWindow()
+        box.setPolicy(horizontal: .never, vertical: .automatic)
+        return box
+    }()
+
+    /// A list's selection changed: only one list has one.
+    func selectionChanged(in list: ListPaneView) {
+        lastUsed = list
+        for other in [first!, second!] where other !== list { other.clearSelection() }
     }
 
-    private func withTask(_ id: String, _ action: @escaping @MainActor (AppState, TaskItem) async -> Void) {
-        guard let (task, _) = listAndTask(id) else { return }
-        editor?.save()
-        Task { await action(state, task) }
+    /// Shows a selected task in the column for it, if there is one.
+    func showBesideList(_ task: TaskItem, listID: String) {
+        guard layout.hasEditor, editor?.taskID != state.firstID(ofTask: task.id) else { return }
+        editor?.close()
+        let editor = TaskEditorView(task: task, listID: listID, state: state) { [weak self] in
+            guard let self else { return }
+            self.editor = nil
+            editorColumn.setContent(noTask)
+        }
+        self.editor = editor
+        editorBox.child = editor.embed()
+        editorColumn.setContent(editorBox)
     }
 
-    private func open(_ id: String) {
-        guard editor == nil, let (task, listID) = listAndTask(id) else { return }
+    /// Opens a task to edit it: beside the list, or else over it.
+    func open(_ task: TaskItem, listID: String) {
+        if layout.hasEditor {
+            showBesideList(task, listID: listID)
+            editor?.focusTitle()
+            return
+        }
+        guard editor == nil else { return }
         let editor = TaskEditorView(task: task, listID: listID, state: state) { [weak self] in self?.editor = nil }
         self.editor = editor
         editor.present(over: window, inOwnWindow: isCramped)
     }
 
-    private func fold(_ id: String) {
-        guard let (task, _) = listAndTask(id) else { return }
-        pane.toggleCollapsed(task.id)
+    /// Before its task is moved, deleted or ticked.
+    func saveOpenTask() { editor?.save() }
+
+    // MARK: - From the desktop
+
+    func presentNewTask() {
+        present()
+        if state.isSignedIn { first.startNewTask() }
     }
 
-    private func addTask() {
-        let title = newTask.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !title.isEmpty else {
-            isNewTaskOpen = false
-            show()
-            return
-        }
-        newTask.text = ""
+    /// A clicked reminder: its list, and the task open.
+    func openReminder(_ identifier: String) {
+        present()
+        guard state.isSignedIn, let target = DueDateNotificationService.target(ofIdentifier: identifier) else { return }
         Task {
-            // Google refused it: the title is still there to try again.
-            if await state.addTask(title: title, in: pane) == nil, newTask.text.isEmpty { newTask.text = title }
+            // In a view that shows it the view stays.
+            if state.listID(ofTaskID: target.taskID, in: first.pane) != target.listID {
+                await state.selectList(target.listID, in: first.pane)
+            }
+            if let task = state.locateTask(target.taskID, lastListID: target.listID).task {
+                open(task, listID: target.listID)
+            }
         }
     }
 
-    private func startNewTask() {
-        guard state.isSignedIn else { return }
-        isNewTaskOpen = true
-        show()
-        _ = newTask.grabFocus()
-    }
+    // MARK: - Menu
 
-    private func askToDelete(_ id: String) {
-        guard let (task, _) = listAndTask(id) else { return }
-        Task {
-            guard await Questions.confirmDelete(title: task.title, over: window) else { return }
-            withTask(id) { state, task in await state.deleteTask(task) }
-        }
-    }
-
-    private func openRowMenu(_ id: String, from row: Widget, x: Int, y: Int) {
-        guard let (task, _) = listAndTask(id) else { return }
-        let menu = MenuPopover()
-        menu.item("Edit…") { [weak self] in self?.open(id) }
-        if task.parent == nil, !task.isCompleted {
-            menu.item("Add Subtask…") { [weak self] in self?.askForSubtask(of: id) }
-        }
-        if !task.isCompleted {
-            menu.separator()
-            for choice in DueDateChoice.allCases {
-                menu.item("Schedule \(choice.title)") { [weak self] in self?.schedule(id, on: choice.date()) }
-            }
-            if task.dueDate != nil {
-                menu.item("No Scheduled Date") { [weak self] in self?.schedule(id, on: nil) }
-            }
-        }
-        if state.canReorderTasks(in: pane), !pane.isSearching {
-            let commands = TaskMoveCommand.allCases.filter {
-                taskMoveDestination(for: $0, taskID: task.id, in: pane.tasks, rootsReversed: pane.isSortReversed) != nil
-            }
-            if !commands.isEmpty { menu.separator() }
-            for command in commands {
-                menu.item(command.title) { [weak self] in
-                    self?.withTask(id) { state, task in await state.moveTask(task, by: command) }
-                }
-            }
-        }
-        let lists = task.parent == nil ? state.moveDestinationLists(for: task, in: pane) : []
-        if !lists.isEmpty {
-            menu.separator()
-            menu.item("Move to List…") { [weak self, weak row] in
-                guard let row else { return }
-                self?.openMoveMenu(id, lists: lists, from: row, x: x, y: y)
-            }
-        }
+    /// The end of every list's menu: what is not about the list.
+    func addItems(to menu: MenuPopover) {
         menu.separator()
-        menu.item("Delete…") { [weak self] in self?.askToDelete(id) }
-        menu.open(from: row, x: x, y: y)
-    }
-
-    private func openMoveMenu(_ id: String, lists: [TaskList], from row: Widget, x: Int, y: Int) {
-        let menu = MenuPopover()
-        menu.header("Move to")
-        for list in lists {
-            menu.item(list.title) { [weak self] in
-                self?.withTask(id) { state, task in await state.moveTask(task, toList: list.id) }
-            }
+        menu.item("Two Lists", isChecked: state.sideBySideListsEnabled, isEnabled: hasRoomForTwoLists) { [weak self] in
+            self?.toggleTwoLists()
         }
-        menu.open(from: row, x: x, y: y)
-    }
-
-    private func schedule(_ id: String, on date: Date?) {
-        withTask(id) { state, task in
-            var task = task
-            task.dueDate = date
-            await state.updateTask(task)
-        }
-    }
-
-    private func askForSubtask(of id: String) {
-        Task {
-            guard let title = await Questions.text("New Subtask", button: "Add", over: window),
-                  let (task, _) = listAndTask(id)
-            else { return }
-            _ = await state.addSubtask(title: title, parentId: task.id, in: pane)
-        }
-    }
-
-    // MARK: - Lists
-
-    private func openPicker() {
-        guard state.isSignedIn else { return }
-        let menu = MenuPopover()
-        for entry in TaskListPicker.entries(taskLists: state.taskLists, accounts: state.accounts) {
-            switch entry {
-            case let .header(title, toolTip, colorHex, iconName):
-                let badge = colorHex.map { AccountBadge(iconName: iconName, colorHex: $0) }
-                menu.header(title, badge: badge, tooltip: toolTip)
-            case let .list(id, title):
-                let count = state.openTaskCount(ofListID: id)
-                menu.item(title, isChecked: id == pane.selectedListId, count: count) { [weak self] in self?.select(id) }
-            case .separator: menu.separator()
-            case let .newList(accountID, title):
-                menu.item(title) { [weak self] in self?.askForNewList(accountID: accountID) }
-            case .view, .newView: break
-            }
-        }
-        menu.open(from: picker)
-    }
-
-    private func select(_ listID: String) {
-        closeSearch()
-        Task { await state.selectList(listID, in: pane) }
-    }
-
-    private func askForNewList(accountID: String?) {
-        Task {
-            guard let title = await Questions.text("New List", button: "Create", over: window) else { return }
-            await state.createTaskList(title: title, in: pane, accountID: accountID)
-        }
-    }
-
-    private func openMenu() {
-        let menu = MenuPopover()
-        menu.item("New Task") { [weak self] in self?.startNewTask() }
-        menu.item("Search") { [weak self] in self?.toggleSearch() }
-        menu.item("Refresh") { [weak self] in self?.refresh() }
-        menu.separator()
-        menu.header("Sort by")
-        for order in TaskSortOrder.allCases {
-            menu.item(order.displayName, isChecked: pane.sortOrder == order) { [state, pane] in
-                state.setSortOrder(order, in: pane)
-            }
-        }
-        menu.item("Reverse order", isChecked: pane.isSortReversed) { [state, pane] in
-            state.setSortReversed(!pane.isSortReversed, in: pane)
-        }
-        menu.separator()
-        menu.item("Show completed", isChecked: showsCompleted) { [weak self] in
-            self?.showsCompleted.toggle()
-            self?.show()
-        }
-        menu.item("Show notes", isChecked: state.notesPreviewEnabled) { [state] in state.notesPreviewEnabled.toggle() }
-        menu.item("Format notes", isChecked: state.markdownNotesEnabled) { [state] in state.markdownNotesEnabled.toggle() }
-        if let list = state.selectedList(in: pane) {
-            menu.separator()
-            menu.item("Rename List…", isEnabled: state.canManageTaskList(list.id)) { [weak self] in self?.rename(list) }
-            menu.item("Delete List…", isEnabled: state.canDeleteTaskList(list.id)) { [weak self] in self?.delete(list) }
+        menu.item(
+            "Bigger Text (\(WindowTextScale.percentLabel(state.windowTextScale)))", isEnabled: state.canIncreaseWindowTextSize
+        ) { [state] in state.increaseWindowTextSize() }
+        menu.item("Smaller Text", isEnabled: state.canDecreaseWindowTextSize) { [state] in state.decreaseWindowTextSize() }
+        if !state.isWindowTextSizeDefault {
+            menu.item("Normal Text Size") { [state] in state.resetWindowTextSize() }
         }
         menu.separator()
         menu.item("Accounts…") { [weak self] in self?.openAccounts() }
-        menu.item("Quit") { [weak self] in self?.close() }
-        menu.open(from: menuButton)
-    }
-
-    private func rename(_ list: TaskList) {
-        Task {
-            guard let title = await Questions.text("Rename List", initial: list.title, button: "Rename", over: window)
-            else { return }
-            _ = await state.renameTaskList(list.id, to: title)
-        }
-    }
-
-    private func delete(_ list: TaskList) {
-        Task {
-            // Google is asked first how much would be deleted.
-            guard let summary = await state.deletionSummary(forList: list.id),
-                  await Questions.confirm(
-                      TaskListManagementPresentation.deleteConfirmationTitle(for: summary),
-                      detail: TaskListManagementPresentation.deleteConfirmationDetail(for: summary),
-                      button: "Delete",
-                      over: window
-                  )
-            else { return }
-            _ = await state.deleteTaskList(summary.listID)
-        }
+        menu.item("Settings…") { [weak self] in self?.openSettings() }
+        menu.item("Keyboard Shortcuts…") { [weak self] in self?.openShortcuts() }
+        menu.item("Quit") { [weak self] in self?.quitApp() }
     }
 
     private func openAccounts() {
@@ -505,31 +462,21 @@ final class MainWindow {
         dialog.present(over: window) { [weak self] in self?.accounts = nil }
     }
 
-    // MARK: - Search
-
-    private func toggleSearch() {
-        guard state.isSignedIn else { return }
-        if isSearchOpen {
-            closeSearch()
-        } else {
-            isSearchOpen = true
-            show()
-            _ = searchField.grabFocus()
-        }
+    private func openSettings() {
+        guard settings == nil else { return }
+        let dialog = SettingsDialog(state: state, desktop: desktop)
+        settings = dialog
+        dialog.present(over: window) { [weak self] in self?.settings = nil }
     }
 
-    private func closeSearch() {
-        guard isSearchOpen else { return }
-        isSearchOpen = false
-        searchField.text = ""
-        pane.searchText = ""
-        show()
+    private func openShortcuts() {
+        ShortcutsDialog.present(windowKeys: Self.shortcuts.map { ($0.keys[0], $0.title) }, over: window)
     }
 
     // MARK: - Sync
 
-    private func refresh() {
-        editor?.save()
+    func refresh() {
+        saveOpenTask()
         lastRefresh = Date()
         Task { await state.refreshEverything() }
     }
@@ -564,19 +511,30 @@ final class MainWindow {
 
     // MARK: - Closing
 
-    /// Closing the window ends the app, once what is typed is saved.
+    /// With its icon in the top bar the app goes on without the window.
     private func close() {
+        guard desktop.isIconShown else { return quitApp() }
+        saveOpenTask()
+        rememberSize()
+        window.visible = false
+    }
+
+    /// Ends the app, once what is typed is saved.
+    func quitApp() {
         guard !isClosing else { return }
         isClosing = true
-        editor?.save()
-        if !window.isMaximized {
-            userDefaults.set(window.width, forKey: DefaultsKey.width)
-            userDefaults.set(window.height, forKey: DefaultsKey.height)
-        }
+        saveOpenTask()
+        rememberSize()
         window.visible = false
         Task {
             await state.waitForTaskCacheSave()
             quit()
         }
+    }
+
+    private func rememberSize() {
+        guard !window.isMaximized else { return }
+        userDefaults.set(window.width, forKey: DefaultsKey.width)
+        userDefaults.set(window.height, forKey: DefaultsKey.height)
     }
 }

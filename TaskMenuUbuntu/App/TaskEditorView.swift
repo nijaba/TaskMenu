@@ -11,15 +11,20 @@ final class TaskEditorView {
     private let title = Entry()
     private let notes: NotesEditor
     private let newSubtask = Entry(placeholder: "Add a subtask")
-    private lazy var dueDate = DateButton(name: "Scheduled") {}
-    private lazy var deadline = DateButton(name: "Deadline") {}
+    private lazy var dueDate = DateButton(name: "Scheduled") { [weak self] in self?.saveIfEmbedded() }
+    private lazy var deadline = DateButton(name: "Deadline") { [weak self] in self?.saveIfEmbedded() }
     private var following: Observing?
     private var closePresentation: @MainActor () -> Void = {}
     private var isClosed = false
+    /// Beside the list, where it needs no Done button.
+    private var isEmbedded = false
+    /// The task as the list names it.
+    let taskID: String
 
     init(task: TaskItem, listID: String, state: AppState, onClose: @escaping @MainActor () -> Void) {
         self.state = state
         self.onClose = onClose
+        taskID = state.firstID(ofTask: task.id)
         editor = TaskEditor(task: task, listID: listID)
         notes = NotesEditor(isFormatting: state.markdownNotesEnabled)
     }
@@ -58,7 +63,26 @@ final class TaskEditorView {
         following = Observing { [weak self] in self?.follow() }
     }
 
+    /// Beside the list, until `close` or another task.
+    func embed() -> Widget {
+        isEmbedded = true
+        show()
+        notes.openFormatted()
+        closePresentation = { [weak self] in self?.finish() }
+        let content = makeContent()
+        // It can stay open for long, so each field saves when it is left.
+        for field in [title, notes.widget] {
+            let focus = EventControllerFocus()
+            focus.onLeave { [weak self] in self?.saveIfEmbedded() }
+            field.addController(focus)
+        }
+        following = Observing { [weak self] in self?.follow() }
+        return content
+    }
+
     func close() { closePresentation() }
+
+    func focusTitle() { _ = title.grabFocus() }
 
     /// Keeps what is typed, also while it stays open.
     func save() {
@@ -66,6 +90,12 @@ final class TaskEditorView {
         take()
         editor.save(in: state)
         addSubtask()
+    }
+
+    private func saveIfEmbedded() {
+        guard isEmbedded, !isClosed else { return }
+        take()
+        editor.save(in: state)
     }
 
     private func finish() {
@@ -80,14 +110,17 @@ final class TaskEditorView {
         let (task, _) = state.locateTask(editor.original.id, lastListID: editor.listID)
         isClosed = true
         following?.stop()
-        close()
+        if !isEmbedded { close() }
         onClose()
         if let task { Task { await state.deleteTask(task) } }
     }
 
     private func makeContent() -> Widget {
         title.setAccessibleLabel("Title")
-        title.onActivate { [weak self] in self?.close() }
+        title.onActivate { [weak self] in
+            guard let self else { return }
+            if isEmbedded { save() } else { close() }
+        }
         newSubtask.onActivate { [weak self] in self?.addSubtask() }
         deadline.firstDate = { [weak self] in TaskDetailDeadline.defaultDate(dueDate: self?.dueDate.date) }
 
@@ -104,7 +137,7 @@ final class TaskEditorView {
         let done = Button(label: "Done").cssClass(.suggestedAction).hexpand().halign(.end)
         done.onClicked { [weak self] in self?.close() }
         let buttons = Box(orientation: .horizontal, spacing: 8)
-        buttons.appendAll([delete, done])
+        buttons.appendAll(isEmbedded ? [delete] : [delete, done])
 
         let box = Box(orientation: .vertical, spacing: 10).margins(12)
         box.appendAll([title, notes.widget, dates])
@@ -121,10 +154,16 @@ final class TaskEditorView {
 
     /// Takes over what a refresh brought, except in fields being edited.
     private func follow() {
-        guard !isClosed,
-              let task = state.locateTask(editor.original.id, lastListID: editor.listID).task,
-              task != editor.original
-        else { return }
+        guard !isClosed else { return }
+        guard let task = state.locateTask(editor.original.id, lastListID: editor.listID).task else {
+            // Deleted: nothing left to edit beside the list.
+            if isEmbedded {
+                isClosed = true
+                Task { @MainActor in self.following?.stop(); self.onClose() }
+            }
+            return
+        }
+        guard task != editor.original else { return }
         take()
         editor.follow(task)
         show()

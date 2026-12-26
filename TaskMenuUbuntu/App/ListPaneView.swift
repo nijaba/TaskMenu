@@ -1,0 +1,735 @@
+import Adwaita
+import CAdwaita
+import Foundation
+
+/// One list or saved view: its header, tasks, and the field to add one. The
+/// window shows one or two of them.
+@MainActor
+final class ListPaneView {
+    /// Tasks on their way from one place to another.
+    private struct Drag {
+        weak var source: ListPaneView?
+        let ids: [String]
+    }
+
+    private static var drag: Drag?
+
+    let widget = ToolbarView()
+    let pane: TaskListPane
+    private let state: AppState
+    private unowned let window: MainWindow
+
+    private let header = HeaderBar()
+    private let picker = Button().cssClass(.flat)
+    private let pickerBadge = AccountBadge(iconName: nil, colorHex: nil)
+    private let pickerTitle = Label("").cssClass(.heading)
+    private let count = Label("").cssClass(.dimLabel)
+    private let menuButton = Button(icon: .viewMore).cssClass(.flat)
+    private let searchButton = Button(icon: .editFind).cssClass(.flat)
+    private let searchField = SearchEntry()
+    private let note = Label("").cssClass(.caption).cssClass(.dimLabel).margins(12)
+    private let empty = StatusPage()
+    private let retry = Button(label: "Try Again").cssClass(.pill).halign(.center)
+    private let completedToggle = Button(label: "").cssClass(.flat).halign(.center)
+    private let content = Box(orientation: .vertical)
+    private let scroll = ScrolledWindow()
+    private let selectionBar = Box(orientation: .horizontal, spacing: 6).margins(12)
+    private let selectionCount = Label("").halign(.start).hexpand()
+    private let selectionDone = Button(label: "Done").cssClass(.suggestedAction)
+    private lazy var newTask = NewTaskField(state: state, pane: pane) { [weak self] in
+        self?.selectedTasks.map(\.id) ?? []
+    }
+    private var active: TaskSectionView!
+    private var completed: TaskSectionView!
+
+    private var activeRows: [TaskListTaskEntry] = []
+    private var isSearchOpen = false
+    private var shownSearch = ""
+    /// Opened from the menu or by key where there is no room for it.
+    private var isNewTaskOpen = false
+    /// The selected rows, by the IDs the rows have.
+    private(set) var selection: Set<String> = []
+
+    init(pane: TaskListPane, state: AppState, window: MainWindow) {
+        self.pane = pane
+        self.state = state
+        self.window = window
+        makeHeader()
+        makeContent()
+        makeSelectionBar()
+        newTask.onDone = { [weak self] in
+            guard let self, isNewTaskOpen else { return }
+            isNewTaskOpen = false
+            show()
+        }
+        widget.addTopBar(header)
+        widget.addTopBar(searchField)
+        widget.setContent(scroll)
+        widget.addBottomBar(selectionBar)
+        widget.addBottomBar(newTask.widget)
+    }
+
+    // MARK: - Building
+
+    private func makeHeader() {
+        pickerTitle.ellipsize = .end
+        let pickerContent = Box(orientation: .horizontal, spacing: 4)
+        pickerContent.appendAll([pickerBadge.widget, pickerTitle, Image(icon: .custom("pan-down-symbolic"))])
+        picker.child = pickerContent
+        picker.onClicked { [weak self] in self?.openPicker() }
+        menuButton.setAccessibleLabel("Main Menu")
+        menuButton.onClicked { [weak self] in self?.openMenu() }
+        searchButton.setAccessibleLabel("Search")
+        searchButton.onClicked { [weak self] in self?.toggleSearch() }
+        header.titleWidget = Label("")
+        header.packStart(picker)
+        header.packEnd(menuButton)
+        header.packEnd(searchButton)
+        header.packEnd(count)
+
+        searchField.placeholderText = "Search"
+        searchField.setMargins(6)
+        searchField.onSearchChanged { [weak self] in
+            guard let self else { return }
+            shownSearch = searchField.text
+            pane.searchText = searchField.text
+        }
+        searchField.onStopSearch { [weak self] in self?.closeSearch() }
+    }
+
+    private func makeContent() {
+        let actions = TaskSectionView.Actions(
+            click: { [weak self] in self?.clicked($0) },
+            open: { [weak self] in self?.open($0) },
+            selectionChanged: { [weak self] in self?.selectionChanged(in: $0) },
+            toggle: { [weak self] in self?.toggle([$0]) },
+            fold: { [weak self] in self?.fold($0) },
+            menu: { [weak self] in self?.openRowMenu($0, from: $1, x: $2, y: $3) },
+            key: { [weak self] in self?.pressed($1, on: $0) ?? false },
+            dragBegan: { [weak self] in self?.dragBegan($0) },
+            dragEnded: { ListPaneView.drag = nil }
+        )
+        active = TaskSectionView(actions: actions)
+        completed = TaskSectionView(actions: actions)
+        note.wrap = true
+        note.xalign = 0
+        completedToggle.setMargins(6)
+        completedToggle.onClicked { [weak self] in self?.toggleShowsCompleted() }
+        retry.onClicked { [weak self] in self?.window.refresh() }
+        empty.child = retry
+        empty.addCSSClass(.compact)
+        content.appendAll([note, active.list, empty, completedToggle, completed.list])
+        scroll.child = content
+        scroll.addCSSClass("tasks")
+        scroll.vexpand()
+        scroll.setPolicy(horizontal: .never, vertical: .automatic)
+
+        let drop = DropTarget.forText(actions: GDK_ACTION_MOVE)
+        drop.onMotion(preferredAction: { [weak self] x, y in
+            self?.dragged(toX: x, y: y) == true ? GDK_ACTION_MOVE : GdkDragAction(rawValue: 0)
+        })
+        drop.onLeave { [weak self] in self?.showDrop(nil) }
+        drop.onDrop { [weak self] _ in self?.dropped() ?? false }
+        scroll.addController(drop)
+    }
+
+    private func makeSelectionBar() {
+        selectionDone.onClicked { [weak self] in self?.toggleSelection() }
+        let more = Button(icon: .viewMore).cssClass(.flat)
+        more.setAccessibleLabel("More for the selected tasks")
+        more.onClicked { [weak self, weak more] in
+            guard let self, let more else { return }
+            openSelectionMenu(from: more)
+        }
+        let cancel = Button(iconName: "window-close-symbolic").cssClass(.flat)
+        cancel.tooltipText = "Clear the selection (Esc)"
+        cancel.setAccessibleLabel("Clear the selection")
+        cancel.onClicked { [weak self] in _ = self?.clearSelection() }
+        selectionCount.ellipsize = .end
+        selectionBar.appendAll([selectionCount, selectionDone, more, cancel])
+    }
+
+    /// What the text size applies to: everything but the header.
+    var scaledWidgets: [Widget] { [content, searchField, newTask.widget, selectionBar] }
+
+    /// The first pane has the window's status line, above its field.
+    func addStatus(_ status: Widget) {
+        widget.remove(newTask.widget)
+        widget.addBottomBar(status)
+        widget.addBottomBar(newTask.widget)
+    }
+
+    func showWindowButtons(start: Bool, end: Bool) {
+        adw_header_bar_set_show_start_title_buttons(header.opaquePointer, start ? 1 : 0)
+        adw_header_bar_set_show_end_title_buttons(header.opaquePointer, end ? 1 : 0)
+    }
+
+    // MARK: - Showing
+
+    /// Reads everything it shows from `state`, so it runs again when any of
+    /// that changes.
+    func show() {
+        let view = state.savedView(in: pane)
+        pickerTitle.text = state.selectedList(in: pane) == nil && view == nil ? "TaskMenu" : state.paneTitle(pane)
+        let account = view == nil ? state.paneAccount(pane) : nil
+        picker.tooltipText = account.map { $0.shortName == nil ? $0.displayName : "\($0.displayName) · \($0.email ?? "")" }
+        pickerBadge.widget.visible = account != nil
+        pickerBadge.show(iconName: account?.iconName, colorHex: account?.colorHex)
+
+        // A saved view brings its own filter.
+        if pane.searchText != shownSearch {
+            shownSearch = pane.searchText
+            searchField.text = pane.searchText
+            isSearchOpen = !pane.searchText.isEmpty
+        }
+        let isFiltering = pane.isSearching
+        let isCramped = window.isCramped
+        let layout = TaskRowLayout(isTiny: window.tier.isTiny, notesLines: window.tier.notesPreviewLines)
+        let rows = TaskRows(state: state, pane: pane)
+        let parents = rows.parentIDs
+        let folded = isFiltering ? [] : pane.collapsedTaskIDs
+        let model: @MainActor (TaskListTaskEntry) -> TaskRowModel = { [state, pane] entry in
+            TaskRowModel(
+                entry: entry, state: state, pane: pane,
+                isParent: !isFiltering && parents.contains(entry.task.id),
+                showsNotes: !layout.isTiny
+            )
+        }
+        activeRows = rows.active(folding: folded)
+        active.show(activeRows.map(model), layout: layout, selected: selection)
+        let showsDone = showsCompleted || isFiltering
+        completed.show(showsDone ? rows.completed.map(model) : [], layout: layout, selected: selection)
+        completedToggle.visible = !rows.completed.isEmpty && !isFiltering && !isCramped
+        completedToggle.label = showsCompleted ? "Hide Completed" : "Show \(rows.completed.count) Completed"
+        // Rows that went leave the selection.
+        let left = selection.intersection(active.shownIDs + completed.shownIDs)
+        if left != selection { selection = left }
+
+        count.text = isFiltering
+            ? searchResultCountText(state.searchMatchCount(in: pane))
+            : "\(rows.active.filter { !$0.task.isCompleted }.count)"
+        let missing = isCramped ? nil : state.viewResolution(in: pane)?.note
+        note.visible = missing != nil
+        note.text = missing ?? ""
+        showEmpty(rows.active.isEmpty && !(showsDone && !rows.completed.isEmpty))
+
+        searchButton.visible = !isCramped
+        searchField.visible = isSearchOpen
+        // Without room for all three buttons, Close stays.
+        header.decorationLayout = isCramped ? ":close" : nil
+        showSelection()
+    }
+
+    private var showsCompleted: Bool { state.savedView(in: pane)?.showsCompleted ?? window.showsCompleted }
+
+    private func toggleShowsCompleted() {
+        if let view = state.savedView(in: pane) {
+            state.setViewShowsCompleted(!view.showsCompleted, in: pane)
+        } else {
+            window.showsCompleted.toggle()
+        }
+    }
+
+    private func showEmpty(_ isEmpty: Bool) {
+        empty.visible = isEmpty
+        guard isEmpty else { return }
+        retry.visible = false
+        empty.description = nil
+        switch EmptyTaskList.reason(in: state, pane: pane) {
+        case .loading: empty.title = "Loading…"
+        case .noSearchResults: empty.title = "No results"
+        case .noTasks: empty.title = "No open tasks"
+        case .noLists:
+            empty.title = "No lists in this view"
+            empty.description = "Choose its lists with Edit View in the menu."
+        case .signInAgain(let account):
+            empty.title = "\(account) is signed out"
+            empty.description = "Sign it in again in Accounts."
+        case .notLoaded:
+            empty.title = state.isLoading ? "Loading…" : "Tasks not loaded"
+            retry.visible = !state.isLoading
+        }
+    }
+
+    // MARK: - Selection
+
+    private var selectedIDs: [String] { active.selectedIDs + completed.selectedIDs }
+
+    private var selectedTasks: [TaskItem] { selectedIDs.compactMap { listAndTask($0)?.task } }
+
+    private var hasSelection: Bool { selection.count > 1 }
+
+    private func showSelection() {
+        selectionBar.visible = hasSelection
+        newTask.widget.visible = !hasSelection && (!window.isCramped || isNewTaskOpen)
+        newTask.show()
+        guard hasSelection else { return }
+        selectionCount.text = "\(selection.count) selected"
+        selectionDone.label = selectedTasks.allSatisfy(\.isCompleted) ? "Not Done" : "Done"
+    }
+
+    private func selectionChanged(in section: TaskSectionView) {
+        let other = section === active ? completed! : active!
+        // Without Ctrl or Shift only one section has a selection.
+        if section.selectedIDs.count == 1, !other.selectedIDs.isEmpty, !Keyboard.isExtendingSelection { other.select([]) }
+        selection = Set(selectedIDs)
+        showSelection()
+        guard !selection.isEmpty else { return }
+        window.selectionChanged(in: self)
+        // The editor beside the list follows the arrow keys too.
+        if selection.count == 1, let id = selection.first, let (task, listID) = listAndTask(id) {
+            window.showBesideList(task, listID: listID)
+        }
+    }
+
+    /// False when nothing was selected.
+    @discardableResult
+    func clearSelection() -> Bool {
+        guard !selection.isEmpty else { return false }
+        selection = []
+        active.select([])
+        completed.select([])
+        showSelection()
+        return true
+    }
+
+    func selectAll() {
+        selection = Set(active.shownIDs + completed.shownIDs)
+        active.select(selection)
+        completed.select(selection)
+        showSelection()
+        window.selectionChanged(in: self)
+    }
+
+    func focusTasks() { _ = active.focusFirstRow() || completed.focusFirstRow() }
+
+    var containsFocus: Bool { widget.containsFocus }
+
+    private func openSelectionMenu(from parent: Widget, x: Int? = nil, y: Int? = nil) {
+        let tasks = selectedTasks
+        let menu = MenuPopover()
+        menu.item(tasks.allSatisfy(\.isCompleted) ? "Mark as Not Done" : "Mark as Done") { [weak self] in
+            self?.toggleSelection()
+        }
+        menu.separator()
+        for choice in DueDateChoice.allCases {
+            menu.item("Schedule \(choice.title)") { [weak self] in self?.schedule(tasks, on: choice.date()) }
+        }
+        menu.item("No Scheduled Date") { [weak self] in self?.schedule(tasks, on: nil) }
+        let lists = state.bulkMoveDestinations(for: tasks, in: pane)
+        if !lists.isEmpty {
+            menu.separator()
+            menu.item("Move to List…") { [weak self, weak parent] in
+                guard let self, let parent else { return }
+                openMoveMenu(tasks, lists: lists, from: parent, x: x, y: y)
+            }
+        }
+        menu.separator()
+        menu.item("Delete…") { [weak self] in self?.askToDelete(tasks) }
+        menu.open(from: parent, x: x, y: y)
+    }
+
+    private func toggleSelection() { toggle(selectedIDs) }
+
+    // MARK: - Tasks
+
+    private func listAndTask(_ id: String) -> (task: TaskItem, listID: String)? {
+        let current = state.syncedTaskIDs[id] ?? id
+        guard let selected = state.listID(ofTaskID: current, in: pane) else { return nil }
+        let (task, listID) = state.locateTask(id, lastListID: selected)
+        return task.map { ($0, listID) }
+    }
+
+    private func withTask(_ id: String, _ action: @escaping @MainActor (AppState, TaskItem, TaskListPane) async -> Void) {
+        guard let (task, _) = listAndTask(id) else { return }
+        window.saveOpenTask()
+        Task { await action(state, listAndTask(id)?.task ?? task, pane) }
+    }
+
+    /// Runs `action` on tasks as they are once an open one is saved.
+    private func withTasks(_ tasks: [TaskItem], _ action: @escaping @MainActor (AppState, [TaskItem], TaskListPane) async -> Void) {
+        window.saveOpenTask()
+        let current = tasks.compactMap { listAndTask($0.id)?.task }
+        guard !current.isEmpty else { return }
+        Task { await action(state, current, pane) }
+    }
+
+    /// Done, or not done when all of them are.
+    private func toggle(_ ids: [String]) {
+        let tasks = ids.compactMap { listAndTask($0)?.task }
+        if tasks.count == 1 {
+            withTask(ids[0]) { state, task, pane in await state.toggleTask(task, in: pane) }
+        } else {
+            let isDone = !tasks.allSatisfy(\.isCompleted)
+            withTasks(tasks) { state, tasks, pane in _ = await state.setTasksCompleted(isDone, tasks, in: pane) }
+        }
+    }
+
+    private func clicked(_ id: String) {
+        // Beside the list the selection has opened it.
+        guard !window.hasEditorPane else { return }
+        // Once the list has given the row the focus, which returns to it.
+        Task { open(id) }
+    }
+
+    private func open(_ id: String) {
+        guard let (task, listID) = listAndTask(id) else { return }
+        window.open(task, listID: listID)
+    }
+
+    private func fold(_ id: String) {
+        guard let (task, _) = listAndTask(id) else { return }
+        pane.toggleCollapsed(task.id)
+    }
+
+    private func pressed(_ key: TaskSectionView.RowKey, on id: String) -> Bool {
+        // The keys act on the selection when the row is part of it.
+        let ids = hasSelection && selection.contains(id) ? selectedIDs : [id]
+        switch key {
+        case .toggle: toggle(ids)
+        case .delete: askToDelete(ids.compactMap { listAndTask($0)?.task })
+        case .menu:
+            guard let row = active.widget(of: id) ?? completed.widget(of: id) else { return false }
+            openRowMenu(id, from: row, x: 40, y: row.height / 2)
+        case .moveUp: return move(id, .up)
+        case .moveDown: return move(id, .down)
+        case .moveToTop: return move(id, .top)
+        case .moveToBottom: return move(id, .bottom)
+        case .indent: return move(id, .makeSubtask)
+        case .outdent: return move(id, .moveOutOfParent)
+        }
+        return true
+    }
+
+    private func canMove(_ task: TaskItem, _ command: TaskMoveCommand) -> Bool {
+        state.canReorderTasks(in: pane) && pane.selectedViewID == nil && !pane.isSearching
+            && taskMoveDestination(for: command, taskID: task.id, in: pane.tasks, rootsReversed: pane.isSortReversed) != nil
+    }
+
+    private func move(_ id: String, _ command: TaskMoveCommand) -> Bool {
+        guard let (task, _) = listAndTask(id), canMove(task, command) else { return false }
+        withTask(id) { state, task, pane in await state.moveTask(task, by: command, in: pane) }
+        return true
+    }
+
+    func startNewTask() {
+        clearSelection()
+        isNewTaskOpen = true
+        showSelection()
+        newTask.focus()
+    }
+
+    private func askToDelete(_ tasks: [TaskItem]) {
+        guard let first = tasks.first else { return }
+        Task {
+            if tasks.count == 1 {
+                guard await Questions.confirmDelete(title: first.title, over: window.window) else { return }
+                withTask(first.id) { state, task, pane in await state.deleteTask(task, in: pane) }
+            } else {
+                guard await Questions.confirm(
+                    "Delete \(tasks.count) tasks?", detail: "Any subtasks go with them. This can't be undone.",
+                    button: "Delete", over: window.window
+                ) else { return }
+                withTasks(tasks) { state, tasks, pane in _ = await state.deleteTasks(tasks, in: pane) }
+            }
+        }
+    }
+
+    private func openRowMenu(_ id: String, from row: Widget, x: Int, y: Int) {
+        if hasSelection, selection.contains(id) {
+            openSelectionMenu(from: row, x: x, y: y)
+            return
+        }
+        guard let (task, _) = listAndTask(id) else { return }
+        let menu = MenuPopover()
+        menu.item("Edit…") { [weak self] in self?.open(id) }
+        if task.parent == nil, !task.isCompleted {
+            menu.item("Add Subtask…") { [weak self] in self?.askForSubtask(of: id) }
+        }
+        if !task.isCompleted {
+            menu.separator()
+            for choice in DueDateChoice.allCases {
+                menu.item("Schedule \(choice.title)") { [weak self] in self?.schedule([task], on: choice.date()) }
+            }
+            if task.dueDate != nil {
+                menu.item("No Scheduled Date") { [weak self] in self?.schedule([task], on: nil) }
+            }
+        }
+        let commands = TaskMoveCommand.allCases.filter { canMove(task, $0) }
+        if !commands.isEmpty { menu.separator() }
+        for command in commands {
+            menu.item(command.title) { [weak self] in _ = self?.move(id, command) }
+        }
+        let lists = task.parent == nil ? state.moveDestinationLists(for: task, in: pane) : []
+        if !lists.isEmpty {
+            menu.separator()
+            menu.item("Move to List…") { [weak self, weak row] in
+                guard let self, let row else { return }
+                openMoveMenu([task], lists: lists, from: row, x: x, y: y)
+            }
+        }
+        menu.separator()
+        menu.item("Delete…") { [weak self] in self?.askToDelete([task]) }
+        menu.open(from: row, x: x, y: y)
+    }
+
+    private func openMoveMenu(_ tasks: [TaskItem], lists: [TaskList], from parent: Widget, x: Int?, y: Int?) {
+        let menu = MenuPopover()
+        menu.header("Move to")
+        for list in lists {
+            menu.item(list.title) { [weak self] in self?.move(tasks, to: list.id) }
+        }
+        menu.open(from: parent, x: x, y: y)
+    }
+
+    private func move(_ tasks: [TaskItem], to listID: String) {
+        withTasks(tasks) { state, tasks, pane in _ = await state.moveTasks(tasks, toList: listID, from: pane) }
+    }
+
+    private func schedule(_ tasks: [TaskItem], on date: Date?) {
+        withTasks(tasks) { state, tasks, pane in
+            for var task in tasks where !task.isCompleted {
+                task.dueDate = date
+                await state.updateTask(task, in: pane)
+            }
+        }
+    }
+
+    private func askForSubtask(of id: String) {
+        Task {
+            guard let title = await Questions.text("New Subtask", button: "Add", over: window.window),
+                  let (task, _) = listAndTask(id)
+            else { return }
+            _ = await state.addSubtask(title: title, parentId: task.id, in: pane)
+        }
+    }
+
+    /// Under the task with the focus, or the only one selected.
+    func startNewSubtask() {
+        guard selection.count == 1, let id = selection.first, let (task, _) = listAndTask(id),
+              task.parent == nil, !task.isCompleted
+        else { return }
+        askForSubtask(of: id)
+    }
+
+    // MARK: - Dragging
+
+    private func dragBegan(_ id: String) {
+        let ids = hasSelection && selection.contains(id) ? selectedIDs : [id]
+        Self.drag = Drag(source: self, ids: ids)
+    }
+
+    /// Where the pointer is, in the list of open tasks.
+    private var dragY: Double = 0
+
+    private func dragged(toX _: Double, y: Double) -> Bool {
+        let adjustment = scroll.verticalAdjustment
+        // Near an edge the list scrolls on.
+        if y < 32 { adjustment.value -= 12 } else if y > Double(scroll.height) - 32 { adjustment.value += 12 }
+        dragY = y - active.list.offset(in: scroll).y
+        guard let drag = Self.drag, let source = drag.source else { return false }
+        if source === self {
+            let canMove = reorderDestination(drag) != nil
+            showDrop(canMove ? active.dropIndex(atY: dragY) : nil)
+            return canMove
+        }
+        let canMove = listToMove(drag, from: source) != nil
+        content.setClass("drop-list", canMove)
+        return canMove
+    }
+
+    private func showDrop(_ index: Int?) {
+        active.markDrop(at: index)
+        if index == nil { content.removeCSSClass("drop-list") }
+    }
+
+    private func dropped() -> Bool {
+        showDrop(nil)
+        guard let drag = Self.drag, let source = drag.source else { return false }
+        if source === self {
+            guard let destination = reorderDestination(drag) else { return false }
+            withTask(drag.ids[0]) { state, task, pane in
+                await state.moveTask(task, toParent: destination.parentID, after: destination.previousTaskID, in: pane)
+            }
+        } else {
+            guard let listID = listToMove(drag, from: source) else { return false }
+            source.move(drag.ids.compactMap { source.listAndTask($0)?.task }, to: listID)
+        }
+        return true
+    }
+
+    private func reorderDestination(_ drag: Drag) -> TaskMoveDestination? {
+        guard drag.ids.count == 1, state.canReorderTasks(in: pane), !pane.isSearching,
+              let source = active.shownIDs.firstIndex(of: drag.ids[0]), activeRows.count == active.shownIDs.count
+        else { return nil }
+        return taskDropDestination(
+            in: activeRows, from: source, to: active.dropIndex(atY: dragY), reversed: pane.isSortReversed,
+            listIDs: pane.selectedViewID == nil ? nil : pane.viewListIDByTaskID
+        )
+    }
+
+    /// The list of this pane, if the dragged tasks can go there.
+    private func listToMove(_ drag: Drag, from source: ListPaneView) -> String? {
+        guard pane.selectedViewID == nil, let listID = pane.selectedListId else { return nil }
+        let tasks = drag.ids.compactMap { source.listAndTask($0)?.task }
+        guard tasks.contains(where: { $0.parent == nil }) else { return nil }
+        return state.bulkMoveDestinations(for: tasks, in: source.pane).contains { $0.id == listID } ? listID : nil
+    }
+
+    // MARK: - Lists
+
+    func openPicker() {
+        let menu = MenuPopover()
+        let entries = TaskListPicker.entries(
+            taskLists: state.taskLists, accounts: state.accounts, savedViews: state.savedViews
+        )
+        for entry in entries {
+            switch entry {
+            case let .header(title, toolTip, colorHex, iconName):
+                let badge = colorHex.map { AccountBadge(iconName: iconName, colorHex: $0) }
+                menu.header(title, badge: badge, tooltip: toolTip)
+            case let .list(id, title):
+                let isShown = pane.selectedViewID == nil && id == pane.selectedListId
+                menu.item(title, isChecked: isShown, count: state.openTaskCount(ofListID: id)) { [weak self] in
+                    self?.select(id)
+                }
+            case let .view(id, title):
+                let view = state.savedViews.first { $0.id == id }
+                menu.item(
+                    title, isChecked: id == pane.selectedViewID, count: view.flatMap(state.openTaskCount(of:))
+                ) { [weak self] in self?.select(viewID: id) }
+            case .separator: menu.separator()
+            case let .newList(accountID, title):
+                menu.item(title) { [weak self] in self?.askForNewList(accountID: accountID) }
+            case let .newView(title):
+                menu.item(title) { [weak self] in self?.editView(nil) }
+            }
+        }
+        menu.open(from: picker)
+    }
+
+    private func select(_ listID: String) {
+        closeSearch()
+        clearSelection()
+        Task { await state.selectList(listID, in: pane) }
+    }
+
+    private func select(viewID: UUID) {
+        closeSearch()
+        clearSelection()
+        Task { await state.selectView(viewID, in: pane) }
+    }
+
+    private func editView(_ view: SavedView?) {
+        let dialog = ViewEditorDialog(state: state, view: view) { [weak self] saved in
+            if view == nil { self?.select(viewID: saved.id) }
+        }
+        dialog.present(over: window.window)
+    }
+
+    private func delete(_ view: SavedView) {
+        Task {
+            guard await Questions.confirm(
+                SavedViewPresentation.deleteTitle(view), detail: SavedViewPresentation.deleteDetail,
+                button: "Delete View", over: window.window
+            ) else { return }
+            state.deleteView(view.id)
+        }
+    }
+
+    private func askForNewList(accountID: String?) {
+        Task {
+            guard let title = await Questions.text("New List", button: "Create", over: window.window) else { return }
+            await state.createTaskList(title: title, in: pane, accountID: accountID)
+        }
+    }
+
+    private func openMenu() {
+        let menu = MenuPopover()
+        menu.item("New Task") { [weak self] in self?.startNewTask() }
+        menu.item("Search") { [weak self] in self?.toggleSearch() }
+        menu.item("Refresh") { [weak self] in self?.window.refresh() }
+        menu.separator()
+        menu.header("Sort by")
+        let view = state.savedView(in: pane)
+        if let view {
+            for sort in SavedViewSort.allCases {
+                menu.item(sort.displayName, isChecked: view.sort == sort) { [state, pane] in
+                    state.setViewSort(sort, in: pane)
+                }
+            }
+            menu.item("Reverse order", isChecked: view.isSortReversed) { [state, pane] in
+                state.setViewSortReversed(!view.isSortReversed, in: pane)
+            }
+        } else {
+            for order in TaskSortOrder.allCases {
+                menu.item(order.displayName, isChecked: pane.sortOrder == order) { [state, pane] in
+                    state.setSortOrder(order, in: pane)
+                }
+            }
+            menu.item("Reverse order", isChecked: pane.isSortReversed) { [state, pane] in
+                state.setSortReversed(!pane.isSortReversed, in: pane)
+            }
+        }
+        menu.separator()
+        menu.item("Show completed", isChecked: showsCompleted) { [weak self] in self?.toggleShowsCompleted() }
+        menu.item("Show notes", isChecked: state.notesPreviewEnabled) { [state] in state.notesPreviewEnabled.toggle() }
+        menu.item("Format notes", isChecked: state.markdownNotesEnabled) { [state] in state.markdownNotesEnabled.toggle() }
+        if let view {
+            menu.separator()
+            menu.item("Edit View…") { [weak self] in self?.editView(view) }
+            menu.item("Delete View…") { [weak self] in self?.delete(view) }
+        } else if let list = state.selectedList(in: pane) {
+            menu.separator()
+            menu.item("Rename List…", isEnabled: state.canManageTaskList(list.id)) { [weak self] in self?.rename(list) }
+            menu.item("Delete List…", isEnabled: state.canDeleteTaskList(list.id)) { [weak self] in self?.delete(list) }
+        }
+        window.addItems(to: menu)
+        menu.open(from: menuButton)
+    }
+
+    private func rename(_ list: TaskList) {
+        Task {
+            guard let title = await Questions.text(
+                "Rename List", initial: list.title, button: "Rename", over: window.window
+            ) else { return }
+            _ = await state.renameTaskList(list.id, to: title)
+        }
+    }
+
+    private func delete(_ list: TaskList) {
+        Task {
+            // Google is asked first how much would be deleted.
+            guard let summary = await state.deletionSummary(forList: list.id),
+                  await Questions.confirm(
+                      TaskListManagementPresentation.deleteConfirmationTitle(for: summary),
+                      detail: TaskListManagementPresentation.deleteConfirmationDetail(for: summary),
+                      button: "Delete",
+                      over: window.window
+                  )
+            else { return }
+            _ = await state.deleteTaskList(summary.listID)
+        }
+    }
+
+    // MARK: - Search
+
+    func toggleSearch() {
+        if isSearchOpen {
+            closeSearch()
+        } else {
+            isSearchOpen = true
+            show()
+            _ = searchField.grabFocus()
+        }
+    }
+
+    private func closeSearch() {
+        guard isSearchOpen else { return }
+        isSearchOpen = false
+        shownSearch = ""
+        searchField.text = ""
+        pane.searchText = ""
+        show()
+    }
+}

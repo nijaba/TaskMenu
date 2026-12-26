@@ -3,22 +3,17 @@ import Foundation
 /// Builds the one `AppState` of a launch.
 @MainActor
 enum AppStateFactory {
-    static func make(_ options: LaunchOptions) -> AppState {
-        options.isTesting ? testing(options) : live()
+    static func make(_ options: LaunchOptions, reminders: ReminderSchedule) -> AppState {
+        options.isTesting ? testing(options, reminders: reminders) : live(reminders: reminders)
     }
 
     /// The desktop's password store and Google. The lists, and changes that
     /// have not reached Google, are saved in the home folder.
-    private static func live() -> AppState {
+    private static func live(reminders: ReminderSchedule) -> AppState {
         let userDefaults = UserDefaults.standard
-        // The settings sync has no screen here yet, so a new install must not
-        // join it by itself, as an iPhone does.
-        if userDefaults.object(forKey: Constants.UserDefaults.settingsSyncDecidedKey) == nil {
-            userDefaults.set(true, forKey: Constants.UserDefaults.settingsSyncDecidedKey)
-        }
         let state = AppState(
             userDefaults: userDefaults,
-            dueDateNotificationService: NoOpDueDateNotificationService(),
+            dueDateNotificationService: DueDateNotificationService(center: reminders, defaults: userDefaults),
             updateChecker: DisabledUpdateChecker(),
             widgetSnapshotPublisher: TaskWidgetSnapshotPublisher(store: TaskWidgetSnapshotStore(directoryURL: nil)),
             taskCacheStore: FileTaskCacheStore(),
@@ -30,13 +25,14 @@ enum AppStateFactory {
         return state
     }
 
-    /// For the counts in the list menu.
+    /// For the counts in the list menu, and reminders for every list.
     private static func loadEveryList(in state: AppState) {
+        state.remindsAboutEveryList = true
         state.menuBarCounterMode = .openTasks
     }
 
     /// Seeded fake lists, all in memory: no password store, no Google.
-    private static func testing(_ options: LaunchOptions) -> AppState {
+    private static func testing(_ options: LaunchOptions, reminders: ReminderSchedule) -> AppState {
         let suiteName = "TaskMenu.TestingWindow"
         let userDefaults = UserDefaults(suiteName: suiteName) ?? .standard
         userDefaults.removePersistentDomain(forName: suiteName)
@@ -46,7 +42,7 @@ enum AppStateFactory {
         } else if options.isOffline {
             OfflineTestingWindowTasksAPI()
         } else {
-            TestingWindowTasksAPI()
+            TestingWindowTasksAPI(syncedSettings: options.syncsSettings)
         }
         let taskCacheStore = FileTaskCacheStore(
             directoryURL: FileManager.default.temporaryDirectory
@@ -56,7 +52,9 @@ enum AppStateFactory {
             authService: GoogleAuthService(keychain: TestingWindowKeychainService(), legacyKeychain: nil),
             api: api,
             userDefaults: userDefaults,
-            dueDateNotificationService: NoOpDueDateNotificationService(),
+            dueDateNotificationService: options.hasReminders
+                ? DueDateNotificationService(center: reminders, defaults: userDefaults) as any DueDateNotificationServicing
+                : NoOpDueDateNotificationService(),
             updateChecker: DisabledUpdateChecker(),
             widgetSnapshotPublisher: TaskWidgetSnapshotPublisher(store: TaskWidgetSnapshotStore(directoryURL: nil)),
             taskCacheStore: taskCacheStore,
@@ -76,6 +74,7 @@ enum AppStateFactory {
                 ]
                 : [GoogleAccountSession(accountID: nil, email: "testing-window@example.com", api: api)]
         )
+        if options.asksAboutSync { state.settingsSync.forgetDecision() }
         loadEveryList(in: state)
         // The session list above marks the app signed in.
         state.isSignedIn = false
@@ -94,6 +93,12 @@ enum AppStateFactory {
                 tasksByListID: TestingWindowTasksAPI.seededTasksByListID()
             ))
             state.restoreSavedTasks()
+        }
+        state.sideBySideListsEnabled = options.showsTwoLists
+        if options.showsView { state.saveView(TestingWindowAccountProvider.seededView) }
+        if options.syncsSettings {
+            if options.hasViewClash { state.saveView(TestingWindowAccountProvider.clashingView) }
+            state.settingsSync.turnOn(accountID: TestingWindowAccountProvider.firstAccountID)
         }
         if let queueAPI {
             Task { await makeConflict(in: state, api: queueAPI) }

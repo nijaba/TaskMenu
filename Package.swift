@@ -80,7 +80,7 @@ let sharedFiles = [
 ]
 
 /// The parts of the iPhone app that draw nothing.
-let iPhoneFiles = ["TaskMenuiOS/TaskEditor.swift", "TaskMenuiOS/TaskRows.swift"]
+let iPhoneFiles = ["TaskMenuiOS/TaskDragging.swift", "TaskMenuiOS/TaskEditor.swift", "TaskMenuiOS/TaskRows.swift"]
 
 /// The Mac's tests that run on Ubuntu as they are. The others use Mac screens,
 /// or are synchronous tests of main actor classes, which XCTest crashes on here.

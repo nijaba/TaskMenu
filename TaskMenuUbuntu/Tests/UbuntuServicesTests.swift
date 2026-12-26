@@ -100,4 +100,75 @@ final class UbuntuServicesTests: XCTestCase {
         XCTAssertEqual(NotesEditor.utf16Offset(2, in: text), 3)
         XCTAssertEqual(NotesEditor.scalarOffset(3, in: text), 2)
     }
+
+    // MARK: - Reminders
+
+    private final class Shown: @unchecked Sendable {
+        var titles: [String] = []
+        var withdrawn: [String] = []
+        var date = Date(timeIntervalSince1970: 1_800_000_000)
+    }
+
+    private func makeSchedule(_ shown: Shown, _ suite: String) -> ReminderSchedule {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        return ReminderSchedule(
+            defaults: UserDefaults(suiteName: suite)!, calendar: calendar, now: { shown.date },
+            show: { shown.titles.append($0.title) }, withdraw: { shown.withdrawn.append($0) }
+        )
+    }
+
+    private func reminder(_ id: String, _ trigger: DueDateNotificationTrigger) -> DueDateNotificationRequestData {
+        DueDateNotificationRequestData(identifier: id, title: id, body: "", trigger: trigger)
+    }
+
+    func testRemindersComeOnceAndSurviveARestart() async {
+        let suite = "reminders-\(UUID().uuidString)"
+        defer { UserDefaults.standard.removePersistentDomain(forName: suite) }
+        let shown = Shown() // 2027-01-15 08:00 UTC
+        let first = makeSchedule(shown, suite)
+        await first.add(reminder("at9", .calendar(DateComponents(year: 2027, month: 1, day: 15, hour: 9))))
+        await first.add(reminder("soon", .timeInterval(5)))
+        await first.fireDue()
+        XCTAssertEqual(shown.titles, [])
+        shown.date += 60
+        await first.fireDue()
+        XCTAssertEqual(shown.titles, ["soon"])
+
+        let second = makeSchedule(shown, suite)
+        shown.date += 3600
+        await second.fireDue()
+        await second.fireDue()
+        XCTAssertEqual(shown.titles, ["soon", "at9"])
+        let delivered = await second.deliveredNotificationIdentifiers()
+        XCTAssertEqual(delivered, ["soon", "at9"])
+        await second.removeDeliveredNotifications(withIdentifiers: ["at9", "other"])
+        XCTAssertEqual(shown.withdrawn, ["at9"])
+    }
+
+    func testAReminderOfAnEarlierDayIsDropped() async {
+        let suite = "reminders-\(UUID().uuidString)"
+        defer { UserDefaults.standard.removePersistentDomain(forName: suite) }
+        let shown = Shown()
+        let schedule = makeSchedule(shown, suite)
+        await schedule.add(reminder("old", .calendar(DateComponents(year: 2027, month: 1, day: 14, hour: 9))))
+        await schedule.fireDue()
+        XCTAssertEqual(shown.titles, [])
+        let pending = await schedule.pendingNotificationRequests()
+        XCTAssertEqual(pending.count, 0)
+    }
+
+    func testLoginItemIsWrittenAndRemoved() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let item = LoginItem(environment: ["XDG_CONFIG_HOME": folder.path], program: "/opt/My Apps/task%menu")
+        XCTAssertFalse(item.isOn)
+        try item.set(true)
+        XCTAssertTrue(item.isOn)
+        let text = try String(contentsOf: item.file, encoding: .utf8)
+        XCTAssertTrue(text.contains("Exec=\"/opt/My Apps/task%%menu\" --background\n"))
+        try item.set(false)
+        XCTAssertFalse(item.isOn)
+        try item.set(false)
+    }
 }

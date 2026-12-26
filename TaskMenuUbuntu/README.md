@@ -32,30 +32,48 @@ second process hands the link to the running app. A build run without
 
 `taskmenu --testing-window` opens the seeded lists in memory, with no network
 and no password store. It also takes `--demo`, `--signed-out`, `--offline`,
-`--conflict`, `--accounts 2`, `--list <id>` and `--size WxH`.
+`--conflict`, `--accounts 2`, `--list <id>`, `--size WxH`, `--two-lists`,
+`--view` (opens a saved view), `--settings-sync`, `--view-clash` (with it),
+`--sync-question` and `--reminders` (real notifications for the seeded tasks).
+`--background`, which Start at login uses, starts without a window.
 
 ## Files
 
 - `App/` - the window. `TaskMenuApp` starts it and receives links,
-  `LaunchOptions` and `AppStateFactory` set it up, `MainWindow` holds the header,
-  list, status line and Add field, `TaskListView` and `TaskRowWidget` draw the
-  tasks, `TaskEditorView` and `DateButton` edit one, `SignInPage`,
-  `AccountsDialog`, `Questions` and `MenuPopover` do what they say, and
-  `Observing` reruns code when `AppState` changes.
+  `LaunchOptions` and `AppStateFactory` set it up. `MainWindow` holds the
+  columns (one or two lists, the open task), the status line and the keys;
+  `ListPaneView` is one list with its header, menu, selection, dragging and
+  search, over `TaskListView`, `TaskRowWidget` and `NewTaskField`.
+  `TaskEditorView` edits a task beside the list or over it, with `DateButton`,
+  `NotesEditor` and `FormattedNotes`; `NotesMarkup` turns links and Markdown
+  into Pango markup. `ViewEditorDialog`, `SettingsDialog`,
+  `SettingsSyncQuestions`, `ShortcutsDialog`, `AccountsDialog`, `AccountBadge`,
+  `SignInPage`, `Questions` and `MenuPopover` do what they say.
+  `DesktopPresence` has the top bar icon (`TopBarIcon`, over D-Bus) and Start at
+  login, `DesktopReminders` the notifications. `Observing` reruns code when
+  `AppState` changes.
 - `Core/` - `InstalledConfig` (the values Info.plist holds on the Mac),
   `FileCoordinator` (a lock per file, in the runtime folder), `FoundationGaps`,
-  `TaskWidgetChangeSignal`.
+  `TaskWidgetChangeSignal`, `ReminderSchedule` (says when a reminder is due,
+  which on Apple's systems the system does) and `LoginItem`.
+- `Resources/` - the top bar's icon.
 - `Shims/` - modules named like the Apple frameworks the shared files import,
   over the desktop's own libraries (`CLinuxServices`: GLib, GIO, libsecret).
   `Security` keeps sign-ins in the Secret Service (GNOME Keyring, KWallet) and
   never in a file; when saving fails the window says so. `UserNotifications`
-  and `WidgetKit` do nothing yet.
+  (see `ReminderSchedule` instead) and `WidgetKit` do nothing.
 - `Tests/` - tests of these stand-ins. `swift test` also runs the shared tests
   listed in `Package.swift`. The password store test needs an unlocked store
   and `TASKMENU_TEST_SECRETS=1`.
 - `scripts/` - `install.sh` and `package.sh`.
 
+## Desktop
+
+The top bar icon needs a place for such icons: Ubuntu's own AppIndicators
+extension, or KDE. With the icon shown, closing the window leaves the app
+running; without it, closing ends the app. Reminders come only while it runs.
+
 ## Not there yet
 
-Top bar icon, reminders, saved views, formatted notes, multi-select, panes,
-settings sync and a .deb package.
+Splitting panes freely as on the Mac, a count beside the top bar icon, copying
+settings as text and a .deb package.

@@ -10,6 +10,17 @@ struct LaunchOptions: Equatable {
     var isOffline = false
     var hasConflict = false
     var hasTwoAccounts = false
+    /// A saved view over both accounts, opened at the start.
+    var showsView = false
+    /// Settings shared by "another device", and with it a view that clashes.
+    var syncsSettings = false
+    var hasViewClash = false
+    var asksAboutSync = false
+    var showsTwoLists = false
+    /// Real notifications for the seeded lists.
+    var hasReminders = false
+    /// Started at login: no window until it is asked for.
+    var isInBackground = false
     var listID: String?
     /// The window's content size, for screenshots.
     var size: Size?
@@ -27,6 +38,13 @@ struct LaunchOptions: Equatable {
             case "--offline": isOffline = true
             case "--conflict": hasConflict = true
             case "--accounts": hasTwoAccounts = rest.popFirst() == "2"
+            case "--view": (showsView, hasTwoAccounts) = (true, true)
+            case "--settings-sync": (syncsSettings, hasTwoAccounts) = (true, true)
+            case "--view-clash": hasViewClash = true
+            case "--sync-question": (asksAboutSync, hasTwoAccounts) = (true, true)
+            case "--two-lists": showsTwoLists = true
+            case "--reminders": hasReminders = true
+            case "--background": isInBackground = true
             case "--list": listID = rest.popFirst()
             case "--size":
                 let sides = (rest.popFirst() ?? "").split(separator: "x").compactMap { Int($0) }
