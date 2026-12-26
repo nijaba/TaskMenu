@@ -5,6 +5,7 @@
 - `make_dmg.sh` verifies the signed app and widget, packages the DMG, and notarizes it.
 - `stamp_build_metadata.sh` records the checked-out commit in generated build metadata.
 - `test_in_vm.sh` runs the Mac tests in a temporary virtual machine; see below.
+- `package_preview.sh` builds the demo-only preview apps (Mac, and iPhone for the Simulator) into `scratch/preview/`, signed ad hoc and without Google values; needs `Config.xcconfig` to be a copy of the example.
 
 ## Mac tests in a virtual machine
 
