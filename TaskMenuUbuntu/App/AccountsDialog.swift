@@ -1,12 +1,15 @@
 import Adwaita
 import AuthenticationServices
+import CAdwaita
 import Foundation
 
 /// The signed-in accounts: add one, sign one in again, remove one, sign out.
 @MainActor
 final class AccountsDialog {
     private let state: AppState
+    private static let width = 400
     private let dialog = Adwaita.Dialog()
+    private let content: ToolbarView
     private let list = ListBox().cssClass(.boxedList)
     private let message = Label("").cssClass(.error)
     private let add = Button(label: "Add Account…")
@@ -15,8 +18,10 @@ final class AccountsDialog {
 
     init(state: AppState) {
         self.state = state
+        let scroll = ScrolledWindow()
+        content = ToolbarView(content: scroll, topBar: HeaderBar(title: "Accounts"))
         dialog.title = "Accounts"
-        dialog.contentWidth = 400
+        dialog.contentWidth = Self.width
         list.selectionMode = .none
         message.wrap = true
         let signOut = Button(label: "Sign Out…").cssClass(.destructiveAction).halign(.start).hexpand()
@@ -24,10 +29,10 @@ final class AccountsDialog {
         buttons.appendAll([signOut, cancel, add])
         let box = Box(orientation: .vertical, spacing: 12).margins(12)
         box.appendAll([list, message, buttons])
-        let scroll = ScrolledWindow(child: box)
+        scroll.child = box
         scroll.setPolicy(horizontal: .never, vertical: .automatic)
         scroll.propagateNaturalHeight = true
-        dialog.child = ToolbarView(content: scroll, topBar: HeaderBar(title: "Accounts"))
+        dialog.child = content
 
         add.onClicked { Task { await state.addAccount() } }
         cancel.onClicked { ASWebAuthenticationSession.cancelCurrent() }
@@ -75,6 +80,9 @@ final class AccountsDialog {
         message.visible = state.accountErrorMessage != nil
         add.visible = !state.isDemoMode && !state.isAddingAccount
         cancel.visible = state.isAddingAccount
+        // An open dialog keeps the height it opened with, which would hide
+        // the buttons once an account is added.
+        dialog.contentHeight = content.measure(orientation: GTK_ORIENTATION_VERTICAL, forSize: Self.width).natural
     }
 
     private func askToRemove(_ account: GoogleAccount) {

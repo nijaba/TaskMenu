@@ -24,7 +24,7 @@ else
     config=${1:-$root/Config.xcconfig}
 fi
 
-packages="libadwaita-1-0 libgtksourceview-5-0 libsecret-1-0 libcurl4 libxml2"
+packages="libadwaita-1-0 libgtksourceview-5-0 libsecret-1-0 libcurl4t64"
 if ldd "$program" | grep "not found" >&2; then
     echo "Some libraries are missing. Run: sudo apt install $packages" >&2
     exit 1
