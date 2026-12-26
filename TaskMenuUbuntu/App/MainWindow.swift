@@ -99,7 +99,8 @@ final class MainWindow {
             width: savedWidth > 0 ? savedWidth : isPanel ? 380 : options.size?.width ?? 500,
             height: savedHeight > 0 ? savedHeight : isPanel ? 520 : options.size?.height ?? 620
         )
-        window.setSizeRequest(width: 200, height: 120)
+        // As on the Mac.
+        window.setSizeRequest(width: 160, height: 120)
         signInPage = SignInPage(state: state)
         first = ListPaneView(pane: state.primaryPane, state: state, window: self)
         second = ListPaneView(pane: state.secondaryPane, state: state, window: self)
@@ -109,6 +110,9 @@ final class MainWindow {
         (firstPages, secondPages) = (makePages(first.widget, false), makePages(second.widget, false))
         columnPages = makePages(editorColumn, true)
         makePage()
+        // Else the window could not get narrower than the page for signing in.
+        gtk_stack_set_hhomogeneous(pages.opaquePointer, 0)
+        gtk_stack_set_vhomogeneous(pages.opaquePointer, 0)
         pages.addNamed(signInPage.widget, name: "sign-in")
         pages.addNamed(columns, name: "tasks")
         window.setContent(pages)

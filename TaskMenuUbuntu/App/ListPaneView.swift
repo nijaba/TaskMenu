@@ -266,6 +266,7 @@ final class ListPaneView {
         searchField.visible = isSearchOpen
         // Without room for all three buttons, Close stays.
         header.decorationLayout = isCramped ? ":close" : nil
+        header.setClass("cramped", isCramped)
         showSelection()
     }
 
