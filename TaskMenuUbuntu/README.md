@@ -40,6 +40,8 @@ and no password store. It also takes `--demo`, `--signed-out`, `--offline`,
 
 ## Files
 
+- `App/PanelGrips.swift` - where the panel is dragged to another size: its sides
+  and bottom from the inside, and a visible grip in both bottom corners.
 - `App/` - the window. `TaskMenuApp` starts it and receives links,
   `LaunchOptions` and `AppStateFactory` set it up. `MainWindow` holds the
   panes, the status line and the keys. `TaskPanes` shows the layout of the

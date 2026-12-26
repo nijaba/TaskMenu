@@ -202,8 +202,9 @@ final class UbuntuServicesTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: file) }
         func written(_ isDone: ([String: Any]) -> Bool) async throws -> Bool {
             for _ in 0..<100 {
+                // Foundation may be halfway through writing it.
                 if let data = try? Data(contentsOf: file),
-                   let values = try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+                   let values = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
                    isDone(values) { return true }
                 try await Task.sleep(for: .milliseconds(20))
             }
