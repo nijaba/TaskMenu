@@ -115,7 +115,7 @@ actor DemoTasksAPI: TasksAPIProtocol {
                 ),
                 task("today-review-api", "Sync the API client changes", parent: "today-review", position: 0, updatedHoursAgo: 5),
                 task("today-review-tests", "Leave notes on the test plan", parent: "today-review", position: 1, updatedHoursAgo: 30),
-                task("today-invoice", "Send the March invoice", dueInDays: -1, position: 2, updatedHoursAgo: 50),
+                task("today-invoice", "Send last month’s invoice", dueInDays: -1, position: 2, updatedHoursAgo: 50),
                 task("today-walk", "Afternoon walk", dueInDays: 0, position: 3, updatedHoursAgo: 1),
                 task("today-inbox", "Clear the inbox", status: .completed, dueInDays: 0, position: 4, updatedHoursAgo: 8)
             ],
@@ -192,14 +192,14 @@ actor DemoTasksAPI: TasksAPIProtocol {
     /// system's own menus.
     private static let tour: [(id: String, title: String, notes: String)] = [
         ("tour-window", Hints.windowTitle, Hints.window),
-        ("tour-view", "Open the “This Week” view", "It is above the lists, and shows tasks from both sample accounts together."),
+        ("tour-view", "Open the “This Week” view", "Pick it above your lists. It shows tasks from both sample accounts together."),
         ("tour-notes", "Read formatted notes", """
         Notes understand **Markdown**, with _styles_, [links](https://example.com) and `code`:
         - [x] Open this task
         - [ ] Tick this box
         - [ ] Edit the text
         """),
-        ("tour-deadline", "Look at a deadline", "The flag marks the day a task has to be done by. It is separate from the day it is scheduled for."),
+        ("tour-deadline", "Look at a deadline", "The flag marks a task with a day it has to be done by. That is separate from the day it is scheduled for: open the task to see both."),
         (clashingTaskID, "Go offline and rename this task", "\(Hints.offline) Changes wait until you go online again. Another device changes this one too, so TaskMenu asks which to keep."),
         ("tour-select", "Select several tasks", Hints.select),
         ("tour-add", "Add a task of your own", "The demo keeps it until you leave. Nothing here reaches Google.")
@@ -239,15 +239,12 @@ actor DemoTasksAPI: TasksAPIProtocol {
 
     func setOffline(_ offline: Bool) {
         isOffline = offline
-        if offline {
-            changeElsewhere()
-        } else {
-            showsSyncUntil = Date().addingTimeInterval(5)
-        }
+        showsSyncUntil = offline ? nil : Date().addingTimeInterval(5)
     }
 
-    /// Once per demo, so that Review has something to show.
-    private func changeElsewhere() {
+    /// "Another device" renames the tour's task, once per demo, so that Review
+    /// has something to show.
+    func renameTourTaskElsewhere() {
         guard !hasClashed,
               let index = tasksByListID["demo-tour"]?.firstIndex(where: { $0.id == Self.clashingTaskID }),
               var task = tasksByListID["demo-tour"]?[index]

@@ -80,20 +80,20 @@ final class TaskCompletionSettleTests: XCTestCase {
 
     private let openRows = [
         "-Write up standup notes", "-Review the pull request queue", "-Sync the API client changes",
-        "-Leave notes on the test plan", "-Send the March invoice", "-Afternoon walk",
+        "-Leave notes on the test plan", "-Send last month’s invoice", "-Afternoon walk",
     ]
 
     func testAClickTicksAtOnceAndTheRowLeavesLater() async throws {
         let (state, list) = try await makeList(settleDelay: 0.6)
         XCTAssertEqual(try circles(in: list), openRows)
 
-        try click("Send the March invoice", in: list)
-        XCTAssertEqual(try circles(in: list)[4], "+Send the March invoice", "before the task has even changed")
+        try click("Send last month’s invoice", in: list)
+        XCTAssertEqual(try circles(in: list)[4], "+Send last month’s invoice", "before the task has even changed")
 
         await WindowTestSupport.settle()
         XCTAssertEqual(isCompleted("today-invoice", in: state), true, "sent without waiting")
         XCTAssertEqual(try circles(in: list).count, 6, "the row is still in its place")
-        XCTAssertEqual(try circles(in: list)[4], "+Send the March invoice")
+        XCTAssertEqual(try circles(in: list)[4], "+Send last month’s invoice")
 
         try await Task.sleep(for: .milliseconds(700))
         XCTAssertFalse(try circles(in: list).contains { $0.hasSuffix("invoice") }, "in the closed Completed group")
@@ -141,7 +141,7 @@ final class TaskCompletionSettleTests: XCTestCase {
 
         state.primaryPane.searchText = "invoice"
         await WindowTestSupport.settle()
-        XCTAssertEqual(try circles(in: list), ["-Send the March invoice"])
+        XCTAssertEqual(try circles(in: list), ["-Send last month’s invoice"])
     }
 
     func testARefusedChangeOpensTheCircleAgain() async throws {

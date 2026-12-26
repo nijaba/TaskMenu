@@ -643,7 +643,10 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
             flushBufferedDeepLink()
             startObservingWidgetChangeSignal()
             // Someone trying the demo would not know to look in the menu bar.
-            if !appState.canSignIn { showTaskWindow() }
+            // Large enough for the open task beside the tour.
+            if !appState.canSignIn {
+                makeTaskWindowController(contentSize: NSSize(width: 900, height: 600)).show()
+            }
         case .testingWindow:
             _ = NSApp.setActivationPolicy(.regular)
             if let size = TaskMenuApp.windowSize(arguments: CommandLine.arguments) {

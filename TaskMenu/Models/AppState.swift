@@ -885,6 +885,7 @@ final class AppState {
     private func setSelectedView(_ id: UUID, in pane: TaskListPane) {
         pane.selectedListId = nil
         pane.selectedViewID = id
+        guard !isDemoMode else { return }
         userDefaults.set(Self.viewSelectionPrefix + id.uuidString, forKey: Self.selectedListIdKey(for: pane.id))
     }
 
@@ -1684,8 +1685,10 @@ final class AppState {
     func setDemoOffline(_ offline: Bool) async {
         guard isDemoMode, offline != isDemoOffline else { return }
         isDemoOffline = offline
-        for session in accountSessions {
-            await (session.api as? DemoTasksAPI)?.setOffline(offline)
+        let clashes = !offline && pendingEdits.edits.contains { $0.taskID == DemoTasksAPI.clashingTaskID }
+        for case let api as DemoTasksAPI in accountSessions.map(\.api) {
+            if clashes { await api.renameTourTaskElsewhere() }
+            await api.setOffline(offline)
         }
         // Left the demo, or switched back, meanwhile.
         guard isDemoMode, isDemoOffline == offline else { return }
@@ -2387,7 +2390,7 @@ final class AppState {
                 accountID: taskLists.first { $0.id == listId }?.accountID
             )
             let key = Self.selectedListIdKey(for: pane.id)
-            if userDefaults.string(forKey: key) != value {
+            if !isDemoMode, userDefaults.string(forKey: key) != value {
                 userDefaults.set(value, forKey: key)
             }
         }
@@ -2433,7 +2436,9 @@ final class AppState {
         pane.selectedListId = listId
         pane.selectedViewID = nil
         pane.viewListIDByTaskID = [:]
-        if let listId {
+        if isDemoMode {
+            // The demo's lists are gone by the next launch.
+        } else if let listId {
             let accountID = taskLists.first { $0.id == listId }?.accountID
             userDefaults.set(
                 Self.persistedListSelection(listID: listId, accountID: accountID),
