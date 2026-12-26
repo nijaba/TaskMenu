@@ -265,6 +265,8 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
     override func viewDidLayout() {
         super.viewDidLayout()
         guard fillsAvailableSpace else { return }
+        // Else the scroll views still have the width of the pass before.
+        rootStack.arrangedSubviews.forEach { $0.layoutSubtreeIfNeeded() }
         // Frame-based document views follow their scroll views' width.
         if let notesScrollView = notesTextView.enclosingScrollView {
             let size = notesScrollView.contentSize

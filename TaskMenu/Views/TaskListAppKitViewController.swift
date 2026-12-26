@@ -60,14 +60,16 @@ final class TaskListAppKitViewController: NSViewController {
     var onOpenInWindow: (() -> Void)?
     /// Hosted by the resizable window, whose "…" menu offers Keep on Top.
     var isInResizableWindow = false
-    /// Wide tier: the task editor sits beside the list instead of sliding
-    /// over it, and follows the selection.
+    /// In a wide popover: the task editor sits beside the list instead of
+    /// sliding over it, and follows the selection.
     var showsEditorBeside = false {
         didSet {
             guard showsEditorBeside != oldValue, isViewLoaded else { return }
             applyEditorBesideLayout()
         }
     }
+    /// A page that covered the list, such as a task's editor, is gone.
+    var onPageClosed: (() -> Void)?
     /// `--select <n>`: select the first n open tasks after the first load.
     var initialSelectionCount: Int?
     /// Asks before deleting tasks; the default shows a sheet. Replaced in
@@ -545,6 +547,7 @@ final class TaskListAppKitViewController: NSViewController {
             updateEmbeddedEditor(for: contentView.selectedTasks)
         } else {
             removeEmbeddedEditor(saving: true)
+            contentView.selectTasks(withIDs: [])
         }
     }
 
@@ -556,6 +559,10 @@ final class TaskListAppKitViewController: NSViewController {
             removeEmbeddedEditor(saving: true)
             let detail = TaskDetailAppKitViewController(appState: appState, pane: pane, task: task) { [weak self] in
                 self?.closeEmbeddedEditor()
+            }
+            // The list is right there, so its row opens the subtask.
+            detail.onOpenSubtask = { [weak self] child in
+                self?.selectTasks(withIDs: [child.id])
             }
             detail.hidesBackButton = true
             detail.fillsAvailableSpace = true
@@ -860,6 +867,7 @@ final class TaskListAppKitViewController: NSViewController {
     /// The detail page is pushed over the list and stays non-nil for the
     /// duration of both slide transitions, so this is also false while animating.
     private var isShowingListPage: Bool { detailPage == nil }
+    var isShowingPage: Bool { detailPage != nil }
 
     // MARK: - Detail Navigation
 
@@ -923,6 +931,13 @@ final class TaskListAppKitViewController: NSViewController {
     /// Opens a loaded task from outside the list, as a click on its row does.
     func openTask(withID taskID: String) {
         guard let task = pane.tasks.first(where: { $0.id == taskID }) else { return }
+        if showsEditorBeside {
+            renderListContent()
+            selectTasks(withIDs: [taskID])
+            // A row hidden by the filter can't be selected.
+            updateEmbeddedEditor(for: [task])
+            return
+        }
         guard let editorPane else {
             presentTaskDetail(for: task)
             return
@@ -1160,6 +1175,7 @@ final class TaskListAppKitViewController: NSViewController {
         detailPageView = nil
         detailPage = nil
         detailLeadingConstraint = nil
+        onPageClosed?()
     }
 
     private var shouldAnimateDetailTransition: Bool {

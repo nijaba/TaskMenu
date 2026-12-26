@@ -61,6 +61,10 @@ enum Constants {
         static let menuBarCounterModeKey = "menuBarCounterMode"
         static let reduceTransparencyKey = "reduceTransparency"
         static let sideBySideListsEnabledKey = "sideBySideListsEnabled"
+        /// The popover's size as dragged, width and height: with one list, and
+        /// with two side by side.
+        static let popoverSizeKey = "popoverSize"
+        static let sideBySidePopoverSizeKey = "sideBySidePopoverSize"
         /// Resizable window floats above other windows.
         static let windowKeepsOnTopKey = "windowKeepsOnTop"
         /// Share of a wide window's width the task editor beside the list takes.

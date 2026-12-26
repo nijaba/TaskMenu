@@ -3,6 +3,10 @@ import AppKit
 @MainActor
 final class StatusBarController: NSObject {
     private let statusItem: NSStatusItem
+    /// The border macOS keeps around a popover's content. With less room than
+    /// this, it takes the popover off its icon.
+    private static let popoverMargin: CGFloat = 13
+    private static let popoverArrowHeight: CGFloat = 14
     private let popover: NSPopover
     private let contextMenu = NSMenu()
     private let menuPresentationRefreshTrigger: MenuPresentationRefreshTrigger
@@ -81,7 +85,20 @@ final class StatusBarController: NSObject {
     private func configurePopover() {
         popover.behavior = .transient
         popover.delegate = self
+        taskViewController.resizeSurroundings = { [weak self] in self?.popoverSurroundings() }
+        // Animated, the popover would trail behind the pointer.
+        taskViewController.onResizingChanged = { [popover] isResizing in popover.animates = !isResizing }
         popover.contentViewController = taskViewController
+    }
+
+    /// The middle of the icon, and the room for the popover's content on its
+    /// screen: less the popover's arrow and border.
+    private func popoverSurroundings() -> (anchorX: CGFloat, screen: NSRect)? {
+        guard let window = statusItem.button?.window, let screen = window.screen else { return nil }
+        var room = screen.visibleFrame.insetBy(dx: Self.popoverMargin, dy: 0)
+        room.origin.y += Self.popoverMargin
+        room.size.height -= Self.popoverMargin + Self.popoverArrowHeight
+        return (window.frame.midX, room)
     }
 
     /// For tests: the popover's window while it is open.
@@ -145,6 +162,7 @@ final class StatusBarController: NSObject {
     }
 
     private func presentPopover(from button: NSStatusBarButton) {
+        taskViewController.fitToScreen()
         popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
         setStatusItemHighlighted(true)
         startOutsideClickMonitoring()
