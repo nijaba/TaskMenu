@@ -18,6 +18,10 @@ final class TaskEditorView {
     private var isClosed = false
     /// Beside the list, where it needs no Done button.
     private var isEmbedded = false
+    /// Over the list instead of beside it.
+    var isPage = false
+    /// Called with a subtask to open, and its list.
+    var onOpenSubtask: @MainActor (_ subtask: TaskItem, _ listID: String) -> Void = { _, _ in }
     /// The task as the list names it.
     let taskID: String
 
@@ -29,41 +33,7 @@ final class TaskEditorView {
         notes = NotesEditor(isFormatting: state.markdownNotesEnabled)
     }
 
-    /// In the window where it fits, else in a window of its own.
-    func present(over parent: ApplicationWindow, inOwnWindow: Bool) {
-        show()
-        notes.openFormatted()
-        let content = ToolbarView(content: makeContent(), topBar: HeaderBar(title: "Edit Task"))
-        if inOwnWindow {
-            let window = Adwaita.Window()
-            window.title = "Edit Task"
-            window.setDefaultSize(width: 380, height: 420)
-            window.transientFor = parent
-            window.content = content
-            closePresentation = { [weak window] in window?.close() }
-            window.addKeyboardShortcut(key: .escape) { [weak window] in
-                window?.close()
-                return true
-            }
-            window.onCloseRequest { [weak self] in
-                self?.finish()
-                return false
-            }
-            window.present()
-        } else {
-            let dialog = Adwaita.Dialog()
-            dialog.title = "Edit Task"
-            dialog.contentWidth = 420
-            dialog.contentHeight = 560
-            dialog.child = content
-            closePresentation = { [weak dialog] in _ = dialog?.close() }
-            dialog.onClosed { [weak self] in self?.finish() }
-            dialog.present(parent)
-        }
-        following = Observing { [weak self] in self?.follow() }
-    }
-
-    /// Beside the list, until `close` or another task.
+    /// Beside or over the list, until `close` or another task.
     func embed() -> Widget {
         isEmbedded = true
         show()
@@ -119,7 +89,7 @@ final class TaskEditorView {
         title.setAccessibleLabel("Title")
         title.onActivate { [weak self] in
             guard let self else { return }
-            if isEmbedded { save() } else { close() }
+            if isEmbedded, !isPage { save() } else { close() }
         }
         newSubtask.onActivate { [weak self] in self?.addSubtask() }
         deadline.firstDate = { [weak self] in TaskDetailDeadline.defaultDate(dueDate: self?.dueDate.date) }

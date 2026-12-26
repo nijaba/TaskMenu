@@ -45,6 +45,9 @@ final class MainWindow {
     private let columns = Paned()
     private var first: ListPaneView!
     private var second: ListPaneView!
+    /// The lists with the editors over them.
+    private var firstPages: EditorPages!
+    private var secondPages: EditorPages!
     private weak var lastUsed: ListPaneView?
     private let editorColumn = ToolbarView()
     private let noTask = StatusPage()
@@ -97,6 +100,8 @@ final class MainWindow {
         signInPage = SignInPage(state: state)
         first = ListPaneView(pane: state.primaryPane, state: state, window: self)
         second = ListPaneView(pane: state.secondaryPane, state: state, window: self)
+        firstPages = EditorPages(list: first, state: state) { [weak self] in self?.scale($0) }
+        secondPages = EditorPages(list: second, state: state) { [weak self] in self?.scale($0) }
         makePage()
         pages.addNamed(signInPage.widget, name: "sign-in")
         pages.addNamed(columns, name: "tasks")
@@ -184,7 +189,7 @@ final class MainWindow {
         noTask.addCSSClass(.compact)
         editorColumn.setContent(noTask)
 
-        lists.startChild = first.widget
+        lists.startChild = firstPages.widget
         columns.startChild = lists
         for paned in [lists, columns] {
             // The window may get narrower than its columns, and then has fewer.
@@ -201,10 +206,10 @@ final class MainWindow {
     }
 
     private static let shortcuts: [(keys: [String], title: String, action: @MainActor (MainWindow) -> Void)] = [
-        (["<Control>n"], "New task", { $0.focusedList.startNewTask() }),
-        (["<Control><Shift>n"], "New subtask of the selected task", { $0.focusedList.startNewSubtask() }),
-        (["<Control>f"], "Search", { $0.focusedList.toggleSearch() }),
-        (["<Control>l"], "Choose a list or view", { $0.focusedList.openPicker() }),
+        (["<Control>n"], "New task", { $0.uncoveredList.startNewTask() }),
+        (["<Control><Shift>n"], "New subtask of the selected task", { $0.uncoveredList.startNewSubtask() }),
+        (["<Control>f"], "Search", { $0.uncoveredList.toggleSearch() }),
+        (["<Control>l"], "Choose a list or view", { $0.uncoveredList.openPicker() }),
         (["<Control>r", "F5"], "Refresh", { $0.refresh() }),
         (["<Control>d"], "Two lists", { $0.toggleTwoLists() }),
         (["F6"], "Go to the next column", { $0.focusNextColumn() }),
@@ -247,7 +252,9 @@ final class MainWindow {
     private func resized(width: Int, height: Int) {
         resizeCount += 1
         let size = CGSize(width: width, height: height)
-        let tier = TaskLayoutTier.tier(for: size, previous: tier)
+        var tier = TaskLayoutTier.tier(for: size, previous: tier)
+        // The panel shows dates and notes at any size, like the Mac's.
+        if isPanel, tier.isTiny { tier = .compact }
         let isCramped = width < 300 || height < 260
         guard tier != self.tier || isCramped != self.isCramped else { return }
         // Not inside GTK's layout pass.
@@ -268,13 +275,22 @@ final class MainWindow {
         let hasTwoLists = state.sideBySideListsEnabled && hasRoomForTwoLists
         let new = Layout(hasTwoLists: hasTwoLists, hasEditor: tier == .twoLists || tier == .wide && !hasTwoLists)
         guard new != layout else { return }
-        let hadEditor = layout.hasEditor
+        let (hadEditor, layoutHadTwoLists) = (layout.hasEditor, layout.hasTwoLists)
         layout = new
         if hadEditor, !new.hasEditor { editor?.close() }
-        lists.endChild = new.hasTwoLists ? second.widget : nil
+        if !hadEditor, new.hasEditor {
+            // Goes on in the column.
+            for list in [firstPages!, secondPages!] {
+                guard let (task, listID) = list.openTask else { continue }
+                list.close()
+                if let task = state.locateTask(task.id, lastListID: listID).task { showBesideList(task, listID: listID) }
+            }
+        }
+        if layoutHadTwoLists, !new.hasTwoLists { secondPages.close() }
+        lists.endChild = new.hasTwoLists ? secondPages.widget : nil
         columns.endChild = new.hasEditor ? editorColumn : nil
-        first.showWindowButtons(start: true, end: !new.hasTwoLists && !new.hasEditor)
-        second.showWindowButtons(start: false, end: !new.hasEditor)
+        firstPages.showWindowButtons(start: true, end: !new.hasTwoLists && !new.hasEditor)
+        secondPages.showWindowButtons(start: false, end: !new.hasEditor)
         resizeCount += 1
         if new.hasEditor {
             let share = new.hasTwoLists
@@ -324,8 +340,17 @@ final class MainWindow {
     /// The list with the focus, else the one last used.
     private var focusedList: ListPaneView {
         guard layout.hasTwoLists else { return first }
-        if second.containsFocus { return second }
-        return first.containsFocus ? first : lastUsed ?? first
+        if secondPages.widget.containsFocus { return second }
+        return firstPages.widget.containsFocus ? first : lastUsed ?? first
+    }
+
+    private func pages(of list: ListPaneView) -> EditorPages { list === second ? secondPages : firstPages }
+
+    /// The list with the focus, without an editor over it.
+    private var uncoveredList: ListPaneView {
+        let list = focusedList
+        pages(of: list).close()
+        return list
     }
 
     private func focusNextColumn() {
@@ -342,6 +367,8 @@ final class MainWindow {
     private func show() {
         guard state.isSignedIn else {
             editor?.close()
+            firstPages.close()
+            secondPages.close()
             pages.visibleChildName = "sign-in"
             return
         }
@@ -377,12 +404,23 @@ final class MainWindow {
     private func showTextScale() {
         let style = Self.textScaleClass(WindowTextScale.snapped(state.windowTextScale))
         guard style != shownTextScale else { return }
-        for widget in first.scaledWidgets + second.scaledWidgets + [editorBox] {
+        for widget in scaledWidgets {
             if let shownTextScale { widget.removeCSSClass(shownTextScale) }
             widget.addCSSClass(style)
             widget.addCSSClass("scaled")
         }
         shownTextScale = style
+    }
+
+    private var scaledWidgets: [Widget] {
+        first.scaledWidgets + second.scaledWidgets + [editorBox] + firstPages.scaledWidgets + secondPages.scaledWidgets
+    }
+
+    /// An editor over a list comes with the text size of the moment.
+    private func scale(_ content: Widget) {
+        guard let shownTextScale else { return }
+        content.addCSSClass(shownTextScale)
+        content.addCSSClass("scaled")
     }
 
     /// An error, changes waiting to sync, or being offline.
@@ -445,26 +483,28 @@ final class MainWindow {
             self.editor = nil
             editorColumn.setContent(noTask)
         }
+        editor.onOpenSubtask = { [weak self] in self?.showBesideList($0, listID: $1) }
         self.editor = editor
         editorBox.child = editor.embed()
         editorColumn.setContent(editorBox)
     }
 
     /// Opens a task to edit it: beside the list, or else over it.
-    func open(_ task: TaskItem, listID: String) {
+    func open(_ task: TaskItem, listID: String, in list: ListPaneView) {
         if layout.hasEditor {
             showBesideList(task, listID: listID)
             editor?.focusTitle()
-            return
+        } else {
+            pages(of: list).show(task, listID: listID)
         }
-        guard editor == nil else { return }
-        let editor = TaskEditorView(task: task, listID: listID, state: state) { [weak self] in self?.editor = nil }
-        self.editor = editor
-        editor.present(over: window, inOwnWindow: isCramped)
     }
 
     /// Before its task is moved, deleted or ticked.
-    func saveOpenTask() { editor?.save() }
+    func saveOpenTask() {
+        editor?.save()
+        firstPages.save()
+        secondPages.save()
+    }
 
     // MARK: - From the desktop
 
@@ -483,7 +523,7 @@ final class MainWindow {
                 await state.selectList(target.listID, in: first.pane)
             }
             if let task = state.locateTask(target.taskID, lastListID: target.listID).task {
-                open(task, listID: target.listID)
+                open(task, listID: target.listID, in: first)
             }
         }
     }

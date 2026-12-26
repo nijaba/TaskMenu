@@ -374,7 +374,7 @@ final class ListPaneView {
 
     private func open(_ id: String) {
         guard let (task, listID) = listAndTask(id) else { return }
-        window.open(task, listID: listID)
+        window.open(task, listID: listID, in: self)
     }
 
     private func fold(_ id: String) {
