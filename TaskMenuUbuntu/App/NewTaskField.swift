@@ -19,6 +19,8 @@ final class NewTaskField {
     private var pickedListID: String?
     /// Nothing left to type or a click elsewhere: called to put it away.
     var onDone: @MainActor () -> Void = {}
+    /// Google, or the queue, has the new task.
+    var onAdded: @MainActor (TaskItem) -> Void = { _ in }
 
     init(state: AppState, pane: TaskListPane, selectedTaskIDs: @escaping @MainActor () -> [String]) {
         self.state = state
@@ -90,6 +92,7 @@ final class NewTaskField {
                 due: day.map { DateFormatting.formatGoogleTaskDueDate($0) },
                 in: pane, toList: picked, selectedTaskIDs: selected
             )
+            if let task { onAdded(task) }
             // Google refused it: everything is still there to try again.
             guard task == nil, title.text.isEmpty, notes.text.isEmpty else { return }
             title.text = typed

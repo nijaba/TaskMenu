@@ -80,7 +80,14 @@ final class EditorPages {
     /// Saves and closes every editor, without a slide.
     func close() {
         guard hasEditor else { return }
-        withoutSlide { while let last = open.last { last.editor.close() } }
+        withoutSlide { while !open.isEmpty { closeTop() } }
+    }
+
+    private func closeTop() {
+        guard let last = open.last else { return }
+        last.editor.close()
+        // An editor whose task was deleted is done already, and says so later.
+        closed(last.task.id)
     }
 
     func save() { open.forEach { $0.editor.save() } }
@@ -89,7 +96,7 @@ final class EditorPages {
     private func closed(_ taskID: String) {
         guard let index = open.firstIndex(where: { $0.task.id == taskID }) else { return }
         // A subtask's editor over it goes too.
-        while open.count > index + 1 { open.last?.editor.close() }
+        while open.count > index + 1 { closeTop() }
         let last = open.removeLast()
         guard widget.visiblePage?.widgetPointer == last.page.widgetPointer else { return }
         if isColumn, open.isEmpty { withoutSlide { _ = widget.pop() } } else { _ = widget.pop() }

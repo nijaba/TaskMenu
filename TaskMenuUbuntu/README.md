@@ -45,8 +45,9 @@ and no password store. It also takes `--demo`, `--signed-out`, `--offline`,
   `ListPaneView` is one list with its header, menu, selection, dragging and
   search, over `TaskListView`, `TaskRowWidget` (with `TaskTitleLine`) and `NewTaskField`.
   `ListRow` says which rows there are, with a `CompletedSubtasksRow` over a
-  task's completed subtasks, and `TaskHold` keeps them still for half a second
-  after a click on a circle.
+  task's completed subtasks and a `SubtaskField` for new ones, `TaskHold` keeps
+  them still for half a second after a click on a circle, `SlidingRow` moves
+  them, and `TaskRowDrop` says where a dragged task goes.
   `TaskEditorView` edits a task beside the list or over it, both in `EditorPages`,
   with `TaskTitleField`, `NotesEditor` (over `NotesFormatBar` and
   `FormattedNotes`), `EditorDetails` (the dates, each a `DateButton`, and the
