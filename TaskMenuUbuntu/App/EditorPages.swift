@@ -64,8 +64,15 @@ final class EditorPages {
         guard hasEditor else { return }
         let isAnimated = widget.animateTransitions
         widget.animateTransitions = false
-        while let last = open.last { last.editor.close() }
+        while !open.isEmpty { closeTop() }
         widget.animateTransitions = isAnimated
+    }
+
+    private func closeTop() {
+        guard let last = open.last else { return }
+        last.editor.close()
+        // An editor whose task was deleted is done already, and says so later.
+        closed(last.task.id)
     }
 
     func save() { open.forEach { $0.editor.save() } }
@@ -74,7 +81,7 @@ final class EditorPages {
     private func closed(_ taskID: String) {
         guard let index = open.firstIndex(where: { $0.task.id == taskID }) else { return }
         // A subtask's editor over it goes too.
-        while open.count > index + 1 { open.last?.editor.close() }
+        while open.count > index + 1 { closeTop() }
         let last = open.removeLast()
         if widget.visiblePage?.widgetPointer == last.page.widgetPointer { _ = widget.pop() }
     }
