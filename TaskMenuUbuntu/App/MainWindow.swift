@@ -52,6 +52,8 @@ final class MainWindow {
     }
     private var lastRefresh = Date.distantPast
     private var isClosing = false
+    /// While the panel is dragged to another size.
+    private var isDragged = false
 
     init(
         application: Application, state: AppState, options: LaunchOptions, desktop: DesktopPresence,
@@ -81,7 +83,7 @@ final class MainWindow {
         gtk_stack_set_vhomogeneous(pages.opaquePointer, 0)
         pages.addNamed(signInPage.widget, name: "sign-in")
         pages.addNamed(page, name: "tasks")
-        window.setContent(isPanel ? PanelGrips.around(pages, of: window) : pages)
+        window.setContent(isPanel ? PanelGrips.around(pages, of: window) { [weak self] in self?.dragBegan() } : pages)
         addShortcuts()
 
         page.onSizeAllocate { [weak self] width, height in self?.resized(width: width, height: height) }
@@ -133,8 +135,21 @@ final class MainWindow {
     private func closeUnlessActive() {
         Task {
             try? await Task.sleep(for: .milliseconds(150))
-            guard window.visible, !hasFocus else { return }
+            guard window.visible, !hasFocus, !isDragged else { return }
             close()
+        }
+    }
+
+    /// The focus is gone until the mouse button is up, which must not close
+    /// the panel.
+    private func dragBegan() {
+        guard !isDragged else { return }
+        isDragged = true
+        Task {
+            repeat {
+                try? await Task.sleep(for: .milliseconds(150))
+            } while window.visible && !hasFocus
+            isDragged = false
         }
     }
 
