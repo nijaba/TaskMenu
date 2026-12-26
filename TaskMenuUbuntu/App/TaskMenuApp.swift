@@ -95,6 +95,9 @@ private final class Session {
         desktop.start(panel: taskPanel)
         reminders.onOpen = { [weak window] in window?.openReminder($0) }
         if !options.isTesting || options.hasReminders { Task { await reminders.schedule.run() } }
+        if !options.isTesting || options.hasUpdate {
+            Task { [window = window.window] in await UpdateQuestion.run(state: state, window: window) }
+        }
         state.keepShownTasksFresh { [weak window, weak panel] in
             window?.window.visible ?? false || panel?.window.visible ?? false
         }
