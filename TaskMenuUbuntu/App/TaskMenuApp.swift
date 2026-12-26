@@ -35,6 +35,7 @@ private final class Session {
     private let options: LaunchOptions
     private var state: AppState?
     private var window: MainWindow?
+    private var panel: MainWindow?
     private var reminders: DesktopReminders?
 
     init(application: Application, options: LaunchOptions) {
@@ -78,15 +79,23 @@ private final class Session {
         let window = MainWindow(application: application, state: state, options: options, desktop: desktop) { [application] in
             application.quit()
         }
+        let panel = MainWindow(
+            application: application, state: state, options: options, desktop: desktop, isPanel: true
+        ) { [weak window] in window?.quitApp() }
         self.state = state
         self.window = window
+        self.panel = panel
+        let taskPanel = TaskPanel(application: application, window: panel.window)
+        taskPanel?.clicked = { [weak panel] in panel?.toggle() }
         desktop.open = { [weak window] in window?.present(token: $0) }
         desktop.newTask = { [weak window] in window?.presentNewTask(token: $0) }
         desktop.quit = { [weak window] in window?.quitApp() }
-        desktop.start()
+        desktop.start(panel: taskPanel)
         reminders.onOpen = { [weak window] in window?.openReminder($0) }
         if !options.isTesting || options.hasReminders { Task { await reminders.schedule.run() } }
-        state.keepShownTasksFresh { [weak window] in window?.window.visible ?? false }
+        state.keepShownTasksFresh { [weak window, weak panel] in
+            window?.window.visible ?? false || panel?.window.visible ?? false
+        }
         Task {
             if !options.hasConflict { await state.refreshEverything() }
             if let listID = options.listID { await state.selectList(listID) }

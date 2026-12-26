@@ -57,6 +57,8 @@ and no password store. It also takes `--demo`, `--signed-out`, `--offline`,
   `TaskWidgetChangeSignal`, `ReminderSchedule` (says when a reminder is due,
   which on Apple's systems the system does), `LoginItem` and `SettingsSyncStart`
   (lets installs of the first version join the settings sync).
+- `App/TaskPanel.swift` and `GnomeExtension/` - the two halves of the task
+  panel, see below.
 - `Resources/` - the top bar's icon.
 - `Shims/` - modules named like the Apple frameworks the shared files import,
   over the desktop's own libraries (`CLinuxServices`: GLib, GIO, libsecret).
@@ -66,7 +68,7 @@ and no password store. It also takes `--demo`, `--signed-out`, `--offline`,
 - `Tests/` - tests of these stand-ins. `swift test` also runs the shared tests
   listed in `Package.swift`. The password store test needs an unlocked store
   and `TASKMENU_TEST_SECRETS=1`.
-- `scripts/` - `install.sh` and `package.sh`.
+- `scripts/` - `install.sh`, `install-panel.sh` and `package.sh`.
 
 ## Desktop
 
@@ -75,6 +77,23 @@ extension, or KDE. With the icon shown, closing the window leaves the app
 running; without it, closing ends the app. The number beside it counts open
 tasks, or those scheduled for today, in every account (Settings); KDE shows the
 icon alone. Reminders come only while it runs.
+
+## The task panel (experimental)
+
+`scripts/install-panel.sh` installs an add-on for GNOME that opens the tasks
+under the icon in the top bar, as on the Mac; it starts at the next login. On
+Wayland only the desktop can place a window there. The add-on draws the icon
+and places the window, and the panel itself is a second `MainWindow` of the
+app. They talk over D-Bus (`dev.nijaba.TaskMenu.Panel`).
+
+- Without the add-on, or when it is off or fails to show its icon, the app
+  shows its usual icon with a menu. When only the placing fails, the panel
+  opens where GNOME puts it.
+- GNOME turns off an add-on whose `metadata.json` does not name its version.
+  So each new GNOME, every six months, needs a test and a new number there.
+  Tested on 46, 49, 50 and 51.
+- A click on an empty desktop without Ubuntu's desktop icons does not close the
+  panel. A click on a window, the top bar or the icon does, and so does Escape.
 
 ## Not there yet
 

@@ -2,8 +2,8 @@ import Adwaita
 import Foundation
 import Observation
 
-/// How the app sits in the desktop: its icon in the top bar, and whether it
-/// starts at login.
+/// How the app sits in the desktop: its icon in the top bar, with the task
+/// panel under it or else a menu, and whether it starts at login.
 @MainActor
 @Observable
 final class DesktopPresence {
@@ -18,12 +18,15 @@ final class DesktopPresence {
     @ObservationIgnored var newTask: @MainActor (_ token: String?) -> Void = { _ in }
     @ObservationIgnored var quit: @MainActor () -> Void = {}
     private var icon: TopBarIcon?
+    private var panel: TaskPanel?
+    @ObservationIgnored private var hadPanel = false
     @ObservationIgnored private var observing: Observing?
 
     var wantsIcon: Bool {
         didSet {
             defaults.set(wantsIcon, forKey: Self.iconKey)
-            if wantsIcon { icon?.show() } else { icon?.hide() }
+            if wantsIcon { panel?.show() } else { panel?.hide() }
+            showIcon()
         }
     }
 
@@ -52,27 +55,53 @@ final class DesktopPresence {
     }
 
     /// Whether the app stays reachable without its window.
-    var isIconShown: Bool { icon?.isShown ?? false }
+    var isIconShown: Bool { isPanelShown || icon?.isShown ?? false }
 
-    func start() {
+    /// Whether a click on the icon opens the task panel.
+    var isPanelShown: Bool { panel?.isShown ?? false }
+
+    func start(panel: TaskPanel?) {
+        self.panel = panel
         icon = TopBarIcon(application: application, items: [
             .init(title: "Open TaskMenu") { [weak self] in self?.open(self?.icon?.takeToken()) },
             .init(title: "New Task…") { [weak self] in self?.newTask(self?.icon?.takeToken()) },
             .init(title: ""),
             .init(title: "Quit") { [weak self] in self?.quit() },
         ])
-        observing = Observing { [weak self] in self?.showCount() }
-        if wantsIcon { icon?.show() }
+        if wantsIcon { panel?.show() }
+        observing = Observing { [weak self] in self?.showIcon() }
         // Nothing changes in the lists when "Scheduled today" does at midnight.
         Task { [weak self] in
             while let self {
-                self.showCount()
+                self.showIcon()
                 try? await Task.sleep(for: .seconds(60))
             }
         }
     }
 
-    private func showCount() { icon?.label = iconText }
+    /// The one with a menu, unless the panel's is there.
+    private func showIcon() {
+        icon?.label = iconText
+        panel?.label = iconText
+        // At the start the add-on has yet to answer.
+        guard let icon, panel?.isSettled ?? true else { return }
+        if isPanelShown {
+            hadPanel = true
+            icon.place()
+        }
+        if !wantsIcon || isPanelShown {
+            icon.hide()
+        } else if !hadPanel {
+            icon.show()
+        } else if icon.isPlaced {
+            // The add-on is off, or the screen was just unlocked and it is
+            // about to come back.
+            Task {
+                try? await Task.sleep(for: .seconds(1))
+                if wantsIcon, !isPanelShown, icon.isPlaced { icon.show() }
+            }
+        }
+    }
 
     func setStartsAtLogin(_ isOn: Bool) {
         do {

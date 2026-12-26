@@ -6,11 +6,14 @@ import Security
 /// The one window: the sign-in page, or tasks. With room for it, a second
 /// list and the open task are beside the first. In a small window the rows
 /// are one line each, and below that the fields around them go too.
+/// The task panel under the top bar's icon is a second one, with its own size.
 @MainActor
 final class MainWindow {
     private enum DefaultsKey {
         static let width = "ubuntuWindowWidth"
         static let height = "ubuntuWindowHeight"
+        static let panelWidth = "ubuntuPanelWidth"
+        static let panelHeight = "ubuntuPanelHeight"
         static let showsCompleted = "ubuntuShowsCompleted"
         /// How much of the width is left of the open task.
         static let listsShare = "ubuntuListsShare"
@@ -31,6 +34,8 @@ final class MainWindow {
     let window: ApplicationWindow
     private let state: AppState
     private let desktop: DesktopPresence
+    /// Closes when something else is clicked, and is never the only window.
+    private let isPanel: Bool
     private let userDefaults: UserDefaults
     private let quit: @MainActor () -> Void
     private let pages = Stack()
@@ -72,20 +77,21 @@ final class MainWindow {
 
     init(
         application: Application, state: AppState, options: LaunchOptions, desktop: DesktopPresence,
-        quit: @escaping @MainActor () -> Void
+        isPanel: Bool = false, quit: @escaping @MainActor () -> Void
     ) {
         self.state = state
         self.desktop = desktop
+        self.isPanel = isPanel
         self.quit = quit
         userDefaults = options.isTesting ? UserDefaults(suiteName: "TaskMenu.TestingWindow") ?? .standard : .standard
         showsCompleted = userDefaults.bool(forKey: DefaultsKey.showsCompleted)
-        let savedWidth = userDefaults.integer(forKey: DefaultsKey.width)
-        let savedHeight = userDefaults.integer(forKey: DefaultsKey.height)
+        let savedWidth = userDefaults.integer(forKey: isPanel ? DefaultsKey.panelWidth : DefaultsKey.width)
+        let savedHeight = userDefaults.integer(forKey: isPanel ? DefaultsKey.panelHeight : DefaultsKey.height)
         window = ApplicationWindow(
             application: application,
             title: "TaskMenu",
-            width: options.size?.width ?? (savedWidth > 0 ? savedWidth : 500),
-            height: options.size?.height ?? (savedHeight > 0 ? savedHeight : 620)
+            width: savedWidth > 0 ? savedWidth : isPanel ? 380 : options.size?.width ?? 500,
+            height: savedHeight > 0 ? savedHeight : isPanel ? 520 : options.size?.height ?? 620
         )
         window.setSizeRequest(width: 200, height: 120)
         signInPage = SignInPage(state: state)
@@ -103,10 +109,14 @@ final class MainWindow {
             return true
         }
         window.onNotify(.custom("is-active")) { [weak self] in
-            guard let self, window.isActive else { return }
-            refreshIfStale()
+            guard let self else { return }
+            if window.isActive {
+                refreshIfStale()
+            } else if isPanel {
+                closeUnlessActive()
+            }
         }
-        syncQuestions = SettingsSyncQuestions(state: state, window: window)
+        if !isPanel { syncQuestions = SettingsSyncQuestions(state: state, window: window) }
         observations = [
             Observing { [weak self] in self?.show() },
             Observing { [weak self] in self?.showList(self?.first) },
@@ -126,6 +136,37 @@ final class MainWindow {
             gtk_window_set_startup_id(pointer, token)
         }
         window.present()
+    }
+
+    /// The panel, by a click on its icon.
+    func toggle() {
+        if window.visible { close() } else { present() }
+    }
+
+    /// The panel goes once another app is used, but not for a question or
+    /// dialog of its own.
+    private func closeUnlessActive() {
+        Task {
+            try? await Task.sleep(for: .milliseconds(150))
+            guard window.visible, !hasFocus else { return }
+            close()
+        }
+    }
+
+    /// Whether this window or one opened over it has the focus.
+    private var hasFocus: Bool {
+        let own = UnsafeMutableRawPointer(window.widgetPointer).assumingMemoryBound(to: CAdwaita.GtkWindow.self)
+        var next = gtk_application_get_windows(gtk_window_get_application(own))
+        while let entry = next {
+            var active = entry.pointee.data?.assumingMemoryBound(to: CAdwaita.GtkWindow.self)
+            if let window = active, gtk_window_is_active(window) == 0 { active = nil }
+            while let window = active {
+                if window == own { return true }
+                active = gtk_window_get_transient_for(window)
+            }
+            next = entry.pointee.next
+        }
+        return false
     }
 
     // MARK: - Building
@@ -192,7 +233,12 @@ final class MainWindow {
                 list?.selectAll()
                 return list != nil
             }
-            list.widget.addKeyboardShortcut("Escape") { [weak list] in list?.clearSelection() ?? false }
+            list.widget.addKeyboardShortcut("Escape") { [weak self, weak list] in
+                if list?.clearSelection() ?? false { return true }
+                guard let self, isPanel else { return false }
+                close()
+                return true
+            }
         }
     }
 
@@ -458,6 +504,9 @@ final class MainWindow {
             menu.item("Normal Text Size") { [state] in state.resetWindowTextSize() }
         }
         menu.separator()
+        if isPanel {
+            menu.item("Open in Window") { [desktop] in desktop.open(nil) }
+        }
         menu.item("Accounts…") { [weak self] in self?.openAccounts() }
         menu.item("Settings…") { [weak self] in self?.openSettings() }
         menu.item("Keyboard Shortcuts…") { [weak self] in self?.openShortcuts() }
@@ -522,7 +571,7 @@ final class MainWindow {
 
     /// With its icon in the top bar the app goes on without the window.
     private func close() {
-        guard desktop.isIconShown else { return quitApp() }
+        guard isPanel || desktop.isIconShown else { return quitApp() }
         saveOpenTask()
         rememberSize()
         window.visible = false
@@ -535,6 +584,8 @@ final class MainWindow {
         saveOpenTask()
         rememberSize()
         window.visible = false
+        // The window ends the app, and saves what is typed there.
+        guard !isPanel else { return quit() }
         Task {
             await state.waitForTaskCacheSave()
             quit()
@@ -543,7 +594,7 @@ final class MainWindow {
 
     private func rememberSize() {
         guard !window.isMaximized else { return }
-        userDefaults.set(window.width, forKey: DefaultsKey.width)
-        userDefaults.set(window.height, forKey: DefaultsKey.height)
+        userDefaults.set(window.width, forKey: isPanel ? DefaultsKey.panelWidth : DefaultsKey.width)
+        userDefaults.set(window.height, forKey: isPanel ? DefaultsKey.panelHeight : DefaultsKey.height)
     }
 }

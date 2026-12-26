@@ -20,7 +20,9 @@ final class TopBarIcon {
     private static let watcher = "org.kde.StatusNotifierWatcher"
 
     /// Whether the desktop shows it. False without a place for such icons.
-    private(set) var isShown = false
+    var isShown: Bool { isPlaced && isWanted }
+    /// Whether the desktop has the icon, drawn or not.
+    private(set) var isPlaced = false
     /// Beside the icon, empty for the icon alone. Ubuntu's extension reads
     /// this addition to the protocol; KDE shows the icon alone.
     @ObservationIgnored var label = "" {
@@ -34,9 +36,9 @@ final class TopBarIcon {
     }
     @ObservationIgnored private let connection: OpaquePointer
     @ObservationIgnored private let items: [Item]
-    @ObservationIgnored private var registrations: [guint] = []
     @ObservationIgnored private var watch: guint = 0
     @ObservationIgnored private var token: String?
+    private var isWanted = false
 
     init?(application: Application, items: [Item]) {
         let app = UnsafeMutableRawPointer(application.applicationPointer).assumingMemoryBound(to: GApplication.self)
@@ -46,6 +48,13 @@ final class TopBarIcon {
     }
 
     func show() {
+        guard !isWanted else { return }
+        isWanted = true
+        if watch != 0 { sendStatus() } else { place() }
+    }
+
+    /// Gives the icon to the desktop, not drawn before `show`.
+    func place() {
         guard watch == 0 else { return }
         register(Self.itemInterface, at: Self.itemPath)
         register(Self.menuInterface, at: Self.menuPath)
@@ -54,22 +63,30 @@ final class TopBarIcon {
         watch = g_bus_watch_name_on_connection(
             connection, Self.watcher, G_BUS_NAME_WATCHER_FLAGS_NONE,
             { _, _, _, data in TopBarIcon.from(data).announce() },
-            { _, _, data in TopBarIcon.from(data).isShown = false },
+            { _, _, data in MainActor.assumeIsolated { TopBarIcon.from(data).isPlaced = false } },
             Unmanaged.passUnretained(self).toOpaque(), nil
         )
     }
 
+    /// The desktop keeps an icon as long as its app runs, whatever the app
+    /// takes back, but does not draw one that calls itself passive.
     func hide() {
-        guard watch != 0 else { return }
-        g_bus_unwatch_name(watch)
-        watch = 0
-        for registration in registrations { g_dbus_connection_unregister_object(connection, registration) }
-        registrations = []
-        isShown = false
+        guard isWanted else { return }
+        isWanted = false
+        sendStatus()
+    }
+
+    private var status: String { isWanted ? "Active" : "Passive" }
+
+    private func sendStatus() {
+        g_dbus_connection_emit_signal(
+            connection, nil, Self.itemPath, "org.kde.StatusNotifierItem", "NewStatus",
+            Self.variant("('\(status)',)", "(s)"), nil
+        )
     }
 
     private nonisolated static func from(_ data: gpointer?) -> TopBarIcon {
-        // Lives as long as the app; `hide` ends the callbacks.
+        // Lives as long as the app.
         Unmanaged<TopBarIcon>.fromOpaque(data!).takeUnretainedValue()
     }
 
@@ -81,10 +98,7 @@ final class TopBarIcon {
                 { source, result, data in
                     guard let answer = g_dbus_connection_call_finish(OpaquePointer(source), result, nil) else { return }
                     g_variant_unref(answer)
-                    MainActor.assumeIsolated {
-                        let icon = TopBarIcon.from(data)
-                        icon.isShown = icon.watch != 0
-                    }
+                    MainActor.assumeIsolated { TopBarIcon.from(data).isPlaced = true }
                 },
                 Unmanaged.passUnretained(self).toOpaque()
             )
@@ -108,12 +122,15 @@ final class TopBarIcon {
                 let label = MainActor.assumeIsolated { TopBarIcon.from(data).label }
                 return TopBarIcon.variant("'\(label)'", nil)
             }
+            if property == "Status" {
+                let status = MainActor.assumeIsolated { TopBarIcon.from(data).status }
+                return TopBarIcon.variant("'\(status)'", nil)
+            }
             return TopBarIcon.properties[property].flatMap { TopBarIcon.variant($0, nil) }
         }
-        let registration = g_dbus_connection_register_object(
+        g_dbus_connection_register_object(
             connection, path, node.pointee.interfaces[0], &table, Unmanaged.passUnretained(self).toOpaque(), nil, nil
         )
-        if registration != 0 { registrations.append(registration) }
     }
 
     // MARK: - Answers
@@ -121,7 +138,6 @@ final class TopBarIcon {
     /// In GVariant's text format.
     private nonisolated static let properties: [String: String] = [
         "Category": "'ApplicationStatus'", "Id": "'taskmenu'", "Title": "'TaskMenu'",
-        "Status": "'Active'",
         "IconName": "'\(TaskMenuApp.id)-symbolic'", "IconThemePath": "'\(iconFolder)'",
         "Menu": "objectpath '\(menuPath)'", "ItemIsMenu": "true",
         "XAyatanaLabelGuide": "''", "Version": "uint32 3", "TextDirection": "'ltr'",
