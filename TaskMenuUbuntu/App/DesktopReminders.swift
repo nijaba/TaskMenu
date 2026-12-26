@@ -11,15 +11,46 @@ final class DesktopReminders {
     /// Called with the reminder clicked.
     var onOpen: @MainActor (_ identifier: String) -> Void = { _ in }
 
-    init(application: Application, defaults: sending UserDefaults) {
+    init(application: Application, defaults: sending UserDefaults, timer: ReminderTimer? = nil) {
         self.application = application
         let app = SendableApplication(application: application)
         schedule = ReminderSchedule(
             defaults: defaults,
+            timer: timer,
             show: { reminder in await MainActor.run { Self.show(reminder, in: app.application) } },
             withdraw: { identifier in await MainActor.run { app.application.withdrawNotification(id: identifier) } }
         )
         addAction()
+    }
+
+    /// All that `taskmenu --remind` does. A running app shows them itself.
+    static func remind(in application: Application) {
+        let reminders = DesktopReminders(application: application, defaults: SavingUserDefaults.app)
+        application.hold()
+        Task {
+            if !isAppRunning(application) {
+                await reminders.schedule.fireDue()
+                SavingUserDefaults.app.synchronize()
+                // GTK sends them on its way out of this turn.
+                try? await Task.sleep(for: .seconds(1))
+            }
+            application.quit()
+        }
+    }
+
+    private static func isAppRunning(_ application: Application) -> Bool {
+        var name = [g_variant_new_string(TaskMenuApp.id)]
+        guard let connection = g_application_get_dbus_connection(gApplication(application)),
+              let answer = g_dbus_connection_call_sync(
+                  connection, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "NameHasOwner",
+                  g_variant_new_tuple(&name, 1), nil, G_DBUS_CALL_FLAGS_NONE, 5000, nil, nil
+              ), let value = g_variant_get_child_value(answer, 0)
+        else { return false }
+        defer {
+            g_variant_unref(value)
+            g_variant_unref(answer)
+        }
+        return g_variant_get_boolean(value) != 0
     }
 
     private struct SendableApplication: @unchecked Sendable { let application: Application }

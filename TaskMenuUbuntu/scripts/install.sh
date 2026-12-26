@@ -68,6 +68,14 @@ StartupWMClass=$id
 ${scheme:+MimeType=x-scheme-handler/$scheme;}
 EOF
 
+# Starts TaskMenu for a click on a reminder that came while it was closed.
+mkdir -p "$prefix/share/dbus-1/services"
+cat > "$prefix/share/dbus-1/services/$id.service" <<EOF
+[D-BUS Service]
+Name=$id
+Exec=$exec --background
+EOF
+
 # Lets the browser hand Google's answer back to TaskMenu.
 if command -v update-desktop-database > /dev/null; then
     update-desktop-database "$prefix/share/applications"

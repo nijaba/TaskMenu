@@ -14,8 +14,12 @@ struct TaskMenuApp {
         // The testing window does not hand over to an app already running.
         let application = Application(
             id: options.isTesting ? "\(id).Testing" : id,
-            flags: options.isTesting ? [.handlesOpen, .nonUnique] : .handlesOpen
+            flags: options.isTesting || options.onlyReminds ? [.handlesOpen, .nonUnique] : .handlesOpen
         )
+        if options.onlyReminds {
+            application.onActivate { DesktopReminders.remind(in: application) }
+            exit(Int32(application.run(arguments: options.applicationArguments)))
+        }
         let session = Session(application: application, options: options)
         application.onActivate { session.show() }
         // The browser opens Google's answer with the app, which hands it to
@@ -72,12 +76,19 @@ private final class Session {
             g_app_info_launch_default_for_uri(page.absoluteString, nil, nil) != 0
         }
         let defaults = options.isTesting ? UserDefaults(suiteName: "TaskMenu.TestingWindow") ?? .standard : SavingUserDefaults.app
-        let reminders = DesktopReminders(application: application, defaults: defaults)
+        let reminders = DesktopReminders(
+            application: application, defaults: defaults, timer: options.isTesting ? nil : ReminderTimer()
+        )
         self.reminders = reminders
-        let state = AppStateFactory.make(options, reminders: reminders.schedule)
+        let addOn = GnomeAddOn(application: application)
+        let shortcut = DesktopShortcut(addOn: addOn)
+        let state = AppStateFactory.make(options, reminders: reminders.schedule, shortcut: shortcut)
         let desktop = DesktopPresence(application: application, state: state, defaults: defaults)
         let window = MainWindow(application: application, state: state, options: options, desktop: desktop) { [application] in
-            application.quit()
+            Task {
+                await reminders.schedule.planNow()
+                application.quit()
+            }
         }
         let panel = MainWindow(
             application: application, state: state, options: options, desktop: desktop, isPanel: true
@@ -85,10 +96,20 @@ private final class Session {
         self.state = state
         self.window = window
         self.panel = panel
-        let taskPanel = TaskPanel(application: application, window: panel.window)
-        taskPanel?.clicked = { [weak panel] in panel?.toggle() }
+        let taskPanel = addOn.map { addOn in
+            TaskPanel(
+                addOn: addOn, window: panel.window, items: desktop.panelItems,
+                clicked: { [weak panel] in panel?.toggle() }, dismissed: { [weak panel] in panel?.dismiss() }
+            )
+        }
+        let onTop = WindowOnTop(state: state, addOn: addOn, window: window.window)
+        (window.onTop, window.shortcut) = (onTop, shortcut)
+        (panel.onTop, panel.shortcut) = (onTop, shortcut)
+        shortcut.pressed = { [weak window] in window?.toggleByShortcut(token: $0) }
+        state.activateGlobalShortcut {}
         desktop.open = { [weak window] in window?.present(token: $0) }
         desktop.newTask = { [weak window] in window?.presentNewTask(token: $0) }
+        desktop.openSettings = { [weak window] in window?.presentSettings(token: $0) }
         desktop.quit = { [weak window] in window?.quitApp() }
         desktop.start(panel: taskPanel)
         reminders.onOpen = { [weak window] in window?.openReminder($0) }

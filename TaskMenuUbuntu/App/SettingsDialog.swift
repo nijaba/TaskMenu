@@ -13,6 +13,9 @@ final class SettingsDialog {
     private let iconCount = DropDown(strings: MenuBarCounterMode.allCases.map(\.title))
     private let iconNote = SettingsDialog.text().cssClass(.dimLabel)
     private let login = Switch()
+    private let shortcut: DesktopShortcut?
+    private lazy var shortcutButton = ShortcutButton { [state] in state.setGlobalShortcut($0) }
+    private let shortcutNote = SettingsDialog.text().cssClass(.dimLabel)
     private let loginError = SettingsDialog.text().cssClass(.error)
     private let dialog = Adwaita.Dialog()
     private let content: ToolbarView
@@ -28,8 +31,9 @@ final class SettingsDialog {
     private var observing: Observing?
     private var isShowing = false
 
-    init(state: AppState, desktop: DesktopPresence) {
+    init(state: AppState, desktop: DesktopPresence, shortcut: DesktopShortcut?) {
         self.state = state
+        self.shortcut = shortcut
         self.desktop = desktop
         let scroll = ScrolledWindow()
         content = ToolbarView(content: scroll, topBar: HeaderBar(title: "Settings"))
@@ -94,7 +98,8 @@ final class SettingsDialog {
             state.dueDateNotificationsEnabled = isOn
         }
         let note = Self.text().cssClass(.dimLabel)
-        note.text = "At 9 AM on the day a task is scheduled for, while TaskMenu is running."
+        note.text = "At 9 AM on the day a task is scheduled for, "
+            + (ReminderTimer.isPossible ? "even when TaskMenu is closed." : "while TaskMenu is running.")
         return Self.section("Reminders", [Self.row("Remind me of scheduled tasks", reminders), note])
     }
 
@@ -114,6 +119,7 @@ final class SettingsDialog {
         return Self.section("Desktop", [
             Self.row("Show an icon in the top bar", icon), iconNote,
             Self.row("Number beside the icon", iconCount, wraps: false), Self.row("Start at login", login), loginError,
+            Self.row("Shortcut to open TaskMenu", shortcutButton.button, wraps: false), shortcutNote,
         ])
     }
 
@@ -128,6 +134,14 @@ final class SettingsDialog {
                 ? "Closing the window keeps TaskMenu running there. Quit is in both menus."
                 : "This desktop shows no such icons now, so closing the window ends TaskMenu."
         login.active = desktop.startsAtLogin
+        let canHaveShortcut = shortcut?.isPossible ?? false
+        shortcutButton.show(state.globalShortcut)
+        shortcutButton.button.sensitive = canHaveShortcut
+        shortcutNote.text = !canHaveShortcut
+            ? "This needs TaskMenu's add-on for GNOME."
+            : state.globalShortcutRefusal != nil || shortcut?.isTaken ?? false
+                ? "These keys are taken by the desktop or another app."
+                : "It works in every app. Click it to choose other keys, or Backspace for none."
         loginError.visible = desktop.loginError != nil
         loginError.text = desktop.loginError ?? ""
     }

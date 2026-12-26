@@ -21,6 +21,8 @@ struct LaunchOptions: Equatable {
     var hasReminders = false
     /// Started at login: no window until it is asked for.
     var isInBackground = false
+    /// Started by the desktop's scheduler: shows the reminders due, and ends.
+    var onlyReminds = false
     var listID: String?
     /// The window's content size, for screenshots.
     var size: Size?
@@ -45,6 +47,7 @@ struct LaunchOptions: Equatable {
             case "--two-lists": showsTwoLists = true
             case "--reminders": hasReminders = true
             case "--background": isInBackground = true
+            case "--remind": onlyReminds = true
             case "--list": listID = rest.popFirst()
             case "--size":
                 let sides = (rest.popFirst() ?? "").split(separator: "x").compactMap { Int($0) }

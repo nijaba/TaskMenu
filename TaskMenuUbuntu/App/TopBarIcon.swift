@@ -12,7 +12,8 @@ final class TopBarIcon {
     struct Item {
         /// Empty for a line between items.
         let title: String
-        var action: @MainActor () -> Void = {}
+        /// Gets the desktop's leave to take the focus, if it gave one.
+        var action: @MainActor (_ token: String?) -> Void = { _ in }
     }
 
     private static let itemPath = "/StatusNotifierItem"
@@ -183,16 +184,15 @@ final class TopBarIcon {
             token = parameters.map(Self.text)
             return nil
         case "Activate":
-            items.first?.action()
+            items.first?.action(takeToken())
             return nil
         default:
             return nil
         }
     }
 
-    /// The desktop's leave to take the focus, for the window an action shows.
     /// Good for one use.
-    func takeToken() -> String? {
+    private func takeToken() -> String? {
         defer { token = nil }
         return token
     }
@@ -221,7 +221,8 @@ final class TopBarIcon {
         guard items.indices.contains(index), String(cString: g_variant_get_string(kind, nil)) == "clicked" else { return }
         let action = items[index].action
         // After the answer, since the action can end the app.
-        Task { action() }
+        let token = takeToken()
+        Task { action(token) }
     }
 
     private nonisolated static func variant(_ text: String, _ type: String?) -> OpaquePointer? {

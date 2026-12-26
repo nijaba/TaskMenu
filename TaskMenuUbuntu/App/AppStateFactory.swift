@@ -3,13 +3,16 @@ import Foundation
 /// Builds the one `AppState` of a launch.
 @MainActor
 enum AppStateFactory {
-    static func make(_ options: LaunchOptions, reminders: ReminderSchedule) -> AppState {
-        options.isTesting ? testing(options, reminders: reminders) : live(reminders: reminders)
+    static func make(
+        _ options: LaunchOptions, reminders: ReminderSchedule, shortcut: any GlobalHotKeyRegistering
+    ) -> AppState {
+        options.isTesting
+            ? testing(options, reminders: reminders, shortcut: shortcut) : live(reminders: reminders, shortcut: shortcut)
     }
 
     /// The desktop's password store and Google. The lists, and changes that
     /// have not reached Google, are saved in the home folder.
-    private static func live(reminders: ReminderSchedule) -> AppState {
+    private static func live(reminders: ReminderSchedule, shortcut: any GlobalHotKeyRegistering) -> AppState {
         let userDefaults = SavingUserDefaults.app
         joinSettingsSync(userDefaults)
         let state = AppState(
@@ -20,7 +23,8 @@ enum AppStateFactory {
             taskCacheStore: FileTaskCacheStore(),
             pendingEditStore: FilePendingEditStore(),
             networkMonitor: SystemNetworkPathMonitor(),
-            accountProvider: KeychainGoogleAccountProvider()
+            accountProvider: KeychainGoogleAccountProvider(),
+            globalHotKeys: shortcut
         )
         loadEveryList(in: state)
         return state
@@ -42,7 +46,9 @@ enum AppStateFactory {
     }
 
     /// Seeded fake lists, all in memory: no password store, no Google.
-    private static func testing(_ options: LaunchOptions, reminders: ReminderSchedule) -> AppState {
+    private static func testing(
+        _ options: LaunchOptions, reminders: ReminderSchedule, shortcut: any GlobalHotKeyRegistering
+    ) -> AppState {
         let suiteName = "TaskMenu.TestingWindow"
         let userDefaults = UserDefaults(suiteName: suiteName) ?? .standard
         userDefaults.removePersistentDomain(forName: suiteName)
@@ -82,7 +88,8 @@ enum AppStateFactory {
                         api: TestingWindowTasksAPI(secondAccount: true)
                     ),
                 ]
-                : [GoogleAccountSession(accountID: nil, email: "testing-window@example.com", api: api)]
+                : [GoogleAccountSession(accountID: nil, email: "testing-window@example.com", api: api)],
+            globalHotKeys: shortcut
         )
         if options.asksAboutSync { state.settingsSync.forgetDecision() }
         loadEveryList(in: state)

@@ -34,6 +34,9 @@ final class MainWindow {
     let window: ApplicationWindow
     private let state: AppState
     private let desktop: DesktopPresence
+    /// Both need the add-on for GNOME.
+    var onTop: WindowOnTop?
+    var shortcut: DesktopShortcut?
     /// Closes when something else is clicked, and is never the only window.
     private let isPanel: Bool
     private let userDefaults: UserDefaults
@@ -146,6 +149,17 @@ final class MainWindow {
     /// The panel, by a click on its icon.
     func toggle() {
         if window.visible { close() } else { present() }
+    }
+
+    /// The panel, by a click on the dock, the top bar or the empty desktop.
+    func dismiss() {
+        if window.visible { close() }
+    }
+
+    /// Hides the window in use, else shows it, as on the Mac.
+    func toggleByShortcut(token: String?) {
+        guard window.visible, window.isActive else { return present(token: token) }
+        if desktop.isIconShown { close() } else { window.minimize() }
     }
 
     /// The panel goes once another app is used, but not for a question or
@@ -513,6 +527,11 @@ final class MainWindow {
         if state.isSignedIn { first.startNewTask() }
     }
 
+    func presentSettings(token: String?) {
+        present(token: token)
+        openSettings()
+    }
+
     /// A clicked reminder: its list, and the task open.
     func openReminder(_ identifier: String) {
         present()
@@ -546,6 +565,8 @@ final class MainWindow {
         menu.separator()
         if isPanel {
             menu.item("Open in Window") { [desktop] in desktop.open(nil) }
+        } else if onTop?.isPossible ?? false {
+            menu.item("Keep on Top", isChecked: state.windowKeepsOnTop) { [state] in state.windowKeepsOnTop.toggle() }
         }
         menu.item("Accounts…") { [weak self] in self?.openAccounts() }
         menu.item("Settings…") { [weak self] in self?.openSettings() }
@@ -562,7 +583,7 @@ final class MainWindow {
 
     private func openSettings() {
         guard settings == nil else { return }
-        let dialog = SettingsDialog(state: state, desktop: desktop)
+        let dialog = SettingsDialog(state: state, desktop: desktop, shortcut: shortcut)
         settings = dialog
         dialog.present(over: window) { [weak self] in self?.settings = nil }
     }

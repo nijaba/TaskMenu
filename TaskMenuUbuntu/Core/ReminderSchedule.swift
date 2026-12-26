@@ -1,8 +1,9 @@
 import Foundation
 
 /// Keeps the reminders to come and says when one is due, which on Apple's
-/// systems the system does. The desktop only shows them, so they come while
-/// the app runs, and one missed today comes at the next start.
+/// systems the system does. The desktop only shows them. While the app runs it
+/// looks itself; `timer` is for when it does not. One missed today comes at the
+/// next start.
 actor ReminderSchedule: UserNotificationCenterClientProtocol {
     struct Reminder: Codable, Sendable, Equatable {
         let identifier: String
@@ -31,17 +32,21 @@ actor ReminderSchedule: UserNotificationCenterClientProtocol {
     private let withdraw: @Sendable (_ identifier: String) async -> Void
     private var saved: Saved
     private var loop: Task<Void, Never>?
+    private let timer: ReminderTimer?
+    private var planning: Task<Void, Never>?
 
     init(
         defaults: UserDefaults,
         calendar: Calendar = .current,
         now: @escaping @Sendable () -> Date = Date.init,
+        timer: ReminderTimer? = nil,
         show: @escaping @Sendable (Reminder) async -> Void,
         withdraw: @escaping @Sendable (_ identifier: String) async -> Void
     ) {
         self.defaults = defaults
         self.calendar = calendar
         self.now = now
+        self.timer = timer
         self.show = show
         self.withdraw = withdraw
         saved = defaults.data(forKey: Self.key).flatMap { try? JSONDecoder().decode(Saved.self, from: $0) } ?? Saved()
@@ -51,6 +56,7 @@ actor ReminderSchedule: UserNotificationCenterClientProtocol {
     /// computer that was asleep, or a changed clock, would put that off.
     func run() {
         guard loop == nil else { return }
+        planSoon()
         loop = Task { [weak self] in
             while !Task.isCancelled {
                 await self?.fireDue()
@@ -74,6 +80,23 @@ actor ReminderSchedule: UserNotificationCenterClientProtocol {
 
     private func save() {
         defaults.set(try? JSONEncoder().encode(saved), forKey: Self.key)
+        planSoon()
+    }
+
+    /// Changes made together are planned together.
+    private func planSoon() {
+        guard timer != nil else { return }
+        planning?.cancel()
+        planning = Task {
+            try? await Task.sleep(for: .seconds(1))
+            if !Task.isCancelled { planNow() }
+        }
+    }
+
+    /// Before the app ends.
+    func planNow() {
+        planning?.cancel()
+        timer?.set(saved.pending.compactMap { ReminderTimer.time(of: $0, in: calendar) })
     }
 
     // MARK: - UserNotificationCenterClientProtocol

@@ -16,6 +16,7 @@ final class DesktopPresence {
     /// Both get the desktop's leave to come to the front, if it gave one.
     @ObservationIgnored var open: @MainActor (_ token: String?) -> Void = { _ in }
     @ObservationIgnored var newTask: @MainActor (_ token: String?) -> Void = { _ in }
+    @ObservationIgnored var openSettings: @MainActor (_ token: String?) -> Void = { _ in }
     @ObservationIgnored var quit: @MainActor () -> Void = {}
     private var icon: TopBarIcon?
     private var panel: TaskPanel?
@@ -60,14 +61,22 @@ final class DesktopPresence {
     /// Whether a click on the icon opens the task panel.
     var isPanelShown: Bool { panel?.isShown ?? false }
 
+    /// Under the icon by a right click, as on the Mac.
+    var panelItems: [TopBarIcon.Item] {
+        [
+            .init(title: "Settings…") { [weak self] in self?.openSettings($0) },
+            .init(title: ""),
+            .init(title: "Quit TaskMenu") { [weak self] _ in self?.quit() },
+        ]
+    }
+
     func start(panel: TaskPanel?) {
         self.panel = panel
         icon = TopBarIcon(application: application, items: [
-            .init(title: "Open TaskMenu") { [weak self] in self?.open(self?.icon?.takeToken()) },
-            .init(title: "New Task…") { [weak self] in self?.newTask(self?.icon?.takeToken()) },
+            .init(title: "Open TaskMenu") { [weak self] in self?.open($0) },
+            .init(title: "New Task…") { [weak self] in self?.newTask($0) },
             .init(title: ""),
-            .init(title: "Quit") { [weak self] in self?.quit() },
-        ])
+        ] + panelItems)
         if wantsIcon { panel?.show() }
         observing = Observing { [weak self] in self?.showIcon() }
         // Nothing changes in the lists when "Scheduled today" does at midnight.

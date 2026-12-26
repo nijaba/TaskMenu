@@ -7,12 +7,18 @@ struct LoginItem {
 
     init(
         environment: [String: String] = ProcessInfo.processInfo.environment,
-        program: String = URL(fileURLWithPath: "/proc/self/exe").resolvingSymlinksInPath().path
+        program: String = LoginItem.program
     ) {
-        let config = environment["XDG_CONFIG_HOME"].flatMap { $0.hasPrefix("/") ? URL(fileURLWithPath: $0) : nil }
-            ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent(".config")
-        file = config.appendingPathComponent("autostart/dev.nijaba.TaskMenu.desktop")
+        file = Self.configFolder(environment).appendingPathComponent("autostart/dev.nijaba.TaskMenu.desktop")
         self.program = program
+    }
+
+    /// Where the running program is.
+    static var program: String { URL(fileURLWithPath: "/proc/self/exe").resolvingSymlinksInPath().path }
+
+    static func configFolder(_ environment: [String: String] = ProcessInfo.processInfo.environment) -> URL {
+        environment["XDG_CONFIG_HOME"].flatMap { $0.hasPrefix("/") ? URL(fileURLWithPath: $0) : nil }
+            ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent(".config")
     }
 
     var isOn: Bool { FileManager.default.fileExists(atPath: file.path) }
