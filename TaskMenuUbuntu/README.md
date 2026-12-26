@@ -44,6 +44,9 @@ and no password store. It also takes `--demo`, `--signed-out`, `--offline`,
   columns (one or two lists, the open task), the status line and the keys;
   `ListPaneView` is one list with its header, menu, selection, dragging and
   search, over `TaskListView`, `TaskRowWidget` (with `TaskTitleLine`) and `NewTaskField`.
+  `ListRow` says which rows there are, with a `CompletedSubtasksRow` over a
+  task's completed subtasks, and `TaskHold` keeps them still for half a second
+  after a click on a circle.
   `TaskEditorView` edits a task beside the list or over it, with `DateButton`,
   `NotesEditor` and `FormattedNotes`; `NotesMarkup` turns links and Markdown
   into Pango markup. `ViewEditorDialog`, `SettingsDialog`,

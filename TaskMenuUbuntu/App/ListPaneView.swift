@@ -51,6 +51,13 @@ final class ListPaneView {
     private var completed: TaskSectionView!
 
     private var activeRows: [TaskListTaskEntry] = []
+    /// Holds the rows still after a click on a circle.
+    private let hold = TaskHold()
+    /// The change to several tasks sent last.
+    private var sending: Task<Void, Never>?
+    /// Rows of tasks whose completed subtasks show, in this list or view.
+    private var openCompletedRows: Set<String> = []
+    private var openCompletedIn: String?
     private var isSearchOpen = false
     private var shownSearch = ""
     /// Opened from the menu or by key where there is no room for it.
@@ -65,6 +72,7 @@ final class ListPaneView {
         makeHeader()
         makeContent()
         makeSelectionBar()
+        hold.onEnd = { [weak self] in self?.show() }
         newTask.onDone = { [weak self] in
             guard let self, isNewTaskOpen else { return }
             isNewTaskOpen = false
@@ -131,6 +139,7 @@ final class ListPaneView {
             selectionChanged: { [weak self] in self?.selectionChanged(in: $0) },
             toggle: { [weak self] in self?.toggle([$0]) },
             fold: { [weak self] in self?.fold($0) },
+            toggleCompleted: { [weak self] in self?.toggleCompletedSubtasks($0) },
             menu: { [weak self] in self?.openRowMenu($0, from: $1, x: $2, y: $3) },
             key: { [weak self] in self?.pressed($1, on: $0) ?? false },
             dragBegan: { [weak self] in self?.dragBegan($0) },
@@ -210,27 +219,42 @@ final class ListPaneView {
         let isFiltering = pane.isSearching
         let isCramped = window.isCramped
         let layout = TaskRowLayout(isTiny: window.tier.isTiny, notesLines: window.tier.notesPreviewLines)
-        let rows = TaskRows(state: state, pane: pane)
+        // The current ones are read even while others show, to follow changes.
+        let rows = hold.rows(TaskRows(state: state, pane: pane), for: TaskHold.Shown(state: state, pane: pane))
         let parents = rows.parentIDs
         let folded = isFiltering ? [] : pane.collapsedTaskIDs
-        let model: @MainActor (TaskListTaskEntry) -> TaskRowModel = { [state, pane] entry in
-            TaskRowModel(
+        let model: @MainActor (TaskListTaskEntry) -> ListRowModel = { [state, pane, hold] entry in
+            var entry = entry
+            entry.task = hold.task(entry.task)
+            return .task(TaskRowModel(
                 entry: entry, state: state, pane: pane,
                 isParent: !isFiltering && parents.contains(entry.task.id),
                 showsNotes: !layout.isTiny
-            )
+            ))
         }
-        activeRows = rows.active(folding: folded)
-        active.show(activeRows.map(model), layout: layout, selected: selection)
+        let shownList = pane.selectedViewID?.uuidString ?? pane.selectedListId
+        if openCompletedIn != shownList { (openCompletedIn, openCompletedRows) = (shownList, []) }
+        let openRows = ListRow.rows(
+            rows.active, folded: folded,
+            open: parents.filter { openCompletedRows.contains(completedRowID(of: $0)) }, isSearching: isFiltering
+        )
+        activeRows = openRows.compactMap { if case .task(let entry) = $0 { entry } else { nil } }
+        active.show(openRows.map { row in
+            switch row {
+            case .task(let entry): model(entry)
+            case let .completedSubtasks(parentID, count, isOpen):
+                .completedSubtasks(id: completedRowID(of: parentID), count: count, isOpen: isOpen)
+            }
+        }, layout: layout, selected: selection)
         let showsDone = showsCompleted || isFiltering
         completed.show(showsDone ? rows.completed.map(model) : [], layout: layout, selected: selection)
         completedHeader.widget.visible = !rows.completed.isEmpty && !isCramped
         completedHeader.show(count: rows.completed.count, isExpanded: showsDone, isSearching: isFiltering)
         // Rows that went leave the selection.
-        let left = selection.intersection(active.shownIDs + completed.shownIDs)
+        let left = selection.intersection(active.taskIDs + completed.taskIDs)
         if left != selection { selection = left }
 
-        count.text = "\(rows.active.filter { !$0.task.isCompleted }.count)"
+        count.text = "\(rows.active.count { !hold.task($0.task).isCompleted })"
         // Two lists side by side leave the names little room.
         count.visible = !isFiltering && !(showsControls && state.sideBySideListsEnabled)
         searchCount.visible = isFiltering
@@ -334,7 +358,7 @@ final class ListPaneView {
     }
 
     func selectAll() {
-        selection = Set(active.shownIDs + completed.shownIDs)
+        selection = Set(active.taskIDs + completed.taskIDs)
         active.select(selection)
         completed.select(selection)
         showSelection()
@@ -396,13 +420,26 @@ final class ListPaneView {
 
     /// Done, or not done when all of them are.
     private func toggle(_ ids: [String]) {
+        window.saveOpenTask()
         let tasks = ids.compactMap { listAndTask($0)?.task }
+        guard let first = tasks.first else { return }
+        let rows = TaskRows(state: state, pane: pane)
+        let shown = TaskHold.Shown(state: state, pane: pane)
         if tasks.count == 1 {
-            withTask(ids[0]) { state, task, pane in await state.toggleTask(task, in: pane) }
+            for task in hold.click(first, among: pane.tasks, rows: rows, for: shown) {
+                Task { [state, pane] in await state.toggleTask(task, in: pane) }
+            }
         } else {
-            let isDone = !tasks.allSatisfy(\.isCompleted)
-            withTasks(tasks) { state, tasks, pane in _ = await state.setTasksCompleted(isDone, tasks, in: pane) }
+            let isDone = !tasks.map(hold.task).allSatisfy(\.isCompleted)
+            hold.begin(tasks, completed: isDone, among: pane.tasks, rows: rows, for: shown)
+            // In turn: undoing them waits until all of them were done.
+            sending = Task { [state, pane, hold, sending] in
+                await sending?.value
+                _ = await state.setTasksCompleted(isDone, tasks, in: pane)
+                hold.sent()
+            }
         }
+        show()
     }
 
     private func clicked(_ id: String) {
@@ -420,6 +457,13 @@ final class ListPaneView {
     private func fold(_ id: String) {
         guard let (task, _) = listAndTask(id) else { return }
         pane.toggleCollapsed(task.id)
+    }
+
+    private func completedRowID(of parentID: String) -> String { "completed:" + state.firstID(ofTask: parentID) }
+
+    private func toggleCompletedSubtasks(_ rowID: String) {
+        openCompletedRows.formSymmetricDifference([rowID])
+        show()
     }
 
     private func pressed(_ key: TaskSectionView.RowKey, on id: String) -> Bool {
@@ -600,10 +644,10 @@ final class ListPaneView {
 
     private func reorderDestination(_ drag: Drag) -> TaskMoveDestination? {
         guard drag.ids.count == 1, state.canReorderTasks(in: pane), !pane.isSearching,
-              let source = active.shownIDs.firstIndex(of: drag.ids[0]), activeRows.count == active.shownIDs.count
+              let source = active.taskIDs.firstIndex(of: drag.ids[0]), activeRows.count == active.taskIDs.count
         else { return nil }
         return taskDropDestination(
-            in: activeRows, from: source, to: active.dropIndex(atY: dragY), reversed: pane.isSortReversed,
+            in: activeRows, from: source, to: active.taskIndex(atRow: active.dropIndex(atY: dragY)), reversed: pane.isSortReversed,
             listIDs: pane.selectedViewID == nil ? nil : pane.viewListIDByTaskID
         )
     }
