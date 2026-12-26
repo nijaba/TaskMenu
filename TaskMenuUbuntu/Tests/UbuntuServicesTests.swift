@@ -173,25 +173,50 @@ final class UbuntuServicesTests: XCTestCase {
     }
 
     @MainActor
-    func testAnInstallOfTheFirstVersionJoinsTheSyncUnlessTurnedOffSince() async throws {
+    func testAnInstallOfTheFirstVersionJoinsTheSyncUntilTurnedOff() async throws {
         let suite = "sync-start-\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
-        defaults.set(true, forKey: Constants.UserDefaults.settingsSyncDecidedKey)
 
-        SettingsSyncStart.forgetAnswerNobodyGave(in: defaults)
+        AppStateFactory.joinSettingsSync(defaults)
         let state = makeState(defaults)
         await state.loadTaskLists()
         for _ in 0..<100 where !state.settingsSync.isOn { try await Task.sleep(for: .milliseconds(20)) }
         XCTAssertEqual(state.settingsSync.accountID, TestingWindowAccountProvider.firstAccountID)
 
         state.settingsSync.turnOff()
-        SettingsSyncStart.forgetAnswerNobodyGave(in: defaults)
+        AppStateFactory.joinSettingsSync(defaults)
         let relaunched = makeState(defaults)
         await relaunched.loadTaskLists()
         await relaunched.settingsSync.decideIfNew()
         XCTAssertFalse(relaunched.settingsSync.isOn)
         XCTAssertEqual(relaunched.settingsSync.offeredAccountIDs, [])
+    }
+
+    func testSettingsAreWrittenAfterEachChange() async throws {
+        let suite = "saved-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(SavingUserDefaults(suiteName: suite))
+        let environment = ProcessInfo.processInfo.environment
+        let folder = URL(fileURLWithPath: environment["XDG_CONFIG_HOME"] ?? "\(environment["HOME"] ?? "")/.config")
+        let file = folder.appendingPathComponent("\(suite).plist")
+        defer { try? FileManager.default.removeItem(at: file) }
+        func written(_ isDone: ([String: Any]) -> Bool) async throws -> Bool {
+            for _ in 0..<100 {
+                if let data = try? Data(contentsOf: file),
+                   let values = try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+                   isDone(values) { return true }
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            return false
+        }
+        defaults.set("a", forKey: "text")
+        defaults.set(true, forKey: "switch")
+        let hasBoth = try await written { $0["text"] as? String == "a" && $0["switch"] as? Bool == true }
+        XCTAssertTrue(hasBoth)
+        defaults.set(1.5, forKey: "number")
+        defaults.removeObject(forKey: "text")
+        let isChanged = try await written { $0["number"] as? Double == 1.5 && $0["text"] == nil }
+        XCTAssertTrue(isChanged)
     }
 
     @MainActor

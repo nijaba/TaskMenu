@@ -83,7 +83,7 @@ final class MainWindow {
         self.desktop = desktop
         self.isPanel = isPanel
         self.quit = quit
-        userDefaults = options.isTesting ? UserDefaults(suiteName: "TaskMenu.TestingWindow") ?? .standard : .standard
+        userDefaults = options.isTesting ? UserDefaults(suiteName: "TaskMenu.TestingWindow") ?? .standard : SavingUserDefaults.app
         showsCompleted = userDefaults.bool(forKey: DefaultsKey.showsCompleted)
         let savedWidth = userDefaults.integer(forKey: isPanel ? DefaultsKey.panelWidth : DefaultsKey.width)
         let savedHeight = userDefaults.integer(forKey: isPanel ? DefaultsKey.panelHeight : DefaultsKey.height)
@@ -588,6 +588,7 @@ final class MainWindow {
         guard !isPanel else { return quit() }
         Task {
             await state.waitForTaskCacheSave()
+            userDefaults.synchronize()
             quit()
         }
     }

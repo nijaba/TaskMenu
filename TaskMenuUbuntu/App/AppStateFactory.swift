@@ -10,8 +10,8 @@ enum AppStateFactory {
     /// The desktop's password store and Google. The lists, and changes that
     /// have not reached Google, are saved in the home folder.
     private static func live(reminders: ReminderSchedule) -> AppState {
-        let userDefaults = UserDefaults.standard
-        SettingsSyncStart.forgetAnswerNobodyGave(in: userDefaults)
+        let userDefaults = SavingUserDefaults.app
+        joinSettingsSync(userDefaults)
         let state = AppState(
             userDefaults: userDefaults,
             dueDateNotificationService: DueDateNotificationService(center: reminders, defaults: userDefaults),
@@ -24,6 +24,15 @@ enum AppStateFactory {
         )
         loadEveryList(in: state)
         return state
+    }
+
+    /// The first versions saved no settings, so an install of theirs has no
+    /// answer about the settings sync and counts as a new device: it joins the
+    /// sync, or asks. Without this, being signed in would mean "stay off", as
+    /// on a Mac that had TaskMenu before the sync.
+    static func joinSettingsSync(_ defaults: UserDefaults) {
+        guard defaults.object(forKey: Constants.UserDefaults.settingsSyncDecidedKey) == nil else { return }
+        defaults.set(false, forKey: Constants.UserDefaults.settingsSyncDecidedKey)
     }
 
     /// For the counts in the list menu, and reminders for every list.
