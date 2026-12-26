@@ -6,10 +6,10 @@ import Foundation
 @MainActor
 final class DateButton {
     enum Style {
-        /// Its name and the date.
-        case named
-        /// The date alone, or "Set": the name is beside it.
+        /// The date, or "Set".
         case value
+        /// A calendar until there is a date.
+        case icon
     }
 
     let widget = Button().cssClass(.flat)
@@ -24,7 +24,7 @@ final class DateButton {
         didSet { showDate() }
     }
 
-    init(name: String, style: Style = .named, onChange: @escaping @MainActor () -> Void) {
+    init(name: String, style: Style, onChange: @escaping @MainActor () -> Void) {
         self.name = name
         self.style = style
         self.onChange = onChange
@@ -36,9 +36,12 @@ final class DateButton {
 
     private func showDate() {
         let value = date.map { DateFormatting.relativeString(from: $0) }
-        let named = "\(name): \(value ?? "none")"
-        label.text = style == .named ? named : value ?? "Set"
-        widget.setAccessibleLabel(named)
+        label.text = value ?? "Set"
+        widget.setAccessibleLabel("\(name): \(value ?? "none")")
+        if style == .icon {
+            widget.child = value == nil ? Image(icon: .custom("x-office-calendar-symbolic")) : label
+            widget.tooltipText = value == nil ? "Scheduled date" : "Change the scheduled date"
+        }
         label.removeCSSClass(.dimLabel)
         if date == nil { label.addCSSClass(.dimLabel) }
     }
