@@ -20,6 +20,8 @@ final class PaneFrame {
     private let marker = Box(orientation: .horizontal)
     private let dock = Box(orientation: .horizontal)
     private var edge: WindowPaneDirection?
+    /// The press that goes on now was on a handle.
+    private var isOnHandle = false
     /// The present size, after each change.
     var onResize: @MainActor (_ width: Int, _ height: Int) -> Void = { _, _ in }
     /// Another pane was dropped on an edge.
@@ -80,8 +82,6 @@ final class PaneFrame {
             MainActor.assumeIsolated {
                 guard let frame = Unmanaged<Reference>.fromOpaque(data).takeUnretainedValue().frame,
                       frame.canDrag(), let handle = frame.handle(atX: x, y: y) else { return }
-                // Now, as GTK resets the gesture before it tells that the drag began.
-                gtk_gesture_set_state(drag, GTK_EVENT_SEQUENCE_CLAIMED)
                 let picture = gtk_widget_paintable_new(handle)
                 gtk_drag_source_set_icon(drag, picture, 0, 0)
                 g_object_unref(picture.map(UnsafeMutableRawPointer.init))
@@ -104,6 +104,19 @@ final class PaneFrame {
         }
         drag.onDragEnd { Self.dragged = nil }
         widget.addController(drag)
+
+        // GTK starts no drag in the first tenth of a second, in which a quick
+        // hand would already move the window. This keeps the press for it.
+        let press = GestureDrag()
+        press.propagationPhase = .capture
+        press.onDragBegin { [weak self] x, y in self?.isOnHandle = self?.canDrag() == true && self?.handle(atX: x, y: y) != nil }
+        press.onDragUpdate { [weak self, weak press] x, y in
+            guard let self, let press, isOnHandle,
+                  gtk_drag_check_threshold(widget.widgetPointer, 0, 0, CInt(x), CInt(y)) != 0 else { return }
+            gtk_gesture_set_state(press.opaquePointer, GTK_EVENT_SEQUENCE_CLAIMED)
+        }
+        widget.addController(press)
+        gtk_gesture_group(press.opaquePointer, drag.opaquePointer)
     }
 
     private final class Reference {
