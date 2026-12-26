@@ -38,8 +38,9 @@ final class UbuntuSettingsTests: XCTestCase {
             let text = Fixture().store.exportText(now: Date(timeIntervalSince1970: 0))
             XCTAssertTrue(text.hasPrefix("TaskMenu settings\nVersion: 1\n"))
             XCTAssertTrue(text.contains("Show in menu bar: Due today"))
-            XCTAssertTrue(text.contains("Reduce transparency: off"))
-            XCTAssertFalse(text.contains("Editor width"))
+            for name in ["Reduce transparency", "Editor width"] {
+                XCTAssertFalse(text.contains(name), name)
+            }
         }
     }
 
@@ -50,15 +51,14 @@ final class UbuntuSettingsTests: XCTestCase {
                 TaskMenu settings
                 Version: 1
                 Reduce transparency: on
-                Editor width: 40%
                 Keep on Top: off
                 Show in menu bar: off
                 Text size: 115%
                 """)
-            XCTAssertEqual(preview.changes.map(\.setting), ["Show in menu bar", "Reduce transparency", "Keep on Top", "Text size"])
-            XCTAssertEqual(preview.skipped, ["Editor width (only for the Mac app)"])
+            XCTAssertEqual(preview.changes.map(\.setting), ["Show in menu bar", "Keep on Top", "Text size"])
+            XCTAssertEqual(preview.skipped, ["Reduce transparency (only for the Mac app)"])
 
-            XCTAssertEqual(SettingsTransfer.apply(preview, to: fixture.store), 4)
+            XCTAssertEqual(SettingsTransfer.apply(preview, to: fixture.store), 3)
             XCTAssertEqual(fixture.icon.count, .off)
             // The counts in the list menu need this one to stay on.
             XCTAssertEqual(fixture.state.menuBarCounterMode, .openTasks)

@@ -1,8 +1,8 @@
 import Adwaita
 
 /// The see-through background of a window, blurred behind as on the Mac. The
-/// add-on for GNOME blurs; without it, or with Reduce Transparency, the
-/// background is solid, as text would be hard to read.
+/// add-on for GNOME blurs; without it the background is solid, as text would be
+/// hard to read. Off until asked for: some screens show glitches.
 @MainActor
 final class WindowFrost {
     static let styles = """
@@ -13,11 +13,11 @@ final class WindowFrost {
 
     private var observing: Observing?
 
-    init(state: AppState, addOn: GnomeAddOn?, window: ApplicationWindow) {
+    init(desktop: DesktopPresence, addOn: GnomeAddOn?, window: ApplicationWindow) {
         guard let addOn else { return }
         let path = addOn.path(of: window)
         observing = Observing { [weak window] in
-            let isOn = !state.reduceTransparency
+            let isOn = desktop.wantsFrost
             guard addOn.isPresent else {
                 window?.removeCSSClass("frosted")
                 return

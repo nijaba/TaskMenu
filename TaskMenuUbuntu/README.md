@@ -129,7 +129,9 @@ next login. It does what an app may not do itself on Wayland:
   behind another app in full screen. The Mac's also gives way to a maximized
   window; here most windows are maximized, and it would hardly ever be on top.
 - the frosted background: the app draws its window see-through and the add-on
-  blurs what is behind, unless Reduce transparency is on.
+  blurs what is behind. Off by default and marked experimental in Settings, as
+  it glitches on some screens; Ubuntu keeps this switch to itself, apart from
+  the Mac's Reduce transparency, which is synced.
 - the shortcut that shows and hides the window from any app. It is the Mac's
   setting (Command is Super, Option is Alt), stored by the key's place on the
   keyboard.

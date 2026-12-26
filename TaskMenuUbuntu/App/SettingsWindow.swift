@@ -17,8 +17,8 @@ final class SettingsWindow {
     private let icon = Switch()
     private let iconNote = SettingsWindow.text().cssClass(.dimLabel)
     private let iconCount = DropDown(strings: MenuBarCounterMode.allCases.map(\.title))
-    private let transparency = Switch()
-    private let transparencyNote = SettingsWindow.text().cssClass(.dimLabel)
+    private let frost = Switch()
+    private let frostNote = SettingsWindow.text().cssClass(.dimLabel)
     private let notes = Switch()
     private let markdown = Switch()
     private let twoLists = Switch()
@@ -161,7 +161,7 @@ final class SettingsWindow {
             guard let self, !isShowing, let index = iconCount.selectedIndex else { return }
             desktop.iconCount = MenuBarCounterMode.allCases[index]
         }
-        follow(transparency) { $0.state.reduceTransparency = $1 }
+        follow(frost) { $0.desktop.wantsFrost = $1 }
         follow(notes) { $0.state.notesPreviewEnabled = $1 }
         follow(markdown) { $0.state.markdownNotesEnabled = $1 }
         follow(twoLists) { $0.state.sideBySideListsEnabled = $1 }
@@ -174,7 +174,7 @@ final class SettingsWindow {
             Self.row("Scheduled task notifications", reminders, note: remindersNote),
             Self.row("Icon in the top bar", icon, note: iconNote),
             Self.row("Show in top bar", iconCount),
-            Self.row("Reduce transparency", transparency, note: transparencyNote),
+            Self.row("Frosted background (experimental)", frost, note: frostNote),
             Self.row("Show notes in the task list", notes),
             Self.row("Format notes as Markdown", markdown),
             Self.row("Show two lists side by side", twoLists),
@@ -205,10 +205,11 @@ final class SettingsWindow {
         iconCount.selected = MenuBarCounterMode.allCases.firstIndex(of: desktop.iconCount) ?? 0
         iconCount.sensitive = desktop.wantsIcon
         let hasAddOn = shortcut?.isPossible ?? false
-        transparency.active = state.reduceTransparency || !hasAddOn
-        transparency.sensitive = hasAddOn
-        transparencyNote.visible = !hasAddOn
-        transparencyNote.text = "A see-through window needs TaskMenu's add-on for GNOME."
+        frost.active = desktop.wantsFrost && hasAddOn
+        frost.sensitive = hasAddOn
+        frostNote.text = hasAddOn
+            ? "Windows are see-through. This can flicker or leave marks on some screens."
+            : "This needs TaskMenu's add-on for GNOME."
         notes.active = state.notesPreviewEnabled
         markdown.active = state.markdownNotesEnabled
         twoLists.active = state.sideBySideListsEnabled

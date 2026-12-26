@@ -9,6 +9,7 @@ import Observation
 final class DesktopPresence {
     private static let iconKey = "ubuntuTopBarIcon"
     private static let iconCountKey = "ubuntuTopBarCount"
+    private static let frostKey = "ubuntuFrostedBackground"
     @ObservationIgnored private let state: AppState
     @ObservationIgnored private let application: Application
     @ObservationIgnored private let defaults: UserDefaults
@@ -37,6 +38,12 @@ final class DesktopPresence {
         didSet { defaults.set(iconCount.rawValue, forKey: Self.iconCountKey) }
     }
 
+    /// Whether windows are see-through and blur what is behind, where the
+    /// add-on can. Kept here only: the Mac's Reduce Transparency is synced.
+    var wantsFrost: Bool {
+        didSet { defaults.set(wantsFrost, forKey: Self.frostKey) }
+    }
+
     /// What stands beside the icon; empty for nothing.
     var iconText: String {
         let count = state.pendingTaskCount(for: iconCount)
@@ -52,6 +59,7 @@ final class DesktopPresence {
         self.defaults = defaults
         wantsIcon = defaults.object(forKey: Self.iconKey) as? Bool ?? true
         iconCount = defaults.string(forKey: Self.iconCountKey).flatMap(MenuBarCounterMode.init(rawValue:)) ?? .openTasks
+        wantsFrost = defaults.bool(forKey: Self.frostKey)
         startsAtLogin = loginItem.isOn
     }
 

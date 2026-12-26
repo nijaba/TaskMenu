@@ -118,7 +118,7 @@ private final class Session {
         (window.onTop, window.shortcut) = (onTop, shortcut)
         (panel.onTop, panel.shortcut) = (onTop, shortcut)
         // Kept while there is an add-on to talk to, like the windows.
-        frosts = [window, panel].map { WindowFrost(state: state, addOn: addOn, window: $0.window) }
+        frosts = [window, panel].map { WindowFrost(desktop: desktop, addOn: addOn, window: $0.window) }
         panel.placeAgain = { [weak panel] resize in
             addOn?.call("Place") { answer in
                 resize()
