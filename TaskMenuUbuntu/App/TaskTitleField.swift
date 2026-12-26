@@ -6,7 +6,7 @@ import Foundation
 /// break becomes a space.
 @MainActor
 final class TaskTitleField {
-    private let box = TextBox(name: "Title", lines: 1...3)
+    private let box = TextBox(name: "Title", lines: 1...3, keepsHeight: true)
     var onReturn: @MainActor () -> Void = {}
 
     init() {
