@@ -36,7 +36,9 @@ final class ListHeaderButtons {
     func show(isLoading: Bool, sortTitle: String, isReversed: Bool, isOwnOrder: Bool) {
         self.isLoading = isLoading
         if isLoading { spin() } else { stopUnlessLoading() }
-        sort.tooltipText = "Sorted by \(sortTitle)\(isReversed ? ", reversed" : "")"
+        // A view's own order is called "By list" already.
+        let order = sortTitle.hasPrefix("By ") ? sortTitle.lowercased() : "by \(sortTitle)"
+        sort.tooltipText = "Sorted \(order)\(isReversed ? ", reversed" : "")"
         sort.setClass("accent", !isOwnOrder)
     }
 

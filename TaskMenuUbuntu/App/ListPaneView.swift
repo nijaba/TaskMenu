@@ -357,7 +357,9 @@ final class ListPaneView {
         return true
     }
 
+    /// Not from a text field, which selects its own text by the same key.
     func selectAll() {
+        guard !isTyping else { return }
         selection = Set(active.taskIDs + completed.taskIDs)
         active.select(selection)
         completed.select(selection)
@@ -368,6 +370,13 @@ final class ListPaneView {
     func focusTasks() { _ = active.focusFirstRow() || completed.focusFirstRow() }
 
     var containsFocus: Bool { widget.containsFocus }
+
+    private var isTyping: Bool {
+        guard let root = gtk_widget_get_root(widget.widgetPointer), let focus = gtk_root_get_focus(root) else { return false }
+        let instance = UnsafeMutableRawPointer(focus).assumingMemoryBound(to: GTypeInstance.self)
+        return g_type_check_instance_is_a(instance, gtk_text_get_type()) != 0
+            || g_type_check_instance_is_a(instance, gtk_text_view_get_type()) != 0
+    }
 
     private func openSelectionMenu(from parent: Widget, x: Int? = nil, y: Int? = nil) {
         let tasks = selectedTasks

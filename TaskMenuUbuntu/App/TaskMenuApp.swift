@@ -57,7 +57,7 @@ private final class Session {
         CSSProvider.loadGlobal("""
             .task-list { background: transparent; }
             .task-list row { border-radius: 6px; min-height: 0; padding: 0; }
-            .sync-progress trough { min-width: 64px; }
+            progressbar.horizontal.sync-progress > trough { min-width: 64px; }
             .completed-header { min-height: 20px; padding: 2px 8px 2px 2px; font-weight: normal; }
             .fold { min-width: 14px; min-height: 14px; padding: 2px; }
             \(TaskRowWidget.styles)
