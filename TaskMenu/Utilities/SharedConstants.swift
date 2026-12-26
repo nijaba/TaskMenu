@@ -11,6 +11,17 @@ enum SharedConstants {
         }
         return id
     }()
+    /// Whether `Config.xcconfig` had real Google sign-in values. Left as in
+    /// `Config.xcconfig.example`, the app is only a demo.
+    static let hasGoogleSignIn = isGoogleClientID(
+        Bundle.main.object(forInfoDictionaryKey: "GOOGLE_CLIENT_ID") as? String
+    )
+
+    static func isGoogleClientID(_ value: String?) -> Bool {
+        guard let value else { return false }
+        return value.hasSuffix(".apps.googleusercontent.com") && !value.hasPrefix("your-")
+    }
+
     static let googleTokenURL = "https://oauth2.googleapis.com/token"
     static let googleTasksBaseURL = "https://tasks.googleapis.com/tasks/v1"
     static let googleTasksScope = "https://www.googleapis.com/auth/tasks"

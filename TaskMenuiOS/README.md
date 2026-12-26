@@ -48,7 +48,7 @@ The iOS app target, in SwiftUI. It has only screens and launch code: `AppState`,
 - Web and mail links open from the formatted notes. App links (`slack://…`) stay text: iOS tells only which apps the Info.plist names in advance are installed.
 - Sorting, reversing or showing completed tasks in a saved view changes the view. Searching in one does not, as on the Mac. The field starts with the filter, which Edit View changes.
 - A task open in a saved view stays open when the view stops showing it (ticked, or moved to a list outside the view), so nothing typed is lost.
-- Saved views are not offered in demo mode, where nothing is saved.
+- Demo mode has a saved view of its own; nothing changed in the demo is saved. Go Offline above the lists switches its pretend connection. Without Google sign-in values the app opens in the demo (`AppStateFactory.demoOnly`).
 - Anything that moves or deletes tasks, or opens Settings, first calls `OpenTask.save`: on iPad the task screen stays open beside it.
 - Tasks move only between lists of one account: Google Tasks has no move across accounts.
 - Pull to refresh runs its load in a separate task (`AppState.refreshEverything()`), because SwiftUI cancels its own when the view redraws.

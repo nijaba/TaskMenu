@@ -51,7 +51,7 @@ TaskMenu keeps your Google Tasks a click away while you work. Open a compact pop
 - Optional menu bar count of open tasks or tasks scheduled today, including overdue tasks
 - Export and import settings, saved views and account names as text you can edit, from Settings, or as JSON from the command line (`--export-settings`, `--import-settings`), with a preview before anything changes
 - Keyboard shortcuts: ⌘N to add a task, ⌘F to filter, and ⌘, to open Settings
-- Demo mode with sample lists, available before signing in
+- Demo mode with two sample accounts and a short tour, available before signing in
 - Opens with your saved lists and tasks when offline, and refreshes from Google when the connection returns
 - Keeps working offline: edits wait in a queue, each marked as waiting to sync, and reach Google in order when the connection returns, with conflicting changes from other devices held for you to review
 - Configurable desktop widget for viewing and completing tasks, with live refresh and offline cached content (unreleased; available in source builds)

@@ -1,9 +1,55 @@
 import Foundation
 
+/// The two made-up accounts of demo mode, and a saved view across both.
+@MainActor
+enum DemoAccounts {
+    static let homeID = "demo-home"
+    static let workID = "demo-office"
+
+    static let appearances: [String: AccountAppearance] = [
+        homeID: AccountAppearance(colorHex: "#0A84FF", shortName: "Home", iconName: "house"),
+        workID: AccountAppearance(colorHex: "#FF9F0A", shortName: "Work", iconName: "briefcase")
+    ]
+
+    static let view = SavedView(
+        id: UUID(uuid: (0xDE, 0x30, 0, 0, 0, 0, 0x40, 0, 0x80, 0, 0, 0, 0, 0, 0, 1)),
+        name: "This Week",
+        members: [
+            SavedViewAccountMember(accountID: homeID, includesAllLists: false, listIDs: ["demo-today", "demo-personal"]),
+            SavedViewAccountMember(accountID: workID, includesAllLists: true, listIDs: [])
+        ],
+        searchText: "",
+        showsCompleted: false,
+        sort: .dueDate,
+        defaultListID: "demo-today"
+    )
+
+    /// New ones for each demo: changes last as long as it does.
+    static func makeSessions() -> [GoogleAccountSession] {
+        [
+            GoogleAccountSession(accountID: homeID, email: "home@example.com", api: DemoTasksAPI(account: .home)),
+            GoogleAccountSession(accountID: workID, email: "work@example.com", api: DemoTasksAPI(account: .work))
+        ]
+    }
+}
+
 /// In-memory sample data backing demo mode, so the app can be used without a
 /// Google account. Mutations live and die with the demo session. Unlike the
 /// deliberately odd `TestingWindowTasksAPI` fixtures, this content is realistic.
 actor DemoTasksAPI: TasksAPIProtocol {
+    /// Whose lists of the demo's two accounts.
+    enum Account: Sendable {
+        case home
+        case work
+    }
+
+    /// The tour's task that "another device" renames too, for Review.
+    static let clashingTaskID = "tour-offline"
+
+    private var isOffline = false
+    private var hasClashed = false
+    /// Changes take a moment just after reconnecting, so that the sync shows.
+    private var showsSyncUntil: Date?
     private var lists = [
         TaskList(id: "demo-today", title: "Today", selfLink: nil, updated: nil),
         TaskList(id: "demo-work", title: "Work", selfLink: nil, updated: nil),
@@ -11,7 +57,9 @@ actor DemoTasksAPI: TasksAPIProtocol {
     ]
     private var tasksByListID: [String: [TaskItem]]
 
-    init() {
+    /// Without an account: the three plain lists alone, which the App Store
+    /// previews are made from.
+    init(account: Account? = nil) {
         // Varied `updated` times so "Last modified" orders each list
         // differently from My order, as real Google data would.
         let now = Date()
@@ -26,6 +74,7 @@ actor DemoTasksAPI: TasksAPIProtocol {
             notes: String? = nil,
             status: TaskItem.TaskStatus = .needsAction,
             dueInDays: Int? = nil,
+            deadlineInDays: Int? = nil,
             parent: String? = nil,
             position: Int,
             updatedHoursAgo: Double
@@ -39,7 +88,10 @@ actor DemoTasksAPI: TasksAPIProtocol {
                 selfLink: nil,
                 parent: parent,
                 position: String(format: "%020d", position),
-                updated: DateFormatting.formatRFC3339Timestamp(now.addingTimeInterval(-updatedHoursAgo * 3600))
+                updated: DateFormatting.formatRFC3339Timestamp(now.addingTimeInterval(-updatedHoursAgo * 3600)),
+                deadline: deadlineInDays
+                    .flatMap { Calendar.current.date(byAdding: .day, value: $0, to: now) }
+                    .map { TaskDeadline(date: $0) }
             )
         }
 
@@ -92,13 +144,137 @@ actor DemoTasksAPI: TasksAPIProtocol {
                 task("personal-books", "Return the library books", status: .completed, dueInDays: -1, position: 3, updatedHoursAgo: 30)
             ]
         ]
+
+        switch account {
+        case nil:
+            break
+        case .home:
+            lists.removeAll { $0.id == "demo-work" }
+            lists.insert(TaskList(id: "demo-tour", title: "Take the Tour", selfLink: nil, updated: nil), at: 0)
+            tasksByListID["demo-work"] = nil
+            tasksByListID["demo-tour"] = Self.tour.enumerated().map { index, step in
+                task(
+                    step.id,
+                    step.title,
+                    notes: step.notes,
+                    deadlineInDays: step.id == "tour-deadline" ? 2 : nil,
+                    position: index,
+                    updatedHoursAgo: Double(index + 1)
+                )
+            }
+        case .work:
+            lists.removeAll { $0.id != "demo-work" }
+            lists.append(TaskList(id: "demo-team", title: "Team", selfLink: nil, updated: nil))
+            tasksByListID = ["demo-work": tasksByListID["demo-work"] ?? []]
+            if let index = tasksByListID["demo-work"]?.firstIndex(where: { $0.id == "work-launch" }) {
+                tasksByListID["demo-work"]?[index].notes = Self.launchNotes
+                tasksByListID["demo-work"]?[index].deadline = Calendar.current
+                    .date(byAdding: .day, value: 5, to: now)
+                    .map { TaskDeadline(date: $0) }
+            }
+            tasksByListID["demo-team"] = [
+                task("team-lunch", "Plan the team lunch", dueInDays: 4, position: 0, updatedHoursAgo: 9),
+                task(
+                    "team-guide",
+                    "Update the onboarding guide",
+                    notes: "The setup page still shows the old screens.",
+                    dueInDays: 2,
+                    deadlineInDays: 6,
+                    position: 1,
+                    updatedHoursAgo: 28
+                ),
+                task("team-feedback", "Collect feedback on the beta", position: 2, updatedHoursAgo: 60)
+            ]
+        }
+    }
+
+    /// What there is to try, as tasks to tick off. The words fit each
+    /// system's own menus.
+    private static let tour: [(id: String, title: String, notes: String)] = [
+        ("tour-window", Hints.windowTitle, Hints.window),
+        ("tour-view", "Open the “This Week” view", "It is above the lists, and shows tasks from both sample accounts together."),
+        ("tour-notes", "Read formatted notes", """
+        Notes understand **Markdown**, with _styles_, [links](https://example.com) and `code`:
+        - [x] Open this task
+        - [ ] Tick this box
+        - [ ] Edit the text
+        """),
+        ("tour-deadline", "Look at a deadline", "The flag marks the day a task has to be done by. It is separate from the day it is scheduled for."),
+        (clashingTaskID, "Go offline and rename this task", "\(Hints.offline) Changes wait until you go online again. Another device changes this one too, so TaskMenu asks which to keep."),
+        ("tour-select", "Select several tasks", Hints.select),
+        ("tour-add", "Add a task of your own", "The demo keeps it until you leave. Nothing here reaches Google.")
+    ]
+
+    /// Where things are on each system.
+    private enum Hints {
+        #if os(iOS)
+        static let windowTitle = "Turn the device on its side"
+        static let window = "Lists and tasks then show side by side."
+        static let offline = "Go Offline is above your lists."
+        static let select = "“…” › Select Tasks, tap a few, then mark them done or move them together."
+        #elseif os(Linux)
+        static let windowTitle = "Resize the window"
+        static let window = "Small, it keeps your next tasks in view. Large, it has room for the open task and more lists."
+        static let offline = "Go Offline is in the menu."
+        static let select = "Hold Ctrl and click a few, then mark them done or move them together."
+        #else
+        static let windowTitle = "Resize the window"
+        static let window = "From the menu bar, “…” › Open in Window. Small, it keeps your next tasks in view. "
+            + "Large, it has room for the open task and more lists."
+        static let offline = "Go Offline is at the top, next to Exit Demo."
+        static let select = "In the window, hold ⌘ and click a few, then mark them done or move them together."
+        #endif
+    }
+
+    private static let launchNotes = """
+    # Before the announcement
+    **Owner:** Sam, with _Design_
+    - [x] Freeze the feature list
+    - [ ] Check the `2.0` build
+    - [ ] Send the [press kit](https://example.com/press)
+    > Everything below has to land first.
+    """
+
+    // MARK: The pretend connection
+
+    func setOffline(_ offline: Bool) {
+        isOffline = offline
+        if offline {
+            changeElsewhere()
+        } else {
+            showsSyncUntil = Date().addingTimeInterval(5)
+        }
+    }
+
+    /// Once per demo, so that Review has something to show.
+    private func changeElsewhere() {
+        guard !hasClashed,
+              let index = tasksByListID["demo-tour"]?.firstIndex(where: { $0.id == Self.clashingTaskID }),
+              var task = tasksByListID["demo-tour"]?[index]
+        else { return }
+        hasClashed = true
+        task.title = "Renamed on another device"
+        tasksByListID["demo-tour"]?[index] = task.stampedAsModified()
+    }
+
+    private func reach() throws {
+        if isOffline { throw APIError.networkError(URLError(.notConnectedToInternet)) }
+    }
+
+    private func write() async throws {
+        try reach()
+        guard let showsSyncUntil, showsSyncUntil > Date() else { return }
+        try? await Task.sleep(for: .milliseconds(400))
+        try reach()
     }
 
     func listTaskLists() async throws -> [TaskList] {
-        lists
+        try reach()
+        return lists
     }
 
     func createTaskList(title: String) async throws -> TaskList {
+        try await write()
         let list = TaskList(id: "demo-list-\(UUID().uuidString)", title: title, selfLink: nil, updated: nil)
         lists.append(list)
         tasksByListID[list.id] = []
@@ -106,6 +282,7 @@ actor DemoTasksAPI: TasksAPIProtocol {
     }
 
     func renameTaskList(listId: String, title: String) async throws -> TaskList {
+        try await write()
         guard let index = lists.firstIndex(where: { $0.id == listId }) else {
             throw APIError.serverError(404, "List not found")
         }
@@ -114,6 +291,7 @@ actor DemoTasksAPI: TasksAPIProtocol {
     }
 
     func deleteTaskList(listId: String) async throws {
+        try await write()
         guard lists.contains(where: { $0.id == listId }) else {
             throw APIError.serverError(404, "List not found")
         }
@@ -122,11 +300,13 @@ actor DemoTasksAPI: TasksAPIProtocol {
     }
 
     func listTasks(listId: String, showCompleted: Bool, showHidden: Bool) async throws -> [TaskItem] {
+        try reach()
         let tasks = tasksByListID[listId] ?? []
         return showCompleted ? tasks : tasks.filter { !$0.isCompleted }
     }
 
     func createTask(listId: String, title: String, notes: String?, due: String?, parentId: String?) async throws -> TaskItem {
+        try await write()
         let task = TaskItem(
             id: UUID().uuidString,
             title: title,
@@ -146,6 +326,7 @@ actor DemoTasksAPI: TasksAPIProtocol {
     }
 
     func updateTask(listId: String, taskId: String, task: TaskItem) async throws -> TaskItem {
+        try await write()
         // Mirror the Tasks API, which stamps `updated` on every change, so an
         // edit moves the task to the top under "Last modified".
         let updated = task.stampedAsModified()
@@ -156,6 +337,7 @@ actor DemoTasksAPI: TasksAPIProtocol {
     }
 
     func deleteTask(listId: String, taskId: String) async throws {
+        try await write()
         let tasks = tasksByListID[listId] ?? []
         let childIDs = tasks.filter { $0.parent == taskId }.map(\.id)
         let removedIDs = Set([taskId] + childIDs)
@@ -169,6 +351,7 @@ actor DemoTasksAPI: TasksAPIProtocol {
         previousTaskId: String?,
         destinationListId: String?
     ) async throws -> TaskItem {
+        try await write()
         if let destinationListId, destinationListId != listId {
             // Cross-list move: the task tree lands first among the destination's roots.
             guard let moved = tasksMovingTaskTree(

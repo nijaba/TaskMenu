@@ -181,6 +181,19 @@ final class AppState {
     /// `authService` is untouched in demo mode, so `isSignedIn` is true here
     /// without any token existing.
     private(set) var isDemoMode = false
+    /// The demo's pretend lost connection (`setDemoOffline(_:)`).
+    private(set) var isDemoOffline = false
+    /// False in a build without Google sign-in values: only the demo works.
+    var canSignIn = true
+    /// What the demo's own accounts and views stand in for until it ends.
+    @ObservationIgnored private var beforeDemo: BeforeDemo?
+
+    private struct BeforeDemo {
+        let sessions: [GoogleAccountSession]
+        let defaultAccountID: String?
+        let appearances: [String: AccountAppearance]
+        let views: [SavedView]
+    }
 
     var taskLists: [TaskList] = []
     /// Shares settings between devices through a hidden Google Tasks list.
@@ -258,7 +271,7 @@ final class AppState {
 
     private var isPathForcedDown: Bool {
         #if DEBUG
-        forcesOffline
+        forcesOffline && !isDemoMode
         #else
         false
         #endif
@@ -319,7 +332,7 @@ final class AppState {
     /// conflicts, just synced); nil when there is nothing to say. `compact`
     /// gives the Tiny window's short wording.
     func statusLine(compact: Bool = false) -> PendingEditPresentation.StatusLine? {
-        guard isSignedIn, !isDemoMode else { return nil }
+        guard isSignedIn else { return nil }
         return PendingEditPresentation.statusLine(
             isOffline: isOffline,
             savedAt: savedTasksDate,
@@ -354,7 +367,7 @@ final class AppState {
     /// Whether edits go to the queue rather than straight to Google: offline,
     /// or earlier edits still waiting, so they reach Google in order.
     private var shouldQueueEdits: Bool {
-        isSignedIn && !isDemoMode && (isOffline || !pendingEdits.isEmpty || pendingEditSyncTask != nil)
+        isSignedIn && (isOffline || !pendingEdits.isEmpty || pendingEditSyncTask != nil)
     }
 
     /// Whether a change to `taskIDs` goes to the queue: as `shouldQueueEdits`,
@@ -363,7 +376,7 @@ final class AppState {
     /// fail after the newer one.
     private func shouldQueueEdit(changing taskIDs: [String]) -> Bool {
         shouldQueueEdits
-            || (isSignedIn && !isDemoMode && unansweredRequests.values.contains { !$0.taskIDs.isDisjoint(with: taskIDs) })
+            || (isSignedIn && unansweredRequests.values.contains { !$0.taskIDs.isDisjoint(with: taskIDs) })
     }
 
     /// Whether `error` signs the user out (`handleError(_:)`).
@@ -376,7 +389,7 @@ final class AppState {
 
     /// Whether a failed request may be turned into a queued edit.
     private func canQueue(after error: Error) -> Bool {
-        isSignedIn && !isDemoMode && Self.isNetworkError(error)
+        isSignedIn && Self.isNetworkError(error)
     }
 
     private static func isNetworkError(_ error: Error) -> Bool {
@@ -876,6 +889,7 @@ final class AppState {
     }
 
     private func persistSavedViews() {
+        guard !isDemoMode else { return }
         SavedViewStore.save(savedViews, to: userDefaults)
         publishSavedViewsToWidget()
     }
@@ -919,11 +933,11 @@ final class AppState {
     /// Fetches every list of `pane`'s view into the caches, then rebuilds it.
     private func loadView(in pane: TaskListPane) async {
         guard let resolution = viewResolution(in: pane) else { return }
-        if !isDemoMode, hasReplayableEdits {
+        if hasReplayableEdits {
             startPendingEditSync()
             return
         }
-        if isPathForcedDown, !isDemoMode {
+        if isPathForcedDown {
             rebuildView(in: pane)
             return
         }
@@ -1625,8 +1639,20 @@ final class AppState {
         isLoading = false
 
         errorMessage = nil
+        beforeDemo = BeforeDemo(
+            sessions: accountSessions,
+            defaultAccountID: defaultAccountID,
+            appearances: accountAppearances,
+            views: savedViews
+        )
         isDemoMode = true
-        api = DemoTasksAPI()
+        accountAppearances = DemoAccounts.appearances
+        accountSessions = DemoAccounts.makeSessions()
+        defaultAccountID = DemoAccounts.homeID
+        savedViews = [DemoAccounts.view]
+        api = accountSessions[0].api
+        isNetworkPathSatisfied = true
+        lastRequestFailedOffline = false
         isSignedIn = true
         googleAccountProfile = nil
         Task { await loadTaskLists() }
@@ -1637,10 +1663,35 @@ final class AppState {
     func exitDemoMode() {
         guard isDemoMode else { return }
 
+        // Put back while still in the demo, where nothing is saved.
+        if let beforeDemo {
+            accountAppearances = beforeDemo.appearances
+            accountSessions = beforeDemo.sessions
+            defaultAccountID = beforeDemo.defaultAccountID
+            savedViews = beforeDemo.views
+        }
+        beforeDemo = nil
+        isDemoOffline = false
         isDemoMode = false
         api = liveAPI
         // The demo saves no edits: any on disk are a real account's.
         clearSignedInState(unsyncedEdits: .untouched)
+        networkPathChanged(isSatisfied: isSystemPathSatisfied)
+    }
+
+    /// Cuts or restores the demo's pretend connection. Edits made meanwhile
+    /// wait in the queue, as they do without a real one.
+    func setDemoOffline(_ offline: Bool) async {
+        guard isDemoMode, offline != isDemoOffline else { return }
+        isDemoOffline = offline
+        for session in accountSessions {
+            await (session.api as? DemoTasksAPI)?.setOffline(offline)
+        }
+        // Left the demo, or switched back, meanwhile.
+        guard isDemoMode, isDemoOffline == offline else { return }
+        networkPathChanged(isSatisfied: isSystemPathSatisfied)
+        // With edits waiting, the sync just started ends with this load.
+        if !offline, pendingEdits.isEmpty { await loadTaskLists() }
     }
 
     func signOut() {
@@ -1737,10 +1788,10 @@ final class AppState {
 
     // MARK: - Accounts
 
-    /// Every account in the user's order; empty when signed out or in demo
-    /// mode.
+    /// Every account in the user's order (the demo has two made-up ones);
+    /// empty when signed out.
     var accounts: [GoogleAccount] {
-        guard isSignedIn, !isDemoMode else { return [] }
+        guard isSignedIn else { return [] }
         let defaultID = defaultAccountID ?? accountSessions.first?.accountID
         return accountSessions.map { session in
             let id = session.accountID ?? GoogleAccount.pendingID
@@ -1760,7 +1811,7 @@ final class AppState {
     var hasMultipleAccounts: Bool { accounts.count > 1 }
 
     /// Two or more accounts: lists are tagged, routed and grouped by account.
-    private var isMultiAccount: Bool { !isDemoMode && accountSessions.count > 1 }
+    private var isMultiAccount: Bool { accountSessions.count > 1 }
 
     /// True while Google's account chooser is open for Add Account.
     private(set) var isAddingAccount = false
@@ -1853,7 +1904,7 @@ final class AppState {
         settingsSync.accountRemoved(accountID)
         let session = accountSessions.remove(at: index)
         accountAppearances[accountID] = nil
-        AccountAppearanceStore.save(accountAppearances, to: userDefaults)
+        saveAccountAppearances()
         let listIDs = taskLists.filter { $0.accountID == accountID }.map(\.id)
         let taskIDsByListID = listIDs.map { ($0, taskCacheByListID[$0]?.map(\.id) ?? []) }
         dropLists(listIDs)
@@ -1936,6 +1987,11 @@ final class AppState {
             ?? AccountAppearance(colorHex: AccountPalette.nextColor(used: accountAppearances.values.map(\.colorHex)))
         change(&appearance)
         accountAppearances[accountID] = appearance
+        saveAccountAppearances()
+    }
+
+    private func saveAccountAppearances() {
+        guard !isDemoMode else { return }
         AccountAppearanceStore.save(accountAppearances, to: userDefaults)
     }
 
@@ -1949,7 +2005,7 @@ final class AppState {
             changed = true
         }
         if changed {
-            AccountAppearanceStore.save(accountAppearances, to: userDefaults)
+            saveAccountAppearances()
         }
     }
 
@@ -1957,13 +2013,13 @@ final class AppState {
         guard let from = accountSessions.firstIndex(where: { $0.accountID == accountID }) else { return }
         let session = accountSessions.remove(at: from)
         accountSessions.insert(session, at: min(max(index, 0), accountSessions.count))
-        accountProvider?.saveOrder(accountSessions.compactMap(\.accountID))
+        if !isDemoMode { accountProvider?.saveOrder(accountSessions.compactMap(\.accountID)) }
         sortTaskListsByAccount()
     }
 
     func setDefaultAccount(_ accountID: String) {
         guard accountSessions.contains(where: { $0.accountID == accountID }) else { return }
-        accountProvider?.setDefaultAccount(accountID)
+        if !isDemoMode { accountProvider?.setDefaultAccount(accountID) }
         defaultAccountID = accountID
     }
 
@@ -2001,11 +2057,10 @@ final class AppState {
         return accountSessions.first { $0.accountID == accountID }
     }
 
-    /// The Tasks client for `listID`'s account. Demo mode, one account, and
-    /// lists without an account use the client the app started with.
+    /// The Tasks client for `listID`'s account. One account, and lists
+    /// without an account, use the first one's.
     private func api(forListID listID: String) -> any TasksAPIProtocol {
-        guard !isDemoMode else { return api }
-        return (session(forListID: listID) ?? accountSessions.first)?.api ?? api
+        (session(forListID: listID) ?? accountSessions.first)?.api ?? api
     }
 
     /// Lists grouped by account in the accounts' order, each account's lists
@@ -2075,7 +2130,7 @@ final class AppState {
             do {
                 let fetched = try await session.api.listTaskLists()
                 guard isSignedIn else { return }
-                let shown = settingsSync.hidingSettingsLists(fetched, accountID: session.accountID)
+                let shown = isDemoMode ? fetched : settingsSync.hidingSettingsLists(fetched, accountID: session.accountID)
                 lists += shown.map { list in
                     var list = list
                     list.accountID = session.accountID
@@ -2224,7 +2279,7 @@ final class AppState {
         // first; the replay reloads once the queue is empty. With no lists
         // yet (a sign-in that found kept edits), those are fetched before,
         // so a sync that stops early leaves more than a spinner.
-        let hasEditsToSend = !isDemoMode && hasReplayableEdits
+        let hasEditsToSend = hasReplayableEdits
         if hasEditsToSend, !taskLists.isEmpty {
             startPendingEditSync()
             return
@@ -2238,7 +2293,7 @@ final class AppState {
         }
         // Debug "Force Offline": Google is not asked; the saved copy stays,
         // with the status line a launch with no connection shows.
-        if isPathForcedDown, !isDemoMode {
+        if isPathForcedDown {
             return
         }
         if isMultiAccount {
@@ -2247,7 +2302,7 @@ final class AppState {
             return
         }
         do {
-            let session = isDemoMode ? nil : accountSessions.first
+            let session = accountSessions.first
             var lists = try await (session?.api ?? api).listTaskLists()
             // Discard the response when the user signed out during the fetch
             // so stale lists cannot repopulate signed-out state.
@@ -2420,8 +2475,7 @@ final class AppState {
         let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedTitle.isEmpty, isSignedIn, acceptsListTitle(trimmedTitle) else { return nil }
         // The account asked for, else the one the pane shows, else the first.
-        let targetSession: GoogleAccountSession? = isDemoMode ? nil
-            : accountID.flatMap { id in accountSessions.first { $0.accountID == id } }
+        let targetSession: GoogleAccountSession? = accountID.flatMap { id in accountSessions.first { $0.accountID == id } }
             ?? pane.selectedListId.flatMap(session(forListID:))
             ?? accountSessions.first
         if shouldQueueEdits {
@@ -2509,7 +2563,7 @@ final class AppState {
     /// and not a list created offline that Google has not created yet. Edits
     /// waiting for the list itself are sent first (`sendEdits(using:)`).
     func canManageTaskList(_ listID: String) -> Bool {
-        isDemoMode || (!isOffline && !isPending(listID: listID) && !PendingEditQueue.isTemporaryID(listID))
+        !isOffline && !isPending(listID: listID) && !PendingEditQueue.isTemporaryID(listID)
     }
 
     /// Whether `listID` can be deleted from the app right now: a known list
@@ -2880,7 +2934,7 @@ final class AppState {
 
         // Opening the popover is a natural moment to retry: the path may
         // look fine while Google was unreachable a moment ago.
-        if !isDemoMode, hasReplayableEdits {
+        if hasReplayableEdits {
             await syncPendingEdits()
             return
         }
@@ -2954,11 +3008,11 @@ final class AppState {
     /// loading flag work independently.
     private func loadTasks(for listId: String, into targetPanes: [TaskListPane]) async {
         // Same reason as `loadTaskLists()`: queued edits are sent first.
-        if !isDemoMode, hasReplayableEdits {
+        if hasReplayableEdits {
             startPendingEditSync()
             return
         }
-        if isPathForcedDown, !isDemoMode { return }
+        if isPathForcedDown { return }
         // Captured before the request so the widget publisher can reject an
         // older overlapping fetch that happens to finish later; see
         // `cacheFetchedTasks(_:for:requestStartedAt:)`.
@@ -3957,7 +4011,7 @@ final class AppState {
                 // that will fail too; a successful load clears this.
                 // Signed in, the status line says "Offline"; being offline
                 // is a state, not an error.
-                if isSignedIn, !isDemoMode {
+                if isSignedIn {
                     lastRequestFailedOffline = true
                 } else {
                     errorMessage = "Network error: \(underlying.localizedDescription)"
@@ -4450,7 +4504,8 @@ final class AppState {
 
     private func networkPathChanged(isSatisfied: Bool) {
         isSystemPathSatisfied = isSatisfied
-        isNetworkPathSatisfied = isSatisfied && !isPathForcedDown
+        // The demo has a connection of its own.
+        isNetworkPathSatisfied = isDemoMode ? !isDemoOffline : isSatisfied && !isPathForcedDown
         guard isNetworkPathSatisfied else { return }
         // A new path is worth a try even if the last request failed.
         lastRequestFailedOffline = false
@@ -4607,8 +4662,7 @@ final class AppState {
 
     /// The account a list belongs to; with one account, that account.
     private func offlineSession(forListID listID: String) -> GoogleAccountSession? {
-        guard !isDemoMode else { return nil }
-        return session(forListID: listID) ?? accountSessions.first
+        session(forListID: listID) ?? accountSessions.first
     }
 
     /// The account named by an offline file saved before accounts: the
@@ -4841,8 +4895,7 @@ final class AppState {
     /// row shows "Waiting to sync" until Google confirms it. Follows the
     /// temporary-to-real id swap, since it reads the queue.
     func isPending(taskID: String) -> Bool {
-        guard !isDemoMode else { return false }
-        return pendingEdits.edits.contains { edit in
+        pendingEdits.edits.contains { edit in
             switch edit.kind {
             case let .createTask(_, task): task.id == taskID
             case let .update(_, _, after): after.id == taskID
@@ -4856,8 +4909,7 @@ final class AppState {
 
     /// Whether this list was created offline and Google has not created it yet.
     func isPending(listID: String) -> Bool {
-        guard !isDemoMode else { return false }
-        return pendingEdits.edits.contains { edit in
+        pendingEdits.edits.contains { edit in
             if case let .createList(pendingListID, _) = edit.kind { return pendingListID == listID }
             return false
         }
@@ -5031,7 +5083,7 @@ final class AppState {
     /// Starts a replay unless one is running: a single replay at a time keeps
     /// the edits in order.
     private func startPendingEditSync() {
-        guard pendingEditSyncTask == nil, isSignedIn, !isDemoMode, !isDisconnecting, hasReplayableEdits
+        guard pendingEditSyncTask == nil, isSignedIn, !isDisconnecting, hasReplayableEdits
         else { return }
         // Debug "Force Offline": nothing may reach Google until it is turned
         // off, which starts the sync.
@@ -5776,7 +5828,7 @@ extension AppState: SettingsTransferStore {
         if let value = settings.windowTextScale { windowTextScale = value }
         if let value = settings.accounts {
             accountAppearances.merge(value) { $1 }
-            AccountAppearanceStore.save(accountAppearances, to: userDefaults)
+            saveAccountAppearances()
         }
         for view in settings.views ?? [] { saveView(view) }
         switch settings.globalShortcut {
@@ -5869,14 +5921,14 @@ extension AppState: SettingsSyncHost {
     }
 
     var settingsSyncAccountIDs: [String] {
-        let usable = accounts.filter { $0.id != GoogleAccount.pendingID && !$0.needsSignIn }
+        let usable = isDemoMode ? [] : accounts.filter { $0.id != GoogleAccount.pendingID && !$0.needsSignIn }
         return (usable.filter(\.isDefault) + usable.filter { !$0.isDefault }).map(\.id)
     }
 
     /// The accounts that can hold the settings list. The one that already
     /// has it comes first, else the default account.
     var settingsSyncAccounts: [GoogleAccount] {
-        let usable = accounts.filter { $0.id != GoogleAccount.pendingID && !$0.needsSignIn }
+        let usable = isDemoMode ? [] : accounts.filter { $0.id != GoogleAccount.pendingID && !$0.needsSignIn }
         let preferred = usable.first { settingsSync.foundLists[$0.id]?.isEmpty == false } ?? usable.first { $0.isDefault }
         return (preferred.map { [$0] } ?? []) + usable.filter { $0.id != preferred?.id }
     }

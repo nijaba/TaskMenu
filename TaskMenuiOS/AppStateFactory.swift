@@ -23,6 +23,22 @@ enum AppStateFactory {
         return state
     }
 
+    /// A build without Google sign-in values: the demo and nothing else. It
+    /// never opens the Keychain and has no widget to feed.
+    static func demoOnly(userDefaults: UserDefaults = .standard) -> AppState {
+        let state = AppState(
+            authService: GoogleAuthService(keychain: TestingWindowKeychainService(), legacyKeychain: nil),
+            userDefaults: userDefaults,
+            dueDateNotificationService: NoOpDueDateNotificationService(),
+            updateChecker: DisabledUpdateChecker(),
+            widgetSnapshotPublisher: TaskWidgetSnapshotPublisher(store: TaskWidgetSnapshotStore(directoryURL: nil))
+        )
+        state.canSignIn = false
+        loadEveryList(in: state)
+        state.enterDemoMode()
+        return state
+    }
+
     /// Seeded fake lists, all in memory: no Keychain, no Google, no network.
     static func testing(_ options: LaunchOptions) -> AppState {
         let suiteName = "TaskMenu.TestingWindow"
