@@ -20,6 +20,8 @@ final class ListPaneView {
     private unowned let window: MainWindow
 
     private let header = HeaderBar()
+    /// Given by the panes, with the size.
+    var room = PaneRoom()
     private let picker = Button().cssClass(.flat)
     private let pickerBadge = AccountBadge(iconName: nil, colorHex: nil)
     private let pickerTitle = Label("").cssClass(.heading)
@@ -100,6 +102,7 @@ final class ListPaneView {
         let pickerContent = Box(orientation: .horizontal, spacing: 4)
         pickerContent.appendAll([pickerBadge.widget, pickerTitle, Image(icon: .custom("pan-down-symbolic"))])
         picker.child = pickerContent
+        picker.addCSSClass(PaneFrame.handleClass)
         picker.onClicked { [weak self] in self?.openPicker() }
         menuButton.setAccessibleLabel("Main Menu")
         menuButton.onClicked { [weak self] in self?.openMenu() }
@@ -195,17 +198,7 @@ final class ListPaneView {
     /// What the text size applies to: everything but the header.
     var scaledWidgets: [Widget] { [content, searchRow, newTask.widget, selectionBar] }
 
-    /// The first pane has the window's status line, above its field.
-    func addStatus(_ status: Widget) {
-        widget.remove(newTask.widget)
-        widget.addBottomBar(status)
-        widget.addBottomBar(newTask.widget)
-    }
-
-    func showWindowButtons(start: Bool, end: Bool) {
-        adw_header_bar_set_show_start_title_buttons(header.opaquePointer, start ? 1 : 0)
-        adw_header_bar_set_show_end_title_buttons(header.opaquePointer, end ? 1 : 0)
-    }
+    func showWindowButtons(start: Bool, end: Bool) { header.showWindowButtons(start: start, end: end) }
 
     // MARK: - Showing
 
@@ -226,8 +219,8 @@ final class ListPaneView {
             isSearchOpen = !pane.searchText.isEmpty
         }
         let isFiltering = pane.isSearching
-        let isCramped = window.isCramped
-        let layout = TaskRowLayout(isTiny: window.tier.isTiny, notesLines: window.tier.notesPreviewLines)
+        let isCramped = room.isCramped
+        let layout = TaskRowLayout(isTiny: room.isTiny, notesLines: room.notesLines)
         // The current ones are read even while others show, to follow changes.
         let shown = TaskHold.Shown(state: state, pane: pane)
         let rows = hold.rows(TaskRows(state: state, pane: pane), for: shown)
@@ -280,8 +273,7 @@ final class ListPaneView {
         if left != selection { selection = left }
 
         count.text = "\(rows.active.count { !hold.task($0.task).isCompleted })"
-        // Two lists side by side leave the names little room.
-        count.visible = !window.isNarrow && !isFiltering && !(showsControls && state.sideBySideListsEnabled)
+        count.visible = !isFiltering && room.hasCount
         searchCount.visible = isFiltering
         searchCount.text = searchResultCountText(state.searchMatchCount(in: pane))
         let missing = isCramped ? nil : state.viewResolution(in: pane)?.note
@@ -289,11 +281,13 @@ final class ListPaneView {
         note.text = missing ?? ""
         showEmpty(rows.active.isEmpty && !(showsDone && !rows.completed.isEmpty))
 
-        demoBanner.revealed = state.isDemoMode && pane === state.primaryPane && !isCramped
-        searchButton.visible = !showsControls && !isCramped
-        searchRow.visible = showsControls || isSearchOpen
-        headerButtons.refresh.visible = showsControls
-        headerButtons.sort.visible = showsControls
+        demoBanner.revealed = state.isDemoMode && room.isFirst && !isCramped
+        // Hidden it would still keep the list from getting narrow.
+        demoBanner.visible = demoBanner.revealed
+        searchButton.visible = !showsSearch && !isCramped
+        searchRow.visible = showsSearch || isSearchOpen
+        headerButtons.refresh.visible = room.hasHeaderButtons
+        headerButtons.sort.visible = room.hasHeaderButtons
         headerButtons.show(
             isLoading: state.isLoading || pane.isLoading,
             sortTitle: view?.sort.displayName ?? pane.sortOrder.displayName,
@@ -301,14 +295,14 @@ final class ListPaneView {
             isOwnOrder: view != nil || pane.sortOrder == .myOrder && !pane.isSortReversed
         )
         // Without room for all three buttons, Close stays.
-        header.decorationLayout = isCramped ? ":close" : nil
+        header.decorationLayout = room.hasWindowButtons ? nil : ":close"
         header.setClass("cramped", isCramped)
         showSelection()
     }
 
     /// As on the Mac a tiny window has only its menu for refreshing and
     /// sorting, and here a button for the search.
-    private var showsControls: Bool { !window.tier.isTiny && !window.isCramped }
+    private var showsSearch: Bool { !room.isTiny && !room.isCramped }
 
     private var showsCompleted: Bool { state.savedView(in: pane)?.showsCompleted ?? window.showsCompleted }
 
@@ -351,7 +345,7 @@ final class ListPaneView {
 
     private func showSelection() {
         selectionBar.visible = hasSelection
-        newTask.widget.visible = !hasSelection && (!window.isCramped || isNewTaskOpen)
+        newTask.widget.visible = !hasSelection && (!room.isCramped || isNewTaskOpen)
         newTask.show()
         guard hasSelection else { return }
         selectionCount.text = "\(selection.count) selected"
@@ -816,8 +810,8 @@ final class ListPaneView {
         let menu = MenuPopover()
         menu.item("New Task") { [weak self] in self?.startNewTask() }
         // What has no button in a small window.
-        if !showsControls {
-            menu.item("Search") { [weak self] in self?.toggleSearch() }
+        if !room.hasHeaderButtons {
+            if !showsSearch { menu.item("Search") { [weak self] in self?.toggleSearch() } }
             menu.item("Refresh") { [weak self] in self?.window.refresh() }
             menu.separator()
             addSortItems(to: menu)
@@ -836,7 +830,7 @@ final class ListPaneView {
             menu.item("Rename List…", isEnabled: state.canManageTaskList(list.id)) { [weak self] in self?.rename(list) }
             menu.item("Delete List…", isEnabled: state.canDeleteTaskList(list.id)) { [weak self] in self?.delete(list) }
         }
-        window.addItems(to: menu)
+        window.addItems(for: self, to: menu, from: menuButton)
         menu.open(from: menuButton)
     }
 
@@ -897,7 +891,7 @@ final class ListPaneView {
     /// Goes to the field; where that only shows for a search, a second time
     /// closes it.
     func toggleSearch() {
-        if isSearchOpen, !showsControls {
+        if isSearchOpen, !showsSearch {
             closeSearch()
         } else {
             isSearchOpen = true

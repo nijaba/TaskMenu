@@ -33,6 +33,7 @@ second process hands the link to the running app. A build run without
 `taskmenu --testing-window` opens the seeded lists in memory, with no network
 and no password store. It also takes `--demo`, `--signed-out`, `--offline`,
 `--conflict`, `--accounts 2`, `--list <id>`, `--size WxH`, `--two-lists`,
+`--panes column|lists` (other ways to split the window),
 `--view` (opens a saved view), `--settings-sync`, `--view-clash` (with it),
 `--sync-question`, `--update` (a newer version to offer) and `--reminders` (real notifications for the seeded tasks).
 `--background`, which Start at login uses, starts without a window.
@@ -41,7 +42,11 @@ and no password store. It also takes `--demo`, `--signed-out`, `--offline`,
 
 - `App/` - the window. `TaskMenuApp` starts it and receives links,
   `LaunchOptions` and `AppStateFactory` set it up. `MainWindow` holds the
-  columns (one or two lists, the open task), the status line and the keys;
+  panes, the status line and the keys. `TaskPanes` shows the layout of the
+  shared `WindowPaneLayout`, lists and the open task, in `PaneSplit` (panes with
+  lines to drag) and `PaneFrame` (one pane, which docks beside another);
+  `PaneRoom` says what a list has room for in its pane. The panel has one list
+  or two, and no panes to move.
   `ListPaneView` is one list with its header (`ListHeaderButtons`,
   `ListNameField`, `CompletedHeader`), menu, selection, dragging and
   search, over `TaskListView`, `TaskRowWidget` (with `TaskTitleLine`) and `NewTaskField`.
@@ -134,4 +139,4 @@ They talk over D-Bus (`dev.nijaba.TaskMenu.Panel`, described in
 
 ## Not there yet
 
-Splitting panes freely as on the Mac and a .deb package.
+A .deb package.

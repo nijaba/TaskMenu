@@ -20,6 +20,8 @@ final class EditorPages {
     private let state: AppState
     private let prepare: @MainActor (Widget) -> Void
     private var open: [Open] = []
+    /// Gets the header of every new editor.
+    var prepareHeader: @MainActor (HeaderBar) -> Void = { _ in }
     private var showsStartButtons = true
     private var showsEndButtons = true
 
@@ -63,6 +65,7 @@ final class EditorPages {
         scroll.setPolicy(horizontal: .never, vertical: .automatic)
         prepare(scroll)
         let header = HeaderBar()
+        prepareHeader(header)
         let page = NavigationPage(child: ToolbarView(content: scroll, topBar: header), title: isColumn ? "Task" : "Edit Task")
         page.canPop = !takesPlace
         open.append(Open(page: page, header: header, content: scroll, editor: editor, task: task, listID: listID))
@@ -110,9 +113,6 @@ final class EditorPages {
 
     func showWindowButtons(start: Bool, end: Bool) {
         (showsStartButtons, showsEndButtons) = (start, end)
-        for page in open {
-            adw_header_bar_set_show_start_title_buttons(page.header.opaquePointer, start ? 1 : 0)
-            adw_header_bar_set_show_end_title_buttons(page.header.opaquePointer, end ? 1 : 0)
-        }
+        for page in open { page.header.showWindowButtons(start: start, end: end) }
     }
 }

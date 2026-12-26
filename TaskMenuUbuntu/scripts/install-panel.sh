@@ -40,9 +40,10 @@ install -m644 "$symbolic" "$target/taskmenu-symbolic.svg"
 
 # `gnome-extensions enable` knows only the add-ons there were at login.
 without disabled-extensions
-without enabled-extensions
 others=$(gsettings get org.gnome.shell enabled-extensions)
 case $others in
+    # Off and on again at once would leave the running one off.
+    *"'$id'"*) ;;
     *"[]") gsettings set org.gnome.shell enabled-extensions "['$id']" ;;
     *) gsettings set org.gnome.shell enabled-extensions "${others%]}, '$id']" ;;
 esac

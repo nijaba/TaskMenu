@@ -17,6 +17,8 @@ struct LaunchOptions: Equatable {
     var hasViewClash = false
     var asksAboutSync = false
     var showsTwoLists = false
+    /// `column` or `lists`, as in the Mac's testing window.
+    var panes: String?
     /// Real notifications for the seeded lists.
     var hasReminders = false
     /// A newer version to offer.
@@ -47,6 +49,7 @@ struct LaunchOptions: Equatable {
             case "--view-clash": hasViewClash = true
             case "--sync-question": (asksAboutSync, hasTwoAccounts) = (true, true)
             case "--two-lists": showsTwoLists = true
+            case "--panes": panes = rest.popFirst()
             case "--reminders": hasReminders = true
             case "--update": hasUpdate = true
             case "--background": isInBackground = true

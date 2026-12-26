@@ -66,6 +66,8 @@ private final class Session {
             .fold { min-width: 14px; min-height: 14px; padding: 2px; }
             \(SlidingRow.styles)
             \(TaskRowWidget.styles)
+            \(PaneSplit.styles)
+            \(PaneFrame.styles)
             .task-list row:selected { background: alpha(@accent_bg_color, 0.22); color: inherit; }
             row.drop-above { box-shadow: inset 0 2px @accent_bg_color; }
             row.drop-below { box-shadow: inset 0 -2px @accent_bg_color; }

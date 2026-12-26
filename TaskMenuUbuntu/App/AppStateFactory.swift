@@ -116,6 +116,7 @@ enum AppStateFactory {
             state.restoreSavedTasks()
         }
         state.sideBySideListsEnabled = options.showsTwoLists
+        state.windowPaneLayout = paneLayout(options)
         if options.showsView { state.saveView(TestingWindowAccountProvider.seededView) }
         if options.syncsSettings {
             if options.hasViewClash { state.saveView(TestingWindowAccountProvider.clashingView) }
@@ -125,6 +126,22 @@ enum AppStateFactory {
             Task { await makeConflict(in: state, api: queueAPI) }
         }
         return state
+    }
+
+    private static func paneLayout(_ options: LaunchOptions) -> WindowPaneLayout {
+        let lists = [TaskListPaneID.primary, .secondary].map { WindowPaneNode.leaf(WindowPaneLeaf(paneID: $0, role: .list)) }
+        func split(_ axis: WindowPaneAxis, _ children: [WindowPaneNode]) -> WindowPaneNode {
+            .split(WindowPaneSplit(axis: axis, children: children, fractions: [0.5, 0.5]))
+        }
+        switch options.panes {
+        case "column":
+            let editor = WindowPaneNode.leaf(WindowPaneLeaf(paneID: WindowPaneLayout.editorPaneID, role: .editor))
+            return WindowPaneLayout(root: split(.horizontal, [split(.vertical, lists), editor]))
+        case "lists":
+            return WindowPaneLayout(root: split(.horizontal, lists))
+        default:
+            return .initial(sideBySide: options.showsTwoLists)
+        }
     }
 
     private static func makeConflict(in state: AppState, api: QueueTestingWindowTasksAPI) async {
