@@ -17,6 +17,9 @@ final class TaskSectionView {
         let fold: @MainActor (_ id: String) -> Void
         /// The line over a task's completed subtasks, by its row's ID.
         let toggleCompleted: @MainActor (_ rowID: String) -> Void
+        /// The field for new subtasks: whether its text was taken.
+        let addSubtask: @MainActor (_ title: String) async -> Bool
+        let closeSubtaskField: @MainActor () -> Void
         let menu: @MainActor (_ id: String, Widget, _ x: Int, _ y: Int) -> Void
         /// Keys on the row with the focus. False when it has no use for the key.
         let key: @MainActor (_ id: String, RowKey) -> Bool
@@ -41,19 +44,27 @@ final class TaskSectionView {
     private enum Row {
         case task(TaskRowWidget)
         case completedSubtasks(CompletedSubtasksRow)
+        case newSubtask(SubtaskField)
 
-        @MainActor var widget: ListBoxRow {
+        @MainActor var row: SlidingRow {
             switch self {
-            case .task(let row): row.widget
-            case .completedSubtasks(let row): row.widget
+            case .task(let row): row.row
+            case .completedSubtasks(let row): row.row
+            case .newSubtask(let field): field.row
             }
         }
+
+        @MainActor var widget: ListBoxRow { row.widget }
     }
 
     private var rows: [String: Row] = [:]
     /// Every row, in order; `taskIDs` leaves out those that are no tasks.
     private(set) var shownIDs: [String] = []
     private(set) var taskIDs: [String] = []
+    /// Rows still sliding out of the list.
+    private var leavingCount = 0
+    /// More changes than this at once are another list rather than an edit.
+    private static let mostSliding = 40
     private var isUpdating = false
     private var marked: (id: String, style: String)?
 
@@ -64,8 +75,8 @@ final class TaskSectionView {
         // A click only selects; the rows say when one was clicked.
         list.activateOnSingleClick = false
         list.onRowActivated { [weak self] row in
-            guard let self, shownIDs.indices.contains(row.index) else { return }
-            actions.open(shownIDs[row.index])
+            guard let self, let id = shownIDs.first(where: { rows[$0]?.widget.index == row.index }) else { return }
+            actions.open(id)
         }
         list.onSignal("selected-rows-changed") { [weak self] in
             guard let self, !isUpdating else { return }
@@ -73,47 +84,91 @@ final class TaskSectionView {
         }
     }
 
-    func show(_ models: [ListRowModel], layout: TaskRowLayout, selected: Set<String>) {
+    /// `isAnimated`: rows that come, go or move slide.
+    func show(_ models: [ListRowModel], layout: TaskRowLayout, selected: Set<String>, isAnimated: Bool = false) {
         isUpdating = true
         defer { isUpdating = false }
         let focused = shownIDs.firstIndex { rows[$0]?.widget.containsFocus == true }
         let focusedID = focused.map { shownIDs[$0] }
-        var lostFocus = false
+        // The field for subtasks gives it back to its task, above it.
+        let isInField = if case .newSubtask = focusedID.flatMap({ rows[$0] }) { true } else { false }
 
         let ids = models.map(\.id)
+        let changes = ids.difference(from: shownIDs)
+        let slides = isAnimated && changes.count <= Self.mostSliding
         let kept = Set(ids)
-        for id in shownIDs where !kept.contains(id) {
+        var lostFocus = false
+        var removed: Set<String> = []
+        for case let .remove(_, id, _) in changes.removals {
+            removed.insert(id)
+            guard let row = rows[id]?.row else { continue }
             if id == focusedID { lostFocus = true }
-            if let row = rows.removeValue(forKey: id) { list.remove(row.widget) }
-        }
-        shownIDs.removeAll { !kept.contains($0) }
-        for (index, model) in models.enumerated() {
-            let row = rows[model.id] ?? makeRow(for: model)
-            rows[model.id] = row
-            if index >= shownIDs.count || shownIDs[index] != model.id {
-                if let old = shownIDs.firstIndex(of: model.id) {
-                    if model.id == focusedID { lostFocus = true }
-                    shownIDs.remove(at: old)
-                    list.remove(row.widget)
-                }
-                shownIDs.insert(model.id, at: index)
-                list.insert(row.widget, position: index)
+            if kept.contains(id) {
+                takeOut(row, slides: slides)
+            } else {
+                rows[id] = nil
+                if slides { slideOut(row) } else { list.remove(row.widget) }
             }
-            switch (row, model) {
+        }
+        shownIDs.removeAll { removed.contains($0) }
+        for case let .insert(index, id, _) in changes.insertions {
+            let row = rows[id] ?? makeRow(for: models[index])
+            rows[id] = row
+            // Rows on their way out are in the list too, so by the next row.
+            let position = shownIDs.indices.contains(index) ? rows[shownIDs[index]]?.widget.index : nil
+            shownIDs.insert(id, at: index)
+            if slides { row.row.close() }
+            list.insert(row.widget, position: position ?? -1)
+            if slides { row.row.open() }
+        }
+        for model in models {
+            switch (rows[model.id], model) {
             case let (.task(row), .task(model)): row.update(model, layout: layout)
-            case let (.completedSubtasks(row), .completedSubtasks(_, count, isOpen)): row.update(count: count, isOpen: isOpen)
+            case let (.completedSubtasks(row), .completedSubtasks(_, count, isOpen, isPastIcon)):
+                row.update(count: count, isOpen: isOpen, isPastIcon: isPastIcon)
+            case let (.newSubtask(field), .newSubtask(_, isPastIcon)): field.update(isPastIcon: isPastIcon)
             default: break
             }
         }
         taskIDs = models.filter(\.isTask).map(\.id)
-        list.visible = !models.isEmpty
+        showList()
         list.setMargins(layout.isTiny ? 0 : 6)
         select(selected)
 
         guard lostFocus, let focused, !shownIDs.isEmpty else { return }
         // A moved row keeps the focus, a row that went passes it on.
-        let id = focusedID.flatMap { rows[$0] == nil ? nil : $0 } ?? shownIDs[min(focused, shownIDs.count - 1)]
+        let id = focusedID.flatMap { rows[$0] == nil ? nil : $0 } ?? shownIDs[min(isInField ? max(focused - 1, 0) : focused, shownIDs.count - 1)]
         _ = rows[id]?.widget.grabFocus()
+    }
+
+    private func showList() { list.visible = !shownIDs.isEmpty || leavingCount > 0 }
+
+    /// For a row that moves: its old place closes while it opens elsewhere.
+    private func takeOut(_ row: SlidingRow, slides: Bool) {
+        let (index, height) = (row.widget.index, row.widget.height)
+        list.remove(row.widget)
+        guard slides else { return }
+        let space = SlidingRow(height: height)
+        list.insert(space.widget, position: index)
+        slideOut(space)
+    }
+
+    private func slideOut(_ row: SlidingRow) {
+        leavingCount += 1
+        row.leave()
+        Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(SlidingRow.duration + 30))
+            guard let self else { return }
+            list.remove(row.widget)
+            leavingCount -= 1
+            showList()
+        }
+    }
+
+    func flash(_ id: String) { rows[id]?.row.flash() }
+
+    func focusSubtaskField() {
+        for case .newSubtask(let field) in rows.values { field.focus() }
     }
 
     // MARK: - Selection
@@ -144,29 +199,30 @@ final class TaskSectionView {
 
     // MARK: - Drops
 
-    /// How many tasks are above a place among the rows.
-    func taskIndex(atRow index: Int) -> Int {
-        let tasks = Set(taskIDs)
-        return shownIDs.prefix(index).count { tasks.contains($0) }
-    }
-
-    /// The place among the rows, 0 for above the first, that `y` of this
-    /// list points at.
-    func dropIndex(atY y: Double) -> Int {
+    /// The place that `y` of this list points at: the middle of a row that
+    /// `canNest` allows, else above or below it.
+    func drop(atY y: Double, canNest: (_ row: Int) -> Bool) -> TaskRowDrop {
         guard let row = gtk_list_box_get_row_at_y(list.opaquePointer, Int32(y)) else {
-            return y <= 0 ? 0 : shownIDs.count
+            return .above(row: y <= 0 ? 0 : shownIDs.count)
         }
-        let index = Int(gtk_list_box_row_get_index(row))
-        guard shownIDs.indices.contains(index), let widget = rows[shownIDs[index]]?.widget else { return index }
-        let middle = widget.offset(in: list).y + Double(widget.height) / 2
-        return y < middle ? index : index + 1
+        let position = Int(gtk_list_box_row_get_index(row))
+        let index = shownIDs.firstIndex { (rows[$0]?.widget.index ?? -1) >= position } ?? shownIDs.count
+        guard shownIDs.indices.contains(index), let widget = rows[shownIDs[index]]?.widget, widget.index == position else {
+            return .above(row: index)
+        }
+        let share = (y - widget.offset(in: list).y) / Double(max(widget.height, 1))
+        if (0.25...0.75).contains(share), canNest(index) { return .onto(row: index) }
+        return .above(row: share < 0.5 ? index : index + 1)
     }
 
-    /// Draws the line where the task would go; nil takes it away.
-    func markDrop(at index: Int?) {
-        let mark: (id: String, style: String)? = index.flatMap { index in
-            if shownIDs.indices.contains(index) { return (shownIDs[index], "drop-above") }
-            return shownIDs.last.map { ($0, "drop-below") }
+    /// Shows where the task would go: a line between rows, or the row it
+    /// goes under. Nil takes it away.
+    func markDrop(_ drop: TaskRowDrop?) {
+        let mark: (id: String, style: String)? = switch drop {
+        case .onto(let index): (shownIDs[index], "drop-onto")
+        case .above(let index) where shownIDs.indices.contains(index): (shownIDs[index], "drop-above")
+        case .above: shownIDs.last.map { ($0, "drop-below") }
+        case nil: nil
         }
         guard mark?.id != marked?.id || mark?.style != marked?.style else { return }
         if let marked { rows[marked.id]?.widget.removeCSSClass(marked.style) }
@@ -180,6 +236,8 @@ final class TaskSectionView {
         case .task: .task(makeTaskRow(id))
         case .completedSubtasks:
             .completedSubtasks(CompletedSubtasksRow { [actions] in actions.toggleCompleted(id) })
+        case .newSubtask:
+            .newSubtask(SubtaskField(add: actions.addSubtask, close: actions.closeSubtaskField))
         }
     }
 
