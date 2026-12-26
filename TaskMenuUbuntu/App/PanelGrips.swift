@@ -48,6 +48,15 @@ enum PanelGrips {
             addDragging(to: grip, edge: edge, window: window, began: began)
             overlay.addOverlay(grip)
         }
+        // GNOME's strip, where GTK starts the drag itself.
+        let press = GestureClick()
+        press.propagationPhase = .capture
+        press.onPressed { [weak window] _, x, y in
+            guard let window else { return }
+            let isInside = (0..<Double(window.width)).contains(x) && (0..<Double(window.height)).contains(y)
+            if !isInside { began() }
+        }
+        window.addController(press)
         return overlay
     }
 
