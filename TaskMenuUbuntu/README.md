@@ -42,7 +42,8 @@ and no password store. It also takes `--demo`, `--signed-out`, `--offline`,
 - `App/` - the window. `TaskMenuApp` starts it and receives links,
   `LaunchOptions` and `AppStateFactory` set it up. `MainWindow` holds the
   columns (one or two lists, the open task), the status line and the keys;
-  `ListPaneView` is one list with its header, menu, selection, dragging and
+  `ListPaneView` is one list with its header (`ListHeaderButtons`,
+  `ListNameField`, `CompletedHeader`), menu, selection, dragging and
   search, over `TaskListView`, `TaskRowWidget` (with `TaskTitleLine`) and `NewTaskField`.
   `ListRow` says which rows there are, with a `CompletedSubtasksRow` over a
   task's completed subtasks and a `SubtaskField` for new ones, `TaskHold` keeps
@@ -58,6 +59,7 @@ and no password store. It also takes `--demo`, `--signed-out`, `--offline`,
   `SignInPage`, `Questions` and `MenuPopover` do what they say.
   `SettingsDialog` gets its last parts from `SettingsTransferSection` (settings
   to and from the clipboard) and `UpdatesSection` (version, updates, links).
+  `StatusMarks` has the status line's icon and sync progress.
   `AppLinks` asks the desktop which app opens `claude://` and the like.
   `DesktopPresence` has the top bar icon (`TopBarIcon`, over D-Bus) and Start at
   login, `DesktopReminders` the notifications. `Observing` reruns code when

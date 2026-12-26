@@ -32,12 +32,14 @@ final class MenuPopover {
 
     func separator() { box.append(Separator(orientation: .horizontal)) }
 
-    /// `isChecked` nil: an item without a check mark. `count` shows at its end.
+    /// `isChecked` nil: an item without a check mark. `count` shows at its end,
+    /// after the mark of a list Google does not have yet.
     func item(
         _ title: String,
         isChecked: Bool? = nil,
         isEnabled: Bool = true,
         count: Int? = nil,
+        isPending: Bool = false,
         action: @escaping @MainActor () -> Void
     ) {
         let label = Label(title).halign(.start).hexpand()
@@ -48,6 +50,12 @@ final class MenuPopover {
             content.append(Image(icon: .custom("object-select-symbolic")).opacity(isChecked ? 1 : 0))
         }
         content.append(label)
+        if isPending {
+            let mark = Image(icon: .custom("emblem-synchronizing-symbolic")).cssClass(.dimLabel)
+            mark.tooltipText = PendingEditPresentation.pendingMarkerLabel
+            mark.setAccessibleLabel(PendingEditPresentation.pendingMarkerLabel)
+            content.append(mark)
+        }
         if let count { content.append(Label("\(count)").cssClass(.dimLabel).cssClass(.numeric)) }
         let button = Button().cssClass(.flat).sensitive(isEnabled)
         button.child = content

@@ -54,6 +54,7 @@ final class MainWindow {
     private let statusLine = Box(orientation: .horizontal, spacing: 8)
     private let statusText = Label("").cssClass(.caption).halign(.start).hexpand()
     private let statusButton = Button(label: "").cssClass(.flat)
+    private let statusMarks = StatusMarks()
 
     private var observations: [Observing] = []
     private var editor: TaskEditorView?
@@ -180,7 +181,7 @@ final class MainWindow {
         statusText.ellipsize = .end
         statusLine.marginStart = 12
         statusLine.marginEnd = 6
-        statusLine.appendAll([statusText, statusButton])
+        statusLine.appendAll([statusMarks.icon, statusText, statusMarks.progress, statusButton])
         statusButton.onClicked { [weak self] in self?.statusAction() }
         first.addStatus(statusLine)
 
@@ -429,16 +430,19 @@ final class MainWindow {
             statusText.text = error
             statusText.tooltipText = error
             statusText.addCSSClass(.error)
+            statusMarks.show(.problem)
             statusButton.label = "Dismiss"
             statusButton.visible = true
         } else if let line = state.statusLine(compact: isCramped) {
             statusText.text = line.text
             statusText.tooltipText = line.text
             statusText.removeCSSClass(.error)
+            statusMarks.show(.line(line.kind))
             statusButton.visible = line.action != nil
-            statusButton.label = line.action == .cancelSignOut ? "Cancel" : "Review"
+            statusButton.label = line.action != .cancelSignOut ? "Review" : isCramped ? "Cancel" : "Cancel Sign Out"
         } else if let failure = SecretStore.saveFailure {
             statusText.text = "Sign-in not saved: the password store refused"
+            statusMarks.show(.problem)
             statusText.tooltipText = "\(failure)\nYou will have to sign in again next time."
             statusText.removeCSSClass(.error)
             statusButton.visible = false
