@@ -16,7 +16,8 @@ final class FormattedNotes {
         self.onToggle = onToggle
         let scroll = ScrolledWindow(child: box).vexpand().cssClass(.card)
         scroll.setPolicy(horizontal: .never, vertical: .automatic)
-        scroll.minContentHeight = 60
+        scroll.propagateNaturalHeight = true
+        scroll.setContentHeight(60...240)
         widget = scroll
     }
 

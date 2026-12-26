@@ -89,9 +89,14 @@ final class TaskRowWidget {
         .task-check check:not(:checked) { box-shadow: inset 0 0 0 1.5px alpha(currentColor, 0.55); }
         .task-check check:not(:checked):hover { box-shadow: inset 0 0 0 1.5px alpha(currentColor, 0.8); }
         .completed-subtasks { min-height: 0; padding: 3px 8px 3px 4px; font-weight: normal; }
+        .subtask-field { min-height: 1.8em; padding: 0 8px; }
         """
 
-    let widget = ListBoxRow()
+    /// An account's icon with the space after it.
+    static let iconWidth = 20
+
+    let row = SlidingRow()
+    var widget: ListBoxRow { row.widget }
     private(set) var model: TaskRowModel?
     private let grid = Grid()
     private let fold = Button(iconName: "pan-down-symbolic").cssClass(.flat).valign(.center)
@@ -140,7 +145,7 @@ final class TaskRowWidget {
         }
         grid.attach(notes, column: 3, row: 1)
         grid.marginEnd = 10
-        widget.child = grid
+        row.child = grid
 
         check.onToggled { [weak self] in
             guard let self, !isUpdating else { return }
@@ -159,7 +164,7 @@ final class TaskRowWidget {
         widget.addController(open)
         let click = GestureClick()
         click.button = 3
-        click.onPressed { [weak widget] _, x, y in
+        click.onPressed { [weak widget = row.widget] _, x, y in
             guard let widget else { return }
             onMenu(widget, Int(x), Int(y))
         }
@@ -178,7 +183,7 @@ final class TaskRowWidget {
         check.setClass("subtask", model.isIndented)
         grid.marginTop = isTiny ? 1 : 5
         grid.marginBottom = isTiny ? 1 : 5
-        grid.marginStart = (model.isIndented ? 24 : 4) + (model.isPastIcon ? 20 : 0)
+        grid.marginStart = (model.isIndented ? 24 : 4) + (model.isPastIcon ? Self.iconWidth : 0)
         date.visible = model.date != nil && !isTiny
         dot.visible = model.date != nil && !model.showsDeadline && isTiny
         guard model != self.model else { return }
