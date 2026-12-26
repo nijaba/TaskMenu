@@ -42,14 +42,20 @@ final class ListPaneView {
     private var active: TaskSectionView!
     private var completed: TaskSectionView!
 
-    private var activeRows: [TaskListTaskEntry] = []
+    /// The rows of open tasks shown, and all there are with nothing folded.
+    private var activeRows: [ListRow] = []
+    private var activeEntries: [TaskListTaskEntry] = []
     /// Holds the rows still after a click on a circle.
     private let hold = TaskHold()
     /// The change to several tasks sent last.
     private var sending: Task<Void, Never>?
     /// Rows of tasks whose completed subtasks show, in this list or view.
     private var openCompletedRows: Set<String> = []
-    private var openCompletedIn: String?
+    /// The task with the field for new subtasks under it, by its row's ID.
+    private var newSubtaskRow: String?
+    /// The rows of new tasks, to light up once they show.
+    private var newRows: Set<String> = []
+    private var lastShown: TaskHold.Shown?
     private var isSearchOpen = false
     private var shownSearch = ""
     /// Opened from the menu or by key where there is no room for it.
@@ -65,6 +71,7 @@ final class ListPaneView {
         makeContent()
         makeSelectionBar()
         hold.onEnd = { [weak self] in self?.show() }
+        newTask.onAdded = { [weak self] in self?.flash($0.id) }
         newTask.onDone = { [weak self] in
             guard let self, isNewTaskOpen else { return }
             isNewTaskOpen = false
@@ -113,6 +120,8 @@ final class ListPaneView {
             toggle: { [weak self] in self?.toggle([$0]) },
             fold: { [weak self] in self?.fold($0) },
             toggleCompleted: { [weak self] in self?.toggleCompletedSubtasks($0) },
+            addSubtask: { [weak self] in await self?.addSubtask($0) ?? false },
+            closeSubtaskField: { [weak self] in self?.closeSubtaskField() },
             menu: { [weak self] in self?.openRowMenu($0, from: $1, x: $2, y: $3) },
             key: { [weak self] in self?.pressed($1, on: $0) ?? false },
             dragBegan: { [weak self] in self?.dragBegan($0) },
@@ -195,7 +204,14 @@ final class ListPaneView {
         let isCramped = window.isCramped
         let layout = TaskRowLayout(isTiny: window.tier.isTiny, notesLines: window.tier.notesPreviewLines)
         // The current ones are read even while others show, to follow changes.
-        let rows = hold.rows(TaskRows(state: state, pane: pane), for: TaskHold.Shown(state: state, pane: pane))
+        let shown = TaskHold.Shown(state: state, pane: pane)
+        let rows = hold.rows(TaskRows(state: state, pane: pane), for: shown)
+        // Another list, search or sort shows at once.
+        let isSame = shown == lastShown
+        if shown.listID != lastShown?.listID || shown.view?.id != lastShown?.view?.id {
+            (openCompletedRows, newSubtaskRow, newRows) = ([], nil, [])
+        }
+        lastShown = shown
         let parents = rows.parentIDs
         let folded = isFiltering ? [] : pane.collapsedTaskIDs
         let model: @MainActor (TaskListTaskEntry) -> ListRowModel = { [state, pane, hold] entry in
@@ -207,22 +223,31 @@ final class ListPaneView {
                 showsNotes: !layout.isTiny
             ))
         }
-        let shownList = pane.selectedViewID?.uuidString ?? pane.selectedListId
-        if openCompletedIn != shownList { (openCompletedIn, openCompletedRows) = (shownList, []) }
-        let openRows = ListRow.rows(
+        activeEntries = rows.active
+        activeRows = ListRow.rows(
             rows.active, folded: folded,
-            open: parents.filter { openCompletedRows.contains(completedRowID(of: $0)) }, isSearching: isFiltering
+            open: parents.filter { openCompletedRows.contains(completedRowID(of: $0)) }, isSearching: isFiltering,
+            addingUnder: newSubtaskRow.flatMap { id in rows.active.first { state.firstID(ofTask: $0.task.id) == id }?.task.id }
         )
-        activeRows = openRows.compactMap { if case .task(let entry) = $0 { entry } else { nil } }
-        active.show(openRows.map { row in
+        let isPastIcon: @MainActor (String) -> Bool = { [state, pane] id in
+            rows.active.first { $0.task.id == id }.map { state.rowAccount(for: $0.task, in: pane) != nil } ?? false
+        }
+        active.show(activeRows.map { row in
             switch row {
             case .task(let entry): model(entry)
             case let .completedSubtasks(parentID, count, isOpen):
-                .completedSubtasks(id: completedRowID(of: parentID), count: count, isOpen: isOpen)
+                .completedSubtasks(
+                    id: completedRowID(of: parentID), count: count, isOpen: isOpen, isPastIcon: isPastIcon(parentID)
+                )
+            case .newSubtask(let parentID):
+                .newSubtask(id: "new-subtask:" + state.firstID(ofTask: parentID), isPastIcon: isPastIcon(parentID))
             }
-        }, layout: layout, selected: selection)
+        }, layout: layout, selected: selection, isAnimated: isSame && !active.shownIDs.isEmpty)
         let showsDone = showsCompleted || isFiltering
-        completed.show(showsDone ? rows.completed.map(model) : [], layout: layout, selected: selection)
+        completed.show(
+            showsDone ? rows.completed.map(model) : [], layout: layout, selected: selection, isAnimated: isSame
+        )
+        flashNewRows()
         completedToggle.visible = !rows.completed.isEmpty && !isFiltering && !isCramped
         completedToggle.label = showsCompleted ? "Hide Completed" : "Show \(rows.completed.count) Completed"
         // Rows that went leave the selection.
@@ -411,6 +436,8 @@ final class ListPaneView {
 
     private func open(_ id: String) {
         guard let (task, listID) = listAndTask(id) else { return }
+        // Its editor has a field for subtasks of its own.
+        if !window.hasEditorPane { closeSubtaskField() }
         window.open(task, listID: listID, in: self)
     }
 
@@ -488,7 +515,7 @@ final class ListPaneView {
         let menu = MenuPopover()
         menu.item("Edit…") { [weak self] in self?.open(id) }
         if task.parent == nil, !task.isCompleted {
-            menu.item("Add Subtask…") { [weak self] in self?.askForSubtask(of: id) }
+            menu.item("Add Subtask") { [weak self] in self?.openSubtaskField(under: id) }
         }
         if !task.isCompleted {
             menu.separator()
@@ -539,12 +566,46 @@ final class ListPaneView {
         }
     }
 
-    private func askForSubtask(of id: String) {
+    // MARK: - New subtasks
+
+    private func openSubtaskField(under id: String) {
+        guard let (task, _) = listAndTask(id) else { return }
+        closeSearch()
+        pane.searchText = ""
+        pane.expandTask(task.id)
+        newSubtaskRow = state.firstID(ofTask: task.id)
+        show()
+        // A menu that closes gives the focus back first.
         Task {
-            guard let title = await Questions.text("New Subtask", button: "Add", over: window.window),
-                  let (task, _) = listAndTask(id)
-            else { return }
-            _ = await state.addSubtask(title: title, parentId: task.id, in: pane)
+            try? await Task.sleep(for: .milliseconds(50))
+            active.focusSubtaskField()
+        }
+    }
+
+    private func closeSubtaskField() {
+        guard newSubtaskRow != nil else { return }
+        newSubtaskRow = nil
+        show()
+    }
+
+    private func addSubtask(_ title: String) async -> Bool {
+        guard let newSubtaskRow, let (parent, _) = listAndTask(newSubtaskRow),
+              let task = await state.addSubtask(title: title, parentId: parent.id, in: pane)
+        else { return false }
+        flash(task.id)
+        return true
+    }
+
+    /// Lights a new task's row up, once it is there.
+    private func flash(_ taskID: String) {
+        newRows.insert(state.firstID(ofTask: taskID))
+        flashNewRows()
+    }
+
+    private func flashNewRows() {
+        for id in newRows.intersection(active.taskIDs) {
+            newRows.remove(id)
+            active.flash(id)
         }
     }
 
@@ -553,7 +614,7 @@ final class ListPaneView {
         guard selection.count == 1, let id = selection.first, let (task, _) = listAndTask(id),
               task.parent == nil, !task.isCompleted
         else { return }
-        askForSubtask(of: id)
+        openSubtaskField(under: id)
     }
 
     // MARK: - Dragging
@@ -573,8 +634,9 @@ final class ListPaneView {
         dragY = y - active.list.offset(in: scroll).y
         guard let drag = Self.drag, let source = drag.source else { return false }
         if source === self {
-            let canMove = reorderDestination(drag) != nil
-            showDrop(canMove ? active.dropIndex(atY: dragY) : nil)
+            let place = place(of: drag)
+            let canMove = place.flatMap { reorderDestination(drag, at: $0) } != nil
+            showDrop(canMove ? place : nil)
             return canMove
         }
         let canMove = listToMove(drag, from: source) != nil
@@ -582,16 +644,16 @@ final class ListPaneView {
         return canMove
     }
 
-    private func showDrop(_ index: Int?) {
-        active.markDrop(at: index)
-        if index == nil { content.removeCSSClass("drop-list") }
+    private func showDrop(_ place: TaskRowDrop?) {
+        active.markDrop(place)
+        if place == nil { content.removeCSSClass("drop-list") }
     }
 
     private func dropped() -> Bool {
         showDrop(nil)
         guard let drag = Self.drag, let source = drag.source else { return false }
         if source === self {
-            guard let destination = reorderDestination(drag) else { return false }
+            guard let destination = place(of: drag).flatMap({ reorderDestination(drag, at: $0) }) else { return false }
             withTask(drag.ids[0]) { state, task, pane in
                 await state.moveTask(task, toParent: destination.parentID, after: destination.previousTaskID, in: pane)
             }
@@ -602,12 +664,16 @@ final class ListPaneView {
         return true
     }
 
-    private func reorderDestination(_ drag: Drag) -> TaskMoveDestination? {
-        guard drag.ids.count == 1, state.canReorderTasks(in: pane), !pane.isSearching,
-              let source = active.taskIDs.firstIndex(of: drag.ids[0]), activeRows.count == active.taskIDs.count
-        else { return nil }
-        return taskDropDestination(
-            in: activeRows, from: source, to: active.taskIndex(atRow: active.dropIndex(atY: dragY)), reversed: pane.isSortReversed,
+    private func place(of drag: Drag) -> TaskRowDrop? {
+        guard drag.ids.count == 1, state.canReorderTasks(in: pane), !pane.isSearching else { return nil }
+        return active.drop(atY: dragY) { reorderDestination(drag, at: .onto(row: $0)) != nil }
+    }
+
+    private func reorderDestination(_ drag: Drag, at place: TaskRowDrop) -> TaskMoveDestination? {
+        guard let (task, _) = listAndTask(drag.ids[0]), activeRows.count == active.shownIDs.count else { return nil }
+        return place.destination(
+            of: task, in: activeRows, entries: activeEntries,
+            hasSubtasks: pane.tasks.contains { $0.parent == task.id }, reversed: pane.isSortReversed,
             listIDs: pane.selectedViewID == nil ? nil : pane.viewListIDByTaskID
         )
     }

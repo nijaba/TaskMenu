@@ -1,22 +1,38 @@
 import Foundation
 
 /// A row among the open tasks: a task, or the line that opens a task's
-/// completed subtasks.
+/// completed subtasks, or the field for new ones.
 enum ListRow {
     case task(TaskListTaskEntry)
     case completedSubtasks(parentID: String, count: Int, isOpen: Bool)
+    case newSubtask(parentID: String)
+
+    var entry: TaskListTaskEntry? {
+        if case .task(let entry) = self { entry } else { nil }
+    }
+
+    /// The task this row is under.
+    var parentID: String? {
+        switch self {
+        case .task(let entry): entry.indentLevel > 0 ? entry.task.parent : nil
+        case .completedSubtasks(let id, _, _), .newSubtask(let id): id
+        }
+    }
 
     /// The rows of `entries`, without the subtasks of `folded` parents. As on
     /// the Mac, completed subtasks are behind a line of their own, except
-    /// while searching.
+    /// while searching, and the field is right under its task, where Google
+    /// puts a new subtask.
     static func rows(
-        _ entries: [TaskListTaskEntry], folded: Set<String>, open: Set<String>, isSearching: Bool
+        _ entries: [TaskListTaskEntry], folded: Set<String>, open: Set<String>, isSearching: Bool,
+        addingUnder newParentID: String? = nil
     ) -> [ListRow] {
         var rows: [ListRow] = []
         var counted: Set<String> = []
         for entry in entries {
             guard entry.indentLevel > 0, let parentID = entry.task.parent else {
                 rows.append(.task(entry))
+                if entry.task.id == newParentID { rows.append(.newSubtask(parentID: entry.task.id)) }
                 continue
             }
             guard !folded.contains(parentID) else { continue }
@@ -37,12 +53,14 @@ enum ListRow {
 /// What one row of a `TaskSectionView` shows.
 enum ListRowModel: Equatable {
     case task(TaskRowModel)
-    case completedSubtasks(id: String, count: Int, isOpen: Bool)
+    /// `isPastIcon`: starts after its task's account icon, as subtasks do.
+    case completedSubtasks(id: String, count: Int, isOpen: Bool, isPastIcon: Bool)
+    case newSubtask(id: String, isPastIcon: Bool)
 
     var id: String {
         switch self {
         case .task(let model): model.id
-        case .completedSubtasks(let id, _, _): id
+        case .completedSubtasks(let id, _, _, _), .newSubtask(let id, _): id
         }
     }
 
