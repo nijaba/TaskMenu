@@ -234,6 +234,108 @@ final class PopoverResizingTests: XCTestCase {
         XCTAssertEqual(state.primaryPane.tasks.first { $0.id == "today-review-api" }?.title, "Sync the client")
     }
 
+    /// In a real popover, as from the menu bar: it sizes the view itself.
+    private func showPopover(_ state: AppState, width: CGFloat) async throws -> (TaskPopoverViewController, TaskListAppKitViewController) {
+        state.setPopoverSize(CGSize(width: width, height: 480), sideBySide: false)
+        let content = TaskPopoverViewController(appState: state, onRequestClose: {})
+        let visible = try XCTUnwrap(NSScreen.main).visibleFrame
+        let anchor = NSWindow(
+            contentRect: NSRect(x: visible.midX, y: visible.maxY - 30, width: 30, height: 20), styleMask: [.borderless], backing: .buffered, defer: false
+        )
+        anchor.isReleasedWhenClosed = false
+        anchor.orderFrontRegardless()
+        let popover = NSPopover()
+        popover.animates = false
+        popover.behavior = .applicationDefined
+        popover.contentViewController = content
+        let button = try XCTUnwrap(anchor.contentView)
+        popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+        addTeardownBlock { @MainActor in
+            popover.close()
+            anchor.close()
+        }
+        await WindowTestSupport.settle()
+        return (content, try XCTUnwrap(content.children.first as? TaskListAppKitViewController))
+    }
+
+    /// Drags a side by `step` at a time and lets each step be drawn.
+    private func drag(_ popover: TaskPopoverViewController, by step: CGFloat, times: Int) async throws {
+        let side = try XCTUnwrap(popover.view.subviews.compactMap { $0 as? PopoverResizeHandle }.first { $0.edge == .right })
+        side.onBegin(NSPoint(x: 1000, y: 400))
+        for count in 1...times {
+            side.onDrag(NSPoint(x: 1000 + step * CGFloat(count), y: 400))
+            try await Task.sleep(for: .milliseconds(30))
+        }
+        side.onEnd()
+        await WindowTestSupport.settle()
+    }
+
+    func testDraggingASideKeepsTheHeightInDemoMode() async throws {
+        let isolated = IsolatedDefaults()
+        defer { isolated.tearDown() }
+        let state = AppState(
+            authService: GoogleAuthService(keychain: InMemoryKeychainService()),
+            userDefaults: isolated.defaults,
+            dueDateNotificationService: TestDueDateNotificationService(),
+            updateChecker: DisabledUpdateChecker(),
+            widgetSnapshotPublisher: NoOpTaskWidgetSnapshotPublisher()
+        )
+        state.enterDemoMode()
+        for _ in 0..<100 where state.taskLists.isEmpty {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertTrue(state.isDemoMode)
+        let (popover, _) = try await showPopover(state, width: 400)
+        for _ in 1...3 {
+            try await drag(popover, by: 10, times: 1)
+        }
+        XCTAssertEqual(state.popoverSize(sideBySide: false)?.height, 480)
+    }
+
+    func testTheRowsFollowANarrowerList() async throws {
+        let isolated = IsolatedDefaults()
+        defer { isolated.tearDown() }
+        let state = await WindowTestSupport.makeSignedInState(userDefaults: isolated.defaults)
+        let (popover, list) = try await showPopover(state, width: 640)
+        XCTAssertTrue(list.showsEditorBeside)
+        func checkRows(line: UInt = #line) throws {
+            let outline = try XCTUnwrap(Self.outline(in: list.view), line: line)
+            var dates = 0
+            outline.enumerateAvailableRowViews { rowView, _ in
+                guard let cell = rowView.view(atColumn: 0) as? NSView else { return }
+                XCTAssertEqual(cell.frame.width, outline.bounds.width, accuracy: 0.5, line: line)
+                // The title is cut off, never the date.
+                for date in Self.labels(in: cell) where ["Today", "Yesterday"].contains(date.stringValue) {
+                    dates += 1
+                    XCTAssertGreaterThanOrEqual(date.frame.width, (date.cell?.cellSize.width ?? 0) - 1, date.stringValue, line: line)
+                }
+            }
+            XCTAssertGreaterThan(dates, 0, line: line)
+        }
+        try checkRows()
+        list.setEditorFraction(0.62)
+        await WindowTestSupport.settle()
+        try checkRows()
+        // What was typed is saved on the way, which draws the rows again.
+        list.openTask(withID: "today-review-api")
+        await WindowTestSupport.settle()
+        try XCTUnwrap(list.embeddedDetail).titleField.stringValue = "Sync the client"
+        try await drag(popover, by: -15, times: 12)
+        XCTAssertFalse(list.showsEditorBeside)
+        XCTAssertEqual(popover.preferredContentSize.width, 320)
+        try checkRows()
+        let outline = try XCTUnwrap(Self.outline(in: list.view))
+        XCTAssertLessThanOrEqual(outline.frame.width, popover.preferredContentSize.width)
+    }
+
+    private static func outline(in view: NSView) -> NSOutlineView? {
+        (view as? NSOutlineView) ?? view.subviews.lazy.compactMap { outline(in: $0) }.first
+    }
+
+    private static func labels(in view: NSView) -> [NSTextField] {
+        [view as? NSTextField].compactMap { $0 } + view.subviews.flatMap { labels(in: $0) }
+    }
+
     func testAnEditorOverTheListStaysWhenThePopoverWidens() async throws {
         let isolated = IsolatedDefaults()
         defer { isolated.tearDown() }

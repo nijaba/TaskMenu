@@ -2116,6 +2116,8 @@ private final class TaskOutlineTaskCellView: NSTableCellView {
             font: .systemFont(ofSize: 11 * textScale),
             color: color(for: dates.tone)
         )
+        // A long title is cut off before the date is.
+        label.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
         guard let flagTone = dates.flagTone else { return label }
 
         // The label speaks for both dates.
@@ -2130,7 +2132,6 @@ private final class TaskOutlineTaskCellView: NSTableCellView {
         stack.orientation = .horizontal
         stack.alignment = .centerY
         stack.spacing = 3
-        // A long title is cut off before the date is.
         stack.setHuggingPriority(.required, for: .horizontal)
         return stack
     }
@@ -2416,6 +2417,17 @@ final class TaskListOutlineView: NSOutlineView {
     override func frameOfCell(atColumn column: Int, row: Int) -> NSRect {
         let frame = super.frameOfCell(atColumn: column, row: row)
         return NSRect(x: 0, y: frame.origin.y, width: bounds.width, height: frame.height)
+    }
+
+    /// The cells may have been placed before the outline got its new width, and
+    /// would keep the old one: in a narrower list, their dates would be cut off.
+    override func setFrameSize(_ newSize: NSSize) {
+        let oldWidth = frame.width
+        super.setFrameSize(newSize)
+        guard frame.width != oldWidth else { return }
+        enumerateAvailableRowViews { rowView, _ in
+            (rowView.view(atColumn: 0) as? NSView)?.frame.size.width = self.bounds.width
+        }
     }
 
     /// Rows draw their own disclosure chevron, so the built-in outline cell is

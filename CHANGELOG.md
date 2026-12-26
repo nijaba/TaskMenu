@@ -68,6 +68,7 @@
 
 ### Fixed
 
+- A long title in a narrow list on the Mac no longer squeezes the task's date down to a letter or two; the title is cut off instead.
 - The Extra Large widget uses about half the memory with two long lists. On an iPad it could go over what iPadOS allows a widget, and then stay empty or stop updating.
 - On iPhone and iPad, "Updated … ago" under a saved view follows the refreshes TaskMenu makes by itself; before, only a pull or reopening the app moved it.
 - Searching in a saved view on the Mac no longer changes the view's filter, so the search no longer shows up on your other devices. Edit View… changes the filter.

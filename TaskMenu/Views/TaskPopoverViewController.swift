@@ -145,8 +145,13 @@ final class TaskPopoverViewController: NSViewController {
     }
 
     private func beginResizing(at pointer: NSPoint) {
-        guard case .signedIn = currentMode, let window = view.window else { return }
-        let frame = window.convertToScreen(view.convert(view.bounds, to: nil))
+        guard case let .signedIn(_, isSideBySide, _) = currentMode, let window = view.window else { return }
+        var frame = window.convertToScreen(view.convert(view.bounds, to: nil))
+        // The demo banner's hairline makes the view a little taller than the
+        // size it was given. Starting from that, it would grow with every drag.
+        let height = signedInSize(sideBySide: isSideBySide).height
+        frame.origin.y = frame.maxY - height
+        frame.size.height = height
         let surroundings = resizeSurroundings()
         resizeStart = PopoverResizing.Start(
             frame: frame,
