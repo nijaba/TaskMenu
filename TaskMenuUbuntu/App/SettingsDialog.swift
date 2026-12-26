@@ -25,19 +25,26 @@ final class SettingsDialog {
     private let choose = Button(label: "Choose…").halign(.start)
     private let deletions = Box(orientation: .vertical, spacing: 6)
     private var deletionButtons: [Widget] = []
+    private let updates: UpdatesSection
+    private let transfer: SettingsTransferSection
     private var observing: Observing?
     private var isShowing = false
 
     init(state: AppState, desktop: DesktopPresence) {
         self.state = state
         self.desktop = desktop
+        updates = UpdatesSection(state: state)
+        transfer = SettingsTransferSection(state: state, desktop: desktop)
         let scroll = ScrolledWindow()
         content = ToolbarView(content: scroll, topBar: HeaderBar(title: "Settings"))
         dialog.title = "Settings"
         dialog.contentWidth = Self.width
         dialog.child = content
         let box = Box(orientation: .vertical, spacing: 18).margins(12)
-        box.appendAll([makeSyncSection(), makeRemindersSection(), makeDesktopSection()])
+        box.appendAll([
+            makeSyncSection(), makeRemindersSection(), makeDesktopSection(), transfer.widget, updates.widget,
+            UpdatesSection.makeAbout(),
+        ])
         scroll.child = box
         scroll.setPolicy(horizontal: .never, vertical: .automatic)
         scroll.propagateNaturalHeight = true
@@ -57,6 +64,7 @@ final class SettingsDialog {
         defer { isShowing = false }
         showSync()
         showDesktop()
+        updates.show()
         // An open dialog keeps the height it opened with.
         dialog.contentHeight = min(
             content.measure(orientation: GTK_ORIENTATION_VERTICAL, forSize: Self.width).natural, 640

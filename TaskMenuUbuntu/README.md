@@ -34,7 +34,7 @@ second process hands the link to the running app. A build run without
 and no password store. It also takes `--demo`, `--signed-out`, `--offline`,
 `--conflict`, `--accounts 2`, `--list <id>`, `--size WxH`, `--two-lists`,
 `--view` (opens a saved view), `--settings-sync`, `--view-clash` (with it),
-`--sync-question` and `--reminders` (real notifications for the seeded tasks).
+`--sync-question`, `--update` (a newer version to offer) and `--reminders` (real notifications for the seeded tasks).
 `--background`, which Start at login uses, starts without a window.
 
 ## Files
@@ -44,6 +44,9 @@ and no password store. It also takes `--demo`, `--signed-out`, `--offline`,
   columns (one or two lists, the open task), the status line and the keys;
   `ListPaneView` is one list with its header, menu, selection, dragging and
   search, over `TaskListView`, `TaskRowWidget` (with `TaskTitleLine`) and `NewTaskField`.
+  `ListRow` says which rows there are, with a `CompletedSubtasksRow` over a
+  task's completed subtasks, and `TaskHold` keeps them still for half a second
+  after a click on a circle.
   `TaskEditorView` edits a task beside the list, or over it in `EditorPages`,
   with `TaskTitleField`, `NotesEditor` (over `NotesFormatBar` and
   `FormattedNotes`), `EditorDetails` (the dates, each a `DateButton`, and the
@@ -52,13 +55,17 @@ and no password store. It also takes `--demo`, `--signed-out`, `--offline`,
   into Pango markup. `ViewEditorDialog`, `SettingsDialog`,
   `SettingsSyncQuestions`, `ShortcutsDialog`, `AccountsDialog`, `AccountBadge`,
   `SignInPage`, `Questions` and `MenuPopover` do what they say.
+  `SettingsDialog` gets its last parts from `SettingsTransferSection` (settings
+  to and from the clipboard) and `UpdatesSection` (version, updates, links).
+  `AppLinks` asks the desktop which app opens `claude://` and the like.
   `DesktopPresence` has the top bar icon (`TopBarIcon`, over D-Bus) and Start at
   login, `DesktopReminders` the notifications. `Observing` reruns code when
   `AppState` changes.
 - `Core/` - `InstalledConfig` (the values Info.plist holds on the Mac),
   `FileCoordinator` (a lock per file, in the runtime folder), `FoundationGaps`,
   `TaskWidgetChangeSignal`, `ReminderSchedule` (says when a reminder is due,
-  which on Apple's systems the system does), `LoginItem` and
+  which on Apple's systems the system does), `UbuntuSettingsStore` (the settings
+  this app shares as text), `InstalledVersion`, `UbuntuUpdateChecker`, `LoginItem` and
   `SavingUserDefaults` (writes the settings, `~/.config/taskmenu.plist`).
 - `App/TaskPanel.swift` and `GnomeExtension/` - the two halves of the task
   panel, see below.
@@ -71,7 +78,7 @@ and no password store. It also takes `--demo`, `--signed-out`, `--offline`,
 - `Tests/` - tests of these stand-ins. `swift test` also runs the shared tests
   listed in `Package.swift`. The password store test needs an unlocked store
   and `TASKMENU_TEST_SECRETS=1`.
-- `scripts/` - `install.sh`, `install-panel.sh` and `package.sh`.
+- `scripts/` - `install.sh`, `install-panel.sh`, `package.sh` and `version.sh`.
 
 ## Desktop
 
@@ -80,6 +87,14 @@ extension, or KDE. With the icon shown, closing the window leaves the app
 running; without it, closing ends the app. The number beside it counts open
 tasks, or those scheduled for today, in every account (Settings); KDE shows the
 icon alone. Reminders come only while it runs.
+
+## Updates
+
+`install.sh` and `package.sh` write the version from `project.yml` and the
+commit to `share/taskmenu/version`. Once a day, unless turned off in Settings,
+the app looks at the releases of github.com/nijaba/TaskMenu and offers the
+newest with a `taskmenu-ubuntu-*` file and a tag such as `v1.8.0`. Without one
+there is nothing to offer.
 
 ## The task panel (experimental)
 
@@ -100,5 +115,4 @@ app. They talk over D-Bus (`dev.nijaba.TaskMenu.Panel`).
 
 ## Not there yet
 
-Splitting panes freely as on the Mac, copying settings as text and a .deb
-package.
+Splitting panes freely as on the Mac and a .deb package.

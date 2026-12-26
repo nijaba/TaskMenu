@@ -22,6 +22,7 @@ final class EditorSubtasks {
 
         init() {
             check.addCSSClass("task-check")
+            check.addCSSClass("subtask")
             title.ellipsize = .end
             title.xalign = 0
             let line = Box(orientation: .horizontal, spacing: 8)
