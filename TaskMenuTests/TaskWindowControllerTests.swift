@@ -303,6 +303,106 @@ final class TaskWindowControllerTests: XCTestCase {
         )
     }
 
+    // MARK: - Switching Spaces
+
+    /// macOS draws a window that is on every Space over all others while it
+    /// slides from one Space to the next, so only a floating window may be.
+    func testOnlyAFloatingWindowIsOnEverySpace() async throws {
+        let state = WindowTestSupport.makeState(userDefaults: isolated.defaults)
+        let controller = makeController(state: state)
+        let panel = try XCTUnwrap(controller.window)
+        XCTAssertTrue(panel.collectionBehavior.contains(.canJoinAllSpaces), "Keep on Top is on")
+
+        state.windowKeepsOnTop = false
+        await WindowTestSupport.settle()
+        XCTAssertFalse(panel.collectionBehavior.contains(.canJoinAllSpaces))
+        XCTAssertTrue(panel.collectionBehavior.contains(.fullScreenNone))
+
+        state.windowKeepsOnTop = true
+        await WindowTestSupport.settle()
+        XCTAssertTrue(panel.collectionBehavior.contains(.canJoinAllSpaces))
+        XCTAssertTrue(panel.collectionBehavior.contains(.fullScreenNone))
+    }
+
+    func testShowingTheWindowLeavesItOnOneSpace() async throws {
+        let state = WindowTestSupport.makeState(userDefaults: isolated.defaults)
+        state.windowKeepsOnTop = false
+        let controller = makeController(state: state)
+        controller.isOnActiveSpace = { _ in true }
+        controller.show()
+        let panel = try XCTUnwrap(controller.window)
+        await waitUntilNotOnEverySpace(panel)
+        XCTAssertFalse(panel.collectionBehavior.contains(.canJoinAllSpaces))
+    }
+
+    func testBehindAMaximizedWindowItIsNotOnEverySpace() throws {
+        let frontWindows = FakeFrontAppWindowProvider()
+        let controller = makeController(
+            state: WindowTestSupport.makeState(userDefaults: isolated.defaults),
+            frontWindows: frontWindows
+        )
+        controller.show()
+        let panel = try XCTUnwrap(controller.window)
+        frontWindows.frontWindow = panel.screen?.visibleFrame
+        frontWindows.fire()
+        XCTAssertFalse(panel.collectionBehavior.contains(.canJoinAllSpaces))
+        frontWindows.frontWindow = nil
+        frontWindows.fire()
+        XCTAssertTrue(panel.collectionBehavior.contains(.canJoinAllSpaces))
+    }
+
+    func testAfterASpaceSwitchTheWindowJoinsTheNewSpaceThenLeavesTheOthers() async throws {
+        let state = WindowTestSupport.makeState(userDefaults: isolated.defaults)
+        state.windowKeepsOnTop = false
+        let controller = makeController(state: state)
+        let panel = try XCTUnwrap(controller.window)
+        // Shown without focus, which macOS would give it at any moment.
+        panel.orderFrontRegardless()
+
+        // Already there: nothing to do.
+        controller.isOnActiveSpace = { _ in true }
+        NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
+        XCTAssertFalse(panel.collectionBehavior.contains(.canJoinAllSpaces))
+
+        var hasJoined = false
+        controller.isOnActiveSpace = { _ in hasJoined }
+        NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
+        XCTAssertTrue(panel.collectionBehavior.contains(.canJoinAllSpaces), "Joins the new Space")
+        hasJoined = true
+        await waitUntilNotOnEverySpace(panel)
+        XCTAssertFalse(panel.collectionBehavior.contains(.canJoinAllSpaces))
+    }
+
+    /// Another app's full-screen Space: the window can't join it.
+    func testASpaceTheWindowCannotJoinDoesNotLeaveItOnEverySpace() async throws {
+        let state = WindowTestSupport.makeState(userDefaults: isolated.defaults)
+        state.windowKeepsOnTop = false
+        let controller = makeController(state: state)
+        let panel = try XCTUnwrap(controller.window)
+        // Shown without focus, which macOS would give it at any moment.
+        panel.orderFrontRegardless()
+        controller.isOnActiveSpace = { _ in false }
+        NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
+        await waitUntilNotOnEverySpace(panel)
+        XCTAssertFalse(panel.collectionBehavior.contains(.canJoinAllSpaces))
+    }
+
+    func testAHiddenWindowIgnoresASpaceSwitch() async throws {
+        let state = WindowTestSupport.makeState(userDefaults: isolated.defaults)
+        state.windowKeepsOnTop = false
+        let controller = makeController(state: state)
+        controller.isOnActiveSpace = { _ in false }
+        NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
+        XCTAssertEqual(controller.window?.isVisible, false)
+        XCTAssertEqual(controller.window?.collectionBehavior.contains(.canJoinAllSpaces), false)
+    }
+
+    private func waitUntilNotOnEverySpace(_ window: NSWindow) async {
+        for _ in 0..<100 where window.collectionBehavior.contains(.canJoinAllSpaces) {
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+    }
+
     // MARK: - Layout
 
     func testContentStretchesWithTheWindow() async throws {
