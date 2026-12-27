@@ -2,7 +2,7 @@ import AppKit
 
 /// The opt-in resizable task window, opened from the popover's "…" >
 /// Open in Window or the global shortcut. A panel so it can float above
-/// other apps without the app needing a Dock icon; it shows on every Space
+/// other apps without the app needing a Dock icon; it follows to every Space
 /// except other apps' full-screen ones, steps behind another app's
 /// maximized window while that app is in front,
 /// remembers its frame, and picks a layout tier from its size. The popover
@@ -15,6 +15,10 @@ final class TaskWindowController: NSWindowController {
         width: TaskMenuMetrics.popoverWidth,
         height: TaskMenuMetrics.signedInPopoverHeight
     )
+
+    /// How often, and how many times, to check that the window reached a new Space.
+    private static let spaceJoinCheckInterval: Duration = .milliseconds(20)
+    private static let spaceJoinChecks = 15
 
     private let appState: AppState
     private let taskViewController: TaskPopoverViewController
@@ -39,6 +43,9 @@ final class TaskWindowController: NSWindowController {
     var isMaximized = false
     /// Set while the window applies its own frame after a screen change.
     private var isApplyingScreenFrame = false
+    /// Whether macOS shows the window on the current Space. Replaced in tests.
+    var isOnActiveSpace: (NSWindow) -> Bool = { $0.isOnActiveSpace }
+    private var spaceJoinTask: Task<Void, Never>?
 
     /// `frameAutosaveName` nil keeps the frame out of user defaults
     /// (`--testing-window`, tests). `contentSize` overrides a remembered frame.
@@ -72,11 +79,6 @@ final class TaskWindowController: NSWindowController {
         panel.hidesOnDeactivate = false
         panel.becomesKeyOnlyIfNeeded = false
         panel.tabbingMode = .disallowed
-        // Every Space, but not another app's full-screen Space:
-        // `.fullScreenAuxiliary` would put it over full-screen apps, and
-        // without `.fullScreenNone` a window first shown while the app is
-        // menu-bar-only still lands there, in front.
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenNone]
         panel.contentViewController = taskViewController
         panel.contentMinSize = Self.minimumContentSize
         panel.setContentSize(contentSize ?? Self.defaultContentSize)
@@ -94,6 +96,12 @@ final class TaskWindowController: NSWindowController {
         }
         preferredFrameSize = panel.frame.size
         applyKeepOnTop()
+        NSWorkspace.shared.notificationCenter.addObserver(
+            self,
+            selector: #selector(activeSpaceDidChange),
+            name: NSWorkspace.activeSpaceDidChangeNotification,
+            object: nil
+        )
         appStateObserver.observe { [appState] in
             _ = appState.windowKeepsOnTop
         } onChange: { [weak self] in
@@ -112,6 +120,8 @@ final class TaskWindowController: NSWindowController {
 
     /// Brings the window forward and makes TaskMenu active so it takes typing.
     func show() {
+        // Comes to the current Space, wherever it was last.
+        joinActiveSpace()
         window?.makeKeyAndOrderFront(nil)
         updateActivationPolicy()
         NSApp.activate(ignoringOtherApps: true)
@@ -157,6 +167,51 @@ final class TaskWindowController: NSWindowController {
         let floats = appState.windowKeepsOnTop && !isBehindMaximizedWindow
         panel.isFloatingPanel = floats
         panel.level = floats ? .floating : .normal
+        applySpaces()
+    }
+
+    /// While Spaces slide, macOS draws a window that is on every Space over
+    /// all others, whatever its level. So the window is on every Space only
+    /// while it floats over them anyway; otherwise it is on one, and
+    /// `activeSpaceDidChange` brings it along after each switch. That goes for
+    /// a focused window too: macOS focuses an app on the new Space instead.
+    private func applySpaces() {
+        spaceJoinTask?.cancel()
+        spaceJoinTask = nil
+        setOnEverySpace(window?.level == .floating)
+    }
+
+    /// Never another app's full-screen Space: `.fullScreenAuxiliary` would
+    /// put the window over full-screen apps, and without `.fullScreenNone` a
+    /// window first shown while the app is menu-bar-only still lands there,
+    /// in front.
+    private func setOnEverySpace(_ isOnEverySpace: Bool) {
+        window?.collectionBehavior = isOnEverySpace ? [.canJoinAllSpaces, .fullScreenNone] : [.fullScreenNone]
+    }
+
+    /// Sent once the slide is over.
+    @objc private func activeSpaceDidChange() {
+        guard let window, window.isVisible, window.level != .floating,
+              !isOnActiveSpace(window)
+        else { return }
+        joinActiveSpace()
+    }
+
+    /// Being on every Space for a moment brings the window to the current one
+    /// without changing which windows cover it.
+    private func joinActiveSpace() {
+        spaceJoinTask?.cancel()
+        setOnEverySpace(true)
+        spaceJoinTask = Task { [weak self] in
+            // The window server takes a moment. It never joins another app's
+            // full-screen Space, so don't wait forever.
+            for _ in 0..<Self.spaceJoinChecks {
+                try? await Task.sleep(for: Self.spaceJoinCheckInterval)
+                guard !Task.isCancelled, let self, let window = self.window else { return }
+                if self.isOnActiveSpace(window) { break }
+            }
+            self?.applySpaces()
+        }
     }
 
     /// Watches the app in front only while the window is up and kept on top.
