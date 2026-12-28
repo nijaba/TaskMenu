@@ -549,7 +549,13 @@ final class AppStateTaskCacheTests: XCTestCase {
         let relaunched = makeState()
         await relaunched.bootstrapSignedInState()
         XCTAssertEqual(relaunched.statusLine()?.kind, .offline)
-        XCTAssertEqual(relaunched.savedTasksDate, listTwoTime)
+        XCTAssertEqual(
+            relaunched.statusLine()?.text,
+            PendingEditPresentation.statusLine(
+                isOffline: true, savedAt: listTwoTime, now: now, queuedCount: 0, progress: nil,
+                conflictCount: 0, isSigningOut: false, justSynced: false
+            )?.text
+        )
     }
 
     /// (7) Signing out inside the save debounce cancels the save, so no file

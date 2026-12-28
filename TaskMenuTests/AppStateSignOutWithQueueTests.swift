@@ -432,11 +432,37 @@ final class AppStateSignOutWithQueueTests: OfflineEditTestCase {
         XCTAssertEqual(editStore.snapshot?.kept?.first?.queue.count, 2)
     }
 
-    /// Google answers the next profile request with `email`.
-    private func serveProfile(_ email: String) {
+    /// With the account's ID known there is no question: each account has its
+    /// own file, so the other's edits just wait there.
+    func testAnAccountWithAnIDKeepsAnotherAccountsEditsWithoutAsking() async throws {
+        _ = try await expireWithTwoEdits()
+        await api.switchAccount(
+            taskLists: [Self.list("other1", "Theirs")],
+            tasksByListID: ["other1": [Self.task("o1", "Water plants")]]
+        )
+        signIn()
+        let state = makeState()
+        await state.loadTaskLists()
+        serveProfile("someone.else@example.com", id: "1")
+        await state.refreshGoogleAccountProfileIfNeeded()
+        await state.waitForPendingEditSync()
+
+        XCTAssertEqual(state.googleAccountProfile?.email, "someone.else@example.com")
+        XCTAssertNil(state.otherAccountEdits)
+        XCTAssertTrue(state.isSignedIn)
+        let writes = await api.writes
+        XCTAssertEqual(writes, [], "nothing goes to the wrong account")
+        XCTAssertEqual(editStore.snapshot?.kept?.map(\.accountEmail), ["me@example.com"])
+        XCTAssertEqual(editStore.snapshot?.kept?.first?.queue.count, 2)
+    }
+
+    /// Google answers the next profile request with `email`, and the
+    /// account's ID when there is one.
+    private func serveProfile(_ email: String, id: String? = nil) {
+        let sub = id.map { #","sub":"\#($0)""# } ?? ""
         MockURLProtocol.requestHandler = { request in
             let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
-            return (response, Data(#"{"email":"\#(email)","email_verified":true,"sub":"1"}"#.utf8))
+            return (response, Data(#"{"email":"\#(email)","email_verified":true\#(sub)}"#.utf8))
         }
     }
 

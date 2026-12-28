@@ -930,7 +930,7 @@ extension DueDateNotificationServiceTests {
         XCTAssertEqual(added.map(\.identifier), [
             DueDateNotificationService.identifier(forTaskID: "task1", listID: "list1", accountID: accountID),
         ])
-        XCTAssertEqual(added.first?.body, "Scheduled in Work (\(AccountTestData.emailB))")
+        XCTAssertEqual(added.first?.body, "Scheduled today in Work (\(AccountTestData.emailB))")
     }
 
     func testSyncReplacesAReminderScheduledBeforeAccounts() async {
@@ -952,7 +952,7 @@ extension DueDateNotificationServiceTests {
             DueDateNotificationService.identifier(forTaskID: "task1", listID: "list1", accountID: accountID),
         ])
         let addedBody = await center.addedRequests().first?.body
-        XCTAssertEqual(addedBody, "Scheduled in Work")
+        XCTAssertEqual(addedBody, "Scheduled today in Work")
     }
 
     func testAReminderDeliveredBeforeAccountsIsNotFiredAgain() async {

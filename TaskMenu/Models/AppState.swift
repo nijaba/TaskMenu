@@ -348,7 +348,7 @@ final class AppState {
         guard isSignedIn, !isDemoMode else { return nil }
         return PendingEditPresentation.statusLine(
             isOffline: isOffline,
-            savedAt: savedTasksDate,
+            savedAt: shownSavedTasksDate,
             now: currentDate(),
             queuedCount: pendingEdits.count,
             progress: pendingEditSyncProgress,
@@ -357,6 +357,16 @@ final class AppState {
             justSynced: showsSyncedConfirmation,
             compact: compact
         )
+    }
+
+    /// When the tasks on screen were saved, while they are a saved copy: the
+    /// lists are, or they were fetched but this list's tasks not. A list not
+    /// fetched since an earlier launch is older than the rest, so its own
+    /// time comes first.
+    private var shownSavedTasksDate: Date? {
+        let listID = primaryPane.selectedViewID == nil ? primaryPane.selectedListId : nil
+        guard savedTasksDate != nil || listID.map({ savedOnlyListIDs.contains($0) }) == true else { return nil }
+        return listID.flatMap { taskSavedAtByListID[$0] } ?? savedTasksDate
     }
 
     /// How long "All changes synced" stays after the queue empties.
@@ -1553,6 +1563,13 @@ final class AppState {
             restoreSavedTasks()
             restorePendingEdits()
             importWidgetCompletions()
+        } else {
+            // The widget can sign the app out by deleting the shared
+            // credentials after Google rejects them; the signed-out
+            // accounts' saved tasks must not stay on disk.
+            // The edits still waiting do, as after any sign-out the user did
+            // not ask for: `completeSignIn` gives them back to their account.
+            taskCacheStore.clearAll()
         }
         networkMonitor?.start { [weak self] isSatisfied in
             self?.networkPathChanged(isSatisfied: isSatisfied)

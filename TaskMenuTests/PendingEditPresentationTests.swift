@@ -300,7 +300,7 @@ final class PendingEditPresentationTests: XCTestCase {
         XCTAssertEqual(
             alert.message,
             "They were made by me@example.com and haven't reached Google Tasks yet. "
-                + "Signing in as work@example.com deletes them from this Mac. "
+                + "Signing in as work@example.com deletes them from \(PendingEditPresentation.deviceName). "
                 + "Cancel signs out and keeps them for me@example.com."
         )
         XCTAssertEqual(alert.buttons.map(\.title), ["Cancel", "Sign In Anyway"])

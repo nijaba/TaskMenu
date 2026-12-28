@@ -158,12 +158,12 @@ final class OfflineDeadlineTests: OfflineEditTestCase {
 
         // The rest of the queue goes on, and the refused edit is not retried.
         var writes = await api.writes
-        XCTAssertEqual(writes, ["update t2 Call Sam completed"])
+        XCTAssertEqual(writes, ["update t1 Buy oat milk", "update t2 Call Sam completed"], "the title is saved without the deadline")
         XCTAssertEqual(state.pendingEditCount, 0)
         XCTAssertEqual(state.pendingEditConflicts.count, 1)
         let conflict = try XCTUnwrap(state.pendingEditConflicts.first)
         XCTAssertEqual(conflict.reason, .failed(message: "Repeating tasks can't have a deadline."))
-        XCTAssertEqual(conflict.changeDescription, "Title: Buy milk → Buy oat milk; Deadline changed")
+        XCTAssertEqual(conflict.changeDescription, "Deadline changed")
         XCTAssertEqual(editStore.snapshot?.conflicts.count, 1)
 
         // Try Again sends the deadline too.
