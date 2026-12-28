@@ -623,16 +623,7 @@ extension PendingEdit {
     }
 
     /// The list the edit is sent to.
-    var listID: String {
-        switch kind {
-        case let .createList(listID, _): listID
-        case let .createTask(listID, _): listID
-        case let .update(listID, _, _): listID
-        case let .delete(listID, _): listID
-        case let .move(listID, _, _, _, _): listID
-        case let .complete(listID, _): listID
-        }
-    }
+    var listID: String { kind.listID }
 
     /// Google's copy of the task when the edit was made, for the conflict
     /// check; nil for creates and for tasks created offline.
@@ -671,6 +662,20 @@ extension PendingEdit {
     var movesToAnotherList: Bool {
         if case .move(_, _, _, _, .some) = kind { return true }
         return false
+    }
+}
+
+extension PendingEdit.Kind {
+    /// The list the edit is sent to.
+    var listID: String {
+        switch self {
+        case let .createList(listID, _): listID
+        case let .createTask(listID, _): listID
+        case let .update(listID, _, _): listID
+        case let .delete(listID, _): listID
+        case let .move(listID, _, _, _, _): listID
+        case let .complete(listID, _): listID
+        }
     }
 }
 
