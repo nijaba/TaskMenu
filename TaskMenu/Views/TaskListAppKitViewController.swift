@@ -707,8 +707,9 @@ final class TaskListAppKitViewController: NSViewController {
         closeNewListComposer()
         resetPerListUIState()
         quickAddView.focusField()
+        let accountID = headerView.newListAccountID
         Task { [appState, pane] in
-            await appState.createTaskList(title: title, in: pane)
+            await appState.createTaskList(title: title, in: pane, accountID: accountID)
         }
     }
 
@@ -833,6 +834,7 @@ final class TaskListAppKitViewController: NSViewController {
         }
         let selectedListID = pane.selectedListId
         headerView.isSideBySideEnabled = appState.sideBySideListsEnabled
+        headerView.hasSeveralAccounts = appState.hasSeveralAccounts
         #if DEBUG
         headerView.isForcingOffline = appState.forcesOffline
         #endif
@@ -847,8 +849,9 @@ final class TaskListAppKitViewController: NSViewController {
             isRenamingList: renamingListID != nil,
             canRenameList: selectedListID.map(appState.canManageTaskList) ?? false,
             canDeleteList: selectedListID.map(appState.canDeleteTaskList) ?? false,
-            isDefaultList: selectedListID != nil && selectedListID == appState.defaultTaskListID,
-            pendingListIDs: Set(appState.taskLists.map(\.id).filter { appState.isPending(listID: $0) })
+            isDefaultList: selectedListID.map(appState.isDefaultTaskList) ?? false,
+            pendingListIDs: Set(appState.taskLists.map(\.id).filter { appState.isPending(listID: $0) }),
+            accounts: appState.accounts
         )
         quickAddView.render(listTitle: listTitle)
         searchBarView.render(
@@ -895,6 +898,7 @@ final class TaskListAppKitViewController: NSViewController {
             _ = appState.savedTasksDate
             _ = appState.savedOnlyListIDs
             _ = appState.taskLists
+            _ = appState.accounts
             _ = pane.selectedListId
             _ = pane.tasks
             _ = pane.collapsedTaskIDs

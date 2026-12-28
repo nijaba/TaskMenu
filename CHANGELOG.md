@@ -3,12 +3,14 @@
 ## TODO
 
 - Global keyboard shortcut (Cmd+Shift+T)
-- Multiple Google accounts
 
 ## Unreleased
 
+### Added
+- **Several Google accounts** — add accounts in Settings > Account and see all their lists in one picker, grouped by account, or side by side. New lists go to the account you choose, and the menu bar count and reminders cover every account. Change the order, choose the default account, which is the one the widget shows, or remove one account and keep the others. If one account has to sign in again, only its lists are hidden. Changes made offline are kept for each account. Tasks can't be moved between accounts, because Google doesn't allow it.
+
 ### Changed
-- Sign-ins are now stored per account, in preparation for several Google accounts. Nothing changes on screen, and you stay signed in.
+- Sign-ins are now stored per account. You stay signed in.
 
 ## v1.9.0 (2026-12-28)
 

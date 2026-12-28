@@ -145,7 +145,7 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
         let newCollapsedTaskIDs = isSearching ? [] : pane.collapsedTaskIDs
         self.expandedCompletedSubtaskParentIDs = expandedCompletedSubtaskParentIDs
         self.addingSubtaskParentID = addingSubtaskParentID
-        moveDestinationLists = appState.taskLists.filter { $0.id != pane.selectedListId }
+        moveDestinationLists = appState.moveDestinationLists(in: pane)
         notesPreviewMaxLines = appState.notesPreviewEnabled ? 1 : 0
         formatsMarkdownPreviews = appState.markdownNotesEnabled
 
