@@ -579,7 +579,6 @@ private final class TestingWindowAccountProvider: GoogleAccountProviding {
     private let apis: [String: TestingWindowTasksAPI]
 
     init(count: Int, isSecondExpired: Bool) {
-        if count == 1 { list.remove("2") }
         apis = [
             "1": TestingWindowTasksAPI(),
             "2": TestingWindowTasksAPI(secondAccountRefusingSignIn: isSecondExpired),
@@ -587,6 +586,7 @@ private final class TestingWindowAccountProvider: GoogleAccountProviding {
                 (TaskList(id: "home-list", title: "Home", selfLink: nil, updated: nil), ["Water the plants"])
             ])
         ]
+        if count == 1 { list.remove("2") }
     }
 
     func accountList() throws -> GoogleAccountList { list }
