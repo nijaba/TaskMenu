@@ -1132,10 +1132,11 @@ final class AppState {
         listAccounts()
         googleAccountProfile = shownAccountProfile
         hideTaskLists(ofAccount: accountID)
-        let name = session.email ?? "A Google account"
+        // What to do comes first: the narrow window cuts the end off.
+        let name = session.email ?? "a Google account"
         errorMessage = isPermissionMissing
-            ? "\(name) didn’t allow access to Google Tasks. Sign in again in Settings > Account."
-            : "\(name) needs to sign in again. Open Settings > Account."
+            ? "Allow Google Tasks in Settings: \(name)"
+            : "Sign in again in Settings: \(name)"
         finishSignOutIfNothingWaits()
     }
 

@@ -85,13 +85,13 @@ enum TaskMenuApp {
     }
 
     /// `--testing-window --accounts <n>`: how many fake accounts are signed in
-    /// (1 or 2).
-    static func testingAccountCount(arguments: [String]) -> Int {
+    /// (1 or 2). Nil without the flag: one account, and no way to add another.
+    static func testingAccountCount(arguments: [String]) -> Int? {
         guard let flagIndex = arguments.firstIndex(of: "--accounts"),
               arguments.indices.contains(flagIndex + 1),
               let count = Int(arguments[flagIndex + 1])
         else {
-            return 1
+            return nil
         }
 
         return min(max(count, 1), 2)
@@ -200,12 +200,12 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
         let widgetSnapshotDirectory = FileManager.default.temporaryDirectory
             .appendingPathComponent("TaskMenu.TestingWindow.WidgetSnapshot.\(UUID().uuidString)")
         let legacyKeychain = InMemoryKeychainService()
-        let hasTwoAccounts = !isCapture && !isOffline && !isOfflineQueue && !hasOtherAccountEdits
+        let canHaveAccounts = !isCapture && !isOffline && !isOfflineQueue && !hasOtherAccountEdits
             && !arguments.contains("--signed-out") && !arguments.contains("--demo")
-            && TaskMenuApp.testingAccountCount(arguments: arguments) == 2
-        let accountProvider = hasTwoAccounts
-            ? TestingWindowAccountProvider(isSecondExpired: arguments.contains("--expired-account"))
-            : nil
+        let accountCount = canHaveAccounts ? TaskMenuApp.testingAccountCount(arguments: arguments) : nil
+        let accountProvider = accountCount.map {
+            TestingWindowAccountProvider(count: $0, isSecondExpired: arguments.contains("--expired-account"))
+        }
         let state = AppState(
             authService: GoogleAuthService(
                 keychain: InMemoryKeychainService(),
@@ -565,7 +565,7 @@ private final class InMemoryKeychainService: KeychainServiceProtocol, @unchecked
     }
 }
 
-/// The accounts of `--testing-window --accounts 2`, in memory. Signing in adds
+/// The accounts of `--testing-window --accounts <n>`, in memory. Signing in adds
 /// a third account, or signs in again to the one asked for, without Google.
 @MainActor
 private final class TestingWindowAccountProvider: GoogleAccountProviding {
@@ -578,7 +578,8 @@ private final class TestingWindowAccountProvider: GoogleAccountProviding {
     )
     private let apis: [String: TestingWindowTasksAPI]
 
-    init(isSecondExpired: Bool) {
+    init(count: Int, isSecondExpired: Bool) {
+        if count == 1 { list.remove("2") }
         apis = [
             "1": TestingWindowTasksAPI(),
             "2": TestingWindowTasksAPI(secondAccountRefusingSignIn: isSecondExpired),

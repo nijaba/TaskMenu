@@ -56,6 +56,13 @@ final class SettingsAccountsTests: SeveralAccountsTestCase {
         XCTAssertEqual(rowTitles(in: content), ["first@example.com", "Add another Google account"])
     }
 
+    func testOneAccountOffersToAddAnother() async throws {
+        try provider.removeAccount("222")
+        let content = try openAccountPane(await makeLoadedState())
+
+        XCTAssertEqual(rowTitles(in: content), ["first@example.com", "Add another Google account"])
+    }
+
     func testAnExpiredAccountOffersToSignInAgain() async throws {
         let state = await makeLoadedState()
         await expireSecondAccount(state)
