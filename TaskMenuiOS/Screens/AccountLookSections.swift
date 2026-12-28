@@ -4,11 +4,11 @@ import SwiftUI
 /// choices as in the Mac app's Settings.
 struct AccountLookSections: View {
     let state: AppState
-    let account: GoogleAccount
+    let account: AccountSummary
     @State private var name: String
     @FocusState private var isNaming: Bool
 
-    init(state: AppState, account: GoogleAccount) {
+    init(state: AppState, account: AccountSummary) {
         self.state = state
         self.account = account
         _name = State(initialValue: account.shortName ?? "")

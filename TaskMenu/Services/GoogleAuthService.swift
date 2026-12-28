@@ -42,22 +42,6 @@ enum GoogleAuthError: LocalizedError, Sendable {
     }
 }
 
-struct GoogleAccountProfile: Codable, Equatable, Sendable {
-    var email: String?
-    /// Google's stable account ID (OpenID `sub`). Profiles saved before
-    /// multiple accounts have none.
-    var sub: String? = nil
-
-    var displayEmail: String? {
-        return trimmedNonEmpty(email)
-    }
-
-    private func trimmedNonEmpty(_ value: String?) -> String? {
-        let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed?.isEmpty == false ? trimmed : nil
-    }
-}
-
 enum OAuthCallbackParser {
     static func authorizationCode(
         from callbackURL: URL,
@@ -372,7 +356,11 @@ final class GoogleAuthService: Sendable {
         if includingPendingSignIn {
             try? accounts.clear(.pending)
         }
-        try? legacyKeychain?.deleteAll()
+        // By name, not `deleteAll()`: in unsigned builds this is the location
+        // the other accounts are in too.
+        if let legacyKeychain {
+            try? GoogleAccountStore(keychain: legacyKeychain).clearCredentials(in: .first)
+        }
         credentialLocation = .pending
         nextAccountIDLookup = nil
     }
@@ -663,7 +651,9 @@ final class GoogleAuthService: Sendable {
     private func loadAccountProfile() {
         do {
             guard let data = try keychain.read(key: credentialKey(Constants.Keychain.accountProfileKey)) else {
-                accountProfile = nil
+                accountProfile = accountID.flatMap { id in
+                    accounts.email(of: id).map { GoogleAccountProfile(email: $0, sub: id) }
+                }
                 return
             }
             accountProfile = try JSONDecoder().decode(GoogleAccountProfile.self, from: data)

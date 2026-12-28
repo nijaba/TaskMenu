@@ -153,7 +153,7 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
         isSortReversed: Bool = false,
         isLoading: Bool,
         isComposingNewList: Bool = false,
-        accounts: [GoogleAccount] = [],
+        accounts: [AccountSummary] = [],
         pendingListIDs: Set<String> = [],
         viewSort: SavedViewSort? = nil,
         viewShowsCompleted: Bool = true,
@@ -161,7 +161,7 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
         savedViews: [SavedView] = [],
         selectedViewID: UUID? = nil,
         offersSavedViews: Bool = false,
-        paneAccount: GoogleAccount? = nil,
+        paneAccount: AccountSummary? = nil,
         isRenamingList: Bool = false,
         canRenameList: Bool = true,
         canDeleteList: Bool = false,
@@ -457,7 +457,7 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
     /// with one account, lists grouped under each account's email with two
     /// or more.
     /// The account of the shown list, with two or more accounts.
-    private var paneAccount: GoogleAccount?
+    private var paneAccount: AccountSummary?
     /// Before the list name: the account's color, with two or more accounts.
     private let accountBadgeView = NSImageView()
     static let accountBadgeIdentifier = NSUserInterfaceItemIdentifier("paneAccountBadge")
@@ -479,7 +479,7 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
 
     private func rebuildListMenu(
         taskLists: [TaskList],
-        accounts: [GoogleAccount],
+        accounts: [AccountSummary],
         selectedListID: String?,
         pendingListIDs: Set<String>,
         savedViews: [SavedView]?,

@@ -391,7 +391,7 @@ final class SavedViewTests: XCTestCase {
         let saved = view([whole(D.accountA)])
         let entries = TaskListPicker.entries(
             taskLists: [list("a1", "Inbox", D.accountA)],
-            accounts: [GoogleAccount(id: D.accountA, email: D.emailA, isDefault: true, needsSignIn: false)],
+            accounts: [AccountSummary(id: D.accountA, email: D.emailA, isDefault: true, needsSignIn: false)],
             savedViews: [saved]
         )
 

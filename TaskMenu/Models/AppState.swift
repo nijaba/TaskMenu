@@ -910,7 +910,7 @@ final class AppState {
 
     /// The account of `task`'s row in a view that mixes accounts; its icon
     /// goes before the checkbox. Nil in a list or a one-account view.
-    func rowAccount(for task: TaskItem, in pane: TaskListPane) -> GoogleAccount? {
+    func rowAccount(for task: TaskItem, in pane: TaskListPane) -> AccountSummary? {
         guard let resolution = viewResolution(in: pane), resolution.spansAccounts,
               let listID = pane.viewListIDByTaskID[task.id],
               let accountID = taskLists.first(where: { $0.id == listID })?.accountID
@@ -1795,13 +1795,13 @@ final class AppState {
 
     /// Every account in the user's order; empty when signed out or in demo
     /// mode.
-    var accounts: [GoogleAccount] {
+    var accounts: [AccountSummary] {
         guard isSignedIn, !isDemoMode else { return [] }
         let defaultID = defaultAccountID ?? accountSessions.first?.accountID
         return accountSessions.map { session in
-            let id = session.accountID ?? GoogleAccount.pendingID
+            let id = session.accountID ?? AccountSummary.pendingID
             let appearance = accountAppearances[id]
-            return GoogleAccount(
+            return AccountSummary(
                 id: id,
                 email: session.email,
                 isDefault: id == defaultID,
@@ -1971,7 +1971,7 @@ final class AppState {
 
     /// The account a pane's list belongs to, when there are two or more;
     /// its header then shows the account.
-    func paneAccount(_ pane: TaskListPane) -> GoogleAccount? {
+    func paneAccount(_ pane: TaskListPane) -> AccountSummary? {
         guard isMultiAccount else { return nil }
         let accountID: String?
         if pane.selectedViewID != nil {
@@ -6576,14 +6576,14 @@ extension AppState: SettingsSyncHost {
     }
 
     var settingsSyncAccountIDs: [String] {
-        let usable = accounts.filter { $0.id != GoogleAccount.pendingID && !$0.needsSignIn }
+        let usable = accounts.filter { $0.id != AccountSummary.pendingID && !$0.needsSignIn }
         return (usable.filter(\.isDefault) + usable.filter { !$0.isDefault }).map(\.id)
     }
 
     /// The accounts that can hold the settings list. The one that already
     /// has it comes first, else the default account.
-    var settingsSyncAccounts: [GoogleAccount] {
-        let usable = accounts.filter { $0.id != GoogleAccount.pendingID && !$0.needsSignIn }
+    var settingsSyncAccounts: [AccountSummary] {
+        let usable = accounts.filter { $0.id != AccountSummary.pendingID && !$0.needsSignIn }
         let preferred = usable.first { settingsSync.foundLists[$0.id]?.isEmpty == false } ?? usable.first { $0.isDefault }
         return (preferred.map { [$0] } ?? []) + usable.filter { $0.id != preferred?.id }
     }

@@ -358,7 +358,7 @@ private final class AccountSettingsViewController: SettingsPaneViewController {
     private let accountsStack = NSStackView()
     /// What `accountsStack` was last built from. It is rebuilt only when this
     /// changes, so an unrelated change never takes the keyboard from a name.
-    private var shownAccounts: [GoogleAccount] = []
+    private var shownAccounts: [AccountSummary] = []
     private var shownIsAdding = false
 
     override func makeSections() -> [NSView] {
@@ -442,7 +442,7 @@ private final class AccountSettingsViewController: SettingsPaneViewController {
     }
 
     /// Several accounts: one row each, in the user's order.
-    private func showAccounts(_ accounts: [GoogleAccount]) {
+    private func showAccounts(_ accounts: [AccountSummary]) {
         let isAdding = appState.isAddingAccount
         guard accounts != shownAccounts || isAdding != shownIsAdding else { return }
         shownAccounts = accounts
@@ -467,7 +467,7 @@ private final class AccountSettingsViewController: SettingsPaneViewController {
 
     /// One account among several: its email, whether it is the default or
     /// needs to sign in again, its look, and its actions.
-    private func accountRow(_ account: GoogleAccount, accountCount: Int) -> NSView {
+    private func accountRow(_ account: AccountSummary, accountCount: Int) -> NSView {
         let handle = NSImageView(image: TaskMenuAppKit.symbol("line.3.horizontal", pointSize: 11) ?? NSImage())
         handle.contentTintColor = .tertiaryLabelColor
         handle.setAccessibilityElement(false)
@@ -517,7 +517,7 @@ private final class AccountSettingsViewController: SettingsPaneViewController {
         return row
     }
 
-    private func actionsMenu(for account: GoogleAccount, accountCount: Int) -> NSView {
+    private func actionsMenu(for account: AccountSummary, accountCount: Int) -> NSView {
         let index = appState.accounts.firstIndex(of: account) ?? 0
         var actions: [SettingsActionsMenuButton.Action?] = []
         if account.needsSignIn {
@@ -545,7 +545,7 @@ private final class AccountSettingsViewController: SettingsPaneViewController {
     }
 
     /// The account's color, shown wherever two or more accounts meet.
-    private func colorWell(for account: GoogleAccount) -> NSView {
+    private func colorWell(for account: AccountSummary) -> NSView {
         let well = NSColorWell(style: .minimal)
         well.translatesAutoresizingMaskIntoConstraints = false
         well.color = account.colorHex.flatMap { NSColor(accountHex: $0) } ?? .systemBlue
@@ -562,7 +562,7 @@ private final class AccountSettingsViewController: SettingsPaneViewController {
     }
 
     /// Up to 12 characters shown instead of the email, e.g. "Work".
-    private func shortNameField(for account: GoogleAccount) -> NSView {
+    private func shortNameField(for account: AccountSummary) -> NSView {
         let field = NSTextField(string: account.shortName ?? "")
         field.placeholderString = "Short name"
         field.controlSize = .small
@@ -590,7 +590,7 @@ private final class AccountSettingsViewController: SettingsPaneViewController {
         appState.setAccountShortName(sender.stringValue, for: accountID)
     }
 
-    private func confirmRemove(_ account: GoogleAccount) {
+    private func confirmRemove(_ account: AccountSummary) {
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = "Remove \(account.email ?? "this Google account")?"

@@ -1,7 +1,7 @@
 import Foundation
 
 /// One Google account as the UI shows it.
-struct GoogleAccount: Equatable, Sendable, Identifiable {
+struct AccountSummary: Equatable, Sendable, Identifiable {
     /// The stable Google account ID, or `pendingID` for a sign-in whose ID
     /// is not known yet.
     let id: String

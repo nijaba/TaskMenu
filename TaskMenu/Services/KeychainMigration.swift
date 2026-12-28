@@ -111,7 +111,7 @@ struct KeychainMigration: KeychainMigrationCoordinating {
         // under per-account keys (`AccountKeychainMigration`). A legacy item
         // can then only be stale: copying it to the unqualified shared key
         // would make it look like a newer sign-in, so just remove it.
-        if Self.read(sharedKeychain, key: GoogleAccountKeychain.indexKey) != nil {
+        if GoogleAccountKeychain(keychain: sharedKeychain).readIndex() != nil {
             if Self.read(legacyKeychain, key: key) != nil {
                 try? legacyKeychain.delete(key: key)
             }

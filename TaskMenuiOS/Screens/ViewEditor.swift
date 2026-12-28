@@ -114,7 +114,7 @@ struct ViewEditor: View {
 /// One list or account to tick.
 private struct CheckRow: View {
     let title: String
-    var account: GoogleAccount?
+    var account: AccountSummary?
     let check: SavedViewDraft.Check
     let toggle: () -> Void
 

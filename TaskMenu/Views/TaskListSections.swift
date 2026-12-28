@@ -96,7 +96,7 @@ struct TaskListTaskEntry {
     var listTag: String? = nil
     /// In a view that mixes accounts: the row's account, whose icon goes
     /// before the checkbox.
-    var account: GoogleAccount? = nil
+    var account: AccountSummary? = nil
 }
 
 /// Pure read helpers over one pane's tasks and filter (the primary pane when

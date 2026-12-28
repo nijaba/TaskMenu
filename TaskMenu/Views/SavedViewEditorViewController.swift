@@ -9,7 +9,7 @@ final class SavedViewEditorViewController: NSViewController {
     private let editingID: UUID?
     private var draft: SavedViewDraft
     private let accountEmails: [String?: String]
-    private let accounts: [GoogleAccount]
+    private let accounts: [AccountSummary]
     private var defaultListLabel: NSView?
     private let onSave: (SavedView) -> Void
     private let onCancel: () -> Void
@@ -27,7 +27,7 @@ final class SavedViewEditorViewController: NSViewController {
     init(
         view: SavedView?,
         taskLists: [TaskList],
-        accounts: [GoogleAccount],
+        accounts: [AccountSummary],
         isShared: Bool = false,
         onSave: @escaping (SavedView) -> Void,
         onCancel: @escaping () -> Void

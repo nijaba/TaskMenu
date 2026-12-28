@@ -95,6 +95,7 @@ targets:
         excludes: ["README.md"]
       - path: TaskMenu/WidgetSupport
         excludes: ["README.md"]
+      - path: TaskMenu/Models/GoogleAccountList.swift
       - path: TaskMenu/Models/TaskItem.swift
       - path: TaskMenu/Models/TaskList.swift
       - path: TaskMenu/Models/TaskSortOrder.swift
@@ -102,6 +103,7 @@ targets:
       - path: TaskMenu/Models/SavedView.swift
       - path: TaskMenu/Utilities/DateFormatting.swift
       - path: TaskMenu/Utilities/SharedConstants.swift
+      - path: TaskMenu/Services/GoogleAccountStore.swift
       - path: TaskMenu/Services/KeychainService.swift
       - path: TaskMenu/Services/GoogleAccountKeychain.swift
       - path: TaskMenu/Services/TasksAPIProtocol.swift
@@ -190,6 +192,8 @@ targets:
       - path: TaskMenu/Services/DueDateNotificationService.swift
       - path: TaskMenu/Services/GlobalShortcutServices.swift
       - path: TaskMenu/Services/GoogleAccountKeychain.swift
+      - path: TaskMenu/Models/GoogleAccountList.swift
+      - path: TaskMenu/Services/GoogleAccountStore.swift
       - path: TaskMenu/Services/GoogleAuthService.swift
       - path: TaskMenu/Services/GoogleTasksAPI.swift
       - path: TaskMenu/Services/GoogleTokenRefresher.swift
@@ -292,6 +296,8 @@ targets:
       - path: TaskMenu/Utilities/SharedConstants.swift
       - path: TaskMenu/Services/KeychainService.swift
       - path: TaskMenu/Services/GoogleAccountKeychain.swift
+      - path: TaskMenu/Models/GoogleAccountList.swift
+      - path: TaskMenu/Services/GoogleAccountStore.swift
       - path: TaskMenu/Services/TasksAPIProtocol.swift
       - path: TaskMenu/Services/GoogleTasksAPI.swift
       - path: TaskMenu/Services/AccessTokenProviding.swift
@@ -356,6 +362,8 @@ targets:
       - path: TaskMenuTests/DemoModeTests.swift
       - path: TaskMenuTests/DueDateNotificationServiceTests.swift
       - path: TaskMenuTests/GoogleAccountKeychainTests.swift
+      - path: TaskMenuTests/GoogleAccountListUpgradeTests.swift
+      - path: TaskMenuTests/GoogleAccountStoreTests.swift
       - path: TaskMenuTests/GoogleAuthServiceAccountTests.swift
       - path: TaskMenuTests/GoogleAuthServiceTests.swift
       - path: TaskMenuTests/GoogleTasksAPIBehaviorTests.swift

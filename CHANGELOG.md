@@ -95,6 +95,7 @@
 
 ### Changed
 - **Brought in crazytan's 1.9.0**, listed below. Where both had the same feature, this version now uses crazytan's.
+- **The list of your Google accounts is also saved in the form crazytan's version will use**, so either one can read it. You stay signed in to every account.
 - **Settings has tabs**: General, Tasks, Sync, Account and About. Settings sync, export and import are under Sync, several accounts under Account, and the window shortcut under General. Two lists side by side is turned on and off with the button beside Refresh.
 - **Rename List… and Delete List…** are in the list picker instead of the "…" menu.
 - **Delete Task** is a trash button beside Done, and every question shows on a card in the panel or window it was asked from.

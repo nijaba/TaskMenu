@@ -439,7 +439,7 @@ enum AccountListGroups {
     }
 
     /// Groups in the order the lists come, each account once.
-    static func groups(_ lists: [TaskList], accounts: [GoogleAccount]) -> [Group] {
+    static func groups(_ lists: [TaskList], accounts: [AccountSummary]) -> [Group] {
         var order: [String?] = []
         for list in lists where !order.contains(list.accountID) {
             order.append(list.accountID)
@@ -458,7 +458,7 @@ enum AccountListGroups {
     }
 
     /// "My Tasks · Work" when `lists` span accounts, else the list's title.
-    static func title(of list: TaskList, among lists: [TaskList], accounts: [GoogleAccount]) -> String {
+    static func title(of list: TaskList, among lists: [TaskList], accounts: [AccountSummary]) -> String {
         guard Set(lists.map(\.accountID)).count > 1,
               let account = accounts.first(where: { $0.id == list.accountID })
         else { return list.title }

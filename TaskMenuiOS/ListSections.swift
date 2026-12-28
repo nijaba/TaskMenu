@@ -14,7 +14,7 @@ struct ListSection: Identifiable, Equatable {
 enum ListSections {
     /// Lists grouped under their account, in the accounts' order. An account
     /// that has to sign in again stays, with no lists, so it can offer that.
-    static func make(taskLists: [TaskList], accounts: [GoogleAccount]) -> [ListSection] {
+    static func make(taskLists: [TaskList], accounts: [AccountSummary]) -> [ListSection] {
         guard accounts.count > 1 else {
             // A lone account's lists may have been fetched before Google said
             // which account it is, so they are not matched by ID.
@@ -33,7 +33,7 @@ enum ListSections {
                 colorHex: account.colorHex,
                 iconName: AccountIcon.resolved(account.iconName),
                 needsSignIn: account.needsSignIn,
-                lists: taskLists.filter { ($0.accountID ?? GoogleAccount.pendingID) == account.id }
+                lists: taskLists.filter { ($0.accountID ?? AccountSummary.pendingID) == account.id }
             )
         }
     }

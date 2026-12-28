@@ -191,7 +191,7 @@ private struct WidthLimit: Layout {
 
 /// An account's icon in its color.
 struct AccountIconImage: View {
-    let account: GoogleAccount
+    let account: AccountSummary
 
     var body: some View {
         Image(systemName: AccountIcon.resolved(account.iconName))

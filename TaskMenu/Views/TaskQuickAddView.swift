@@ -81,11 +81,11 @@ final class TaskQuickAddView: NSView, NSTextViewDelegate {
         updatePlaceholder()
     }
 
-    private var accounts: [GoogleAccount] = []
+    private var accounts: [AccountSummary] = []
 
     /// `accounts` groups the list menu under account headers when the lists
     /// span two or more of them.
-    func render(listTitle: String, targetLists: [TaskList] = [], accounts: [GoogleAccount] = []) {
+    func render(listTitle: String, targetLists: [TaskList] = [], accounts: [AccountSummary] = []) {
         defaultTitle = listTitle
         self.targetLists = targetLists
         self.accounts = accounts

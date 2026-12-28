@@ -12,8 +12,8 @@ final class TaskListPickerTests: XCTestCase {
         return list
     }
 
-    private func account(_ id: String, _ email: String, needsSignIn: Bool = false) -> GoogleAccount {
-        GoogleAccount(id: id, email: email, isDefault: false, needsSignIn: needsSignIn)
+    private func account(_ id: String, _ email: String, needsSignIn: Bool = false) -> AccountSummary {
+        AccountSummary(id: id, email: email, isDefault: false, needsSignIn: needsSignIn)
     }
 
     func testOneAccountKeepsTodaysMenu() {
