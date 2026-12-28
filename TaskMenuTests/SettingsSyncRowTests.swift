@@ -29,6 +29,7 @@ final class SettingsSyncRowTests: XCTestCase {
         defer { controller.window?.close() }
         let content = try XCTUnwrap(controller.window?.contentViewController)
         content.loadViewIfNeeded()
+        controller.select(.sync)
         XCTAssertFalse(texts(in: content.view).contains { $0.hasPrefix("Last synced") })
 
         try flip(.on, in: content.view)
@@ -109,6 +110,7 @@ final class SettingsSyncRowTests: XCTestCase {
         }
         let content = try XCTUnwrap(settings.window?.contentViewController)
         content.loadViewIfNeeded()
+        settings.select(.sync)
 
         appState.settingsSync.turnOn(accountID: "100")
         await appState.settingsSync.sync()

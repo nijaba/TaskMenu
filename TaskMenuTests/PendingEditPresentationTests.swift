@@ -146,6 +146,13 @@ final class PendingEditPresentationTests: XCTestCase {
         XCTAssertEqual(line(justSynced: true, compact: true)?.text, "Synced")
     }
 
+    func testAWaitingSignOutAlwaysShowsALine() {
+        XCTAssertEqual(
+            line(signingOut: true),
+            .init(kind: .waiting, text: "Signing out after the last change", action: .cancelSignOut)
+        )
+    }
+
     // MARK: Conflict alerts
 
     func testChangedElsewhereOffersKeepMineAndShowsGooglesVersion() {
@@ -165,6 +172,36 @@ final class PendingEditPresentationTests: XCTestCase {
         XCTAssertEqual(alert.keepMineTitle, "Keep Mine")
         XCTAssertEqual(alert.keepGooglesTitle, "Keep Google's")
         XCTAssertEqual(alert.laterTitle, "Later")
+    }
+
+    /// With the same title, the question would not show what else is there.
+    func testChangedElsewhereNamesTheOtherFieldsChangedThere() {
+        var server = task("Buy milk", completed: true)
+        server.notes = "Two litres"
+        server.due = "2026-12-30T00:00:00.000Z"
+        let conflict = PendingEditConflict(
+            edit: PendingEdit(kind: .update(listID: "l", before: task("Buy milk"), after: task("Buy oat milk"))),
+            serverTask: server,
+            reason: .changedElsewhere
+        )
+
+        XCTAssertEqual(
+            PendingEditPresentation.conflictAlert(for: conflict).informativeText,
+            "Your change: Title: Buy milk → Buy oat milk.\nGoogle Tasks now has: “Buy milk”."
+                + "\nAlso changed there: notes, scheduled date, marked completed."
+        )
+    }
+
+    func testAWidgetCompletionDoesNotClaimTheNotesChanged() {
+        var server = task("Buy soy milk")
+        server.notes = "Two litres"
+        let conflict = PendingEditConflict(
+            edit: PendingEdit(kind: .complete(listID: "l", task: task("Buy milk"))),
+            serverTask: server,
+            reason: .changedElsewhere
+        )
+
+        XCTAssertFalse(PendingEditPresentation.conflictAlert(for: conflict).informativeText.contains("notes"))
     }
 
     func testAnEditOfATaskDeletedElsewhereCanRecreateIt() {
@@ -254,4 +291,26 @@ final class PendingEditPresentationTests: XCTestCase {
         XCTAssertNil(conflictsOnly.syncFirstTitle)
         XCTAssertEqual(conflictsOnly.discardTitle, "Sign Out Anyway")
     }
+
+    func testOtherAccountQuestionSaysWhoseChangesGo() {
+        let alert = PendingEditPresentation.otherAccountAlert(
+            for: OtherAccountEdits(count: 3, ownerEmail: "me@example.com", currentEmail: "work@example.com")
+        )
+        XCTAssertEqual(alert.title, "Delete 3 unsynced changes?")
+        XCTAssertEqual(
+            alert.message,
+            "They were made by me@example.com and haven't reached Google Tasks yet. "
+                + "Signing in as work@example.com deletes them from this Mac. "
+                + "Cancel signs out and keeps them for me@example.com."
+        )
+        XCTAssertEqual(alert.buttons.map(\.title), ["Cancel", "Sign In Anyway"])
+        XCTAssertEqual(alert.buttons.map(\.role), [.cancel, .destructive])
+
+        let unknown = PendingEditPresentation.otherAccountAlert(
+            for: OtherAccountEdits(count: 1, ownerEmail: nil, currentEmail: "work@example.com")
+        )
+        XCTAssertEqual(unknown.title, "Delete 1 unsynced change?")
+        XCTAssertTrue(unknown.message.hasPrefix("It was made by another account and hasn't reached"))
+    }
+
 }

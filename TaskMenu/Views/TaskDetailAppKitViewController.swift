@@ -10,7 +10,7 @@ private enum TaskDetailViewMetrics {
     /// Just taller than its controls, so three rows fit beside a tall title.
     static let metaRowHeight: CGFloat = 28
     static let subtaskRowHeight: CGFloat = 32
-    static let maxVisibleSubtaskRows: CGFloat = 5
+    static let maxVisibleSubtaskRows: CGFloat = 6
     /// Rows the subtask list keeps when the editor runs short of height (a
     /// wrapped title, the demo banner or error strip): it scrolls instead.
     static let minVisibleSubtaskRows: CGFloat = 2
@@ -18,8 +18,8 @@ private enum TaskDetailViewMetrics {
         subtaskRowHeight * maxVisibleSubtaskRows
     }
     /// The subtask list's wanted height gives way below this, under the
-    /// buttons' compression resistance (750), so a tall title takes its
-    /// rows rather than squashing Delete Task out of the popover.
+    /// controls' compression resistance (750), so a tall title takes its
+    /// rows rather than pushing the editor out of the popover.
     static let subtaskPreferredHeightPriority = NSLayoutConstraint.Priority(rawValue: 740)
     static var contentWidth: CGFloat {
         TaskMenuMetrics.popoverWidth - horizontalInset * 2
@@ -75,7 +75,6 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
     /// Whether the header shows every format button rather than B, I,
     /// checklist and "Aa" (#42). Follows the header's width.
     private(set) var showsAllFormatButtons = false
-    private weak var doneButton: NSButton?
     private var backButtonTitle = ""
     private var defaultLinkTextAttributes: [NSAttributedString.Key: Any] = [:]
     private let notesPlaceholderLabel = TaskMenuAppKit.label(
@@ -88,13 +87,17 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
     let deadlineField: TaskDetailDateField
     /// The deadline the editor opened with; see `changesDeadline`.
     private var originalDeadline: Date?
+    /// The task as the fields were filled from it, or last saved while the
+    /// editor stayed open. `task` follows later refreshes and the fields
+    /// don't, so what the user changed is judged against this.
+    private var openedTask: TaskItem
     /// Internal so tests can inspect the list picker's items and state.
     let listPopup = NSPopUpButton(frame: .zero, pullsDown: false)
     /// Internal so tests can measure the editor's layout.
     let subtaskScrollView = NSScrollView()
     private let subtaskDocumentView = TaskDetailFlippedDocumentView()
     let subtaskListStack = NSStackView()
-    /// The wanted height (up to five rows); filling, the five-row box.
+    /// The wanted height (up to six rows); filling, the six-row box.
     private var subtaskScrollHeightConstraint: NSLayoutConstraint?
     private var subtaskPreferredHeightConstraint: NSLayoutConstraint?
     private var subtaskMaximumHeightConstraint: NSLayoutConstraint?
@@ -111,6 +114,9 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
     private var calendarOverlay: TaskCalendarOverlay?
     var calendarPicker: NSDatePicker? { calendarOverlay?.picker }
     private(set) weak var backButton: NSButton?
+    /// Internal so tests can press it and check where it sits.
+    private(set) weak var deleteButton: NSButton?
+    private(set) weak var doneButton: NSButton?
     /// The notes box's wanted height; View mode fits it to the notes.
     private(set) var notesHeightConstraint: NSLayoutConstraint?
     private let appStateObserver = TaskMenuAppStateObserver()
@@ -171,34 +177,26 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
     /// title, notes, due day and deadline are unchanged.
     func saveIfEdited() {
         guard isViewLoaded else { return }
-        let original = task
         let edited = editedTaskFromFields()
-        task = original
-        let dueDay: (TaskItem) -> String? = { item in
-            item.dueDate.map { DateFormatting.formatGoogleTaskDueDate($0) }
-        }
-        guard edited.title != original.title
-            || edited.notes != original.notes
-            || dueDay(edited) != dueDay(original)
-            || changesDeadline
-        else {
-            return
-        }
-        // The editor may stay open: the same deadline is not sent again.
         let changesDeadline = changesDeadline
+        guard changesDeadline || !PendingEditQueue.hasSameFields(edited, openedTask) else { return }
+        // The editor may stay open: the same change is not sent again.
+        let opened = openedTask
         let unsavedFrom = originalDeadline
+        openedTask = edited
         originalDeadline = deadlineField.date
         Task { [appState, pane, openedListID] in
             let outcome = await appState.updateTask(
-                edited, changesDeadline: changesDeadline, in: pane, openedInListID: openedListID
+                edited, openedAs: opened, changesDeadline: changesDeadline, in: pane, openedInListID: openedListID
             )
             guard outcome == .deadlineRefused else { return }
             self.originalDeadline = unsavedFrom
+            self.openedTask.deadline = opened.deadline
             // Nothing is left to come back to: save the rest of the edit
             // without the deadline. The error strip says why it is missing.
             var rest = edited
-            rest.deadline = original.deadline
-            await appState.updateTask(rest, in: pane, openedInListID: openedListID)
+            rest.deadline = opened.deadline
+            await appState.updateTask(rest, openedAs: opened, in: pane, openedInListID: openedListID)
         }
     }
 
@@ -211,6 +209,7 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         pane: TaskListPane? = nil,
         task: TaskItem,
         backTitle: String? = nil,
+        alerts: AlertService? = nil,
         onDismiss: @escaping () -> Void
     ) {
         self.appState = appState
@@ -220,10 +219,13 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         self.dueDateField = TaskDetailDateField(date: task.dueDate, calendarLabel: "Choose a scheduled date")
         self.deadlineField = TaskDetailDateField(date: task.deadlineDate, calendarLabel: "Choose a deadline")
         self.originalDeadline = task.deadlineDate
+        self.openedTask = task
         self.backTitle = backTitle
         self.formatsMarkdown = appState.markdownNotesEnabled
         self.notesSource = task.notes ?? ""
         self.onDismiss = onDismiss
+        self.alerts = alerts ?? appState.alerts
+        linkOpener = .system(alerts: self.alerts)
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -247,7 +249,6 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         }
         let content = content()
         rootStack.addArrangedSubview(content)
-        rootStack.addArrangedSubview(footer())
         stretchArrangedSubviewsIfFilling(of: rootStack, only: [content])
     }
 
@@ -306,20 +307,18 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         onDismiss()
     }
 
-    /// Asks before Delete Task; the default shows a sheet. Replaced in tests.
-    lazy var confirmDeletion: TaskDeleteConfirmation.Ask = { [weak self] tasks, completion in
-        TaskDeleteConfirmation.ask(about: tasks, in: self?.view.window, completion: completion)
-    }
+    /// Opens a link clicked in the notes (or pressed with VoiceOver), asking
+    /// first for an app link. Tests inject one that records instead of opening.
+    var linkOpener: TaskLinkOpener
 
-    /// Opens a link clicked in the notes. Tests replace it to record URLs.
-    var onOpenLink: (URL) -> Void = { url in
-        NSWorkspace.shared.open(url)
-    }
+    /// Draws this editor's questions: the popover's by default, the window's
+    /// own in the resizable window.
+    private let alerts: AlertService
 
     func textDidChange(_ notification: Notification) {
         guard notesMode == .edit else { return }
         notesPlaceholderLabel.isHidden = !notesTextView.string.isEmpty
-        TaskLinkText.applyLinks(to: notesTextView)
+        TaskLinkText.applyLinks(to: notesTextView, appResolver: linkOpener.appResolver)
     }
 
     /// Return in a Markdown list starts the next item (or ends the list on
@@ -341,7 +340,9 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         }
         let url = (link as? URL) ?? (link as? String).flatMap { URL(string: $0) }
         guard let url else { return false }
-        onOpenLink(url)
+        // Handled either way: a cancelled app link must not fall through to
+        // NSTextView's own opening.
+        linkOpener.openAfterCurrentEvent(url)
         return true
     }
 
@@ -377,12 +378,29 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
 
         stack.addArrangedSubview(TaskMenuAppKit.spacer())
 
+        // An icon, because the 320 pt header also holds Back, the View / Edit
+        // switch and Done. It sits right beside Done, so it asks first.
+        let deleteButton = TaskMenuActionButton(
+            symbolName: "trash",
+            pointSize: 13,
+            accessibilityDescription: "Delete Task"
+        ) { [weak self] in
+            self?.askToDeleteTask()
+        }
+        deleteButton.setAccessibilityLabel("Delete Task")
+        deleteButton.contentTintColor = .systemRed
+        NSLayoutConstraint.activate([
+            deleteButton.widthAnchor.constraint(equalToConstant: 24),
+            deleteButton.heightAnchor.constraint(equalToConstant: 22)
+        ])
+        stack.addArrangedSubview(deleteButton)
+        self.deleteButton = deleteButton
+
         let doneButton = NSButton(title: "Done", target: self, action: #selector(saveTask))
         doneButton.bezelStyle = .rounded
         doneButton.controlSize = .small
         stack.addArrangedSubview(doneButton)
         self.doneButton = doneButton
-
         backButtonTitle = backButton.title
 
         guard formatsMarkdown else {
@@ -422,7 +440,8 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         stack.insertArrangedSubview(modeControl, at: 1)
 
         let formatButtons = makeFormatButtons()
-        stack.insertArrangedSubview(formatButtons, at: stack.arrangedSubviews.count - 1)
+        // Before the trash and Done.
+        stack.insertArrangedSubview(formatButtons, at: stack.arrangedSubviews.count - 2)
         self.formatButtons = formatButtons
         notesModeControl = modeControl
         return container
@@ -494,8 +513,9 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         let narrowFormatsWidth = showsAllFormatButtons
             ? formatButtons.fittingSize.width - Self.wideFormatButtonsExtraWidth
             : formatButtons.fittingSize.width
-        // Header insets (10 + 10) and the 8 pt gaps between the groups.
-        let needed = 20 + backWidth + modeControl.fittingSize.width + 8
+        // Header insets (10 + 10), the 24 pt trash, and the 8 pt gaps between
+        // the groups.
+        let needed = 20 + 24 + 8 + backWidth + modeControl.fittingSize.width + 8
             + narrowFormatsWidth + Self.wideFormatButtonsExtraWidth + 8 + doneWidth
         let showsAll = width >= needed
         guard showsAll != showsAllFormatButtons else { return }
@@ -565,7 +585,7 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
             notesTextView.linkTextAttributes = defaultLinkTextAttributes
             notesTextView.textStorage?.setAttributedString(NSAttributedString(string: notesSource, attributes: attributes))
             notesTextView.typingAttributes = attributes
-            TaskLinkText.applyLinks(to: notesTextView)
+            TaskLinkText.applyLinks(to: notesTextView, appResolver: linkOpener.appResolver)
             notesPlaceholderLabel.isHidden = !notesSource.isEmpty
             if focus {
                 view.window?.makeFirstResponder(notesTextView)
@@ -587,7 +607,8 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         notesTextView.textStorage?.setAttributedString(MarkdownNotesRenderer.render(
             notesSource,
             font: .systemFont(ofSize: 13 * textScale),
-            color: .labelColor
+            color: .labelColor,
+            appResolver: linkOpener.appResolver
         ))
         notesPlaceholderLabel.isHidden = !notesSource.isEmpty
         fitNotesHeightToRenderedText()
@@ -731,7 +752,7 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
 
         // Fills the editor when nothing else sets its height. In the popover
         // the pane's height wins, so a wrapped title or a strip above the
-        // list never pushes the footer out of view.
+        // list never pushes the last rows out of view.
         let minimumHeight = container.heightAnchor.constraint(greaterThanOrEqualToConstant: 386)
         minimumHeight.priority = .defaultLow
         minimumHeight.isActive = true
@@ -773,7 +794,7 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         notesTextView.textContainerInset = NSSize(width: 6, height: 5)
         notesTextView.backgroundColor = .textBackgroundColor
         notesTextView.setAccessibilityLabel("Notes")
-        TaskLinkText.applyLinks(to: notesTextView)
+        TaskLinkText.applyLinks(to: notesTextView, appResolver: linkOpener.appResolver)
         if fillsAvailableSpace {
             notesTextView.isVerticallyResizable = true
             notesTextView.isHorizontallyResizable = false
@@ -919,17 +940,16 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
     func moveTask(toList destinationListID: String) {
         closeCalendar()
         let edited = editedTaskFromFields()
-        // Judge "unsaved" against what AppState holds, not the initial copy,
-        // since background refreshes update `task` while the editor is open.
-        let current = pane.tasks.first { $0.id == task.id } ?? task
-        let hasUnsavedEdits = edited.title != current.title
-            || edited.notes != current.notes
-            || edited.due != current.due
-            || changesDeadline
+        let hasUnsavedEdits = !PendingEditQueue.hasSameFields(edited, openedTask)
         isClosing = true
-        Task { [appState, pane, onDismiss, changesDeadline] in
+        Task { [appState, pane, onDismiss, changesDeadline, openedTask] in
             if hasUnsavedEdits {
-                let outcome = await appState.updateTask(edited, changesDeadline: changesDeadline, in: pane)
+                let outcome = await appState.updateTask(
+                    edited,
+                    openedAs: openedTask,
+                    changesDeadline: changesDeadline,
+                    in: pane
+                )
                 if outcome == .deadlineRefused {
                     self.keepEditingAfterRefusedDeadline()
                     return
@@ -982,7 +1002,7 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         }
         // Up to five rows when there is room. The title grows to three lines
         // and the panes can lose a strip's height, so the list may shrink to
-        // two rows and scroll, keeping the footer's Delete Task in view.
+        // two rows and scroll, keeping the editor inside the popover.
         let rowHeight = subtaskRowHeight
         let heightConstraint = subtaskScrollView.heightAnchor.constraint(equalToConstant: rowHeight)
         heightConstraint.priority = TaskDetailViewMetrics.subtaskPreferredHeightPriority
@@ -1211,34 +1231,6 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         return container
     }
 
-    private func footer() -> NSView {
-        let container = TaskDetailFooterView()
-
-        let stack = NSStackView()
-        stack.orientation = .horizontal
-        stack.alignment = .centerY
-        stack.spacing = 8
-        container.addSubview(stack)
-        TaskMenuAppKit.pin(
-            stack,
-            to: container,
-            insets: NSEdgeInsets(top: 8, left: 12, bottom: 8, right: 12)
-        )
-
-        let deleteButton = NSButton(title: "Delete Task", target: self, action: #selector(deleteTask))
-        deleteButton.bezelStyle = .rounded
-        deleteButton.controlSize = .small
-        deleteButton.hasDestructiveAction = true
-        // Bordered buttons ignore contentTintColor for titles; color it directly.
-        deleteButton.attributedTitle = NSAttributedString(
-            string: "Delete Task",
-            attributes: [.foregroundColor: NSColor.systemRed]
-        )
-        stack.addArrangedSubview(deleteButton)
-        stack.addArrangedSubview(TaskMenuAppKit.spacer())
-        return container
-    }
-
     private func observeAppState() {
         appStateObserver.observe { [appState, pane, task] in
             _ = pane.tasks
@@ -1315,14 +1307,22 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         }
     }
 
-    /// Reads the title, notes, and date fields into `task` and returns
-    /// the task as "Done" would save it. Shared by save and move so the two
+    /// The task as "Done" would save it: as it was opened, with the title,
+    /// notes, and dates in the fields. Shared by save and move so the two
     /// cannot drift.
     private func editedTaskFromFields() -> TaskItem {
-        task.title = TaskDetailEditing.effectiveTitle(fieldText: titleField.stringValue, existingTitle: task.title)
+        var edited = openedTask
+        edited.title = TaskDetailEditing.effectiveTitle(
+            fieldText: titleField.stringValue,
+            existingTitle: openedTask.title
+        )
         let notes = currentNotesText.trimmingCharacters(in: .whitespacesAndNewlines)
-        task.notes = notes.isEmpty ? nil : notes
-        var edited = TaskDetailDueDateState(date: dueDateField.date).applying(to: task)
+        if notes != (openedTask.notes ?? "").trimmingCharacters(in: .whitespacesAndNewlines) {
+            edited.notes = notes.isEmpty ? nil : notes
+        }
+        if dueDateField.date != openedTask.dueDate {
+            edited = TaskDetailDueDateState(date: dueDateField.date).applying(to: edited)
+        }
         if changesDeadline {
             edited.deadlineDate = deadlineField.date
         }
@@ -1358,8 +1358,13 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         guard !isClosing else { return }
         let updatedTask = editedTaskFromFields()
         isClosing = true
-        Task { [appState, pane, onDismiss, changesDeadline] in
-            let outcome = await appState.updateTask(updatedTask, changesDeadline: changesDeadline, in: pane)
+        Task { [appState, pane, onDismiss, changesDeadline, openedTask] in
+            let outcome = await appState.updateTask(
+                updatedTask,
+                openedAs: openedTask,
+                changesDeadline: changesDeadline,
+                in: pane
+            )
             if outcome == .deadlineRefused {
                 self.keepEditingAfterRefusedDeadline()
                 return
@@ -1368,22 +1373,33 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         }
     }
 
-    /// Internal so tests can delete without clicking Delete. Asks first;
-    /// after Cancel the editor stays, with what was typed.
-    @objc func deleteTask() {
+    /// The trash button: asks on the popover's question card, because a
+    /// deleted task can't be brought back.
+    private func askToDeleteTask() {
         guard !isClosing else { return }
-        let task = task
-        var named = task
-        if !titleField.stringValue.isEmpty {
-            named.title = titleField.stringValue
+        closeCalendar()
+        let listID = pane.selectedListId
+        let alert = TaskDetailEditing.deleteAlert(
+            title: TaskDetailEditing.effectiveTitle(fieldText: titleField.stringValue, existingTitle: task.title),
+            subtaskCount: appState.subtasks(of: task.id, in: pane).count
+        )
+        alerts.present(alert) { [weak self] button in
+            // A refresh can move the pane to another list meanwhile, where
+            // this task isn't.
+            guard let self, button.role == .destructive, pane.selectedListId == listID else { return }
+            deleteTask()
         }
-        confirmDeletion([named]) { [weak self] confirmed in
-            guard let self, confirmed, !isClosing else { return }
-            isClosing = true
-            Task { [appState, pane, onDismiss] in
-                await appState.deleteTask(task, in: pane)
-                onDismiss()
-            }
+    }
+
+    /// Deletes without asking: Delete was pressed on the card. Internal so
+    /// tests can start a delete directly.
+    func deleteTask() {
+        guard !isClosing else { return }
+        closeCalendar()
+        isClosing = true
+        Task { [appState, pane, task, onDismiss] in
+            await appState.deleteTask(task, in: pane)
+            onDismiss()
         }
     }
 
@@ -1526,7 +1542,7 @@ final class TaskDetailSubtaskRow: NSView {
 
     init(
         task: TaskItem,
-        fixedWidth: Bool,
+        fixedWidth: Bool = true,
         rowHeight: CGFloat = 32,
         textScale: CGFloat = 1,
         onToggle: @escaping () -> Void,
@@ -1694,43 +1710,30 @@ final class TaskDetailGroupBoxView: NSStackView {
     /// appearance changes so light/dark switches don't leave stale colors.
     private func applyBackgroundColors() {
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            layer?.borderColor = NSColor.separatorColor.withAlphaComponent(0.65).cgColor
+            layer?.borderColor = NSColor.separatorColor.cgColor
             layer?.backgroundColor = NSColor.textBackgroundColor.withAlphaComponent(0.42).cgColor
         }
     }
 }
 
-/// Footer strip behind the delete action; reapplies its layer color on
-/// appearance changes so light/dark switches stay correct.
-@MainActor
-final class TaskDetailFooterView: NSView {
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
-        translatesAutoresizingMaskIntoConstraints = false
-        wantsLayer = true
-        applyBackgroundColors()
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        applyBackgroundColors()
-    }
-
-    /// Layer colors are resolved CGColors; reapply them when the effective
-    /// appearance changes so light/dark switches don't leave stale colors.
-    private func applyBackgroundColors() {
-        effectiveAppearance.performAsCurrentDrawingAppearance {
-            layer?.backgroundColor = NSColor.windowBackgroundColor.withAlphaComponent(0.28).cgColor
-        }
-    }
-}
-
 enum TaskDetailEditing {
+    /// The question asked before deleting a task. Google deletes its subtasks
+    /// with it, so it says how many there are, completed ones included.
+    static func deleteAlert(title: String, subtaskCount: Int) -> InAppAlert {
+        let noUndo = "This can't be undone."
+        let subtasks = switch subtaskCount {
+        case 0: ""
+        case 1: "Its subtask will be deleted too. "
+        default: "Its \(subtaskCount) subtasks will be deleted too. "
+        }
+        return InAppAlert(
+            icon: .warning,
+            title: title.isEmpty ? "Delete this task?" : "Delete “\(title)”?",
+            message: subtasks + noUndo,
+            buttons: [.cancel, InAppAlert.Button(title: "Delete", role: .destructive)]
+        )
+    }
+
     /// Returns the title to save: the trimmed field text, or the existing title
     /// when the field trims to empty (matching the quick-add field's no-empty rule).
     static func effectiveTitle(fieldText: String, existingTitle: String) -> String {

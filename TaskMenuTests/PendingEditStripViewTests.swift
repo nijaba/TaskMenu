@@ -170,4 +170,55 @@ final class PendingEditStripViewTests: OfflineEditTestCase {
         await waitUntil { await MainActor.run { self.button("Sign in with Google", in: popover) != nil } }
         XCTAssertNotNil(button("Sign in with Google", in: popover))
     }
+
+    /// Nothing is queued, only a request in flight.
+    func testASignOutWaitingForARequestInFlightCanBeCancelled() async throws {
+        let state = makeState()
+        await state.loadTaskLists()
+        let popover = host(state)
+        await api.pause(beforeWrite: 1)
+        let updating = Task { try await self.rename("t2", to: "Call Sam back", in: state) }
+        await waitUntil { [api] in await api!.isPaused }
+        let signOut = Task { await state.signOutAfterSync(disconnecting: true) }
+        await waitUntil { await MainActor.run { self.button("Cancel Disconnect", in: popover) != nil } }
+
+        try XCTUnwrap(button("Cancel Disconnect", in: popover)).performClick(nil)
+        await api.resume()
+        try await updating.value
+        await signOut.value
+
+        XCTAssertTrue(state.isSignedIn)
+        XCTAssertNil(state.pendingSignOut)
+    }
+
+    // MARK: Another account's edits
+
+    /// The question shows while the popover is open, comes back when it is
+    /// reopened, and Escape keeps the edits.
+    func testTheQuestionAboutAnotherAccountsEditsStaysUntilAnswered() async throws {
+        var queue = PendingEditQueue()
+        queue.enqueue(.delete(listID: "list1", task: Self.task("t2", "Call Sam")))
+        editStore.snapshot = PendingEditSnapshot(accountEmail: "me@example.com", queue: queue, conflicts: [])
+        try? keychain.deleteAll()
+        let state = makeState()
+        let popover = host(state)
+        popover.viewWillAppear()
+        await state.completeSignIn(profile: GoogleAccountProfile(email: "someone.else@example.com"))
+        await waitUntil { await MainActor.run { state.alerts.current != nil } }
+        XCTAssertEqual(state.alerts.current?.title, "Delete 1 unsynced change?")
+
+        popover.viewDidDisappear()
+        XCTAssertNil(state.alerts.current)
+        XCTAssertNotNil(state.otherAccountEdits, "closing the popover is no answer")
+        popover.viewWillAppear()
+        XCTAssertNotNil(state.alerts.current)
+
+        state.alerts.cancel()
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertNil(state.alerts.current)
+        XCTAssertNil(state.otherAccountEdits)
+        XCTAssertFalse(state.isSignedIn)
+        XCTAssertEqual(editStore.snapshot?.queue.count, 1)
+    }
+
 }

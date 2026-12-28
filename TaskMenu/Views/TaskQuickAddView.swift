@@ -343,7 +343,7 @@ final class TaskQuickAddView: NSView, NSTextViewDelegate {
     private func applyBackgroundColors() {
         effectiveAppearance.performAsCurrentDrawingAppearance {
             layer?.backgroundColor = NSColor.windowBackgroundColor.withAlphaComponent(0.28).cgColor
-            container.layer?.borderColor = NSColor.separatorColor.withAlphaComponent(0.7).cgColor
+            container.layer?.borderColor = NSColor.separatorColor.cgColor
             container.layer?.backgroundColor = NSColor.textBackgroundColor.withAlphaComponent(0.62).cgColor
         }
     }

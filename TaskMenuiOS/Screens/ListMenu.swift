@@ -53,14 +53,14 @@ struct ListMenu: View {
             Button("Rename") { Task { await state.renameTaskList(list.id, to: newTitle) } }
         }
         .alert(
-            deletion.map(TaskListManagementPresentation.deleteConfirmationTitle) ?? "",
+            deletion.map { TaskListManagementPresentation.deleteAlert(for: $0).title } ?? "",
             isPresented: Binding { deletion != nil } set: { if !$0 { deletion = nil } },
             presenting: deletion
         ) { summary in
             Button("Cancel", role: .cancel) {}
             Button("Delete", role: .destructive) { Task { await state.deleteTaskList(summary.listID) } }
         } message: { summary in
-            Text(TaskListManagementPresentation.deleteConfirmationDetail(for: summary))
+            Text(TaskListManagementPresentation.deleteAlert(for: summary).message)
         }
     }
 }

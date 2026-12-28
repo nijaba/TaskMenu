@@ -58,7 +58,6 @@ final class AppStateMultiAccountOfflineTests: XCTestCase {
             api: apiA,
             userDefaults: userDefaults,
             dueDateNotificationService: TestDueDateNotificationService(),
-            updateChecker: DisabledUpdateChecker(),
             widgetSnapshotPublisher: NoOpTaskWidgetSnapshotPublisher(),
             taskCacheStore: cacheStore,
             taskCacheSaveDelay: .zero,

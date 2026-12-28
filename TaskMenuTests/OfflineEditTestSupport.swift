@@ -68,6 +68,13 @@ actor ServerTasksAPI: TasksAPIProtocol {
         stampsMoves = stamps
     }
 
+    /// Refuses every deadline, as Google does on a repeating task.
+    func refuseDeadlines() {
+        refusesDeadlines = true
+    }
+
+    private var refusesDeadlines = false
+
     func resume() {
         isPaused = false
         pausedContinuation?.resume()
@@ -98,6 +105,20 @@ actor ServerTasksAPI: TasksAPIProtocol {
         else { return }
         task.isCompleted = true
         tasksByListID[listID]?[index] = Self.copy(task, updated: Self.elsewhereUpdated)
+    }
+
+    /// Changes any field of a task the way another device would.
+    func changeElsewhere(
+        _ taskID: String,
+        in listID: String,
+        updated: String = ServerTasksAPI.elsewhereUpdated,
+        _ change: @Sendable (inout TaskItem) -> Void
+    ) {
+        guard let index = tasksByListID[listID]?.firstIndex(where: { $0.id == taskID }),
+              var task = tasksByListID[listID]?[index]
+        else { return }
+        change(&task)
+        tasksByListID[listID]?[index] = Self.copy(task, updated: updated)
     }
 
     /// Deletes a task the way another device would.
@@ -269,9 +290,14 @@ actor ServerTasksAPI: TasksAPIProtocol {
         try await updateTask(listId: listId, taskId: taskId, task: task, changesDeadline: false)
     }
 
-    /// Like Google, keeps the stored deadline unless one is sent. A sent one
-    /// is part of the logged line: "update t1 Buy milk deadline 2027-1-9".
+    /// Every field but the deadline, unless asked, like `GoogleTasksAPI`. A
+    /// sent deadline is part of the logged line: "update t1 Buy milk deadline
+    /// 2027-1-9".
     func updateTask(listId: String, taskId: String, task: TaskItem, changesDeadline: Bool) async throws -> TaskItem {
+        if changesDeadline, task.deadline != nil, refusesDeadlines {
+            try failIfOffline()
+            throw APIError.serverError(400, "Deadlines are not permitted on recurring tasks")
+        }
         var line = "update \(taskId) \(task.title)" + (task.isCompleted ? " completed" : "")
         if changesDeadline {
             line += task.deadline?.date.map { " deadline \($0.year ?? 0)-\($0.month ?? 0)-\($0.day ?? 0)" }
@@ -437,6 +463,7 @@ class OfflineEditTestCase: XCTestCase {
     }
 
     override func tearDown() async throws {
+        MockURLProtocol.reset()
         try? keychain.deleteAll()
         if let userDefaultsSuiteName {
             userDefaults.removePersistentDomain(forName: userDefaultsSuiteName)
@@ -490,7 +517,6 @@ class OfflineEditTestCase: XCTestCase {
             api: api,
             userDefaults: userDefaults,
             dueDateNotificationService: notifications,
-            updateChecker: DisabledUpdateChecker(),
             widgetSnapshotPublisher: widgetPublisher ?? NoOpTaskWidgetSnapshotPublisher(),
             taskCacheStore: cacheStore,
             taskCacheSaveDelay: .zero,

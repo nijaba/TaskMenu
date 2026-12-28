@@ -11,7 +11,7 @@ struct PendingEdit: Codable, Sendable, Equatable, Identifiable {
         /// may be another temporary id. A non-default status is sent as an
         /// update right after the create.
         case createTask(listID: String, task: TaskItem)
-        /// Field changes (title, notes, due date, completion). `before` is the
+        /// Field changes (title, notes, due date, deadline, completion). `before` is the
         /// task as Google last sent it.
         case update(listID: String, before: TaskItem, after: TaskItem)
         /// A delete; `task` is the task as Google last sent it.
@@ -43,17 +43,35 @@ struct PendingEdit: Codable, Sendable, Equatable, Identifiable {
     /// edits are never merged into this one. Optional so a queue saved
     /// before this existed still loads.
     var sendAttempted: Bool?
+    /// For a create, what Google already had when it was first sent: the ids
+    /// of the list's tasks (or of the lists), plus those this device created
+    /// since. The retry after a lost reply takes only another one for its
+    /// own. Nil when that was not known, or in a queue saved before this
+    /// existed.
+    var knownIDs: [String]?
     /// How often Google answered this edit with a temporary error, and since
     /// when: past a limit it is set aside for review, so it cannot hold up
     /// the edits behind it for good (`PendingEditQueue.noteServerError`).
     var failedTries: Int?
     var failingSince: Date?
 
-    init(id: UUID = UUID(), kind: Kind, accountID: String? = nil, sendAttempted: Bool = false) {
+    /// For a delete, the subtasks the user saw go with the task. Google
+    /// deletes whatever is beneath it by then, so one that is new or changed
+    /// there is asked about. Nil when that was not known.
+    var knownSubtasks: [TaskItem]?
+
+    init(
+        id: UUID = UUID(),
+        kind: Kind,
+        accountID: String? = nil,
+        sendAttempted: Bool = false,
+        knownIDs: [String]? = nil
+    ) {
         self.id = id
         self.kind = kind
         self.accountID = accountID
         self.sendAttempted = sendAttempted ? true : nil
+        self.knownIDs = knownIDs
     }
 }
 
@@ -88,7 +106,8 @@ struct PendingEditQueue: Codable, Sendable, Equatable {
     ///   `before` (Google's copy); one that ends where it started is dropped.
     ///   Updates on either side of a move of the task stay apart.
     /// - Deleting a task created offline drops its create, every later edit
-    ///   of it, and its offline-created subtasks. Deleting a task Google
+    ///   of it, and its offline-created subtasks: those under it now, not
+    ///   one moved out since. Deleting a task Google
     ///   knows replaces its queued updates and moves, and keeps Google's copy
     ///   as the base for the conflict check, and the list Google has it in.
     ///
@@ -100,7 +119,8 @@ struct PendingEditQueue: Codable, Sendable, Equatable {
     /// already sent once (`sendAttempted`) is kept the same way: Google may
     /// have it, and its retry finds out.
     ///
-    /// `attempted` marks the new edit itself as sent once.
+    /// `attempted` marks the new edit itself as sent once, and
+    /// `knownSubtasks` goes with a delete (`PendingEdit.knownSubtasks`).
     ///
     /// When the change takes the task back to the fields Google has, nothing
     /// is left to send: returns Google's copy, whose `updated` stamp the task
@@ -111,7 +131,8 @@ struct PendingEditQueue: Codable, Sendable, Equatable {
         id: UUID = UUID(),
         accountID: String? = nil,
         sending sentID: UUID? = nil,
-        attempted: Bool = false
+        attempted: Bool = false,
+        knownSubtasks: [TaskItem]? = nil
     ) -> TaskItem? {
         func isPinned(_ edit: PendingEdit) -> Bool {
             edit.id == sentID || edit.sendAttempted == true
@@ -165,7 +186,7 @@ struct PendingEditQueue: Codable, Sendable, Equatable {
                 !isPinned(edit) && (edit.updatesTask(task.id) || edit.movesTask(task.id) || edit.completesTask(task.id))
             }) {
                 keepsMoves = edits[firstIndex...].contains { $0.movesToAnotherList && !$0.movesTask(task.id) }
-                base = edits[firstIndex].serverBase ?? task
+                base = deleteBase(of: task, from: firstIndex, isPinned: isPinned)
                 if !keepsMoves { deleteListID = edits[firstIndex].listID }
             }
             edits.removeAll { edit in
@@ -173,7 +194,14 @@ struct PendingEditQueue: Codable, Sendable, Equatable {
                     || (!keepsMoves && edit.movesTask(task.id)))
             }
             dropTasks(unsentIDs)
-            edits.append(PendingEdit(id: id, kind: .delete(listID: deleteListID, task: base), accountID: accountID, sendAttempted: attempted))
+            var delete = PendingEdit(
+                id: id,
+                kind: .delete(listID: deleteListID, task: base),
+                accountID: accountID,
+                sendAttempted: attempted
+            )
+            delete.knownSubtasks = knownSubtasks
+            edits.append(delete)
         case let .complete(_, task):
             // Tapped twice before it synced: one completion is enough, unless
             // the task was reopened in between.
@@ -188,6 +216,37 @@ struct PendingEditQueue: Codable, Sendable, Equatable {
         return nil
     }
 
+    /// Google's copy of `task` as this app last had it, for the conflict
+    /// check of a delete that replaces the queued edits from `index` on. A
+    /// widget completion may have been made on a newer copy, which the user
+    /// deleting the task here never saw: that one must not vouch for it.
+    private func deleteBase(of task: TaskItem, from index: Int, isPinned: (PendingEdit) -> Bool) -> TaskItem {
+        let replaced = edits[index...].filter { !isPinned($0) && $0.taskID == task.id }
+        for edit in replaced {
+            guard case let .complete(_, seen) = edit.kind else { return edit.serverBase ?? task }
+            if seen.updated == task.updated { return seen }
+        }
+        // Shown completed for the widget; Google's copy was still open.
+        var base = task
+        base.isCompleted = false
+        return base
+    }
+
+    /// Whether Google certainly does not have `taskID`: its create is still
+    /// queued and was never sent.
+    func isUnsentCreate(of taskID: String, sending sentID: UUID?) -> Bool {
+        edits.contains { $0.createsTask(taskID) && $0.id != sentID && $0.sendAttempted != true }
+    }
+
+    /// Another device moved `taskID` from `listID` to `newListID`: its edits
+    /// go there, up to one that moves it to another list itself.
+    mutating func follow(taskID: String, from listID: String, to newListID: String) {
+        for index in edits.indices where edits[index].taskID == taskID && edits[index].listID == listID {
+            edits[index].move(toList: newListID)
+            if edits[index].movesToAnotherList { return }
+        }
+    }
+
     /// Whether an edit is sent to `listID`, or moves a task into it.
     func usesList(_ listID: String) -> Bool {
         edits.contains { edit in
@@ -199,7 +258,13 @@ struct PendingEditQueue: Codable, Sendable, Equatable {
     /// Whether two copies of a task agree on every field an update sends.
     static func hasSameFields(_ lhs: TaskItem, _ rhs: TaskItem) -> Bool {
         lhs.title == rhs.title && lhs.notes == rhs.notes && lhs.status == rhs.status && lhs.due == rhs.due
-            && lhs.deadline?.date == rhs.deadline?.date
+            && !changesDeadline(from: lhs, to: rhs)
+    }
+
+    /// Whether two copies of a task have another deadline. By day: Google may
+    /// send an empty deadline where there is none.
+    static func changesDeadline(from before: TaskItem, to after: TaskItem) -> Bool {
+        before.deadlineDate != after.deadlineDate
     }
 
     /// Drops every edit that acts on `taskIDs`, tasks Google never got, or
@@ -236,15 +301,29 @@ struct PendingEditQueue: Codable, Sendable, Equatable {
             if case let .move(_, _, parentID?, _, _) = edit.kind { return taskIDs.contains(parentID) }
             return false
         }
+        // Created under a dropped task and moved out since: created at the
+        // top level instead, and its own moves take it from there.
+        for index in edits.indices {
+            guard case let .createTask(listID, task) = edits[index].kind,
+                  let parentID = task.parent, taskIDs.contains(parentID)
+            else { continue }
+            edits[index].kind = .createTask(listID: listID, task: task.with(parent: .some(nil)))
+        }
     }
 
     /// `taskID` (when it was created offline) plus every task created offline
-    /// beneath it, at any depth.
+    /// that is beneath it now, at any depth: a queued move may have taken one
+    /// out from under it, or put one there.
     private func offlineCreatedSubtree(of taskID: String) -> Set<String> {
         var created: [String: String?] = [:]
         for edit in edits {
-            if case let .createTask(_, task) = edit.kind {
-                created[task.id] = task.parent
+            switch edit.kind {
+            case let .createTask(_, task):
+                created[task.id] = .some(task.parent)
+            case let .move(_, task, parentID, _, _) where created[task.id] != nil:
+                created[task.id] = .some(parentID)
+            default:
+                break
             }
         }
         var result: Set<String> = created[taskID] != nil ? [taskID] : []
@@ -298,10 +377,27 @@ struct PendingEditQueue: Codable, Sendable, Equatable {
         return after
     }
 
-    /// Notes that the edit with `id` is about to be sent (`sendAttempted`).
-    mutating func markSendAttempted(id: UUID) {
+    /// Notes that the edit with `id` is about to be sent (`sendAttempted`),
+    /// and for a create what Google has before it (`PendingEdit.knownIDs`).
+    mutating func markSendAttempted(id: UUID, knownIDs: [String]? = nil) {
         guard let index = edits.firstIndex(where: { $0.id == id }) else { return }
         edits[index].sendAttempted = true
+        edits[index].knownIDs = knownIDs
+    }
+
+    /// Takes that back: Google refused the request, so it does not have it.
+    mutating func unmarkSendAttempted(id: UUID) {
+        guard let index = edits.firstIndex(where: { $0.id == id }) else { return }
+        edits[index].sendAttempted = nil
+        edits[index].knownIDs = nil
+    }
+
+    /// Notes that this device created `id` on Google, so no create still
+    /// waiting for its retry takes it for its own.
+    mutating func addKnownID(_ id: String) {
+        for index in edits.indices where edits[index].knownIDs?.contains(id) == false {
+            edits[index].knownIDs?.append(id)
+        }
     }
 
     /// Tries, and time since the first of them, after which an edit Google
@@ -334,6 +430,7 @@ struct PendingEditQueue: Codable, Sendable, Equatable {
         edits[index].kind = kind
         // What is left of it has not been sent.
         edits[index].sendAttempted = nil
+        edits[index].knownIDs = nil
         edits[index].failedTries = nil
         edits[index].failingSince = nil
     }
@@ -404,7 +501,7 @@ extension TaskItem {
         if before.notes != after.notes { copy.notes = after.notes }
         if before.status != after.status { copy.status = after.status }
         if before.due != after.due { copy.due = after.due }
-        if before.deadline?.date != after.deadline?.date { copy.deadline = after.deadline }
+        if PendingEditQueue.changesDeadline(from: before, to: after) { copy.deadline = after.deadline }
         return copy
     }
 
@@ -430,21 +527,9 @@ extension PendingEdit {
     mutating func replaceTaskID(_ temporaryID: String, with realID: String) {
         func swap(_ id: String?) -> String? { id == temporaryID ? realID : id }
         func swapTask(_ task: TaskItem) -> TaskItem {
-            var copy = TaskItem(
-                id: task.id == temporaryID ? realID : task.id,
-                title: task.title,
-                notes: task.notes,
-                status: task.status,
-                due: task.due,
-                selfLink: task.selfLink,
-                parent: task.parent,
-                position: task.position,
-                updated: task.updated,
-                deadline: task.deadline
-            )
-            copy.parent = swap(task.parent)
-            return copy
+            task.with(id: swap(task.id), parent: .some(swap(task.parent)))
         }
+        knownSubtasks = knownSubtasks?.map(swapTask)
         switch kind {
         case .createList:
             break
@@ -488,6 +573,25 @@ extension PendingEdit {
                 parentID: parentID,
                 previousID: previousID,
                 destinationListID: destinationListID.map(swap)
+            )
+        }
+    }
+
+    /// Sends the edit to another list than the one it was made in.
+    mutating func move(toList newListID: String) {
+        switch kind {
+        case .createList: break
+        case let .createTask(_, task): kind = .createTask(listID: newListID, task: task)
+        case let .update(_, before, after): kind = .update(listID: newListID, before: before, after: after)
+        case let .delete(_, task): kind = .delete(listID: newListID, task: task)
+        case let .complete(_, task): kind = .complete(listID: newListID, task: task)
+        case let .move(_, task, parentID, previousID, destinationListID):
+            kind = .move(
+                listID: newListID,
+                task: task,
+                parentID: parentID,
+                previousID: previousID,
+                destinationListID: destinationListID
             )
         }
     }
@@ -630,8 +734,8 @@ struct PendingEditConflict: Codable, Sendable, Equatable, Identifiable {
             if before.due != after.due {
                 parts.append(after.due == nil ? "Scheduled date removed" : "Scheduled date changed")
             }
-            if before.deadline?.date != after.deadline?.date {
-                parts.append(after.deadline?.date == nil ? "Deadline removed" : "Deadline changed")
+            if PendingEditQueue.changesDeadline(from: before, to: after) {
+                parts.append(after.deadlineDate == nil ? "Deadline removed" : "Deadline changed")
             }
             return parts.isEmpty ? "Edited" : parts.joined(separator: "; ")
         case .delete:

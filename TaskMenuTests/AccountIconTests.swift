@@ -96,6 +96,7 @@ final class AccountIconTests: XCTestCase {
         defer { controller.window?.close() }
         let content = try XCTUnwrap(controller.window?.contentViewController)
         content.loadViewIfNeeded()
+        controller.select(.account)
 
         // A table only makes the rows it shows; with more General rows
         // above, the second account sits below the fold.

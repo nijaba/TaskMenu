@@ -12,12 +12,15 @@ final class SettingsAccountScrollTests: XCTestCase {
     private var suiteName: String!
     private var appState: AppState!
 
+    private let maximumContentHeight = SettingsPaneViewController.maximumContentHeight
+
     override func setUp() async throws {
         suiteName = "dev.crazytan.TaskMenu.tests.settingsaccountscroll.\(UUID().uuidString)"
         userDefaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
     }
 
     override func tearDown() async throws {
+        SettingsPaneViewController.maximumContentHeight = maximumContentHeight
         userDefaults.removePersistentDomain(forName: suiteName)
     }
 
@@ -35,16 +38,17 @@ final class SettingsAccountScrollTests: XCTestCase {
                 GoogleAccountSession(accountID: D.accountB, email: D.emailB, api: apiB),
             ]
         )
+        // A short screen: the pane scrolls instead of growing.
+        SettingsPaneViewController.maximumContentHeight = { 240 }
         let controller = SettingsWindowController(appState: appState)
         defer { controller.window?.close() }
         let window = try XCTUnwrap(controller.window)
         let content = try XCTUnwrap(window.contentViewController)
         content.loadViewIfNeeded()
-        window.contentMinSize = NSSize(width: 1, height: 1)
-        window.setContentSize(NSSize(width: window.frame.width, height: 240))
+        controller.select(.account)
         content.view.layoutSubtreeIfNeeded()
 
-        let scrollView = try XCTUnwrap(content.view.subviews.compactMap { $0 as? NSScrollView }.first)
+        let scrollView = try XCTUnwrap(firstScrollView(in: content.view))
         let maxOffset = try XCTUnwrap(scrollView.documentView).frame.height - scrollView.contentView.bounds.height
         let offset = min(150, maxOffset)
         XCTAssertGreaterThan(offset, 100)
@@ -59,8 +63,13 @@ final class SettingsAccountScrollTests: XCTestCase {
         for (name, edit) in edits {
             edit()
             for _ in 0..<20 { await Task.yield() }
-            let page = try XCTUnwrap(content.view.subviews.compactMap { $0 as? NSScrollView }.first)
+            let page = try XCTUnwrap(firstScrollView(in: content.view))
             XCTAssertEqual(page.contentView.bounds.origin.y, offset, accuracy: 0.5, "after a \(name) edit")
         }
+    }
+
+    private func firstScrollView(in view: NSView) -> NSScrollView? {
+        if let scrollView = view as? NSScrollView { return scrollView }
+        return view.subviews.lazy.compactMap { self.firstScrollView(in: $0) }.first
     }
 }

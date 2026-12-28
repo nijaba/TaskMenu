@@ -40,12 +40,12 @@ guest_share="/Volumes/My Shared Files/run"
 # Classes that open no window. They run beside the rest, in the same virtual
 # machine, to save time. A class missing here still runs, with the rest.
 windowless_classes=(
-  AccountKeychainMigrationTests AccountOfflineStoreTests AppStateAccountsTests
+  AccountKeychainMigrationTests AccountOfflineStoreTests AlertServiceTests AppStateAccountsTests
   AppStateBehaviorTests AppStateMultiAccountOfflineTests AppStateOfflineEditTests
-  AppStateReplayTests AppStateSignOutWithQueueTests AppStateTaskCacheTests
+  AppStateReplayTests AppStateSavedTasksHandOffTests AppStateSignOutWithQueueTests AppStateTaskCacheTests
   AppStateTaskListManagementTests AppStateTests AppStateWidgetPublishingTests
-  BulkMoveAcrossAccountsTests CompleteTaskIntentTests DateFormattingTests DemoModeTests
-  DueDateNotificationServiceTests GitHubUpdateCheckerTests GoogleAccountKeychainTests
+  BulkMoveAcrossAccountsTests CompleteTaskIntentTests DateFormattingTests DemoModeTests DistributionChannelTests
+  DueDateNotificationServiceTests GoogleAccountKeychainTests
   GoogleAuthServiceAccountTests GoogleAuthServiceTests GoogleTasksAPIBehaviorTests
   GoogleTasksAPILiveTests GoogleTasksAPITests KeychainServiceTests MetricKitPayloadStoreTests
   PendingEditPresentationTests PendingEditQueueTests PendingEditStoreTests SavedViewTests

@@ -12,7 +12,7 @@ enum PendingEditPresentation {
 
     /// The marker on a task row, or a list in the picker, whose change has
     /// not reached Google yet.
-    static let pendingMarkerSymbol = "clock.arrow.circlepath"
+    static let pendingMarkerSymbol = "icloud.and.arrow.up"
     static let pendingMarkerLabel = "Waiting to sync"
 
     /// The one status line under the list: offline, changes waiting, a
@@ -101,6 +101,11 @@ enum PendingEditPresentation {
             )
         }
 
+        if isSigningOut {
+            // Nothing queued, but a request is still on its way to Google.
+            return StatusLine(kind: .waiting, text: compact ? "Signing out…" : "Signing out after the last change", action: .cancelSignOut)
+        }
+
         if queuedCount > 0 {
             return StatusLine(
                 kind: .waiting,
@@ -163,6 +168,10 @@ enum PendingEditPresentation {
             var informative = change
             if let serverTask = conflict.serverTask {
                 informative += "\nGoogle Tasks now has: “\(serverTask.title)”."
+                let changes = changesElsewhere(for: conflict.edit, serverTask: serverTask)
+                if !changes.isEmpty {
+                    informative += "\nAlso changed there: \(changes.joined(separator: ", "))."
+                }
             }
             return ConflictAlert(
                 messageText: "“\(conflict.title)” was changed on another device",
@@ -184,14 +193,52 @@ enum PendingEditPresentation {
                 laterTitle: "Later"
             )
         case let .failed(message):
+            var informative = change + "\nGoogle Tasks said: \(message)"
+            if case .createTask = conflict.edit.kind {
+                informative += "\nIf its parent task or list is gone, Try Again adds it without the parent, or to your first list."
+            }
             return ConflictAlert(
                 messageText: "“\(conflict.title)” could not be saved",
-                informativeText: change + "\nGoogle Tasks said: \(message)",
+                informativeText: informative,
                 keepMineTitle: "Try Again",
                 keepGooglesTitle: "Discard",
                 laterTitle: "Later"
             )
         }
+    }
+
+    /// What Google's copy of a task has besides its title that the copy the
+    /// change was made on did not.
+    private static func changesElsewhere(for edit: PendingEdit, serverTask: TaskItem) -> [String] {
+        guard let base = edit.serverBase else { return [] }
+        var changes: [String] = []
+        // The widget never has the notes and the deadline.
+        let knowsAllFields = if case .complete = edit.kind { false } else { true }
+        if knowsAllFields, (base.notes ?? "") != (serverTask.notes ?? "") { changes.append("notes") }
+        if base.due != serverTask.due { changes.append("scheduled date") }
+        if knowsAllFields, PendingEditQueue.changesDeadline(from: base, to: serverTask) { changes.append("deadline") }
+        if base.isCompleted != serverTask.isCompleted {
+            changes.append(serverTask.isCompleted ? "marked completed" : "marked not completed")
+        }
+        // Then only the subtasks can be why a delete was held back.
+        if case .delete = edit.kind, changes.isEmpty, base.title == serverTask.title { changes.append("its subtasks") }
+        return changes
+    }
+
+    /// Asked before another account's sign-in deletes unsent changes.
+    static func otherAccountAlert(for edits: OtherAccountEdits) -> InAppAlert {
+        let isOne = edits.count == 1
+        let them = isOne ? "it" : "them"
+        let made = isOne ? "It was made by" : "They were made by"
+        let have = isOne ? "hasn't" : "haven't"
+        return InAppAlert(
+            icon: .warning,
+            title: isOne ? "Delete 1 unsynced change?" : "Delete \(edits.count) unsynced changes?",
+            message: "\(made) \(edits.ownerEmail ?? "another account") and \(have) reached Google Tasks yet. "
+                + "Signing in as \(edits.currentEmail) deletes \(them) from \(deviceName). "
+                + "Cancel signs out and keeps \(them) for \(edits.ownerEmail ?? "that account").",
+            buttons: [.cancel, InAppAlert.Button(title: "Sign In Anyway", role: .destructive)]
+        )
     }
 
     struct SignOutConfirmation: Equatable {

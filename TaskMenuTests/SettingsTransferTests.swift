@@ -39,7 +39,6 @@ final class SettingsTransferTests: XCTestCase {
         userDefaults.set("list-secondary", forKey: Constants.UserDefaults.secondarySelectedListIdKey)
         userDefaults.set(false, forKey: Constants.UserDefaults.dueDateNotificationsEnabledKey)
         userDefaults.set(true, forKey: Constants.UserDefaults.reduceTransparencyKey)
-        userDefaults.set(false, forKey: Constants.UserDefaults.automaticUpdateChecksEnabledKey)
     }
 
     private func jsonObject(_ text: String) throws -> [String: Any] {
@@ -81,7 +80,7 @@ final class SettingsTransferTests: XCTestCase {
         XCTAssertEqual(app["secondaryListId"] as? String, "list-secondary")
         XCTAssertEqual(app["dueDateNotifications"] as? Bool, false)
         XCTAssertEqual(app["reduceTransparency"] as? Bool, true)
-        XCTAssertEqual(app["automaticUpdateChecks"] as? Bool, false)
+        XCTAssertNil(app["automaticUpdateChecks"], "only the direct download checks for updates")
     }
 
     func testExportIsPrettyPrintedWithSortedKeys() {
@@ -95,10 +94,10 @@ final class SettingsTransferTests: XCTestCase {
         }
         XCTAssertEqual(keyOrder.count, 4)
         XCTAssertEqual(keyOrder, keyOrder.sorted(), "top-level keys should be sorted")
-        let appKeys = ["\"automaticUpdateChecks\"", "\"dueDateNotifications\"", "\"menuBarCounter\"",
+        let appKeys = ["\"dueDateNotifications\"", "\"menuBarCounter\"",
                        "\"primaryListId\"", "\"primarySortOrder\"", "\"reduceTransparency\""]
             .compactMap { json.range(of: $0)?.lowerBound }
-        XCTAssertEqual(appKeys.count, 6)
+        XCTAssertEqual(appKeys.count, 5)
         XCTAssertEqual(appKeys, appKeys.sorted(), "app keys should be sorted")
     }
 
@@ -113,7 +112,7 @@ final class SettingsTransferTests: XCTestCase {
         XCTAssertNil(settings.secondaryListId)
         XCTAssertEqual(settings.dueDateNotifications, true)
         XCTAssertEqual(settings.reduceTransparency, false)
-        XCTAssertEqual(settings.automaticUpdateChecks, true)
+        XCTAssertNil(settings.automaticUpdateChecks)
 
         let app = try XCTUnwrap(try jsonObject(SettingsTransfer.exportJSON(settings, now: fixedNow))["app"] as? [String: Any])
         XCTAssertNil(app["primaryListId"])
@@ -154,8 +153,8 @@ final class SettingsTransferTests: XCTestCase {
 
     func testExportNeverContainsTokensTaskDataOrUpdateCheckHistory() {
         seedEveryAppSetting()
-        userDefaults.set(Date(timeIntervalSince1970: 1_000), forKey: Constants.UserDefaults.lastUpdateCheckDateKey)
-        userDefaults.set("9.9.9", forKey: Constants.UserDefaults.lastAlertedUpdateVersionKey)
+        userDefaults.set(Date(timeIntervalSince1970: 1_000), forKey: "lastUpdateCheckDate")
+        userDefaults.set("9.9.9", forKey: "lastAlertedUpdateVersion")
         userDefaults.set("ya29.secret-access-token", forKey: "accessToken")
         userDefaults.set("1//secret-refresh-token", forKey: "refreshToken")
         userDefaults.set("Buy milk", forKey: "offlineTaskCache")
@@ -181,8 +180,8 @@ final class SettingsTransferTests: XCTestCase {
 
         let written = Set(userDefaults.dictionaryRepresentation().keys).subtracting(before)
         XCTAssertEqual(written, [Constants.UserDefaults.reduceTransparencyKey])
-        XCTAssertNil(userDefaults.object(forKey: Constants.UserDefaults.lastUpdateCheckDateKey))
-        XCTAssertNil(userDefaults.object(forKey: Constants.UserDefaults.lastAlertedUpdateVersionKey))
+        XCTAssertNil(userDefaults.object(forKey: "lastUpdateCheckDate"))
+        XCTAssertNil(userDefaults.object(forKey: "lastAlertedUpdateVersion"))
         XCTAssertTrue(preview.skipped.contains("app.accessToken (unknown setting)"))
         XCTAssertTrue(preview.skipped.contains("app.lastUpdateCheckDate (unknown setting)"))
         XCTAssertTrue(preview.skipped.contains("keychain (unknown section)"))
@@ -312,13 +311,13 @@ final class SettingsTransferTests: XCTestCase {
         let file = settingsFile(app: """
         {"primarySortOrder": "alphabetical", "secondarySortOrder": 3, "menuBarCounter": "everything",
          "sideBySideLists": "yes", "dueDateNotifications": 1, "reduceTransparency": null,
-         "primaryListId": "", "secondaryListId": 42, "automaticUpdateChecks": "true"}
+         "primaryListId": "", "secondaryListId": 42}
         """)
 
         let preview = try SettingsTransfer.preview(file, against: store)
 
         XCTAssertTrue(preview.changes.isEmpty, "\(preview.changes)")
-        XCTAssertEqual(preview.skipped.count, 9, "\(preview.skipped)")
+        XCTAssertEqual(preview.skipped.count, 8, "\(preview.skipped)")
         XCTAssertTrue(preview.skipped.contains(#"app.primarySortOrder ("alphabetical" is not a valid value)"#))
         XCTAssertTrue(preview.skipped.allSatisfy { $0.hasPrefix("app.") && $0.hasSuffix("is not a valid value)") })
         XCTAssertEqual(SettingsTransfer.apply(preview, to: store), 0)
@@ -380,7 +379,8 @@ final class SettingsTransferTests: XCTestCase {
         """)
 
         let preview = try appState.previewSettingsImport(file)
-        XCTAssertEqual(appState.applySettingsImport(preview), 9)
+        XCTAssertEqual(preview.skipped, ["app.automaticUpdateChecks (not available in this build)"])
+        XCTAssertEqual(appState.applySettingsImport(preview), 8)
 
         XCTAssertEqual(appState.taskSortOrder, .dueDate)
         XCTAssertEqual(appState.secondaryPane.sortOrder, .dueDate)
@@ -388,7 +388,6 @@ final class SettingsTransferTests: XCTestCase {
         XCTAssertTrue(appState.sideBySideListsEnabled)
         XCTAssertTrue(appState.reduceTransparency)
         XCTAssertFalse(appState.dueDateNotificationsEnabled)
-        XCTAssertFalse(appState.automaticUpdateChecksEnabled)
         XCTAssertEqual(appState.primaryPane.selectedListId, "list-a")
         XCTAssertEqual(appState.secondaryPane.selectedListId, "list-b")
 

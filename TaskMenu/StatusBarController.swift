@@ -108,13 +108,11 @@ final class StatusBarController: NSObject {
     private(set) lazy var taskViewController = TaskPopoverViewController(
         appState: appState,
         onRequestClose: { [weak self] in
-            self?.popover.performClose(nil)
-            self?.stopOutsideClickMonitoring()
+            self?.closePopover()
         },
         onOpenInWindow: { [weak self] in
             // The popover closes as the window takes over.
-            self?.popover.performClose(nil)
-            self?.stopOutsideClickMonitoring()
+            self?.closePopover()
             self?.onOpenInWindow()
         }
     )
@@ -198,7 +196,7 @@ final class StatusBarController: NSObject {
 
         if let localMonitor = NSEvent.addLocalMonitorForEvents(matching: eventMask, handler: { [weak self] event in
             MainActor.assumeIsolated {
-                self?.closePopoverIfLocalClickIsOutside(event)
+                self?.closePopoverIfClickIsOutside(eventWindow: event.window)
             }
             return event
         }) {
@@ -206,8 +204,8 @@ final class StatusBarController: NSObject {
         }
 
         if let globalMonitor = NSEvent.addGlobalMonitorForEvents(matching: eventMask, handler: { [weak self] _ in
-            Task { @MainActor in
-                self?.closePopoverFromOutsideClick()
+            MainActor.assumeIsolated {
+                self?.closePopoverIfClickIsOutside(eventWindow: nil)
             }
         }) {
             outsideClickMonitors.append(globalMonitor)
@@ -221,9 +219,10 @@ final class StatusBarController: NSObject {
         outsideClickMonitors = []
     }
 
-    private func closePopoverIfLocalClickIsOutside(_ event: NSEvent) {
+    /// `eventWindow` is nil for a click in another app (the global monitor).
+    private func closePopoverIfClickIsOutside(eventWindow: NSWindow?) {
         guard PopoverClickHandling.shouldClosePopover(
-            eventWindow: event.window,
+            eventWindow: eventWindow,
             popoverWindow: popover.contentViewController?.view.window,
             statusItemWindow: statusItem.button?.window
         ) else {

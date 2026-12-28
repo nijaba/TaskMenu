@@ -514,7 +514,7 @@ struct DueDateNotificationService: DueDateNotificationServicing, Sendable {
     /// "Scheduled today" or "Scheduled in <list>", followed by the account in
     /// parentheses when one is named (two or more accounts).
     static func body(listTitle: String, firesToday: Bool, accountName: String?) -> String {
-        let base = firesToday ? "Scheduled today" : "Scheduled in \(listTitle)"
+        let base = firesToday ? "Scheduled today in \(listTitle)" : "Scheduled in \(listTitle)"
         guard let accountName, !accountName.isEmpty else { return base }
         return "\(base) (\(accountName))"
     }

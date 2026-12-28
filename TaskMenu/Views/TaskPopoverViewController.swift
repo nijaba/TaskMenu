@@ -33,7 +33,11 @@ final class TaskPopoverViewController: NSViewController {
     private let onContentSizeChanged: (NSSize) -> Void
     private let host: TaskContentHost
     private let onOpenInWindow: (() -> Void)?
-    private let backgroundView = NSVisualEffectView()
+    private let clearsWindowBackground: Bool
+    /// The popover draws the app's questions, and the window its own, so a
+    /// question shows only where it was asked.
+    private(set) lazy var alerts = host == .popover ? appState.alerts : AlertService()
+    private let backgroundView = AlertHostView()
     private let opaqueBackgroundView = NSBox()
     private let rootStack = NSStackView()
     private var widthConstraint: NSLayoutConstraint?
@@ -44,6 +48,9 @@ final class TaskPopoverViewController: NSViewController {
     private var syncSeparator: NSView?
     private var syncStrip: NSView?
     private var isReviewingConflicts = false
+    private var isOnScreen = false
+    /// What the question about another account's edits was asked for.
+    private var otherAccountQuestion: (alertID: AlertService.ID, edits: OtherAccountEdits)?
     /// Asks what to do with one conflict: true for Keep Mine (or Try Again),
     /// false for Keep Google's (or Discard), nil for Later. Tests answer
     /// here, because an `NSAlert` would wait for a click.
@@ -79,13 +86,15 @@ final class TaskPopoverViewController: NSViewController {
         host: TaskContentHost = .popover,
         onRequestClose: @escaping () -> Void,
         onContentSizeChanged: @escaping (NSSize) -> Void = { _ in },
-        onOpenInWindow: (() -> Void)? = nil
+        onOpenInWindow: (() -> Void)? = nil,
+        clearsWindowBackground: Bool = true
     ) {
         self.appState = appState
         self.host = host
         self.onOpenInWindow = onOpenInWindow
         self.onRequestClose = onRequestClose
         self.onContentSizeChanged = onContentSizeChanged
+        self.clearsWindowBackground = clearsWindowBackground
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -262,17 +271,35 @@ final class TaskPopoverViewController: NSViewController {
         super.viewDidLoad()
         renderIfNeeded(force: true)
         observeAppState()
+        alerts.onChange = { [weak self] in
+            self?.renderAlert()
+            // After the answer, or once another question is out of the way.
+            Task { self?.askAboutOtherAccountEdits() }
+        }
+        renderAlert()
+    }
+
+    override func viewWillAppear() {
+        super.viewWillAppear()
+        isOnScreen = true
+        askAboutOtherAccountEdits()
     }
 
     override func viewDidAppear() {
         super.viewDidAppear()
-        MenuBarWindowChrome.applyLiquidGlassSupport(to: view.window)
+        if clearsWindowBackground {
+            MenuBarWindowChrome.applyLiquidGlassSupport(to: view.window)
+        }
         installPaneClickMonitor()
         askAboutSettingsSyncIfNeeded()
     }
 
+    /// A question does not outlive the popover it was asked in; dropping it
+    /// opens or deletes nothing.
     override func viewDidDisappear() {
         super.viewDidDisappear()
+        isOnScreen = false
+        alerts.dismissCurrent()
         if let mouseDownMonitor {
             NSEvent.removeMonitor(mouseDownMonitor)
             self.mouseDownMonitor = nil
@@ -283,7 +310,7 @@ final class TaskPopoverViewController: NSViewController {
     private func installPaneClickMonitor() {
         guard host == .window, mouseDownMonitor == nil else { return }
         mouseDownMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
-            guard let self, event.window === self.view.window else { return event }
+            guard let self, event.window === self.view.window, alerts.current == nil else { return event }
             for (id, leafView) in self.paneLeafViews {
                 let point = leafView.convert(event.locationInWindow, from: nil)
                 if leafView.bounds.contains(point), self.appState.windowPaneLayout.leaf(id)?.role == .list {
@@ -292,6 +319,30 @@ final class TaskPopoverViewController: NSViewController {
                 }
             }
             return event
+        }
+    }
+
+    /// Unlike the others this question comes back each time the popover opens
+    /// until it is answered: a sign-in waits for it.
+    private func askAboutOtherAccountEdits() {
+        if alerts.current == nil { otherAccountQuestion = nil }
+        let edits = appState.otherAccountEdits
+        if let asked = otherAccountQuestion, asked.edits != edits {
+            otherAccountQuestion = nil
+            alerts.dismiss(asked.alertID)
+        }
+        guard isOnScreen, otherAccountQuestion == nil, let edits else { return }
+        let alertID = alerts.present(PendingEditPresentation.otherAccountAlert(for: edits)) { [appState] button in
+            appState.resolveOtherAccountEdits(deleting: button.role == .destructive)
+        }
+        otherAccountQuestion = alertID.map { ($0, edits) }
+    }
+
+    /// Over everything in the popover, so both panes, the task editor and the
+    /// demo banner are blocked until the question is answered.
+    private func renderAlert() {
+        backgroundView.show(alerts.current) { [alerts] button in
+            alerts.answer(button)
         }
     }
 
@@ -314,6 +365,8 @@ final class TaskPopoverViewController: NSViewController {
         opaqueBackgroundView.isHidden = !appState.reduceTransparency
         let mode = desiredMode
         if force || currentMode != mode {
+            // What it asked about (a list, a task's link) is going away.
+            if currentMode != nil { alerts.dismissCurrent() }
             render(mode)
         } else {
             updateSignedOutState()
@@ -426,6 +479,7 @@ final class TaskPopoverViewController: NSViewController {
                 self?.onRequestClose()
             }
         )
+        controller.alerts = alerts
         switch host {
         case .popover:
             controller.onOpenInWindow = onOpenInWindow
@@ -1083,8 +1137,9 @@ final class TaskPopoverViewController: NSViewController {
         }
         switch line.action {
         case .cancelSignOut:
-            // "Sync and Sign Out" is waiting on this queue.
-            let cancel = NSButton(title: "Cancel Sign Out", target: self, action: #selector(cancelPendingSignOut))
+            // "Sync and Sign Out" (or "… Disconnect") is waiting on this queue.
+            let title = appState.pendingSignOut == .disconnect ? "Cancel Disconnect" : "Cancel Sign Out"
+            let cancel = NSButton(title: title, target: self, action: #selector(cancelPendingSignOut))
             cancel.bezelStyle = .rounded
             cancel.controlSize = .small
             cancel.setContentCompressionResistancePriority(.required, for: .horizontal)
@@ -1243,8 +1298,10 @@ final class TaskPopoverViewController: NSViewController {
             _ = appState.pendingSignOut
             _ = appState.settingsSync.offeredAccountIDs
             _ = appState.settingsSync.clashToAskAbout
+            _ = appState.otherAccountEdits
         } onChange: { [weak self] in
             self?.renderIfNeeded()
+            self?.askAboutOtherAccountEdits()
             self?.askAboutSettingsSyncIfNeeded()
         }
     }

@@ -363,7 +363,9 @@ final class WindowEditorPaneViewController: NSViewController {
         if tasks.count == 1, let task = tasks.first {
             if detail?.taskID == task.id, detailPaneID == list.paneID { return }
             removeDetail(saving: true)
-            let detail = TaskDetailAppKitViewController(appState: appState, pane: list.taskListPane, task: task) { [weak self, weak list] in
+            let detail = TaskDetailAppKitViewController(
+                appState: appState, pane: list.taskListPane, task: task, alerts: list.alerts
+            ) { [weak self, weak list] in
                 // Done, Delete or a move: already saved.
                 self?.removeDetail(saving: false)
                 list?.clearSelectionAfterEditorClosed()

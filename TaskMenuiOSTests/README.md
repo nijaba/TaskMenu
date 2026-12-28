@@ -17,4 +17,4 @@ Runs in the iOS Simulator, inside the app, which starts signed out on fakes whil
 - `IOSLayoutTests.swift` - the layout for each window, dragging the divider, waiting for sheets, and what is typed in the open task while the layout changes.
 - `IOSKeychainTests.swift` - a sign-in in the Simulator's real Keychain survives relaunches.
 
-The target also compiles the Mac tests of the shared code, listed one by one in `project.yml` under `TaskMenuiOSTests`. Left out: tests of AppKit views and windows, and `GitHubUpdateCheckerTests` (not compiled on iOS).
+The target also compiles the Mac tests of the shared code, listed one by one in `project.yml` under `TaskMenuiOSTests`. Left out: tests of AppKit views and windows.

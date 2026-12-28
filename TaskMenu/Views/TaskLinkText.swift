@@ -185,3 +185,81 @@ final class TaskTitleLinkLabel: NSTextField {
         }
     }
 }
+
+/// What the confirmation shows before an app link opens: the app that will
+/// open it and the full URL.
+struct TaskAppLinkConfirmation: Equatable, Sendable {
+    let appName: String
+    let url: URL
+
+    /// "Open this link in Claude?" with the full URL and the app's icon.
+    /// Return and Escape cancel, so only a deliberate press of "Open" hands
+    /// the link to the app. The button leaves the app's name to the title: a
+    /// long one ("Visual Studio Code") doesn't fit on it.
+    var alert: InAppAlert {
+        InAppAlert(
+            icon: .application(opening: url),
+            title: "Open this link in \(appName)?",
+            message: url.absoluteString,
+            buttons: [.cancel, InAppAlert.Button(title: "Open", role: .regular)]
+        )
+    }
+}
+
+/// Opens a link clicked in a task's title or notes. Web and mail links open
+/// at once, as before. An app link (any scheme other than `http`, `https` and
+/// `mailto`) asks first: task text isn't always written by the user (tasks
+/// assigned from Docs comments or Chat spaces, Gmail's "Add to Tasks"), and
+/// unlike a browser, `NSWorkspace` hands the URL straight to the app.
+/// Tests inject `confirmAppLink` and `openURL` so nothing really opens.
+@MainActor
+struct TaskLinkOpener {
+    var appResolver: TaskAppLinkResolver
+    /// Asks, then calls back with true to open.
+    var confirmAppLink: @MainActor (TaskAppLinkConfirmation, @escaping @MainActor (Bool) -> Void) -> Void
+    var openURL: @MainActor (URL) -> Void
+
+    /// Asks through `alerts`, normally `AppState.alerts`, which the popover
+    /// draws. With a service nothing draws, app links never open.
+    static func system(alerts: AlertService = AlertService()) -> TaskLinkOpener {
+        TaskLinkOpener(
+            appResolver: .system,
+            confirmAppLink: { confirmation, answer in
+                alerts.present(confirmation.alert) { answer($0.role != .cancel) }
+            },
+            openURL: { NSWorkspace.shared.open($0) }
+        )
+    }
+
+    /// Web and mail links open without asking; everything else is an app link.
+    nonisolated static func isAppLink(_ url: URL) -> Bool {
+        !["http", "https", "mailto"].contains(url.scheme?.lowercased() ?? "")
+    }
+
+    /// Opens `url`, asking first for an app link.
+    func open(_ url: URL) {
+        guard Self.isAppLink(url) else {
+            openURL(url)
+            return
+        }
+        let appName = appResolver.appName(url) ?? url.scheme ?? "another app"
+        confirmAppLink(TaskAppLinkConfirmation(appName: appName, url: url)) { [openURL] confirmed in
+            if confirmed { openURL(url) }
+        }
+    }
+
+    /// `open(_:)` for a click `NSTextView` reports: an app link asks once the
+    /// text view has finished with the click, so nothing it still does takes
+    /// focus, and with it Return and Escape, from the question.
+    func openAfterCurrentEvent(_ url: URL) {
+        guard Self.isAppLink(url) else {
+            open(url)
+            return
+        }
+        RunLoop.main.perform {
+            MainActor.assumeIsolated {
+                open(url)
+            }
+        }
+    }
+}

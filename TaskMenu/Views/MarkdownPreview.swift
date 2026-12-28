@@ -18,23 +18,26 @@ func markdownNotesPreview(
     // a dot separates headings, list items, and quotes.
     var previousWasText = false
     var progressShown = false
-    for line in MarkdownNotesParser.lines(in: source) {
-        guard output.length < limit else { break }
+    MarkdownNotesParser.forEachLine(in: source) { line, stop in
+        guard output.length < limit else {
+            stop = true
+            return
+        }
         var isHeading = false
         var isText = false
         switch line.kind {
         case .task:
             // The checklist's progress goes where its first item is, so
             // it stays visible in a one-line row.
-            guard !progressShown else { continue }
+            guard !progressShown else { return }
             progressShown = true
             let progress = MarkdownNotesParser.checklistProgress(in: source)
             if output.length > 0 { output.append(separator) }
             output.append(NSAttributedString(string: checklistProgressText(progress), attributes: attributes))
             previousWasText = false
-            continue
+            return
         case .blank, .fence, .rule:
-            continue
+            return
         case .heading:
             isHeading = true
         case .paragraph, .code:
@@ -42,9 +45,12 @@ func markdownNotesPreview(
         case .bullet, .ordered, .quote:
             break
         }
-        let rendered = inline(text, line.contentRange, isHeading)
+        let range = previewRange(of: line.contentRange, in: text, limit: limit)
+        let rendered = line.kind == .code
+            ? NSMutableAttributedString(string: text.substring(with: range), attributes: attributes)
+            : inline(text, range, isHeading)
         collapseWhitespace(in: rendered)
-        guard rendered.length > 0 else { continue }
+        guard rendered.length > 0 else { return }
         if output.length > 0 {
             output.append(isText && previousWasText
                 ? NSAttributedString(string: " ", attributes: attributes)
@@ -53,7 +59,30 @@ func markdownNotesPreview(
         output.append(rendered)
         previousWasText = isText
     }
+
+    if output.length > limit {
+        let end = (output.string as NSString).rangeOfComposedCharacterSequence(at: limit).location
+        output.deleteCharacters(in: NSRange(location: end, length: output.length - end))
+        collapseWhitespace(in: output)
+    }
     return output.length > 0 ? output : nil
+}
+
+/// The part of a line worth parsing for a preview of `limit` characters:
+/// four times that from its first visible character, which leaves room for
+/// markers and link targets. Inline parsing slows down on very long lines,
+/// and the list builds a preview for every row.
+private func previewRange(of range: NSRange, in text: NSString, limit: Int) -> NSRange {
+    let visible = text.rangeOfCharacter(
+        from: CharacterSet.whitespacesAndNewlines.inverted, options: [], range: range
+    )
+    guard visible.location != NSNotFound else { return NSRange(location: range.location, length: 0) }
+    let end = NSMaxRange(range)
+    guard end - visible.location > limit * 4 else {
+        return NSRange(location: visible.location, length: end - visible.location)
+    }
+    let cut = text.rangeOfComposedCharacterSequence(at: visible.location + limit * 4).location
+    return NSRange(location: visible.location, length: cut - visible.location)
 }
 
 /// "✓ 1/3 done". A check mark from the system font: "☑" made the whole

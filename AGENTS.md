@@ -8,9 +8,10 @@ Entry point for coding agents working on TaskMenu. Keep this file short and repo
 - Swift 6, AppKit UI, macOS 14.4+, `@Observable`, strict concurrency.
 - XcodeGen build graph targeting Xcode 26.4 project settings: edit `project.yml`, then regenerate `TaskMenu.xcodeproj`.
 - Targets: `TaskMenu`, `TaskMenuWidget` and `TaskMenuTests` (Mac); `TaskMenuiOS`, `TaskMenuiOSWidget` and `TaskMenuiOSTests` (iOS). Both widget targets compile the `TaskMenuWidget` folder. The iOS targets list each shared file by path in `project.yml`: a new file the iOS app needs has to be added there too, and a shared file must not import AppKit outside `#if os(macOS)`.
-- Configurations: `Debug`, `Release` (direct-download DMG), and `AppStore`. Only `AppStore` defines `APP_STORE_BUILD`, which compiles out the GitHub update checker and the donation link for App Review guidelines 2.4.5(vii) and 3.1.1. Changes near either feature must keep both variants building; see `docs/RELEASING.md`.
+- Two XcodeGen specs: `project.yml` makes the checked-in `TaskMenu.xcodeproj` (development and the Mac App Store, no updater), and `project-direct.yml` adds Sparkle and `DIRECT_DOWNLOAD_BUILD` and makes the gitignored `TaskMenuDirect.xcodeproj` (the DMG). App Review guideline 2.4.5(vii) forbids an updater in the App Store build, so update code stays behind `#if DIRECT_DOWNLOAD_BUILD`.
+- Configurations: `Debug`, `Release` (direct-download DMG), and `AppStore`. Only `AppStore` defines `APP_STORE_BUILD`, which compiles out the donation link for guideline 3.1.1. Changes near either feature must keep both variants building; see `docs/RELEASING.md`.
 - App shape: no Dock icon and no main app window; UI is presented from an AppKit status item popover.
-- External surface area: Google OAuth 2.0 with PKCE, Google Tasks REST API, Keychain token storage, UserNotifications for due-date reminders, GitHub release update checks, MetricKit payload persistence.
+- External surface area: Google OAuth 2.0 with PKCE, Google Tasks REST API, Keychain token storage, UserNotifications for due-date reminders, Sparkle updates in the direct download, MetricKit payload persistence.
 
 ## Open The Local Doc First
 
@@ -33,7 +34,7 @@ Entry point for coding agents working on TaskMenu. Keep this file short and repo
 - Keep `AppState` on the main actor and make view-facing mutations flow through it unless a folder README names a narrower owner.
 - Keep network and token operations in services; views should call `AppState` methods, not Google APIs directly.
 - Keep models `Codable` and `Sendable`.
-- Prefer Apple frameworks and SF Symbols. Do not add package dependencies without a strong reason.
+- Prefer Apple frameworks and SF Symbols. Do not add package dependencies without a strong reason. Sparkle, in the direct download only, is the one exception.
 - Avoid force unwraps on network, OAuth, keychain, notification, or plist-derived data.
 
 ### Workflows
@@ -71,8 +72,15 @@ xcodebuild build -project TaskMenu.xcodeproj -scheme "TaskMenu (App Store)" \
 
 xcodebuild test -project TaskMenu.xcodeproj -scheme TaskMenuiOS \
   -destination "platform=iOS Simulator,name=iPhone 17"
+
+# The direct download, with Sparkle. Needed when a change touches updates.
+xcodegen generate --spec project-direct.yml
+xcodebuild build -project TaskMenuDirect.xcodeproj -scheme TaskMenu \
+  -configuration Debug \
+  -destination "platform=macOS"
 ```
 
+- Don't point both projects at one `-derivedDataPath`: a Sparkle.framework left over from the direct build ends up in the other app.
 - When verifying a fix or new feature, run only the minimal relevant `-only-testing:` slice.
 - `scripts/test_in_vm.sh [-only-testing:…]` runs the Mac tests in a temporary virtual machine, so they do not take over the screen; see `scripts/README.md`.
 - OAuth-enabled app launches require a local `Config.xcconfig` copied from `Config.xcconfig.example` with `GOOGLE_CLIENT_ID` and `GOOGLE_REDIRECT_SCHEME`.
@@ -84,20 +92,22 @@ Remember to always run the full UI verification loop first before working on any
 any issues early (e.g., macOS permission issues).
 
 - The task UI opens in a regular window (signed-in state, seeded fake tasks) instead of the menu bar popover.
-- Seeded data covers four lists: "Seeded Tasks" (subtasks, completed section, delete target, a title and notes with clickable links, notes previews on a parent, a subtask and a completed task, and "Prepare launch review" with Markdown notes: heading, bold, checklist, code, link, quote), "Due Dates" (overdue/today/tomorrow/future due dates on parents and subtasks, plus standalone due-today (with a note long enough to truncate) and undated roots so "Sort by" → "Scheduled" visibly reorders it; also rows with a later, tomorrow, today, passed or only a deadline, and one that refuses a deadline the way Google does on repeating tasks), "Long Subtasks" (a parent with 12 subtasks for scroll behavior), and "Empty List" (empty state). Switch lists with the picker at the top.
+- Seeded data covers five lists: "Seeded Tasks" (subtasks, completed section, delete target, a title and notes with clickable links, notes previews on a parent, a subtask and a completed task, and "Prepare launch review" with Markdown notes: heading, bold, checklist, code, link, quote), "Due Dates" (overdue/today/tomorrow/future due dates on parents and subtasks, plus standalone due-today (with a note long enough to truncate) and undated roots so "Sort by" → "Scheduled" visibly reorders it; also rows with a later, tomorrow, today, passed or only a deadline, and one that refuses a deadline the way Google does on repeating tasks), "Long Subtasks" (a parent with 12 subtasks for scroll behavior), "Empty List" (empty state), and "All Completed" (`seeded-completed`, no open tasks above the Completed section). Switch lists with the picker at the top.
 - Adding `--signed-out` starts on the sign-in screen instead of a seeded signed-in state, which is how to reach the "Explore the Demo" button and exercise demo mode.
 - Adding `--demo` opens directly in demo mode on the realistic sample lists (Today/Work/Personal). This is the state the App Store preview sources are captured from.
 - Adding `--side-by-side` starts with the two-pane layout on; `--secondary-list <id>` picks the right pane's seeded list.
-- Adding `--accounts 2` seeds a second fake signed-in account ("work@example.com", lists `work-projects` and `work-team`) so the grouped list picker, Settings > Accounts and two accounts side by side can be checked; Add Account there adds a third fake account instead of opening Google. `--settings` opens Settings beside the window and `--open-list-picker` opens the first pane's list picker once the lists load, so those screenshots need no clicking.
+- Adding `--accounts 2` seeds a second fake signed-in account ("work@example.com", lists `work-projects` and `work-team`) so the grouped list picker, Settings › Account and two accounts side by side can be checked; Add Account there adds a third fake account instead of opening Google. `--settings [pane]` opens Settings beside the window, on that pane if one is named (`general`, `tasks`, `sync`, `account` or `about`), and `--open-list-picker` opens the first pane's list picker once the lists load, so those screenshots need no clicking.
 - Adding `--view` (implies `--accounts 2`) seeds a saved view, "Due Dates and Work", that merges the first account's `seeded-due-dates` list with the whole second account, sorted "By list", and shows it in the first pane once the lists load, so the merged rows, their list tags with account initials, and the view's sort menu need no clicking.
 - Adding `--window-size WxH` (e.g. `--window-size 200x300`) opens only the resizable window at that content size instead of the popover stand-in, for tier screenshots (under 240 wide or 200 tall is the tiny layout; from 521 wide the default list | editor panes show, with `--side-by-side` two lists and the editor from 762). Closing it quits. `--select <n>` starts with the first n open tasks selected, for multi-select screenshots. "…" > Open in Window in the stand-in opens the same window; neither remembers its frame.
 - Adding `--panes column` starts the window with two lists stacked on the left and the editor pane on the right; `--panes lists` with two lists side by side and no editor pane (a list then opens its editor over itself). Each pane's "…" menu has Split Right/Down, Move Pane, Show as Editor/List and Close Pane; panes reset on relaunch like everything else.
 - Adding `--text-size <percent>` (e.g. `--text-size 150`) starts the resizable window at that text size (snapped to the 80–200% steps); ⌘+ / ⌘− / ⌘0 change it while it runs.
-- Adding `--settings-sync` (implies `--accounts 2`) joins settings shared by "another device": a "TaskMenu settings" list with a view, an account name and one mistyped line. Add `--settings` to see Settings Sync. The iOS app has it too. `--sync-question` (implies `--accounts 2`) asks a new device's one question about the settings sync, in both apps. `--view-clash` adds to `--settings-sync` a view here with the synced one's name, so it asks which to keep.
+- Adding `--settings-sync` (implies `--accounts 2`) joins settings shared by "another device": a "TaskMenu settings" list with a view, an account name and one mistyped line. Add `--settings sync` to see Settings Sync. The iOS app has it too. `--sync-question` (implies `--accounts 2`) asks a new device's one question about the settings sync, in both apps. `--view-clash` adds to `--settings-sync` a view here with the synced one's name, so it asks which to keep.
 - Adding `--list <id>` (e.g. `--list seeded-due-dates`) switches to that seeded list after the first load, and `--sort-due-date` (or `--sort-last-modified`) starts with the list sorted by due date (or last modified), and `--sort-reversed` reverses it, so sort screenshots need no clicking. The "Due Dates" list's roots carry varied `updated` times so "Last modified" visibly reorders it, and fake edits stamp `updated` like Google does.
-- Everything is in memory: no Keychain access, no Google credentials, no network, no notifications, no update checks, no login-item registration (the Settings "Launch at login" switch flips an in-memory fake), no persisted defaults. Task mutations (add, add subtask, edit, complete, delete), creating a list from the picker's "New List…" item, and renaming or deleting one from the "…" menu work against the fake API and reset on relaunch. The fake refuses to delete the first list ("Seeded Tasks") the way Google refuses the default list, so its Delete item is greyed out.
+- Adding `--solid` turns on Reduce transparency, so a screenshot isn't tinted by the wallpaper, and `--dark` shows the dark look without changing the Mac's setting. Both work with `--capture`.
+- Everything is in memory: no Keychain access, no Google credentials, no network, no notifications, no update checks, no login-item registration (the Settings "Launch at login" switch flips an in-memory fake), no persisted defaults. Task mutations (add, add subtask, edit, complete, delete), creating a list from the picker's "New List…" item, and renaming or deleting the list shown from the same picker work against the fake API and reset on relaunch. The fake refuses to delete the first list ("Seeded Tasks") the way Google refuses the default list, so its Delete item is greyed out.
 - Settings CLI (any build; no UI, network, or Keychain): `TaskMenu.app/Contents/MacOS/TaskMenu --export-settings` prints the JSON; `--import-settings [--yes]` reads stdin, prints the preview, and applies only with `--yes`.
 - Adding `--offline` opens on the seeded lists restored from a saved task cache (saved 25 minutes earlier) with every Google call failing like a lost connection, so the "Offline · showing tasks saved at …" status line strip shows.
+- Adding `--other-account-edits` signs in as a second account while a first one left three unsent edits, so the "Delete 3 unsynced changes?" question shows.
 - Adding `--offline-queue` loads the seeded lists, cuts the fake network and makes three edits, so the "Offline · 3 changes waiting" status line shows. A Go Online / Go Offline button in the window's title bar flips the fake network (writes take 0.7 s, so the sync progress bar is visible). Adding `--conflict` also changes one edited task "on another device", so going online ends on the conflict Review strip.
 
 To try offline mode on a real Google account without turning off Wi-Fi, use a Debug build: its "…" menu has a Force Offline item (`AppState.forcesOffline`, compiled only under `#if DEBUG`, not saved across launches). While it is checked TaskMenu treats the network path as down, so edits queue and nothing is sent; unchecking it acts like the connection returning, starts the sync and refreshes from Google. While it is checked, nothing is fetched from Google either. To try a launch with no connection, start a Debug build with `--force-offline` (for example `open TaskMenu.app --args --force-offline`): Force Offline is on before the first load, so the app opens on its saved copy. Release and AppStore builds do not contain either.
@@ -108,5 +118,5 @@ To try offline mode on a real Google account without turning off Wi-Fi, use a De
 
 - OAuth refresh/access tokens belong in Keychain only.
 - Keep sandbox and hardened-runtime settings intact.
-- Network access should stay limited to explicit product features: Google OAuth, Google Tasks, token revocation, and GitHub release update checks.
+- Network access should stay limited to explicit product features: Google OAuth, Google Tasks, token revocation, and, in the direct download only, Sparkle's daily update check and downloads. That check sends no account or task data.
 - MetricKit payloads are currently persisted locally; do not add upload behavior without explicit opt-in and a reviewed privacy path.

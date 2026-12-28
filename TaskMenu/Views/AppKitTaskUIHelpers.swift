@@ -465,3 +465,14 @@ enum AccountListGroups {
         return "\(list.title) · \(account.displayName)"
     }
 }
+
+extension NSMenuItem {
+    /// macOS 27 hides menu item images unless an item asks to keep its own.
+    func alwaysShowsImage() {
+        #if compiler(>=6.4)
+        if #available(macOS 27.0, *) {
+            preferredImageVisibility = .visible
+        }
+        #endif
+    }
+}

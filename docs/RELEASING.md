@@ -2,6 +2,8 @@
 
 TaskMenu releases are published from GitHub Actions when a `vX.Y.Z` tag is pushed. The release workflow builds a signed archive, packages it into a DMG, notarizes the DMG with Apple, and uploads the DMG plus a SHA-256 checksum to the GitHub release.
 
+Copies installed from the DMG or Homebrew update themselves with Sparkle; see "In-app updates".
+
 Homebrew cask distribution is maintained in the public [`crazytan/homebrew-tap`](https://github.com/crazytan/homebrew-tap) repository.
 
 TaskMenu ships an embedded macOS WidgetKit app extension, `TaskMenuWidget.appex`, nested inside `TaskMenu.app/Contents/PlugIns/`. The app and the extension are separately signed, sandboxed, and hardened-runtime, and are embedded by a build-time dependency in `project.yml` (`TaskMenu` target: `dependencies: [target: TaskMenuWidget, embed: true, codeSign: true]`). **Read "One-time Apple Developer portal setup" below before attempting any signed build** — it is a hard prerequisite that did not exist before this feature.
@@ -30,7 +32,8 @@ An **unsigned** build — `CODE_SIGN_IDENTITY="" CODE_SIGNING_REQUIRED=NO CODE_S
 Confirm these on every release archive, not only when widget code itself changes — a signing or `project.yml` regression can silently drop the embed step without failing an unsigned CI build:
 
 ```bash
-APP="build/TaskMenu.xcarchive/Products/Applications/TaskMenu.app"
+# The exported app for the DMG, or the app inside an App Store archive.
+APP="build/export/TaskMenu.app"
 
 # 1. The extension exists inside the archived app.
 test -d "$APP/Contents/PlugIns/TaskMenuWidget.appex" && echo "widget appex present"
@@ -44,7 +47,7 @@ codesign -d --entitlements :- "$APP/Contents/PlugIns/TaskMenuWidget.appex"
 codesign --verify --deep --strict --verbose=2 "$APP"
 ```
 
-`scripts/make_dmg.sh` already runs step 3 before packaging the DMG, so a broken or unsigned nested extension fails the release job outright. The GitHub Actions release workflow additionally runs steps 1 and 2 (job step "Verify embedded widget extension", right after archiving) because `codesign --verify` alone only validates whatever it finds inside the bundle — it does not assert that `TaskMenuWidget.appex` exists at all, so a silently-broken embed step would otherwise pass unnoticed.
+`scripts/make_dmg.sh` already runs step 3 before packaging the DMG, so a broken or unsigned nested extension fails the release job outright. The release workflow also runs `scripts/verify_app.sh`, which covers all three steps and the update settings, because `codesign --verify` alone only validates whatever it finds inside the bundle — it does not assert that `TaskMenuWidget.appex` exists at all, so a silently-broken embed step would otherwise pass unnoticed.
 
 ## One-time GitHub setup
 
@@ -141,7 +144,7 @@ xcrun notarytool history \
 ## vX.Y.Z (YYYY-MM-DD)
 ```
 
-2. Update `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION` in `project.yml`.
+2. Update `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION` in `project.yml`. Raise the build number on every release and never reset it: App Store Connect requires a Mac app's build number to [keep increasing across versions](https://developer.apple.com/documentation/xcode/setting-the-next-build-number-for-xcode-cloud-builds). Version 1.5.0 went up to build 3, so the first release after 1.8.0 must use 4 or higher.
 3. Regenerate the project if you want the checked-in `.xcodeproj` to reflect the new version:
 
 ```bash
@@ -156,8 +159,9 @@ xcodebuild test -project TaskMenu.xcodeproj -scheme TaskMenu \
   -destination "platform=macOS"
 ```
 
-5. Commit and push to `main`.
-6. Create and push the release tag:
+5. Check `README.md`, the website and the screenshots against everything that changed since the last release, and against the app itself. The `release` skill has the steps. The website publishes as soon as `docs/` reaches `main`, so keep text and images about unreleased features on a branch until now.
+6. Check that CI passed on the commit you are releasing, then commit and push to `main`.
+7. Create and push the release tag. Never move or reuse a pushed tag; fix a bad release with a new patch version:
 
 ```bash
 git tag -a vX.Y.Z -m "TaskMenu vX.Y.Z"
@@ -166,7 +170,7 @@ git push origin main vX.Y.Z
 
 The release workflow validates that the tag version matches `MARKETING_VERSION` and that `CHANGELOG.md` has a matching section before it publishes anything.
 
-7. After the GitHub release publishes, update the Homebrew cask in `crazytan/homebrew-tap`:
+8. After the GitHub release publishes, check its checksum and that the live website matches the tag, then update the Homebrew cask in `crazytan/homebrew-tap`:
 
 ```bash
 brew tap crazytan/tap
@@ -186,6 +190,83 @@ git commit -m "Update TaskMenu to ${version}"
 git push
 ```
 
+9. Publish the in-app update; see "Publishing an update" below.
+10. Bring the Mac App Store up to the same version. See "Mac App Store builds" below; the `release` skill has the full steps, including the preview images and What's New text.
+
+## In-app updates
+
+The direct download updates itself with [Sparkle](https://sparkle-project.org), set up the way KeeForge does it. `project-direct.yml` adds Sparkle, its settings and `TaskMenuDirect.entitlements` to `project.yml` and generates `TaskMenuDirect.xcodeproj`, which the release workflow builds.
+
+- **Feed:** <https://taskmenu.crazytan.dev/appcast.xml>, which is `docs/appcast.xml`. Cloudflare Pages publishes it when it reaches `main`. Each item points at the DMG on the GitHub release and carries that version's `CHANGELOG.md` section.
+- **Signing:** each DMG gets an EdDSA signature that installed copies check against the public key built into them, on top of Apple's Developer ID signature. The private key lives in the release Mac's login keychain. It is never in the repository or in GitHub Actions.
+- **Order:** the app compares build numbers (`CFBundleVersion`), so a release whose number did not go up is never offered.
+- **Sandbox:** Sparkle installs through the Installer service inside its framework, which needs `SUEnableInstallerLauncherService` and the `-spks` and `-spki` mach-lookup names. If either is missing, an update downloads and verifies, then hangs. `scripts/verify_app.sh` checks both.
+
+### Signing key
+
+The key was created on 2026-12-28 with Sparkle's `generate_keys --account TaskMenu`. Its public half is `SPARKLE_PUBLIC_ED_KEY` in `project-direct.yml`. The private half is in the release Mac's login keychain as "Private key for signing Sparkle updates", account `TaskMenu`. Don't generate another one or change the public key: installed copies accept only updates signed with this one.
+
+Keep a copy of the private key in a password manager. If it is lost, installed copies can only be moved to a new key by a release signed with the same Developer ID certificate. To get the tools, then export the key:
+
+```bash
+xcodegen generate --spec project-direct.yml
+xcodebuild -resolvePackageDependencies -project TaskMenuDirect.xcodeproj -scheme TaskMenu \
+  -clonedSourcePackagesDirPath build/sparkle-tools
+build/sparkle-tools/artifacts/sparkle/Sparkle/bin/generate_keys --account TaskMenu -x ~/taskmenu-sparkle-key.txt
+```
+
+Save the contents of that file in the password manager, then delete it. The Desktop and Documents folders may sync to iCloud, so export elsewhere. To restore the key on another Mac, run `generate_keys --account TaskMenu -f <file>`.
+
+### Publishing an update
+
+Do this on the release Mac once the GitHub release is public, from an up-to-date `main`:
+
+```bash
+scripts/stage_appcast.sh X.Y.Z
+git diff docs/appcast.xml
+git add docs/appcast.xml
+git commit -m "Offer X.Y.Z as an in-app update"
+git push origin main
+```
+
+The script downloads the published DMG, checks its checksum, contents and notarization, signs it, checks the signature against the key in the app, and adds it to the feed. The push is what offers the update to users. After Pages has deployed, check that the live feed is the one you pushed:
+
+```bash
+scripts/stage_appcast.sh --check-live
+```
+
+To withdraw a bad update, remove its item from `docs/appcast.xml` and push. Copies that already updated need a higher version.
+
+### The first release with Sparkle
+
+Version 1.8.0 and earlier can't install updates. They check GitHub for the latest release and offer a Download button that opens the release page, so people on them install this one release by hand, and Sparkle takes over from there. Publish it as a normal, non-prerelease GitHub release with an `x.y.z` tag, or those copies won't notice it. Say in its notes that later updates install themselves.
+
+The privacy policy and the README describe the released app, so they still say that only GitHub is asked about updates. With this release, change them to say that the direct download checks <https://taskmenu.crazytan.dev> once a day, downloads updates from GitHub, and sends no account or task data with either.
+
+Homebrew skips casks marked `auto_updates` in a plain `brew upgrade`, so change the cask in two steps:
+
+1. For the first release with Sparkle, change only `version` and `sha256`, so that `brew upgrade` still brings everyone to it.
+2. With the release after that, add `auto_updates true` and read versions from the feed:
+
+```ruby
+  livecheck do
+    url "https://taskmenu.crazytan.dev/appcast.xml"
+    strategy :sparkle, &:short_version
+  end
+
+  auto_updates true
+```
+
+### Rehearsing an update
+
+Do this after changing the feed, key, entitlements or Sparkle version. On a Mac that doesn't use TaskMenu, build two signed versions with different `CURRENT_PROJECT_VERSION` values, serve a feed for the newer one on `localhost`, and start the older one with it:
+
+```bash
+open -n TaskMenu.app --args -SUFeedURL http://localhost:8123/appcast.xml -SUAutomaticallyUpdate YES
+```
+
+Quitting the app installs the update. Repeat with a DMG that doesn't match its signature; the old version must stay.
+
 ## Manual workflow dispatch
 
 You can also run **Release** manually from GitHub Actions. Enter the version without the leading `v` and choose whether the GitHub release should be marked as a prerelease. The workflow still expects `project.yml` and `CHANGELOG.md` to match that version.
@@ -197,7 +278,7 @@ Two guards apply to manual runs:
 
 ## Local DMG packaging
 
-After producing a signed app bundle, you can package it locally:
+Archive `TaskMenuDirect.xcodeproj`, export the app with `scripts/export_direct_app.sh`, then package it:
 
 ```bash
 VERSION="X.Y.Z"
@@ -206,7 +287,7 @@ APP_STORE_CONNECT_KEY_ID="XXXXXXXXXX" \
 APP_STORE_CONNECT_ISSUER_ID="00000000-0000-0000-0000-000000000000" \
 APP_STORE_CONNECT_KEY_PATH="$HOME/private_keys/AuthKey_XXXXXXXXXX.p8" \
 ./scripts/make_dmg.sh \
-  --app build/TaskMenu.xcarchive/Products/Applications/TaskMenu.app \
+  --app build/export/TaskMenu.app \
   --version "$VERSION" \
   --output-dir build/artifacts
 ```
@@ -217,10 +298,10 @@ When the `APP_STORE_CONNECT_*` variables are set, the script notarizes the DMG, 
 
 The Mac App Store gets a different binary from the DMG. Two App Review guidelines require it:
 
-- **2.4.5(vii)** - the Mac App Store delivers its own updates, so the app must not ship a second update path. The `AppStore` configuration compiles out `GitHubUpdateChecker`, `Constants.githubLatestReleaseURL`, the automatic check loop, and the update UI in Settings.
+- **2.4.5(vii)** - the Mac App Store delivers its own updates, so the app must not ship a second update path. `TaskMenu.xcodeproj` does not link Sparkle, and all update code is behind `DIRECT_DOWNLOAD_BUILD`, which only `project-direct.yml` defines.
 - **3.1.1** - donations must go through In-App Purchase, so the "Buy Me a Coffee" link is compiled out too.
 
-Both are gated on the `APP_STORE_BUILD` compilation condition, which only the `AppStore` configuration defines. `Debug` and `Release` are unchanged, so the DMG and Homebrew builds keep the update checker and the tip link. `TaskMenuWidget` compiles unconditionally in all three configurations (`Debug`, `Release`, `AppStore`) and is unaffected by `APP_STORE_BUILD` — the widget ships to Mac App Store users exactly as it does in the DMG.
+The donation link is gated on `APP_STORE_BUILD`, which only the `AppStore` configuration defines. XcodeGen links a package for every configuration of a target, so updates need a second project instead: always archive for the App Store from `TaskMenu.xcodeproj`. Building the `AppStore` configuration from `TaskMenuDirect.xcodeproj` is a compile error. `TaskMenuWidget` compiles unconditionally in all three configurations (`Debug`, `Release`, `AppStore`) and is unaffected by `APP_STORE_BUILD` — the widget ships to Mac App Store users exactly as it does in the DMG.
 
 Archive with the dedicated scheme:
 
@@ -228,12 +309,16 @@ Archive with the dedicated scheme:
 xcodebuild archive -project TaskMenu.xcodeproj -scheme "TaskMenu (App Store)" -configuration AppStore -destination "platform=macOS" -archivePath build/TaskMenu-AppStore.xcarchive
 ```
 
-Then upload the archive through Xcode's Organizer (Distribute App -> App Store Connect), which applies the Mac App Distribution signing and the App Store provisioning profile — the App Store provisioning profile from "One-time Apple Developer portal setup" above, which must carry the App Group and Keychain Sharing capabilities for both `dev.crazytan.TaskMenu` and `dev.crazytan.TaskMenu.Widget` or the archive step fails the same way the Developer ID path does. Before uploading, run the "Verifying the embedded widget extension" checks above against this archive's `.app` too.
-
-To confirm the gating held before uploading, check the built binary for the strings that should be absent:
+Then upload the archive, either through Xcode's Organizer (Distribute App -> App Store Connect) or from the command line with the account signed in to Xcode:
 
 ```bash
-strings -a build/TaskMenu-AppStore.xcarchive/Products/Applications/TaskMenu.app/Contents/MacOS/TaskMenu | grep -E "api\.github\.com|buymeacoffee|Automatically check for updates"
+xcodebuild -exportArchive -archivePath build/TaskMenu-AppStore.xcarchive -exportOptionsPlist scripts/AppStoreExportOptions.plist -exportPath build/app-store-export
 ```
 
-That command must print nothing. Running the same check against a `Release` build prints matches, which is the expected difference between the two configurations.
+This command uploads the build straight away, and an uploaded build number can't be used again. Use the Organizer when a certificate or profile is missing, since it can create them. Both apply the Mac App Distribution signing and the App Store provisioning profile — the App Store provisioning profile from "One-time Apple Developer portal setup" above, which must carry the App Group and Keychain Sharing capabilities for both `dev.crazytan.TaskMenu` and `dev.crazytan.TaskMenu.Widget` or the archive step fails the same way the Developer ID path does. Before uploading, run the "Verifying the embedded widget extension" checks above against this archive's `.app` too.
+
+To confirm the gating held before uploading, check the archived app. It must report `pass`:
+
+```bash
+scripts/verify_app.sh --channel appstore --app build/TaskMenu-AppStore.xcarchive/Products/Applications/TaskMenu.app
+```

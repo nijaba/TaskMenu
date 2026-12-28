@@ -277,7 +277,6 @@ final class PopoverResizingTests: XCTestCase {
             authService: GoogleAuthService(keychain: InMemoryKeychainService()),
             userDefaults: isolated.defaults,
             dueDateNotificationService: TestDueDateNotificationService(),
-            updateChecker: DisabledUpdateChecker(),
             widgetSnapshotPublisher: NoOpTaskWidgetSnapshotPublisher()
         )
         state.enterDemoMode()

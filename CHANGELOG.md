@@ -28,7 +28,7 @@
 - **Text size in the window.** ⌘+ (or ⌘=) makes the window's task rows and editor bigger, ⌘− smaller and ⌘0 goes back to normal, from 80% to 200%. The same commands are under "…" > Text Size and, when the window isn't kept on top, in the View menu. The size is remembered; the menu bar popover keeps its normal size.
 - **Panes in the window.** Any window bigger than Tiny is split into panes: task lists and at most one editor (at least one list stays). Each pane's "…" menu (and the View menu) offers Split Right ⌘D, Split Down ⇧⌘D, Move Pane, Show as Editor / Show as List and Close Pane ⌥⌘W; ⌃⌥ + arrow keys move between panes. Drag the line between two panes to resize both, or drag a pane by its header onto another pane's edge to dock it there. The editor pane edits the task selected in the list used last; with no editor pane, a list opens its editor over itself. A window too small for its panes shows the list used last, and the layout comes back when the window grows. The layout is remembered. The window no longer shows the two-lists button; "Show two lists side by side" now applies to the menu bar popover (a window that used it starts with two lists and the editor).
 
-- **Rename and delete task lists** from the "…" menu (from upstream #31). With several accounts each account's default list can't be deleted. Both wait until Google is reachable and no changes are waiting to sync; a view's "…" menu keeps Edit View… and Delete View… instead.
+- **Rename and delete task lists** (from upstream #31). With several accounts each account's default list can't be deleted. Both wait until Google is reachable and no changes are waiting to sync; a view's "…" menu keeps Edit View… and Delete View… instead.
 - Several Google accounts at once. Settings > Accounts lists them; Add Account opens Google's account chooser, and each account can be removed, reordered by dragging, or made the default. Lists from every account appear together, grouped under each account's email in the list picker, and either pane can show a list from any account.
 - The menu bar count adds up every account, and reminders for scheduled tasks come from every account (naming the account when there are several).
 - When one account's sign-in expires, only that account asks to sign in again; the others keep working.
@@ -47,8 +47,8 @@
 - In the window the task editor fills its space: fields span the width, subtasks show every row that fits, and notes take the rest of the height. In the wide layout a divider between the list and the editor can be dragged; it starts at half the window and is remembered. In the popover the notes take the editor's spare height. A subtask's editor fills the same way as its parent's.
 - Two lists in the window from 800 pt wide when side by side is on, each with its own list picker; with it off, the window keeps the wide layout.
 - Multi-select in the window: ⌘-click, ⇧-click and ⌘A. With two or more tasks selected, a bar offers Mark Done, Mark Not Done, Move to and Delete (one confirmation naming the count); in the tiny layout the same actions are in "…" and the right-click menu. Space marks the selection done or not done, Delete deletes it after confirming, and Escape clears it. When some tasks fail, the error says how many. The popover keeps single selection.
-- Export and import settings: Settings › General can copy your settings to the clipboard and import them, with a preview of exactly what will change. They are plain text, one setting per line such as `Keep on Top: on`, so you can change them by hand; a line with a mistake is skipped and named in the preview. The command line does the same with JSON, using `--export-settings` and `--import-settings [--yes]`. Sign-in tokens and task data are never included.
-- **Settings sync** (optional): Settings › Settings Sync keeps your saved views, account names, colors and icons, and settings the same on your Macs, iPhone and iPad. Turn it on on each device with the same Google account. A device new to TaskMenu joins by itself when the account already has synced settings, and otherwise asks once; where TaskMenu was already in use it stays off until you turn it on. The settings are kept as text in a list named "TaskMenu settings" in your Google Tasks: TaskMenu hides that list everywhere, Google's own apps show it, and you can change a line there by hand. A line with a mistake is left alone and named in Settings. Changes made without a connection wait. When two devices change different things both are kept; for the same setting the last one saved wins. Editing a view on a device that lacks one of its accounts or lists keeps them in the view. A view deleted on one device goes from the others. When a device brings a view with the name of a synced one, TaskMenu asks which to keep, or both, and changes neither before that. Menu bar count, transparency, Keep on Top, text size, window shortcut and update checks are shared between Macs only. Window layout, sort orders, launch at login and reminders stay with each device, and sign-ins are never shared. Deleting the list turns the sync off and changes no setting.
+- Export and import settings: Settings › Sync can copy your settings to the clipboard and import them, with a preview of exactly what will change. They are plain text, one setting per line such as `Keep on Top: on`, so you can change them by hand; a line with a mistake is skipped and named in the preview. The command line does the same with JSON, using `--export-settings` and `--import-settings [--yes]`. Sign-in tokens and task data are never included.
+- **Settings sync** (optional): Settings › Sync keeps your saved views, account names, colors and icons, and settings the same on your Macs, iPhone and iPad. Turn it on on each device with the same Google account. A device new to TaskMenu joins by itself when the account already has synced settings, and otherwise asks once; where TaskMenu was already in use it stays off until you turn it on. The settings are kept as text in a list named "TaskMenu settings" in your Google Tasks: TaskMenu hides that list everywhere, Google's own apps show it, and you can change a line there by hand. A line with a mistake is left alone and named in Settings. Changes made without a connection wait. When two devices change different things both are kept; for the same setting the last one saved wins. Editing a view on a device that lacks one of its accounts or lists keeps them in the view. A view deleted on one device goes from the others. When a device brings a view with the name of a synced one, TaskMenu asks which to keep, or both, and changes neither before that. Menu bar count, transparency, Keep on Top, text size, window shortcut and update checks are shared between Macs only. Window layout, sort orders, launch at login and reminders stay with each device, and sign-ins are never shared. Deleting the list turns the sync off and changes no setting.
 - App links in tasks (#35): `claude://`, `slack://`, `zoommtg://`, `msteams://`, `notion://`, `obsidian://`, `things://`, `linear://`, `figma://`, `vscode://` and `message://` links in a task's title or notes are clickable like web links, and hovering one names the app that opens it ("Open in Claude"). A link whose app isn't installed stays plain text.
 - Clickable links in tasks: web addresses (`https://…`, `www.…`) and email addresses in a task's title or notes show as links. Click one in the task list or in the task editor's notes to open it in your browser or mail app; clicking elsewhere on the row still opens the task, and editing shows the plain text.
 - Markdown in task notes: tasks with notes open in a formatted View (bold, italic, headings, lists, checklists, links, quotes, code), with a View / Edit switch in the editor header, right after the Back arrow, that stays in the same place in both modes. Click a checklist box in View to tick it. Edit shows the plain text with Bold, Italic and Checklist buttons, an "Aa" menu for the rest, ⌘B/⌘I/⌘K, and Return continuing a list. In View the notes box grows to fit the formatted notes (up to 200 pt). The notes preview in the list drops the Markdown symbols and shows checklist progress ("✓ 1/3 done") where the checklist starts. Notes are still saved to Google exactly as typed. In the window's editor pane, View / Edit, the formatting buttons and Done sit in the pane's own header row, and a wide pane also shows Heading, Bullet List, Link and Code buttons (the "Aa" menu then keeps Numbered List, Quote and Strikethrough). Turn it off with "Format notes as Markdown" in Settings.
@@ -94,6 +94,14 @@
 - Opening a task's editor no longer leaves a blank strip on the left of the popover or window, or pushes two side-by-side lists sideways: the editor fills its list's full width.
 
 ### Changed
+- **Brought in crazytan's 1.9.0**, listed below. Where both had the same feature, this version now uses crazytan's.
+- **Settings has tabs**: General, Tasks, Sync, Account and About. Settings sync, export and import are under Sync, several accounts under Account, and the window shortcut under General. Two lists side by side is turned on and off with the button beside Refresh.
+- **Rename List… and Delete List…** are in the list picker instead of the "…" menu.
+- **Delete Task** is a trash button beside Done, and every question shows on a card in the panel or window it was asked from.
+- Opening a task slides its editor in, on the Mac.
+- App links in tasks, such as `claude://`, are clickable on the Mac and ask before they open.
+- Update checks and installs are only in the direct-download version, and use crazytan's update feed.
+
 - **"Due date" is now called "Scheduled"**, to tell the day you plan to do a task from its deadline: in the task editor, the sort menu, the menu bar count, reminders, Settings, Review, the widget, and the iPhone and iPad app. The settings text and the settings sync keep their old wording, so other versions can still read them.
 - Reordering (drag-and-drop and the new Move commands) also works when My order is reversed; up and down always follow the screen.
 - **Circles tick at once** — clicking a circle fills it right away, in the desktop widget and in the lists. In the lists the task then stays in place for half a second before it moves, and a second click in that time undoes it, subtasks included. If the change is refused, the circle opens again. The iPhone and iPad lists do the same.
@@ -102,6 +110,59 @@
 - The sort button is highlighted and names the current sort in its tooltip whenever a list isn't in plain My order.
 - Sign-in credentials are now stored per Google account in the Keychain, the groundwork for multiple accounts. Existing sign-ins move over automatically on first launch and nothing changes on screen.
 - Going back to a TaskMenu version from before this change asks you to sign in again.
+
+## v1.9.0 (2026-12-28)
+
+### Added
+- **Work offline** — add, edit, complete, reorder, move and delete tasks with no connection, and create lists. Changes show at once, are kept if you quit, and are sent to Google when you're back online. Each waiting task is marked, and a strip under the list says how many are waiting. Completing a task in the widget works offline too. Renaming and deleting a list still need a connection.
+- **Review conflicting changes** — if a task was also changed or deleted on another device, TaskMenu asks before sending yours. Choose Keep Mine or Keep Google's for each one. Keep Mine sends only what you changed.
+- **Deadlines** — set the day a task has to be done by, next to the day it is scheduled for. Task rows show it with a flag, in orange when it is today or tomorrow and in red once it has passed. Sorting, reminders and the menu bar count still follow the scheduled date. Google doesn't allow deadlines on repeating tasks.
+- **Markdown in notes** — bold, italic, headings, lists, checklists, links, quotes and code show formatted, with a View / Edit switch in the task editor. The list shows checklist progress. Notes are saved to Google exactly as you type them, and you can turn formatting off in Settings.
+
+### Changed
+- **Updates install themselves** in the direct download and Homebrew versions, from this release on. TaskMenu shows what's new, then downloads, installs and relaunches for you, or does it on its own if you choose. If you turned off automatic update checks, they stay off. The App Store still updates its own version.
+- **"Due date" is now "Scheduled"**, to tell the day you plan to do a task from its deadline.
+- **New Settings window** with General, Tasks, Account and About tabs. Your settings are kept. Two lists side by side is now turned on and off only with the button beside Refresh.
+- **Rename List… and Delete List…** moved from the "…" menu to the list picker.
+- **Delete Task** is now a trash button beside Done in the task editor, and asks first.
+- Signing out with unsynced changes asks first, and offers to sync them before signing out.
+- Questions, such as deleting a list or opening an app link, now appear inside the popover instead of in a separate window.
+
+### Fixed
+- With two lists side by side, opening or closing a task slides within its own list instead of across the other one.
+- Text fields, the date panel and Settings boxes have a light outline again instead of a near-black one.
+- A list with no open tasks no longer shows two lines above its completed tasks.
+
+Thanks to @nijaba, who contributed offline editing, deadlines, Markdown notes, and the new list menu and in-popover questions.
+
+## v1.8.0 (2026-12-20)
+
+### Added
+- **Open with your tasks when offline** — TaskMenu saves your lists and tasks on your Mac and shows them as soon as it launches, before Google answers. With no connection, the saved tasks stay on screen, read-only, with a note saying when they were saved. Each list can be edited again once its tasks have been refreshed from Google. Signing out deletes the saved copy.
+- **Rename and delete task lists** from the "…" menu. Delete first shows how many tasks the list holds, completed ones included, and asks for confirmation. Google doesn't allow deleting the default list, so its Delete item is greyed out.
+- **Move tasks without dragging** — in My order, right-click an open task for Move Up, Move Down, Move to Top, Move to Bottom, and Make Subtask (or Move Out of Parent on a subtask). With a row selected, press ⌥⌘↑/⌥⌘↓ to move it up or down, ⇧⌥⌘↑/⇧⌥⌘↓ to move it to the top or bottom, ⌘] to make it a subtask, and ⌘[ to move it out of its parent.
+- **Edit subtasks from the parent task** — click a subtask in a task's edit screen to open its own editor; Back returns to the parent task.
+- **Clickable links** — web and email addresses in a task's title or notes open in your browser or mail app.
+- **App links** — links such as `claude://`, `slack://`, `zoommtg://`, `notion://`, `obsidian://`, `linear://`, `figma://`, and `vscode://` are clickable too when the app is installed. Because task text can come from other people, TaskMenu shows the full link and asks before opening it.
+- **Notes preview** — task rows show one line of the task's notes under the title. You can turn it off in Settings.
+- **More ways to sort** — sort by last modified, newest change first, and reverse any sort order. Each side-by-side pane sorts on its own, and the widget has both options too.
+
+### Changed
+- Long task titles wrap onto up to three lines in the task editor instead of scrolling sideways. Return in the title saves and closes the editor.
+- The sort button is highlighted and names the current sort in its tooltip whenever a list isn't in plain My order.
+- Requests to Google give up after 15 seconds without an answer instead of a minute.
+
+### Fixed
+- Editing or completing a task right after reordering tasks no longer makes it jump to another place in the list until the next refresh.
+- Deleting or completing a task while its Add Subtask field is open no longer leaves dragging switched off in that list.
+- Closing a task's edit screen returns keyboard focus to the task list, so the arrow keys, ⌘N, and ⌘F work without clicking first.
+- Escape closes a task's edit screen even when no field has focus.
+- A task saved right as its edit screen opened now closes as it should, and a slow save no longer closes a different task opened in the meantime.
+- Pressing Done twice while a task saves no longer sends a second save.
+- Settings keeps its scroll position when you change a setting instead of jumping back to the top.
+- The widget shows a list's new name after it is renamed on the web, instead of keeping the old one until the list's tasks next refresh.
+
+Thanks to @nijaba, who contributed most of the features in this release.
 
 ## v1.7.0 (2026-10-19)
 

@@ -93,7 +93,8 @@ security boundary and invariants agents must preserve.
   Until then the task stays hidden in the widget. The account ID
   (or, for a sign-in whose ID is not known yet, `TaskWidgetAccountKey`, a
   hash of its email kept in the snapshot) keeps a completion from reaching
-  another account; the address itself is not in the App Group. Also owns `isOfflineError(_:)`, the same "worth queuing" rule as
+  another account (it waits for its own, or for the user to delete it); the
+  address itself is not in the App Group. Also owns `isOfflineError(_:)`, the same "worth queuing" rule as
   the app's queue. `TaskWidgetSnapshotStore.replaceList` leaves out tasks
   still waiting here, and `TaskWidgetTimelineLoader` leaves them out of the
   live fetch it draws, as `loadLiveView` does for a saved view, so neither the widget nor the app's publish shows them

@@ -253,7 +253,7 @@ private struct TaskListPane: View {
         case .live, .stale:
             if let projection = content.projection {
                 if projection.rows.isEmpty {
-                    messageBody(systemImage: "checkmark.circle", text: "Nothing due — nice work")
+                    messageBody(systemImage: "checkmark.circle", text: "No open tasks — nice work")
                 } else {
                     rows(projection.rows.prefix(visibleCount))
                 }
