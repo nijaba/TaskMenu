@@ -2,7 +2,11 @@ import AppKit
 
 @MainActor
 final class TestingWindowController: NSWindowController {
-    init(appState: AppState) {
+    private let networkToggle: TestingWindowNetworkToggle?
+    private var networkButton: NSButton?
+
+    init(appState: AppState, networkToggle: TestingWindowNetworkToggle? = nil) {
+        self.networkToggle = networkToggle
         let window = NSWindow(
             contentRect: NSRect(
                 x: 0,
@@ -14,7 +18,10 @@ final class TestingWindowController: NSWindowController {
             backing: .buffered,
             defer: false
         )
-        window.title = "TaskMenu Testing"
+        window.title = Self.title(
+            bundleName: Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String,
+            besideNetworkButton: networkToggle != nil
+        )
         window.isReleasedWhenClosed = false
         window.tabbingMode = .disallowed
         window.center()
@@ -27,13 +34,64 @@ final class TestingWindowController: NSWindowController {
             onRequestClose: {},
             onContentSizeChanged: { [weak self] size in
                 self?.resizeWindowContent(to: size)
-            }
+            },
+            // A clear window background also clears the title bar, and clicks
+            // fall through clear pixels, so the window could not be dragged.
+            clearsWindowBackground: false
         )
+        if networkToggle != nil {
+            addNetworkButton(to: window)
+        }
+    }
+
+    /// `--offline-queue`: a title-bar button that cuts or restores the fake
+    /// network, so queuing, the sync progress bar, and conflicts can be seen.
+    private func addNetworkButton(to window: NSWindow) {
+        let button = NSButton(title: "", target: self, action: #selector(toggleNetwork))
+        button.bezelStyle = .rounded
+        button.controlSize = .small
+        let accessory = NSTitlebarAccessoryViewController()
+        accessory.layoutAttribute = .trailing
+        let container = NSView(frame: NSRect(x: 0, y: 0, width: 96, height: 28))
+        button.frame = NSRect(x: 4, y: 3, width: 88, height: 22)
+        container.addSubview(button)
+        accessory.view = container
+        window.addTitlebarAccessoryViewController(accessory)
+        networkButton = button
+        updateNetworkButton()
+        networkToggle?.onChange = { [weak self] in
+            self?.updateNetworkButton()
+        }
+    }
+
+    private func updateNetworkButton() {
+        guard let networkToggle else { return }
+        networkButton?.title = networkToggle.isOnline ? "Go Offline" : "Go Online"
+    }
+
+    @objc private func toggleNetwork() {
+        guard let networkToggle else { return }
+        Task {
+            await networkToggle.setOnline(!networkToggle.isOnline)
+        }
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+
+    /// Test copies made by the review-pr skill carry their own bundle name
+    /// (e.g. "TaskMenuTest-pr46"), which tells several open copies apart.
+    /// Beside the network button a long name would run under it, so only the
+    /// part that tells the copies apart is shown.
+    static func title(bundleName: String?, besideNetworkButton: Bool = false) -> String {
+        guard let bundleName, bundleName != "TaskMenu" else { return "TaskMenu Testing" }
+        let prefix = "TaskMenuTest-"
+        if besideNetworkButton, bundleName.count > 18, bundleName.hasPrefix(prefix) {
+            return String(bundleName.dropFirst(prefix.count))
+        }
+        return bundleName
     }
 
     override func showWindow(_ sender: Any?) {

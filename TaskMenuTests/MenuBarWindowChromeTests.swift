@@ -24,6 +24,7 @@ final class MenuBarWindowChromeTests: XCTestCase {
 
         let settings = SettingsWindowController(appState: state)
         defer { settings.window?.close() }
+        settings.select(.tasks)
         let settingsView = try XCTUnwrap(settings.window?.contentViewController?.view)
         let toggle = try XCTUnwrap(transparencySwitch(in: settingsView))
         XCTAssertEqual(toggle.state, .off)
@@ -85,6 +86,29 @@ final class MenuBarWindowChromeTests: XCTestCase {
             XCTAssertTrue(window.isOpaque)
             XCTAssertEqual(window.backgroundColor, .windowBackgroundColor)
         }
+    }
+
+    func testTestingWindowKeepsAnOpaqueTitleBarAndThePopoverContentSize() throws {
+        let appState = TaskMenuAppDelegate.makeTestingWindowAppState(arguments: ["TaskMenu", "--signed-out"])
+        let controller = TestingWindowController(appState: appState)
+        let window = try XCTUnwrap(controller.window)
+        // Closing the window would quit the test host.
+        window.delegate = nil
+        window.orderFront(nil)
+        defer { window.orderOut(nil) }
+        window.contentViewController?.viewDidAppear()
+
+        XCTAssertTrue(window.styleMask.contains(.titled))
+        XCTAssertTrue(window.isMovable)
+        XCTAssertTrue(window.isOpaque)
+        XCTAssertNotEqual(window.backgroundColor, .clear)
+        XCTAssertEqual(window.contentLayoutRect.size, window.contentViewController?.preferredContentSize)
+    }
+
+    func testTestingWindowTitleNamesTheTestCopy() {
+        XCTAssertEqual(TestingWindowController.title(bundleName: "TaskMenuTest-pr46"), "TaskMenuTest-pr46")
+        XCTAssertEqual(TestingWindowController.title(bundleName: "TaskMenu"), "TaskMenu Testing")
+        XCTAssertEqual(TestingWindowController.title(bundleName: nil), "TaskMenu Testing")
     }
 
     func testPopoverClickHandlingKeepsPopoverClicksOpen() {
@@ -314,5 +338,35 @@ final class MenuBarWindowChromeTests: XCTestCase {
         await refreshTrigger.menuDidOpen().value
 
         XCTAssertEqual(refreshCount, 2)
+    }
+
+    func testTestingWindowShortensALongNameBesideTheNetworkButton() {
+        XCTAssertEqual(TestingWindowController.title(bundleName: "TaskMenuTest-offline-final"), "TaskMenuTest-offline-final")
+        XCTAssertEqual(
+            TestingWindowController.title(bundleName: "TaskMenuTest-offline-final", besideNetworkButton: true),
+            "offline-final"
+        )
+        XCTAssertEqual(
+            TestingWindowController.title(bundleName: "TaskMenuTest-pr40", besideNetworkButton: true),
+            "TaskMenuTest-pr40"
+        )
+    }
+
+    /// `withAlphaComponent` replaces a color's alpha, so using it on the
+    /// already faint separator color drew these outlines nearly black.
+    func testBoxOutlinesStayAsFaintAsSeparators() throws {
+        for (name, view) in [
+            ("quick add", TaskQuickAddView() as NSView),
+            ("filter", TaskSearchBarView()),
+            ("detail panel", TaskDetailGroupBoxView())
+        ] {
+            for appearanceName in [NSAppearance.Name.aqua, .darkAqua] {
+                view.appearance = NSAppearance(named: appearanceName)
+                view.viewDidChangeEffectiveAppearance()
+                let outlined = ([view] + view.subviews).compactMap(\.layer).filter { $0.borderWidth > 0 }
+                let border = try XCTUnwrap(outlined.first?.borderColor, "\(name) has no outline")
+                XCTAssertLessThan(border.alpha, 0.5, "\(name) in \(appearanceName.rawValue)")
+            }
+        }
     }
 }

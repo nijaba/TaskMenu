@@ -4,15 +4,28 @@ import AppKit
 final class TaskListHeaderView: NSView {
     var onSelectList: ((String) -> Void)?
     var onOpenSettings: (() -> Void)?
+    /// "Support TaskMenu…" was chosen from the "…" menu.
+    var onOpenSupport: (() -> Void)?
     var onRefresh: (() -> Void)?
     var onSignOut: (() -> Void)?
     var onSelectSortOrder: ((TaskSortOrder) -> Void)?
+    /// "Reverse order" was chosen; the receiver flips the pane's reverse flag.
+    var onToggleSortReversed: (() -> Void)?
     /// "New List…" was chosen from the list picker.
     var onBeginNewList: (() -> Void)?
     /// Enter in the inline new-list field with a trimmed, non-empty title.
     var onCommitNewList: ((String) -> Void)?
     /// Escape or an empty Enter in the inline new-list field.
     var onCancelNewList: (() -> Void)?
+    /// "Rename List…" was chosen from the list picker.
+    var onBeginRenameList: (() -> Void)?
+    /// Enter in the rename field with a trimmed title that differs from the
+    /// list's current one.
+    var onCommitRenameList: ((String) -> Void)?
+    /// Escape, or Enter with a blank or unchanged title, in the rename field.
+    var onCancelRenameList: (() -> Void)?
+    /// "Delete List…" was chosen from the list picker.
+    var onRequestDeleteList: (() -> Void)?
     /// Retitles the sign-out item, which leaves the demo instead.
     var isDemoMode = false
     /// Selected state of the two-column layout button.
@@ -21,8 +34,16 @@ final class TaskListHeaderView: NSView {
     }
     /// The two-column layout button was pressed.
     var onToggleSideBySide: (() -> Void)?
+    #if DEBUG
+    /// Checkmark of the debug-only "Force Offline" item.
+    var isForcingOffline = false
+    /// "Force Offline" was chosen from the "…" menu.
+    var onToggleForceOffline: (() -> Void)?
+    #endif
     /// Current sort, reflected as the checkmark in the sort button's menu.
     private var sortOrder: TaskSortOrder = .myOrder
+    /// Current reverse flag, reflected as the "Reverse order" checkmark.
+    private var isSortReversed = false
 
     private let listPopup = NSPopUpButton(frame: .zero, pullsDown: false)
     /// Hosts both the list picker and the inline new-list field so hiding one
@@ -31,16 +52,39 @@ final class TaskListHeaderView: NSView {
     private let listSwitcherContainer = NSView()
     private let newListContainer = NSView()
     private let newListField = TaskMenuTextField(placeholder: "List name")
+    /// The picker's items that act instead of switching lists.
     private weak var newListMenuItem: NSMenuItem?
+    private weak var renameListMenuItem: NSMenuItem?
+    private weak var deleteListMenuItem: NSMenuItem?
     /// Active while composing: asks for more width than the header has at a
     /// priority just above the picker's hugging, so the field grows to fill
     /// what the buttons leave instead of hugging the hidden picker's title.
     private var newListExpandConstraint: NSLayoutConstraint?
+    /// What the inline field is for: naming a new list, or renaming the one
+    /// shown.
+    private enum ComposerMode: Equatable {
+        case none
+        case newList
+        case rename(listID: String, originalTitle: String)
+
+        /// Whether `other` is the same edit, though perhaps of a list that
+        /// got another title meanwhile.
+        func isSameEdit(as other: ComposerMode) -> Bool {
+            if case let .rename(listID, _) = self, case let .rename(otherListID, _) = other {
+                return listID == otherListID
+            }
+            return self == other
+        }
+    }
+
     /// Last rendered composer state; visibility and the field's text only
     /// change on transitions so background re-renders never clear typing.
-    private var isComposingNewList = false
-    /// Selected list from the last render, restored after "New List…" moves
-    /// the popup's selection onto itself.
+    private var composerMode = ComposerMode.none
+    private var canRenameList = true
+    private var canDeleteList = false
+    private var isDefaultList = false
+    /// Selected list from the last render, restored after "New List…",
+    /// "Rename List…" or "Delete List…" moves the popup's selection onto itself.
     private var lastSelectedListID: String?
     private let refreshButton = TaskMenuActionButton(
         symbolName: "arrow.clockwise",
@@ -85,24 +129,60 @@ final class TaskListHeaderView: NSView {
         taskLists: [TaskList],
         selectedListID: String?,
         sortOrder: TaskSortOrder,
+        isSortReversed: Bool = false,
         isLoading: Bool,
-        isComposingNewList: Bool = false
+        isComposingNewList: Bool = false,
+        isRenamingList: Bool = false,
+        canRenameList: Bool = true,
+        canDeleteList: Bool = false,
+        isDefaultList: Bool = false,
+        pendingListIDs: Set<String> = []
     ) {
         self.sortOrder = sortOrder
+        self.isSortReversed = isSortReversed
+        updateSortButton()
         lastSelectedListID = selectedListID
-        rebuildListMenu(taskLists: taskLists, selectedListID: selectedListID)
+        let selectedTitle = taskLists.first { $0.id == selectedListID }?.title
+        self.canRenameList = canRenameList
+        self.canDeleteList = canDeleteList
+        self.isDefaultList = isDefaultList
+        rebuildListMenu(taskLists: taskLists, selectedListID: selectedListID, pendingListIDs: pendingListIDs)
         listPopup.attributedTitle = headerTitle(listTitle: listTitle)
-        // The menu always ends with "New List…", so the picker stays usable
+        // The menu always offers "New List…", so the picker stays usable
         // with one list, or none.
         listPopup.isEnabled = true
-        if isComposingNewList != self.isComposingNewList {
-            self.isComposingNewList = isComposingNewList
-            listPopup.isHidden = isComposingNewList
-            newListContainer.isHidden = !isComposingNewList
-            newListExpandConstraint?.isActive = isComposingNewList
-            newListField.stringValue = ""
-            if isComposingNewList {
-                focusNewListField()
+        let mode: ComposerMode = if isRenamingList, let selectedListID, let selectedTitle {
+            .rename(listID: selectedListID, originalTitle: selectedTitle)
+        } else if isComposingNewList {
+            .newList
+        } else {
+            .none
+        }
+        if mode.isSameEdit(as: composerMode) {
+            // Renamed elsewhere (the other pane) meanwhile: follow the new
+            // title only while nothing was typed.
+            if case let .rename(_, newTitle) = mode,
+               case let .rename(_, oldTitle) = composerMode,
+               newTitle != oldTitle,
+               newListField.stringValue == oldTitle {
+                newListField.stringValue = newTitle
+            }
+            composerMode = mode
+        } else {
+            composerMode = mode
+            let isComposing = mode != .none
+            listPopup.isHidden = isComposing
+            newListContainer.isHidden = !isComposing
+            newListExpandConstraint?.isActive = isComposing
+            if case let .rename(_, originalTitle) = mode {
+                newListField.stringValue = originalTitle
+                newListField.setAccessibilityLabel("List name")
+            } else {
+                newListField.stringValue = ""
+                newListField.setAccessibilityLabel("New list name")
+            }
+            if isComposing {
+                focusNewListField(selectingAll: mode != .newList)
             }
         }
         refreshButton.isEnabled = !isLoading
@@ -112,6 +192,12 @@ final class TaskListHeaderView: NSView {
             hideRefreshSpinnerAfterMinimumDelay()
         }
     }
+
+    var isRefreshEnabled: Bool { refreshButton.isEnabled }
+    /// For tests: the list picker's menu, as it would pop up now.
+    var listPickerMenu: NSMenu? { listPopup.menu }
+    /// For tests: what a click on the Refresh button does.
+    func pressRefresh() { refreshButton.onPress?() }
 
     private func setup() {
         translatesAutoresizingMaskIntoConstraints = false
@@ -165,6 +251,7 @@ final class TaskListHeaderView: NSView {
         layoutButton.onPress = { [weak self] in
             self?.onToggleSideBySide?()
         }
+        sortButton.setAccessibilityLabel("Sort tasks")
         sortButton.onPress = { [weak self] in
             self?.showSortMenu()
         }
@@ -185,6 +272,18 @@ final class TaskListHeaderView: NSView {
         layoutButton.toolTip = isSideBySideEnabled ? "Show one list" : "Show two lists side by side"
     }
 
+    /// Tints the sort button whenever the list is not in plain My order, so a
+    /// reordered list is recognizable without opening the menu, and names the
+    /// current sort in its tooltip.
+    private func updateSortButton() {
+        let isDefault = sortOrder == .myOrder && !isSortReversed
+        // nil keeps the same tint as the neighbouring header buttons.
+        sortButton.contentTintColor = isDefault ? nil : .controlAccentColor
+        sortButton.toolTip = isSortReversed
+            ? "Sorted by \(sortOrder.displayName), reversed"
+            : "Sorted by \(sortOrder.displayName)"
+    }
+
     /// The inline field that replaces the picker while a list is being named.
     /// It sits inside `listSwitcherContainer` at a fixed height so the header
     /// keeps the picker's height whichever of the two is showing.
@@ -202,7 +301,7 @@ final class TaskListHeaderView: NSView {
             self?.commitNewList()
         }
         newListField.onEscape = { [weak self] in
-            self?.onCancelNewList?()
+            self?.cancelComposer()
         }
         newListContainer.addSubview(newListField)
         TaskMenuAppKit.pin(
@@ -229,7 +328,7 @@ final class TaskListHeaderView: NSView {
     /// appearance changes so light/dark switches don't leave stale colors.
     private func applyBackgroundColors() {
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            newListContainer.layer?.borderColor = NSColor.separatorColor.withAlphaComponent(0.7).cgColor
+            newListContainer.layer?.borderColor = NSColor.separatorColor.cgColor
             newListContainer.layer?.backgroundColor = NSColor.textBackgroundColor.withAlphaComponent(0.62).cgColor
         }
     }
@@ -237,29 +336,62 @@ final class TaskListHeaderView: NSView {
     /// Deferred so the field is in the window before it claims first responder.
     /// Re-entering an active editing session would select the existing text,
     /// and a composer closed again before this runs must not take focus while
-    /// hidden.
-    private func focusNewListField() {
+    /// hidden. A rename starts with the whole title selected, so typing
+    /// replaces it.
+    private func focusNewListField(selectingAll: Bool) {
         DispatchQueue.main.async { [weak self] in
-            guard let self, self.isComposingNewList, let window = self.window else { return }
+            guard let self, self.composerMode != .none, let window = self.window else { return }
             if let editor = self.newListField.currentEditor(), window.firstResponder === editor {
                 return
             }
             window.makeFirstResponder(self.newListField)
+            if selectingAll {
+                self.newListField.currentEditor()?.selectAll(nil)
+            } else {
+                // Typing goes after anything already there.
+                let end = self.newListField.stringValue.utf16.count
+                self.newListField.currentEditor()?.selectedRange = NSRange(location: end, length: 0)
+            }
         }
     }
 
+    /// Enter in the inline field. A blank title, or a rename that keeps the
+    /// current one, cancels instead.
     private func commitNewList() {
         let title = newListField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !title.isEmpty else {
-            onCancelNewList?()
+        switch composerMode {
+        case .none:
             return
+        case .newList:
+            guard !title.isEmpty else {
+                onCancelNewList?()
+                return
+            }
+            onCommitNewList?(title)
+        case let .rename(_, originalTitle):
+            guard !title.isEmpty, title != originalTitle else {
+                onCancelRenameList?()
+                return
+            }
+            onCommitRenameList?(title)
         }
-        onCommitNewList?(title)
+    }
+
+    private func cancelComposer() {
+        switch composerMode {
+        case .none:
+            return
+        case .newList:
+            onCancelNewList?()
+        case .rename:
+            onCancelRenameList?()
+        }
     }
 
     private func rebuildListMenu(
         taskLists: [TaskList],
-        selectedListID: String?
+        selectedListID: String?,
+        pendingListIDs: Set<String>
     ) {
         representedListIDs = [:]
         let menu = NSMenu()
@@ -271,6 +403,19 @@ final class TaskListHeaderView: NSView {
             item.action = #selector(listMenuItemSelected(_:))
             item.state = list.id == selectedListID ? .on : .off
             item.representedObject = list.id
+            if pendingListIDs.contains(list.id) {
+                // Created offline; Google has not created it yet.
+                item.image = NSImage(
+                    systemSymbolName: PendingEditPresentation.pendingMarkerSymbol,
+                    accessibilityDescription: PendingEditPresentation.pendingMarkerLabel
+                )
+                #if compiler(>=6.4)
+                // macOS 27 hides menu item images unless asked. The older
+                // SDKs don't have the property.
+                if #available(macOS 27.0, *) { item.preferredImageVisibility = .visible }
+                #endif
+                item.toolTip = PendingEditPresentation.pendingMarkerLabel
+            }
             menu.addItem(item)
         }
 
@@ -281,14 +426,43 @@ final class TaskListHeaderView: NSView {
         // treats it as a list; it is matched by identity instead.
         let newListItem = NSMenuItem(title: "New List…", action: #selector(newListMenuItemSelected(_:)), keyEquivalent: "")
         newListItem.target = self
-        newListItem.isEnabled = true
         menu.addItem(newListItem)
         newListMenuItem = newListItem
+        if taskLists.contains(where: { $0.id == selectedListID }) {
+            addListActions(to: menu)
+        }
 
         listPopup.menu = menu
         if let selectedIndex = taskLists.firstIndex(where: { $0.id == selectedListID }) {
             listPopup.selectItem(at: selectedIndex)
         }
+    }
+
+    /// Rename and Delete act on the list shown.
+    private func addListActions(to menu: NSMenu) {
+        let renameItem = NSMenuItem(
+            title: TaskListManagementPresentation.renameMenuTitle,
+            action: #selector(renameListMenuItemSelected(_:)),
+            keyEquivalent: ""
+        )
+        renameItem.target = self
+        // Off while the list is read-only (saved tasks shown offline).
+        renameItem.isEnabled = canRenameList
+        menu.addItem(renameItem)
+        renameListMenuItem = renameItem
+
+        let deleteItem = NSMenuItem(
+            title: TaskListManagementPresentation.deleteMenuTitle,
+            action: #selector(deleteListMenuItemSelected(_:)),
+            keyEquivalent: ""
+        )
+        deleteItem.target = self
+        deleteItem.isEnabled = canDeleteList && !isDefaultList
+        if isDefaultList {
+            deleteItem.subtitle = TaskListManagementPresentation.defaultListDeleteNote
+        }
+        menu.addItem(deleteItem)
+        deleteListMenuItem = deleteItem
     }
 
     private func headerTitle(listTitle: String) -> NSAttributedString {
@@ -366,6 +540,12 @@ final class TaskListHeaderView: NSView {
             item.state = order == sortOrder ? .on : .off
             menu.addItem(item)
         }
+        menu.addItem(.separator())
+        let reverseItem = ClosureMenuItem(title: "Reverse order") { [weak self] in
+            self?.onToggleSortReversed?()
+        }
+        reverseItem.state = isSortReversed ? .on : .off
+        menu.addItem(reverseItem)
         return menu
     }
 
@@ -383,9 +563,21 @@ final class TaskListHeaderView: NSView {
         menu.addItem(ClosureMenuItem(title: "Settings…") { [weak self] in
             self?.onOpenSettings?()
         })
+        menu.addItem(ClosureMenuItem(title: "Support TaskMenu…") { [weak self] in
+            self?.onOpenSupport?()
+        })
         menu.addItem(ClosureMenuItem(title: isDemoMode ? "Exit demo" : "Sign out") { [weak self] in
             self?.onSignOut?()
         })
+        #if DEBUG
+        if !isDemoMode {
+            let forceOffline = ClosureMenuItem(title: "Force Offline") { [weak self] in
+                self?.onToggleForceOffline?()
+            }
+            forceOffline.state = isForcingOffline ? .on : .off
+            menu.addItem(forceOffline)
+        }
+        #endif
         menu.addItem(ClosureMenuItem(title: "Quit") {
             NSApplication.shared.terminate(nil)
         })
@@ -400,10 +592,16 @@ final class TaskListHeaderView: NSView {
     @objc private func listSelectionChanged(_ sender: NSPopUpButton) {
         if let listID = sender.selectedItem?.representedObject as? String {
             onSelectList?(listID)
-        } else if let selectedItem = sender.selectedItem, selectedItem === newListMenuItem {
+        } else if let selectedItem = sender.selectedItem {
             // AppKit may dispatch through the item's action, the popup's
             // action, or both; the controller side is idempotent.
-            beginNewList()
+            if selectedItem === newListMenuItem {
+                beginNewList()
+            } else if selectedItem === renameListMenuItem {
+                beginRenameList()
+            } else if selectedItem === deleteListMenuItem {
+                requestDeleteList()
+            }
         }
     }
 
@@ -416,16 +614,38 @@ final class TaskListHeaderView: NSView {
         beginNewList()
     }
 
+    @objc private func renameListMenuItemSelected(_ sender: NSMenuItem) {
+        beginRenameList()
+    }
+
+    @objc private func deleteListMenuItemSelected(_ sender: NSMenuItem) {
+        requestDeleteList()
+    }
+
     private func beginNewList() {
-        // The popup just moved its selection to "New List…"; put it back on
-        // the current list so nothing flashes when the picker returns.
+        restoreSelectedList()
+        onBeginNewList?()
+    }
+
+    private func beginRenameList() {
+        restoreSelectedList()
+        onBeginRenameList?()
+    }
+
+    private func requestDeleteList() {
+        restoreSelectedList()
+        onRequestDeleteList?()
+    }
+
+    /// The popup just moved its selection to an action item; put it back on
+    /// the current list so the picker keeps naming it.
+    private func restoreSelectedList() {
         if let lastSelectedListID,
            let index = listPopup.itemArray.firstIndex(where: { ($0.representedObject as? String) == lastSelectedListID }) {
             listPopup.selectItem(at: index)
         } else {
             listPopup.select(nil)
         }
-        onBeginNewList?()
     }
 }
 
@@ -451,6 +671,20 @@ final class TaskQuickAddView: NSView {
         field.placeholderString = "Add a task to \(listTitle)"
     }
 
+    var placeholder: String { field.placeholderString ?? "" }
+    var isFieldEnabled: Bool { field.isEnabled }
+
+    private var isEditing: Bool {
+        guard let editor = field.currentEditor() else { return false }
+        return window?.firstResponder === editor
+    }
+
+    /// `focusField()` unless the field already has focus, where it would
+    /// select the whole draft and lose the caret.
+    func focusFieldIfNeeded() {
+        if !isEditing { focusField() }
+    }
+
     func focusField() {
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
@@ -468,7 +702,7 @@ final class TaskQuickAddView: NSView {
     private func applyBackgroundColors() {
         effectiveAppearance.performAsCurrentDrawingAppearance {
             layer?.backgroundColor = NSColor.windowBackgroundColor.withAlphaComponent(0.28).cgColor
-            container.layer?.borderColor = NSColor.separatorColor.withAlphaComponent(0.7).cgColor
+            container.layer?.borderColor = NSColor.separatorColor.cgColor
             container.layer?.backgroundColor = NSColor.textBackgroundColor.withAlphaComponent(0.62).cgColor
         }
     }
@@ -594,7 +828,7 @@ final class TaskSearchBarView: NSView {
     /// appearance changes so light/dark switches don't leave stale colors.
     private func applyBackgroundColors() {
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            container.layer?.borderColor = NSColor.separatorColor.withAlphaComponent(0.7).cgColor
+            container.layer?.borderColor = NSColor.separatorColor.cgColor
             container.layer?.backgroundColor = NSColor.textBackgroundColor.withAlphaComponent(0.62).cgColor
         }
     }

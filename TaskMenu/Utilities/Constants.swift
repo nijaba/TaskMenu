@@ -23,10 +23,6 @@ enum Constants {
     static let googleRevocationURL = "https://oauth2.googleapis.com/revoke"
     static let googleUserInfoURL = "https://openidconnect.googleapis.com/v1/userinfo"
     static let googleTasksBaseURL = SharedConstants.googleTasksBaseURL
-    // Guideline 2.4.5(vii): not compiled into Mac App Store builds.
-    #if !APP_STORE_BUILD
-    static let githubLatestReleaseURL = "https://api.github.com/repos/crazytan/TaskMenu/releases/latest"
-    #endif
     static let googleTasksScope = SharedConstants.googleTasksScope
     static let googleAuthScopes = [
         "openid",
@@ -46,19 +42,25 @@ enum Constants {
 
     enum UserDefaults {
         static let dueDateNotificationsEnabledKey = "dueDateNotificationsEnabled"
-        static let automaticUpdateChecksEnabledKey = "automaticUpdateChecksEnabled"
-        static let lastUpdateCheckDateKey = "lastUpdateCheckDate"
-        static let lastAlertedUpdateVersionKey = "lastAlertedUpdateVersion"
         /// Primary pane's sort order. Named without a pane prefix because it
         /// predates panes, so an existing preference keeps working.
         static let taskSortOrderKey = "taskSortOrder"
         static let secondaryTaskSortOrderKey = "secondaryTaskSortOrder"
+        /// Whether each pane's sort runs backwards.
+        static let taskSortReversedKey = "taskSortReversed"
+        static let secondaryTaskSortReversedKey = "secondaryTaskSortReversed"
         static let menuBarCounterModeKey = "menuBarCounterMode"
         static let reduceTransparencyKey = "reduceTransparency"
         static let sideBySideListsEnabledKey = "sideBySideListsEnabled"
+        static let notesPreviewEnabledKey = "notesPreviewEnabled"
+        static let markdownNotesEnabledKey = "markdownNotesEnabled"
         /// Last list each pane showed, restored on launch when it still exists.
         static let primarySelectedListIdKey = "primarySelectedListId"
         static let secondarySelectedListIdKey = "secondarySelectedListId"
+        /// The one-time thank-you card (`SupportCard`).
+        static let supportCardFirstUseKey = "supportCardFirstUse"
+        static let supportCardCompletionsKey = "supportCardCompletions"
+        static let supportCardAnsweredKey = "supportCardAnswered"
     }
 
     enum Notifications {

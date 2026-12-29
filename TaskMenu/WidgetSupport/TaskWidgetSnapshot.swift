@@ -18,6 +18,9 @@ struct TaskWidgetSnapshot: Codable, Sendable, Equatable {
     var authentication: TaskWidgetAuthenticationState
     var defaultListID: String?
     var lists: [TaskWidgetListSnapshot]
+    /// Which account this is (`TaskWidgetAccountKey`), copied to completions
+    /// that have to wait. Nil in older snapshots, or with no email known.
+    var accountKey: String?
 
     init(
         schemaVersion: Int = TaskWidgetConstants.currentSchemaVersion,
@@ -98,6 +101,9 @@ struct TaskWidgetTaskSnapshot: Codable, Sendable, Equatable, Identifiable {
     var due: String?
     var parent: String?
     var position: String?
+    /// Google's `updated` timestamp (RFC 3339), read only by the Last modified
+    /// sort. Optional so snapshots written before it existed still decode.
+    var updated: String?
 
     init(
         id: String,
@@ -105,7 +111,8 @@ struct TaskWidgetTaskSnapshot: Codable, Sendable, Equatable, Identifiable {
         status: TaskItem.TaskStatus = .needsAction,
         due: String? = nil,
         parent: String? = nil,
-        position: String? = nil
+        position: String? = nil,
+        updated: String? = nil
     ) {
         self.id = id
         self.title = title
@@ -113,5 +120,23 @@ struct TaskWidgetTaskSnapshot: Codable, Sendable, Equatable, Identifiable {
         self.due = due
         self.parent = parent
         self.position = position
+        self.updated = updated
+    }
+}
+
+extension TaskWidgetTaskSnapshot {
+    /// The task as far as the widget knows it: no notes.
+    func taskItem(id: String) -> TaskItem {
+        TaskItem(
+            id: id,
+            title: title,
+            notes: nil,
+            status: status,
+            due: due,
+            selfLink: nil,
+            parent: parent,
+            position: position,
+            updated: updated
+        )
     }
 }

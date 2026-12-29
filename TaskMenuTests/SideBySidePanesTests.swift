@@ -97,6 +97,28 @@ final class SideBySidePanesTests: XCTestCase {
         XCTAssertTrue(state.visiblePanes[1] === state.secondaryPane)
     }
 
+    /// The header button is the only control for the layout, so it has to
+    /// switch it both ways and be remembered at the next launch.
+    func testHeaderButtonSwitchesTheLayoutAndIsRemembered() async throws {
+        await signInAndLoad()
+        let popover = TaskPopoverViewController(appState: state, onRequestClose: {})
+        popover.loadViewIfNeeded()
+
+        try XCTUnwrap(layoutButton(in: popover.view)).performClick(nil)
+        XCTAssertTrue(state.sideBySideListsEnabled)
+        XCTAssertTrue(makeState().sideBySideListsEnabled)
+
+        await waitUntil { self.layoutButton(in: popover.view)?.state == .on }
+        try XCTUnwrap(layoutButton(in: popover.view)).performClick(nil)
+        XCTAssertFalse(state.sideBySideListsEnabled)
+        XCTAssertFalse(makeState().sideBySideListsEnabled)
+    }
+
+    private func layoutButton(in view: NSView) -> NSButton? {
+        if let button = view as? NSButton, button.accessibilityLabel() == "Two lists side by side" { return button }
+        return view.subviews.lazy.compactMap { self.layoutButton(in: $0) }.first
+    }
+
     func testInitialStateReadsStoredSideBySidePreference() {
         userDefaults.set(true, forKey: Constants.UserDefaults.sideBySideListsEnabledKey)
         let restored = makeState()
@@ -523,6 +545,27 @@ final class SideBySidePanesTests: XCTestCase {
         XCTAssertEqual(relaunched.secondaryPane.sortOrder, .dueDate)
     }
 
+    func testEachPaneRemembersItsOwnSortReversal() async {
+        await signInAndLoad()
+        state.sideBySideListsEnabled = true
+        await state.selectList("demo-today", in: state.secondaryPane)
+
+        state.setSortReversed(true, in: state.secondaryPane)
+
+        XCTAssertFalse(state.primaryPane.isSortReversed)
+        XCTAssertTrue(state.secondaryPane.isSortReversed)
+        XCTAssertEqual(
+            state.rootTasks(in: state.secondaryPane).map(\.id),
+            state.rootTasks(in: state.primaryPane).map(\.id).reversed()
+        )
+        XCTAssertTrue(state.canReorderTasks(in: state.primaryPane))
+        XCTAssertTrue(state.canReorderTasks(in: state.secondaryPane), "reversed My order still reorders")
+
+        let relaunched = makeState()
+        XCTAssertFalse(relaunched.primaryPane.isSortReversed)
+        XCTAssertTrue(relaunched.secondaryPane.isSortReversed)
+    }
+
     /// Dragging maps drop indices back to Google positions, so it is gated per
     /// pane rather than for the whole popover.
     func testDraggingIsGatedPerPane() async {
@@ -568,6 +611,14 @@ private actor RecordingTasksAPI: TasksAPIProtocol {
 
     func createTaskList(title: String) async throws -> TaskList {
         try await wrapped.createTaskList(title: title)
+    }
+
+    func renameTaskList(listId: String, title: String) async throws -> TaskList {
+        try await wrapped.renameTaskList(listId: listId, title: title)
+    }
+
+    func deleteTaskList(listId: String) async throws {
+        try await wrapped.deleteTaskList(listId: listId)
     }
 
     func listTasks(listId: String, showCompleted: Bool, showHidden: Bool) async throws -> [TaskItem] {

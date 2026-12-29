@@ -4,6 +4,9 @@ import Foundation
 protocol DueDateNotificationServicing: Sendable {
     func syncNotifications(for tasks: [TaskItem], in list: TaskList) async
     func removeNotifications(forTaskIDs taskIDs: [String], inListID listID: String) async
+    /// Removes every pending and delivered reminder of list `listID`,
+    /// including tasks the app never loaded, for a list that was deleted.
+    func removeNotifications(forListID listID: String) async
     func removeAllNotifications() async
 }
 
@@ -82,6 +85,12 @@ struct DueDateNotificationService: DueDateNotificationServicing, Sendable {
     func removeNotifications(forTaskIDs taskIDs: [String], inListID listID: String) async {
         await serialQueue.run {
             await self.performRemoveNotifications(forTaskIDs: taskIDs, inListID: listID)
+        }
+    }
+
+    func removeNotifications(forListID listID: String) async {
+        await serialQueue.run {
+            await self.performRemoveNotifications(forListID: listID)
         }
     }
 
@@ -245,6 +254,27 @@ struct DueDateNotificationService: DueDateNotificationServicing, Sendable {
         saveScheduledRecord(scheduledRecord)
     }
 
+    /// Matches on the list's identifier prefix, which ends with a dot, so a
+    /// list whose id merely starts with `listID` keeps its reminders.
+    private func performRemoveNotifications(forListID listID: String) async {
+        let prefix = Self.identifierPrefix(forListID: listID)
+        let pending = await center.pendingNotificationRequests()
+            .map(\.identifier)
+            .filter { $0.hasPrefix(prefix) }
+        let delivered = await center.deliveredNotificationIdentifiers()
+            .filter { $0.hasPrefix(prefix) }
+        if !pending.isEmpty {
+            await center.removePendingNotificationRequests(withIdentifiers: pending)
+        }
+        if !delivered.isEmpty {
+            await center.removeDeliveredNotifications(withIdentifiers: delivered)
+        }
+
+        var scheduledRecord = loadScheduledRecord()
+        scheduledRecord = scheduledRecord.filter { !$0.key.hasPrefix(prefix) }
+        saveScheduledRecord(scheduledRecord)
+    }
+
     private func performRemoveAllNotifications() async {
         await center.removeAllPendingNotificationRequests()
         await center.removeAllDeliveredNotifications()
@@ -259,7 +289,8 @@ struct DueDateNotificationService: DueDateNotificationServicing, Sendable {
         let request = DueDateNotificationRequestData(
             identifier: Self.identifier(forTaskID: task.id, listID: list.id),
             title: task.title,
-            body: firesToday ? "Due today" : "Due in \(list.title)",
+            // Set ahead of time, but shown on the scheduled day itself.
+            body: firesToday ? "Scheduled today" : "Scheduled today in \(list.title)",
             trigger: trigger
         )
 

@@ -42,6 +42,13 @@ final class TaskMenuAppTests: XCTestCase {
         }
     }
 
+    func testWindowIsAnnouncedForCapturesAndOnRequest() {
+        XCTAssertFalse(TaskMenuApp.announcesWindow(arguments: ["TaskMenu", "--testing-window"]))
+        XCTAssertFalse(TaskMenuApp.announcesWindow(arguments: ["TaskMenu", "--capture", "nope"]))
+        XCTAssertTrue(TaskMenuApp.announcesWindow(arguments: ["TaskMenu", "--capture", "list"]))
+        XCTAssertTrue(TaskMenuApp.announcesWindow(arguments: ["TaskMenu", "--announce-window"]))
+    }
+
     func testCaptureScreenIsNilForUnknownOrMissingValue() {
         XCTAssertNil(TaskMenuApp.captureScreen(arguments: ["TaskMenu", "--capture", "nope"]))
         XCTAssertNil(TaskMenuApp.captureScreen(arguments: ["TaskMenu", "--capture"]))
@@ -61,46 +68,9 @@ final class TaskMenuAppTests: XCTestCase {
         XCTAssertTrue(firstState === secondState)
     }
 
-    func testAutomaticUpdateCheckLoopChecksEveryCycleAndAlertsOnlyWhenReleaseReturned() async {
-        let release = AppUpdateRelease(
-            version: "9.9.9",
-            displayVersion: "TaskMenu 9.9.9",
-            releaseURL: URL(string: "https://github.com/crazytan/TaskMenu/releases/tag/v9.9.9")!,
-            publishedAt: nil
-        )
-        var checkCount = 0
-        var alertedReleases: [AppUpdateRelease] = []
-
-        await TaskMenuAppDelegate.runAutomaticUpdateChecks(
-            checkForUpdates: {
-                checkCount += 1
-                // Only the second cycle finds an update.
-                return checkCount == 2 ? release : nil
-            },
-            presentAlert: { alertedReleases.append($0) },
-            sleepBetweenChecks: {
-                // End the loop after three check cycles.
-                if checkCount >= 3 { throw CancellationError() }
-            }
-        )
-
-        XCTAssertEqual(checkCount, 3)
-        XCTAssertEqual(alertedReleases, [release])
-    }
-
-    func testUpdateAlertChoiceMapsModalResponses() {
-        XCTAssertEqual(UpdateAlertChoice(modalResponse: .alertFirstButtonReturn), .download)
-        XCTAssertEqual(UpdateAlertChoice(modalResponse: .alertSecondButtonReturn), .later)
-        XCTAssertEqual(UpdateAlertChoice(modalResponse: .alertThirdButtonReturn), .skipThisVersion)
-    }
-
-    func testUpdateAlertChoiceOnlyLaterSkipsPersistingAlertedVersion() {
-        XCTAssertTrue(UpdateAlertChoice.download.persistsAlertedVersion)
-        XCTAssertFalse(UpdateAlertChoice.later.persistsAlertedVersion)
-        XCTAssertTrue(UpdateAlertChoice.skipThisVersion.persistsAlertedVersion)
-
-        XCTAssertTrue(UpdateAlertChoice.download.opensReleasePage)
-        XCTAssertFalse(UpdateAlertChoice.later.opensReleasePage)
-        XCTAssertFalse(UpdateAlertChoice.skipThisVersion.opensReleasePage)
+    func testSettingsFlagNamesAPane() {
+        XCTAssertEqual(TaskMenuApp.settingsPane(arguments: ["TaskMenu", "--settings", "about"]), .about)
+        XCTAssertNil(TaskMenuApp.settingsPane(arguments: ["TaskMenu", "--settings", "nope"]))
+        XCTAssertNil(TaskMenuApp.settingsPane(arguments: ["TaskMenu", "--settings"]))
     }
 }

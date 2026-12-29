@@ -7,6 +7,69 @@
 
 ## Unreleased
 
+### Added
+- **Support TaskMenu** — a window for leaving a tip, in the "…" menu and in Settings › About. The Mac App Store version now has tips too, as three one-time In-App Purchases. The direct download and Homebrew versions open Buy Me a Coffee. Tips unlock nothing. After 50 completed tasks and two weeks, a card under the list mentions it once and never returns after you answer. The count stays on your Mac.
+
+### Changed
+- Sign-ins are now stored per account, in preparation for several Google accounts. Nothing changes on screen, and you stay signed in.
+
+### Fixed
+- Signing out while TaskMenu is still asking Google for your account's email no longer leaves that email in the Keychain.
+- The widget has the display name the Mac App Store requires. The App Store build of 1.9.0 already includes this.
+
+## v1.9.0 (2026-12-28)
+
+### Added
+- **Work offline** — add, edit, complete, reorder, move and delete tasks with no connection, and create lists. Changes show at once, are kept if you quit, and are sent to Google when you're back online. Each waiting task is marked, and a strip under the list says how many are waiting. Completing a task in the widget works offline too. Renaming and deleting a list still need a connection.
+- **Review conflicting changes** — if a task was also changed or deleted on another device, TaskMenu asks before sending yours. Choose Keep Mine or Keep Google's for each one. Keep Mine sends only what you changed.
+- **Deadlines** — set the day a task has to be done by, next to the day it is scheduled for. Task rows show it with a flag, in orange when it is today or tomorrow and in red once it has passed. Sorting, reminders and the menu bar count still follow the scheduled date. Google doesn't allow deadlines on repeating tasks.
+- **Markdown in notes** — bold, italic, headings, lists, checklists, links, quotes and code show formatted, with a View / Edit switch in the task editor. The list shows checklist progress. Notes are saved to Google exactly as you type them, and you can turn formatting off in Settings.
+
+### Changed
+- **Updates install themselves** in the direct download and Homebrew versions, from this release on. TaskMenu shows what's new, then downloads, installs and relaunches for you, or does it on its own if you choose. If you turned off automatic update checks, they stay off. The App Store still updates its own version.
+- **"Due date" is now "Scheduled"**, to tell the day you plan to do a task from its deadline.
+- **New Settings window** with General, Tasks, Account and About tabs. Your settings are kept. Two lists side by side is now turned on and off only with the button beside Refresh.
+- **Rename List… and Delete List…** moved from the "…" menu to the list picker.
+- **Delete Task** is now a trash button beside Done in the task editor, and asks first.
+- Signing out with unsynced changes asks first, and offers to sync them before signing out.
+- Questions, such as deleting a list or opening an app link, now appear inside the popover instead of in a separate window.
+
+### Fixed
+- With two lists side by side, opening or closing a task slides within its own list instead of across the other one.
+- Text fields, the date panel and Settings boxes have a light outline again instead of a near-black one.
+- A list with no open tasks no longer shows two lines above its completed tasks.
+
+Thanks to @nijaba, who contributed offline editing, deadlines, Markdown notes, and the new list menu and in-popover questions.
+
+## v1.8.0 (2026-12-20)
+
+### Added
+- **Open with your tasks when offline** — TaskMenu saves your lists and tasks on your Mac and shows them as soon as it launches, before Google answers. With no connection, the saved tasks stay on screen, read-only, with a note saying when they were saved. Each list can be edited again once its tasks have been refreshed from Google. Signing out deletes the saved copy.
+- **Rename and delete task lists** from the "…" menu. Delete first shows how many tasks the list holds, completed ones included, and asks for confirmation. Google doesn't allow deleting the default list, so its Delete item is greyed out.
+- **Move tasks without dragging** — in My order, right-click an open task for Move Up, Move Down, Move to Top, Move to Bottom, and Make Subtask (or Move Out of Parent on a subtask). With a row selected, press ⌥⌘↑/⌥⌘↓ to move it up or down, ⇧⌥⌘↑/⇧⌥⌘↓ to move it to the top or bottom, ⌘] to make it a subtask, and ⌘[ to move it out of its parent.
+- **Edit subtasks from the parent task** — click a subtask in a task's edit screen to open its own editor; Back returns to the parent task.
+- **Clickable links** — web and email addresses in a task's title or notes open in your browser or mail app.
+- **App links** — links such as `claude://`, `slack://`, `zoommtg://`, `notion://`, `obsidian://`, `linear://`, `figma://`, and `vscode://` are clickable too when the app is installed. Because task text can come from other people, TaskMenu shows the full link and asks before opening it.
+- **Notes preview** — task rows show one line of the task's notes under the title. You can turn it off in Settings.
+- **More ways to sort** — sort by last modified, newest change first, and reverse any sort order. Each side-by-side pane sorts on its own, and the widget has both options too.
+
+### Changed
+- Long task titles wrap onto up to three lines in the task editor instead of scrolling sideways. Return in the title saves and closes the editor.
+- The sort button is highlighted and names the current sort in its tooltip whenever a list isn't in plain My order.
+- Requests to Google give up after 15 seconds without an answer instead of a minute.
+
+### Fixed
+- Editing or completing a task right after reordering tasks no longer makes it jump to another place in the list until the next refresh.
+- Deleting or completing a task while its Add Subtask field is open no longer leaves dragging switched off in that list.
+- Closing a task's edit screen returns keyboard focus to the task list, so the arrow keys, ⌘N, and ⌘F work without clicking first.
+- Escape closes a task's edit screen even when no field has focus.
+- A task saved right as its edit screen opened now closes as it should, and a slow save no longer closes a different task opened in the meantime.
+- Pressing Done twice while a task saves no longer sends a second save.
+- Settings keeps its scroll position when you change a setting instead of jumping back to the top.
+- The widget shows a list's new name after it is renamed on the web, instead of keeping the old one until the list's tasks next refresh.
+
+Thanks to @nijaba, who contributed most of the features in this release.
+
 ## v1.7.0 (2026-10-19)
 
 ### Added

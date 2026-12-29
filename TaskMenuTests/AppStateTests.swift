@@ -46,7 +46,8 @@ final class AppStateTests: XCTestCase {
         parent: String? = nil,
         status: TaskItem.TaskStatus = .needsAction,
         position: String? = nil,
-        dueInDays: Int? = nil
+        dueInDays: Int? = nil,
+        updatedHoursAgo: Double? = nil
     ) -> TaskItem {
         TaskItem(
             id: id,
@@ -60,7 +61,9 @@ final class AppStateTests: XCTestCase {
             selfLink: nil,
             parent: parent,
             position: position,
-            updated: nil
+            updated: updatedHoursAgo.map { hours in
+                DateFormatting.formatRFC3339Timestamp(Date().addingTimeInterval(-hours * 3600))
+            }
         )
     }
 
@@ -170,6 +173,61 @@ final class AppStateTests: XCTestCase {
         XCTAssertFalse(state.isSignedIn)
         XCTAssertEqual(state.taskSortOrder, .dueDate)
         XCTAssertEqual(userDefaults.string(forKey: Constants.UserDefaults.taskSortOrderKey), "dueDate")
+    }
+
+    func testInitialSortIsNotReversed() {
+        let state = makeState(authService: GoogleAuthService(keychain: keychain))
+
+        XCTAssertFalse(state.isTaskSortReversed)
+    }
+
+    func testInitialStateUsesStoredSortReversal() {
+        userDefaults.set(true, forKey: Constants.UserDefaults.taskSortReversedKey)
+        let state = makeState(authService: GoogleAuthService(keychain: keychain))
+
+        XCTAssertTrue(state.isTaskSortReversed)
+    }
+
+    func testChangingSortReversalPersistsPreference() {
+        let state = makeState(authService: GoogleAuthService(keychain: keychain))
+
+        state.isTaskSortReversed = true
+        XCTAssertEqual(userDefaults.object(forKey: Constants.UserDefaults.taskSortReversedKey) as? Bool, true)
+
+        state.isTaskSortReversed = false
+        XCTAssertEqual(userDefaults.object(forKey: Constants.UserDefaults.taskSortReversedKey) as? Bool, false)
+    }
+
+    func testStoredLastModifiedSortOrderIsRestored() {
+        userDefaults.set("lastModified", forKey: Constants.UserDefaults.taskSortOrderKey)
+        let state = makeState(authService: GoogleAuthService(keychain: keychain))
+
+        XCTAssertEqual(state.taskSortOrder, .lastModified)
+        XCTAssertFalse(state.canReorderTasks)
+    }
+
+    /// A reversed My order still shows Google's positions, bottom to top, so
+    /// drops and Move commands map back to a position; other sorts do not.
+    func testReversedMyOrderKeepsReordering() {
+        let state = makeState(authService: GoogleAuthService(keychain: keychain))
+
+        state.isTaskSortReversed = true
+        XCTAssertEqual(state.taskSortOrder, .myOrder)
+        XCTAssertTrue(state.canReorderTasks)
+
+        state.taskSortOrder = .dueDate
+        XCTAssertFalse(state.canReorderTasks)
+    }
+
+    func testSignOutKeepsSortReversal() throws {
+        try keychain.save(key: Constants.Keychain.refreshTokenKey, string: "token")
+        let state = makeState(authService: GoogleAuthService(keychain: keychain))
+        state.isTaskSortReversed = true
+
+        state.signOut()
+
+        XCTAssertTrue(state.isTaskSortReversed)
+        XCTAssertEqual(userDefaults.object(forKey: Constants.UserDefaults.taskSortReversedKey) as? Bool, true)
     }
 
     // MARK: - Menu-bar counter preference
@@ -523,6 +581,152 @@ final class AppStateTests: XCTestCase {
         state.taskSortOrder = .dueDate
 
         XCTAssertEqual(state.subtasks(of: "parent").map(\.id), ["child-late", "child-early"])
+    }
+
+    // MARK: - Reversed Sorts
+
+    /// Reverse order only flips roots: under every sort, subtasks (also while
+    /// searching) keep Google's sibling order under their parent. The children
+    /// are seeded so that any date sort, either way round, would reorder them.
+    func testSubtasksKeepGoogleOrderUnderEveryReversedSort() {
+        let state = makeState(authService: GoogleAuthService(keychain: keychain))
+        state.tasks = [
+            makeTask(id: "parent", title: "Parent", position: "00000000", dueInDays: 1, updatedHoursAgo: 1),
+            makeTask(id: "other", title: "Other", position: "00000001", dueInDays: 2, updatedHoursAgo: 2),
+            makeTask(id: "child-a", title: "Child", parent: "parent", position: "00000000", dueInDays: 5, updatedHoursAgo: 30),
+            makeTask(id: "child-b", title: "Child", parent: "parent", position: "00000001", dueInDays: -1, updatedHoursAgo: 3),
+            makeTask(id: "child-c", title: "Child", parent: "parent", position: "00000002", dueInDays: 2, updatedHoursAgo: 10),
+        ]
+        state.isTaskSortReversed = true
+
+        for order in TaskSortOrder.allCases {
+            state.taskSortOrder = order
+            XCTAssertEqual(
+                state.subtasks(of: "parent").map(\.id),
+                ["child-a", "child-b", "child-c"],
+                "subtasks keep Google order under reversed \(order)"
+            )
+            state.searchText = "Child"
+            XCTAssertEqual(
+                state.searchFilteredSubtasks(of: "parent").map(\.id),
+                ["child-a", "child-b", "child-c"],
+                "search results keep Google order for subtasks under reversed \(order)"
+            )
+            state.searchText = ""
+        }
+        // The roots, by contrast, did flip.
+        state.taskSortOrder = .myOrder
+        XCTAssertEqual(state.rootTasks.map(\.id), ["other", "parent"])
+    }
+
+    func testReversedMyOrderRunsBottomToTop() {
+        let tasks = [
+            makeTask(id: "second", position: "00000001"),
+            makeTask(id: "first", position: "00000000"),
+            makeTask(id: "third", position: "00000002"),
+        ]
+
+        XCTAssertEqual(tasksSorted(tasks, by: .myOrder, reversed: true).map(\.id), ["third", "second", "first"])
+    }
+
+    func testReversedDueDatePutsLatestFirstAndKeepsUndatedLast() {
+        let tasks = [
+            makeTask(id: "none", position: "00000000"),
+            makeTask(id: "later", position: "00000001", dueInDays: 14),
+            makeTask(id: "overdue", position: "00000002", dueInDays: -7),
+            makeTask(id: "today", position: "00000003", dueInDays: 0),
+            makeTask(id: "none-2", position: "00000004"),
+        ]
+
+        XCTAssertEqual(
+            tasksSorted(tasks, by: .dueDate, reversed: true).map(\.id),
+            ["later", "today", "overdue", "none", "none-2"]
+        )
+    }
+
+    func testReversedDueDateKeepsGooglePositionForSameDay() {
+        let tasks = [
+            makeTask(id: "same-2", position: "00000002", dueInDays: 3),
+            makeTask(id: "same-1", position: "00000001", dueInDays: 3),
+            makeTask(id: "earlier", position: "00000000", dueInDays: 1),
+        ]
+
+        XCTAssertEqual(tasksSortedByDueDate(tasks, reversed: true).map(\.id), ["same-1", "same-2", "earlier"])
+    }
+
+    // MARK: - Last Modified Ordering
+
+    func testTasksSortedByLastModifiedPutsMostRecentFirstAndMissingLast() {
+        let tasks = [
+            makeTask(id: "never", position: "00000000"),
+            makeTask(id: "week", position: "00000001", updatedHoursAgo: 168),
+            makeTask(id: "now", position: "00000002", updatedHoursAgo: 0.1),
+            makeTask(id: "day", position: "00000003", updatedHoursAgo: 24),
+        ]
+
+        XCTAssertEqual(tasksSortedByLastModified(tasks).map(\.id), ["now", "day", "week", "never"])
+        XCTAssertEqual(tasksSorted(tasks, by: .lastModified).map(\.id), ["now", "day", "week", "never"])
+    }
+
+    func testReversedLastModifiedPutsOldestFirstAndKeepsMissingLast() {
+        let tasks = [
+            makeTask(id: "never", position: "00000000"),
+            makeTask(id: "week", position: "00000001", updatedHoursAgo: 168),
+            makeTask(id: "now", position: "00000002", updatedHoursAgo: 0.1),
+            makeTask(id: "day", position: "00000003", updatedHoursAgo: 24),
+        ]
+
+        XCTAssertEqual(tasksSorted(tasks, by: .lastModified, reversed: true).map(\.id), ["week", "day", "now", "never"])
+    }
+
+    func testTasksSortedByLastModifiedBreaksTiesByGooglePosition() {
+        let stamp = DateFormatting.formatRFC3339Timestamp(Date(timeIntervalSince1970: 1_800_000_000))
+        func task(_ id: String, _ position: String) -> TaskItem {
+            TaskItem(
+                id: id, title: id, notes: nil, status: .needsAction, due: nil,
+                selfLink: nil, parent: nil, position: position, updated: stamp
+            )
+        }
+        let tasks = [task("b", "00000002"), task("a", "00000001")]
+
+        XCTAssertEqual(tasksSortedByLastModified(tasks).map(\.id), ["a", "b"])
+        XCTAssertEqual(tasksSortedByLastModified(tasks, reversed: true).map(\.id), ["a", "b"])
+    }
+
+    func testTasksSortedByLastModifiedAcceptsTimestampsWithoutFractionalSeconds() {
+        func task(_ id: String, _ updated: String) -> TaskItem {
+            TaskItem(
+                id: id, title: id, notes: nil, status: .needsAction, due: nil,
+                selfLink: nil, parent: nil, position: nil, updated: updated
+            )
+        }
+        let tasks = [
+            task("older", "2026-03-01T10:00:00Z"),
+            task("broken", "not-a-date"),
+            task("newer", "2026-03-02T10:00:00.000Z"),
+        ]
+
+        XCTAssertEqual(tasksSortedByLastModified(tasks).map(\.id), ["newer", "older", "broken"])
+    }
+
+    func testRootTasksFollowSortReversal() {
+        let state = makeState(authService: GoogleAuthService(keychain: keychain))
+        state.tasks = [
+            makeTask(id: "a", position: "00000000", updatedHoursAgo: 5),
+            makeTask(id: "child", parent: "a", position: "00000000", updatedHoursAgo: 0.1),
+            makeTask(id: "b", position: "00000001", updatedHoursAgo: 1),
+            makeTask(id: "c", position: "00000002", updatedHoursAgo: 10),
+        ]
+
+        state.taskSortOrder = .lastModified
+        XCTAssertEqual(state.rootTasks.map(\.id), ["b", "a", "c"])
+
+        state.isTaskSortReversed = true
+        XCTAssertEqual(state.rootTasks.map(\.id), ["c", "a", "b"])
+        XCTAssertEqual(state.subtasks(of: "a").map(\.id), ["child"])
+
+        state.taskSortOrder = .myOrder
+        XCTAssertEqual(state.rootTasks.map(\.id), ["c", "b", "a"])
     }
 
     // MARK: - Reorder After Move

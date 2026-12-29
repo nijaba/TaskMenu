@@ -19,7 +19,8 @@ for the full design; this file tracks what actually exists in this folder.
   `TaskWidgetListCatalog` in `TaskMenu/WidgetSupport/`), `TaskWidgetSortOrderOption`
   (`AppEnum` mapping onto `TaskSortOrder`), and
   `TaskListWidgetConfigurationIntent` (`WidgetConfigurationIntent`: required
-  `list`, `sortOrder` defaulting to `.myOrder`).
+  `list`, `sortOrder` defaulting to `.myOrder`, `sortReversed` defaulting to
+  `false`).
 - `TaskListWidgetProvider.swift` - `AppIntentTimelineProvider`. Wires
   `TaskWidgetTimelineLoader` (`TaskMenu/WidgetSupport/`, Foundation-only) to
   WidgetKit's `Context`/`Timeline`, and is the one place that maps
@@ -85,13 +86,14 @@ around it:
   files in `scratch/issue-11-desktop-widget/CONTRACT.md`'s "Target
   membership" section: `TaskItem.swift`, `TaskList.swift`,
   `TaskSortOrder.swift`, `TaskOrdering.swift`, `DateFormatting.swift`,
-  `SharedConstants.swift`, `KeychainService.swift`, `TasksAPIProtocol.swift`,
+  `SharedConstants.swift`, `GoogleAccountList.swift`,
+  `GoogleAccountStore.swift`, `KeychainService.swift`, `TasksAPIProtocol.swift`,
   `GoogleTasksAPI.swift`, `AccessTokenProviding.swift`,
   `GoogleTokenRefresher.swift`, `WidgetGoogleAccessTokenProvider.swift` — all
   already declared in `project.yml`'s `TaskMenuWidget` target sources.
 - Never import `AppState`, anything in `TaskMenu/Views/`,
   `GoogleAuthService`, `DemoTasksAPI`, `DueDateNotificationService`,
-  `MetricKitService`, `GitHubUpdateChecker`, `StatusBarController`,
+  `MetricKitService`, `SoftwareUpdateService`, `StatusBarController`,
   `TaskMenuApp`, `TaskMenuMainMenu`, `Constants`, `MenuBarCounter`, or
   `TaskListPane` into this target.
 - The widget UI (`TaskListWidgetView`) never reads Keychain, the App Group
