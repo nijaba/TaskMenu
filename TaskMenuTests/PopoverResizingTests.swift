@@ -42,10 +42,91 @@ final class PopoverResizingTests: XCTestCase {
         let centered = start(anchorX: 1260)
         XCTAssertEqual(size(.left, centered, dx: -12).width, 344)
         XCTAssertEqual(size(.left, centered, dx: -112).width, 444)
+        // Back again within one drag, to the size it began at.
+        XCTAssertEqual(size(.left, centered, dx: 0).width, 320)
+        // The same from the left edge of the screen: 172 pt from it.
+        let mirrored = start(anchorX: 180)
+        XCTAssertEqual(size(.right, mirrored, dx: 12).width, 344)
+        XCTAssertEqual(size(.right, mirrored, dx: 112).width, 444)
         // Already pushed aside when the drag begins.
         let pushed = start(anchorX: 1332, minX: 1112)
         XCTAssertEqual(size(.left, pushed, dx: -100).width, 420)
-        XCTAssertEqual(size(.right, pushed, dx: 0).width, 320)
+    }
+
+    func testThePinnedSideDoesNotChangeTheWidth() {
+        // Against the right edge of the screen, 800 wide.
+        let pushed = start(anchorX: 1180, minX: 632, width: 800)
+        for dx in [-100, 0, 100] as [CGFloat] {
+            XCTAssertEqual(size(.right, pushed, dx: dx), CGSize(width: 800, height: 480))
+            XCTAssertEqual(size(.bottomRight, pushed, dx: dx, dy: -60), CGSize(width: 800, height: 540))
+        }
+        XCTAssertEqual(size(.left, pushed, dx: 100).width, 700)
+        // Against the left one.
+        let mirrored = start(anchorX: 260, minX: 8, width: 800)
+        XCTAssertEqual(size(.left, mirrored, dx: 100).width, 800)
+        XCTAssertEqual(size(.bottomLeft, mirrored, dx: 100, dy: -60), CGSize(width: 800, height: 540))
+        XCTAssertEqual(size(.right, mirrored, dx: -100).width, 700)
+    }
+
+    func testASideIsPinnedOnlyWhileThePopoverIsOffCenter() {
+        func pinned(minX: CGFloat, width: CGFloat) -> [PopoverResizing.Edge] {
+            PopoverResizing.Edge.allCases.filter {
+                PopoverResizing.isPinned($0, frame: CGRect(x: minX, y: 0, width: width, height: 480), anchorX: 1180)
+            }
+        }
+        XCTAssertEqual(pinned(minX: 632, width: 800), [.right, .bottomRight])
+        XCTAssertEqual(pinned(minX: 1100, width: 800), [.left, .bottomLeft])
+        XCTAssertEqual(pinned(minX: 1020, width: 320), [])
+        // An odd width can't be centered to the point.
+        XCTAssertEqual(pinned(minX: 1019, width: 321), [])
+    }
+
+    func testThePinnedSideShowsNoResizeCursor() throws {
+        try withState { state, _ in
+            let popover = TaskPopoverViewController(appState: state, onRequestClose: {})
+            let window = show(popover, size: NSSize(width: 320, height: 480))
+            defer { window.close() }
+            let handles = popover.view.subviews.compactMap { $0 as? PopoverResizeHandle }
+            @MainActor func handle(_ edge: PopoverResizing.Edge) throws -> PopoverResizeHandle {
+                try XCTUnwrap(handles.first { $0.edge == edge })
+            }
+            var anchorX = window.frame.midX
+            popover.resizeSurroundings = { (anchorX, NSRect(x: 0, y: 0, width: 4000, height: 4000)) }
+            XCTAssertTrue(handles.allSatisfy { $0.cursor != nil })
+            anchorX = window.frame.maxX - 60
+            XCTAssertNil(try handle(.right).cursor)
+            XCTAssertNotNil(try handle(.left).cursor)
+            XCTAssertEqual(try handle(.bottomRight).cursor, try handle(.bottom).cursor)
+            XCTAssertNotEqual(try handle(.bottomLeft).cursor, try handle(.bottom).cursor)
+        }
+    }
+
+    /// Thick enough to grab, and out of the way of what is near a corner.
+    func testWhereTheEdgesCanBeGrabbed() throws {
+        try withState { state, _ in
+            let popover = TaskPopoverViewController(appState: state, onRequestClose: {})
+            let window = show(popover, size: NSSize(width: 320, height: 480))
+            defer { window.close() }
+            let view = popover.view
+            let bounds = view.bounds
+            @MainActor func edge(_ x: CGFloat, fromBottom: CGFloat) -> PopoverResizing.Edge? {
+                let y = view.isFlipped ? bounds.maxY - fromBottom : fromBottom
+                let point = view.convert(NSPoint(x: x, y: y), to: view.superview)
+                return (view.hitTest(point) as? PopoverResizeHandle)?.edge
+            }
+            XCTAssertEqual(edge(7, fromBottom: 200), .left)
+            XCTAssertNil(edge(9, fromBottom: 200))
+            XCTAssertEqual(edge(bounds.maxX - 4, fromBottom: 200), .right)
+            XCTAssertNil(edge(bounds.maxX - 6, fromBottom: 200))
+            XCTAssertEqual(edge(160, fromBottom: 7), .bottom)
+            XCTAssertNil(edge(160, fromBottom: 9))
+            XCTAssertEqual(edge(18, fromBottom: 4), .bottomLeft)
+            XCTAssertEqual(edge(4, fromBottom: 18), .bottomLeft)
+            XCTAssertNil(edge(12, fromBottom: 12))
+            XCTAssertEqual(edge(bounds.maxX - 18, fromBottom: 4), .bottomRight)
+            XCTAssertEqual(edge(bounds.maxX - 7, fromBottom: 18), .bottomRight)
+            XCTAssertNil(edge(bounds.maxX - 12, fromBottom: 12))
+        }
     }
 
     func testStaysBetweenTheUsualSizeAndTheScreen() {
@@ -134,6 +215,122 @@ final class PopoverResizingTests: XCTestCase {
         }
     }
 
+    func testResettingWhileOpenBringsTheUsualSizeBack() async throws {
+        let (state, tearDown) = try makeState()
+        defer { tearDown() }
+        state.setPopoverSize(CGSize(width: 500, height: 700), sideBySide: false)
+        XCTAssertTrue(state.hasCustomPopoverSize)
+        let popover = TaskPopoverViewController(appState: state, onRequestClose: {})
+        _ = popover.view
+        XCTAssertEqual(popover.preferredContentSize, NSSize(width: 500, height: 700))
+        state.resetPopoverSizes()
+        for _ in 0..<100 where popover.preferredContentSize.width != 320 {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(popover.preferredContentSize, NSSize(width: 320, height: 480))
+        XCTAssertFalse(state.hasCustomPopoverSize)
+    }
+
+    func testDraggingBackToTheUsualSizeLeavesNothingToReset() throws {
+        try withState { state, _ in
+            state.setPopoverSize(CGSize(width: 400, height: 480), sideBySide: false)
+            let popover = TaskPopoverViewController(appState: state, onRequestClose: {})
+            let window = show(popover, size: NSSize(width: 400, height: 480))
+            defer { window.close() }
+            let side = try XCTUnwrap(popover.view.subviews.compactMap { $0 as? PopoverResizeHandle }.first { $0.edge == .right })
+            side.onBegin(NSPoint(x: 700, y: 400))
+            side.onDrag(NSPoint(x: 500, y: 400))
+            side.onEnd()
+            XCTAssertEqual(popover.preferredContentSize, NSSize(width: 320, height: 480))
+            XCTAssertFalse(state.hasCustomPopoverSize)
+        }
+    }
+
+    func testSwitchingLayoutsKeepsEachSize() async throws {
+        let (state, tearDown) = try makeState()
+        defer { tearDown() }
+        state.setPopoverSize(CGSize(width: 420, height: 560), sideBySide: false)
+        state.setPopoverSize(CGSize(width: 901, height: 640), sideBySide: true)
+        let popover = TaskPopoverViewController(appState: state, onRequestClose: {})
+        _ = popover.view
+        for (isSideBySide, size) in [
+            (true, NSSize(width: 901, height: 640)), (false, NSSize(width: 420, height: 560)), (true, NSSize(width: 901, height: 640))
+        ] {
+            state.sideBySideListsEnabled = isSideBySide
+            for _ in 0..<100 where popover.preferredContentSize != size {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            XCTAssertEqual(popover.preferredContentSize, size)
+        }
+    }
+
+    /// The error strip and a question at a bigger size: the total stays the
+    /// dragged one, and both span the whole width.
+    func testTheStripAndTheQuestionFillABiggerPopover() throws {
+        try withState { state, _ in
+            state.setPopoverSize(CGSize(width: 520, height: 640), sideBySide: false)
+            state.errorMessage = "The request timed out."
+            let popover = TaskPopoverViewController(appState: state, onRequestClose: {})
+            let window = show(popover, size: NSSize(width: 520, height: 640))
+            defer { window.close() }
+            _ = state.alerts.present(InAppAlert(
+                icon: .warning,
+                title: "Delete it?", message: "", buttons: [.cancel]
+            )) { _ in }
+            window.layoutIfNeeded()
+            let list = try XCTUnwrap(popover.children.first?.view)
+            XCTAssertEqual(list.frame.width, 520, accuracy: 0.5)
+            XCTAssertLessThanOrEqual(list.frame.height, 640 - TaskMenuMetrics.errorStripHeight)
+            XCTAssertEqual(popover.view.frame.width, 520, accuracy: 0.5)
+            XCTAssertEqual(popover.view.frame.height, 640, accuracy: 1.5)
+            let overlay = try XCTUnwrap(popover.view.subviews.compactMap { $0 as? AlertOverlayView }.first)
+            XCTAssertEqual(overlay.frame, popover.view.bounds)
+            // On top, so no edge can be dragged from under the question.
+            XCTAssertTrue(popover.view.subviews.last === overlay)
+        }
+    }
+
+    func testTheRowsFollowANarrowerList() throws {
+        try withState { state, _ in
+            state.tasks = [TaskItem(
+                id: "a", title: "Water the plants", notes: nil, status: .needsAction,
+                due: nil, selfLink: nil, parent: nil, position: nil, updated: nil
+            )]
+            state.setPopoverSize(CGSize(width: 620, height: 480), sideBySide: false)
+            let popover = TaskPopoverViewController(appState: state, onRequestClose: {})
+            let window = show(popover, size: NSSize(width: 620, height: 480))
+            defer { window.close() }
+            let outline = try XCTUnwrap(Self.outline(in: popover.view))
+            for width in [620, 400, 320] as [CGFloat] {
+                state.setPopoverSize(CGSize(width: width, height: 480), sideBySide: false)
+                popover.fitToScreen()
+                window.layoutIfNeeded()
+                XCTAssertLessThanOrEqual(outline.frame.width, width)
+                var rows = 0
+                outline.enumerateAvailableRowViews { rowView, _ in
+                    guard let cell = rowView.view(atColumn: 0) as? NSView else { return }
+                    rows += 1
+                    XCTAssertEqual(cell.frame.width, outline.bounds.width, accuracy: 0.5)
+                }
+                XCTAssertGreaterThan(rows, 0)
+            }
+        }
+    }
+
+    private static func outline(in view: NSView) -> NSOutlineView? {
+        (view as? NSOutlineView) ?? view.subviews.lazy.compactMap { outline(in: $0) }.first
+    }
+
+    private func show(_ popover: TaskPopoverViewController, size: NSSize) -> NSWindow {
+        let window = NSWindow(
+            contentRect: NSRect(origin: NSPoint(x: 300, y: 300), size: size), styleMask: [.borderless], backing: .buffered, defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.contentViewController = popover
+        window.layoutIfNeeded()
+        return window
+    }
+
     func testTheSignInScreenKeepsItsSize() throws {
         try withState { state, _ in
             state.isSignedIn = false
@@ -181,6 +378,8 @@ final class PopoverResizingTests: XCTestCase {
             XCTAssertEqual(editor.notesTextView.frame.width, notes.contentSize.width, accuracy: 0.5)
         }
     }
+
+    // MARK: - The task beside the list
 
     private func makePopover(_ state: AppState, width: CGFloat) async throws -> (TaskPopoverViewController, TaskListAppKitViewController) {
         state.setPopoverSize(CGSize(width: width, height: 600), sideBySide: false)
@@ -291,7 +490,7 @@ final class PopoverResizingTests: XCTestCase {
         XCTAssertEqual(state.popoverSize(sideBySide: false)?.height, 480)
     }
 
-    func testTheRowsFollowANarrowerList() async throws {
+    func testTheRowsFollowANarrowerListBesideTheEditor() async throws {
         let isolated = IsolatedDefaults()
         defer { isolated.tearDown() }
         let state = await WindowTestSupport.makeSignedInState(userDefaults: isolated.defaults)
@@ -325,10 +524,6 @@ final class PopoverResizingTests: XCTestCase {
         try checkRows()
         let outline = try XCTUnwrap(Self.outline(in: list.view))
         XCTAssertLessThanOrEqual(outline.frame.width, popover.preferredContentSize.width)
-    }
-
-    private static func outline(in view: NSView) -> NSOutlineView? {
-        (view as? NSOutlineView) ?? view.subviews.lazy.compactMap { outline(in: $0) }.first
     }
 
     private static func labels(in view: NSView) -> [NSTextField] {
@@ -383,12 +578,24 @@ final class PopoverResizingTests: XCTestCase {
 
     /// Signed in with one empty list, over defaults of its own.
     private func withState(_ body: (AppState, () -> AppState) throws -> Void) throws {
+        let (state, remake, tearDown) = try makeStates()
+        defer { tearDown() }
+        try body(state, remake)
+    }
+
+    private func makeState() throws -> (AppState, tearDown: () -> Void) {
+        let (state, _, tearDown) = try makeStates()
+        return (state, tearDown)
+    }
+
+    private func makeStates() throws -> (AppState, remake: () -> AppState, tearDown: () -> Void) {
         let suiteName = "dev.crazytan.TaskMenu.tests.popoverSize.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
         func makeState() -> AppState {
             let state = AppState(
                 authService: GoogleAuthService(keychain: InMemoryKeychainService()),
+                // Google's own API, without tokens, would sign out on a refresh.
+                api: DemoTasksAPI(),
                 userDefaults: defaults,
                 dueDateNotificationService: TestDueDateNotificationService()
             )
@@ -398,6 +605,6 @@ final class PopoverResizingTests: XCTestCase {
             state.selectedListId = "one"
             return state
         }
-        try body(makeState(), makeState)
+        return (makeState(), makeState, { defaults.removePersistentDomain(forName: suiteName) })
     }
 }
