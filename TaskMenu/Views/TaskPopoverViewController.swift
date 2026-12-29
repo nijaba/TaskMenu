@@ -192,8 +192,7 @@ final class TaskPopoverViewController: NSViewController {
     private func endResizing() {
         guard resizeStart != nil else { return }
         if let resizedSize, case let .signedIn(_, isSideBySide, _) = currentMode {
-            let isUsual = resizedSize == TaskMenuMetrics.minimumPopoverSize(sideBySide: isSideBySide)
-            appState.setPopoverSize(isUsual ? nil : resizedSize, sideBySide: isSideBySide)
+            appState.setPopoverSize(resizedSize, sideBySide: isSideBySide)
         }
         resizeStart = nil
         resizedSize = nil

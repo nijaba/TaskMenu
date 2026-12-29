@@ -7,7 +7,7 @@
 ## Unreleased
 
 ### Added
-- **Drag the Mac's menu bar panel to a bigger size** by its sides, its bottom or a bottom corner. It stays under its icon and remembers its size, separately for one list and for two side by side. From 560 points wide, an open task shows beside the list, with a line between them to drag. Reset in Settings › Tasks brings the usual size back.
+- **Drag the Mac's menu bar panel to a bigger size** by its sides, its bottom or a bottom corner. It stays under its icon and remembers its size, with a width of its own for two lists side by side. From 560 points wide, an open task shows beside the list, with a line between them to drag. Reset in Settings › Tasks brings the usual size back.
 - **Pick up where you were on iPhone.** TaskMenu opens on the list or saved view you last had on screen, or on the lists if that is where you left. iPad already did this. A widget or a reminder still opens its own list or task.
 - **Extra Large widget.** On iPad and Mac, the wide Extra Large size shows one list or saved view in two columns, or two of them side by side: Edit Widget › Second List (Extra Large), which an iPhone does not have. With iOS 27 and macOS 27, iPhone and Mac also have a tall one with a single long list.
 - **Two lists side by side on iPad.** “…” › Show Two Lists. Tap a title to pick its list or saved view; each side has its own search, sort and “+”, and a task opens over its own list. Drag the line between them to resize both. A narrower window shows the first list until there is room again. ⌃⌥← and ⌃⌥→ move the keyboard to the other list.
