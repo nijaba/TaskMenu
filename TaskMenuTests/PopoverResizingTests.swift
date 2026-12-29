@@ -766,6 +766,44 @@ final class PopoverResizingTests: XCTestCase {
         XCTAssertEqual(state.secondaryPane.tasks.first { $0.id == task.id }?.title, "Saved on the way")
     }
 
+    /// Opened again with a task open, the keyboard is back in its editor.
+    func testReopeningWithATaskOpenPutsTheKeyboardInItsEditor() async throws {
+        let isolated = IsolatedDefaults()
+        defer { isolated.tearDown() }
+        let state = await WindowTestSupport.makeSignedInState(userDefaults: isolated.defaults)
+        let (popover, list) = try await makePopover(state, width: 400)
+        list.prefersReducedMotion = { true }
+        let window = try XCTUnwrap(popover.view.window)
+        window.orderFront(nil)
+        await WindowTestSupport.settle()
+        func reopen() async {
+            window.orderOut(nil)
+            window.contentViewController = nil
+            await WindowTestSupport.settle()
+            window.contentViewController = popover
+            window.orderFront(nil)
+            await WindowTestSupport.settle()
+        }
+        list.openTask(withID: "today-review")
+        let editor = try XCTUnwrap(list.detailController)
+        editor.setNotesMode(.edit, focus: true)
+        editor.notesTextView.setSelectedRange(NSRange(location: 3, length: 2))
+        await reopen()
+        XCTAssertTrue(window.firstResponder === editor.notesTextView)
+        XCTAssertEqual(editor.notesTextView.selectedRange(), NSRange(location: 3, length: 2))
+
+        // No field had it: the end of the title.
+        window.makeFirstResponder(nil)
+        await reopen()
+        let length = (editor.titleField.stringValue as NSString).length
+        XCTAssertEqual(editor.titleField.currentEditor()?.selectedRange, NSRange(location: length, length: 0))
+
+        // On the list it is the add field, as before.
+        editor.cancelOperation(nil)
+        await reopen()
+        XCTAssertNotNil(try addField(of: list).currentEditor())
+    }
+
     private func addField(of list: TaskListAppKitViewController) throws -> NSTextField {
         let add = try XCTUnwrap(WindowTestSupport.descendants(of: TaskQuickAddView.self, in: list.view).first)
         return try XCTUnwrap(WindowTestSupport.descendants(of: TaskMenuTextField.self, in: add).first)

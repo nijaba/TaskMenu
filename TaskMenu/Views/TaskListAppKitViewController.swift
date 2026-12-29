@@ -302,9 +302,32 @@ final class TaskListAppKitViewController: NSViewController {
     /// would steal it.
     override func viewDidAppear() {
         super.viewDidAppear()
-        if pane.id == .primary, !isTiny {
+        let lastFocus = focusWhenHidden
+        focusWhenHidden = nil
+        if let editor = openEditor {
+            guard lastFocus != nil || pane.id == .primary else { return }
+            // Queued like the add field's focus, so that a second list that
+            // had it gets it after the first one.
+            DispatchQueue.main.async { [weak editor] in
+                guard let editor, lastFocus?.restore() != true else { return }
+                editor.focusTitleField()
+                editor.titleField.currentEditor()?.selectedRange = NSRange(
+                    location: (editor.titleField.stringValue as NSString).length, length: 0
+                )
+            }
+        } else if pane.id == .primary, !isTiny {
             quickAddView.focusField()
         }
+    }
+
+    /// The field being typed in as the popover closes with a task open, for
+    /// when it opens again.
+    private var focusWhenHidden: EditorFocus?
+
+    override func viewWillDisappear() {
+        super.viewWillDisappear()
+        guard openEditor != nil, view.window?.firstResponder is NSTextView else { return }
+        focusWhenHidden = EditorFocus(in: view)
     }
 
     /// A closed-and-reopened popover shows the picker again, and the
@@ -598,6 +621,8 @@ final class TaskListAppKitViewController: NSViewController {
         showInColumn(EmbeddedPage(detail: detail, view: page, contentLeading: contentLeading))
         subtaskDetailController?.titleField.maximumLines = Self.maximumTitleLines(beside: true)
         selectOpenTask()
+        // Nothing hidden takes the focus.
+        updateEditorColumn()
         focus?.restore()
     }
 
@@ -1917,12 +1942,17 @@ struct EditorFocus {
         selection = (container.window?.firstResponder as? NSTextView)?.selectedRange()
     }
 
-    func restore() {
-        guard let view, let window = view.window, window.makeFirstResponder(view),
-              let selection, let text = window.firstResponder as? NSTextView,
-              NSMaxRange(selection) <= (text.string as NSString).length
-        else { return }
-        text.setSelectedRange(selection)
+    /// False when the view is gone or covered.
+    @discardableResult
+    func restore() -> Bool {
+        guard let view, let window = view.window, !view.isHiddenOrHasHiddenAncestor,
+              window.makeFirstResponder(view)
+        else { return false }
+        if let selection, let text = window.firstResponder as? NSTextView,
+           NSMaxRange(selection) <= (text.string as NSString).length {
+            text.setSelectedRange(selection)
+        }
+        return true
     }
 }
 
