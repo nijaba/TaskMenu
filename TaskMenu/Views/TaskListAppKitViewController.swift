@@ -221,13 +221,14 @@ final class TaskListAppKitViewController: NSViewController {
     /// Whether to skip slide motion. Tests replace it; the app follows the
     /// Reduce Motion accessibility setting.
     var prefersReducedMotion: () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
-    /// Runs one navigation slide: applies `changes` (through `animator()`
-    /// proxies) over `duration` and calls `completion` when it ends. Tests
-    /// replace it to finish slides on demand instead of waiting on Core
-    /// Animation.
+    /// Runs one navigation slide: applies `changes` over `duration` and calls
+    /// `completion` when it ends. `changes(true)` goes through `animator()`
+    /// proxies, which only move while the screen is drawing; `changes(false)`
+    /// moves at once. Tests replace this to finish slides on demand, so they
+    /// also pass with the screen locked.
     var runDetailSlide: @MainActor (
         _ duration: TimeInterval,
-        _ changes: @escaping @MainActor () -> Void,
+        _ changes: @escaping @MainActor (_ animated: Bool) -> Void,
         _ completion: @escaping @MainActor () -> Void
     ) -> Void = TaskListAppKitViewController.animateDetailSlide
     /// Dismissals asked for while a slide ran, run in order once it ends.
@@ -1394,9 +1395,9 @@ final class TaskListAppKitViewController: NSViewController {
         containerView.layoutSubtreeIfNeeded()
         isTransitioningDetail = true
         let parallaxOffset = -width * Self.listParallaxFactor
-        runDetailSlide(Self.detailTransitionDuration, {
-            front?.animator().constant = push ? 0 : width
-            back?.animator().constant = push ? parallaxOffset : 0
+        runDetailSlide(Self.detailTransitionDuration, { animated in
+            (animated ? front?.animator() : front)?.constant = push ? 0 : width
+            (animated ? back?.animator() : back)?.constant = push ? parallaxOffset : 0
         }, { [weak self] in
             // A window that is not on screen can stop the animation short of
             // its end; land the pages exactly.
@@ -1423,13 +1424,13 @@ final class TaskListAppKitViewController: NSViewController {
     /// completion hops back to the main actor.
     private static func animateDetailSlide(
         duration: TimeInterval,
-        changes: @escaping @MainActor () -> Void,
+        changes: @escaping @MainActor (_ animated: Bool) -> Void,
         completion: @escaping @MainActor () -> Void
     ) {
         NSAnimationContext.runAnimationGroup({ context in
             context.duration = duration
             context.timingFunction = CAMediaTimingFunction(name: .easeOut)
-            changes()
+            changes(true)
         }, completionHandler: {
             Task { @MainActor in completion() }
         })
