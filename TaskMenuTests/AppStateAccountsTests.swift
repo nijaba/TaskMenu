@@ -67,6 +67,34 @@ final class AppStateAccountsTests: SeveralAccountsTestCase {
         XCTAssertEqual(try provider.accountList().accounts.count, 2, "it stays listed")
     }
 
+    func testSigningInAgainClearsTheMessageThatAskedForIt() async {
+        let state = await makeLoadedState()
+        await expireSecondAccount(state)
+        XCTAssertNotNil(state.errorMessage)
+        await secondAPI.setRefusesSignIn(false)
+        provider.signInResult = .success(Self.signInAnswer("222", "second@example.com"))
+
+        await state.addAccount(signingInAgainTo: "222")
+
+        XCTAssertNil(state.errorMessage)
+        XCTAssertEqual(state.taskLists.map(\.id), ["list1", "list2", "list3", "list4"])
+    }
+
+    func testRemovingAnExpiredAccountClearsItsMessageAndNoOther() async {
+        let state = await makeLoadedState()
+        await expireSecondAccount(state)
+
+        await state.removeAccount("222")
+
+        XCTAssertNil(state.errorMessage)
+
+        let other = await makeLoadedState()
+        other.errorMessage = "Something else"
+        provider.signInResult = .success(Self.signInAnswer("111", "first@example.com"))
+        await other.addAccount(signingInAgainTo: "111")
+        XCTAssertEqual(other.errorMessage, "Something else")
+    }
+
     func testTheFirstSlotsAccountCanExpireOnItsOwn() async throws {
         let state = await makeLoadedState()
         await api.setRefusesSignIn(true)

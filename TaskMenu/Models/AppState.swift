@@ -1132,12 +1132,22 @@ final class AppState {
         listAccounts()
         googleAccountProfile = shownAccountProfile
         hideTaskLists(ofAccount: accountID)
-        // What to do comes first: the narrow window cuts the end off.
+        errorMessage = Self.signInAgainMessage(for: session, isPermissionMissing: isPermissionMissing)
+        finishSignOutIfNothingWaits()
+    }
+
+    /// What to do comes first: the narrow window cuts the end off.
+    private static func signInAgainMessage(for session: GoogleAccountSession, isPermissionMissing: Bool) -> String {
         let name = session.email ?? "a Google account"
-        errorMessage = isPermissionMissing
+        return isPermissionMissing
             ? "Allow Google Tasks in Settings: \(name)"
             : "Sign in again in Settings: \(name)"
-        finishSignOutIfNothingWaits()
+    }
+
+    /// Once `session`'s account signed in again or left, there is nothing to do.
+    private func clearSignInAgainMessage(for session: GoogleAccountSession) {
+        let messages = [true, false].map { Self.signInAgainMessage(for: session, isPermissionMissing: $0) }
+        if let errorMessage, messages.contains(errorMessage) { self.errorMessage = nil }
     }
 
     /// Takes everything `session`'s account changed that Google has not
@@ -1242,6 +1252,7 @@ final class AppState {
                 : accountSessions.first { $0 !== firstSlotSession && $0.account?.id == signIn.account.id }
             session?.auth?.reloadCredentials()
             session?.needsSignIn = false
+            if let session { clearSignInAgainMessage(for: session) }
         } catch {
             guard generation == sessionGeneration else { return }
             accountErrorMessage = Self.addAccountFailureMessage(for: error)
@@ -1308,6 +1319,7 @@ final class AppState {
             accountErrorMessage = "The account couldn’t be removed. \(error.localizedDescription)"
             return
         }
+        clearSignInAgainMessage(for: session)
         let edits = takeUnsentEdits(of: session)
         let kept = keptEdits.filter { isKept($0, for: session) }
         keptEdits.removeAll { isKept($0, for: session) }
