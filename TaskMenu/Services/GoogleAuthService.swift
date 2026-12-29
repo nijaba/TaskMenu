@@ -418,7 +418,7 @@ final class GoogleAuthService: Sendable {
         defer { isLookingUpAccountID = false }
         do {
             let fetched = try await fetchAccountProfile(accessToken: accessToken)
-            guard credentialLocation == .pending, isSignedIn else { return }
+            guard credentialLocation == .pending, isSignedIn, self.accessToken == accessToken else { return }
             accountProfile = fetched
             saveAccountProfile()
             finishAccountMigration()
@@ -445,7 +445,10 @@ final class GoogleAuthService: Sendable {
     func refreshAccountProfile() async {
         do {
             let token = try await currentAccessToken()
-            accountProfile = try await fetchAccountProfile(accessToken: token)
+            let profile = try await fetchAccountProfile(accessToken: token)
+            // Signed out meanwhile: saving it would put the account back.
+            guard accessToken == token else { return }
+            accountProfile = profile
             saveAccountProfile()
             finishAccountMigration()
         } catch {
@@ -500,6 +503,9 @@ final class GoogleAuthService: Sendable {
     private func refreshAccessToken(refreshToken: String) async throws {
         do {
             let result = try await tokenRefresher.refresh(refreshToken: refreshToken)
+            // Signed out meanwhile, perhaps with a new sign-in since: this
+            // answer is about the old one. Callers use what is there now.
+            guard self.refreshToken == refreshToken else { return }
             accessToken = result.accessToken
             // Google omits the refresh token on most refreshes; keep the
             // existing one stored in that case.
@@ -507,6 +513,7 @@ final class GoogleAuthService: Sendable {
             tokenExpiration = result.expiration
             saveTokens()
         } catch GoogleTokenRefresherError.definitiveRejection {
+            guard self.refreshToken == refreshToken else { return }
             expireCredentials()
             throw APIError.unauthorized
         } catch GoogleTokenRefresherError.transient(let apiError) {
