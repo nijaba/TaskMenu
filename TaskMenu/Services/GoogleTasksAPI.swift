@@ -289,7 +289,7 @@ extension URLSession {
     /// a cap on the whole request, so slow but working connections are fine.
     ///
     /// It keeps no answers on disk: `URLSessionConfiguration.default` saved
-    /// them, tasks and email included, where signing out didn't reach them.
+    /// them, tasks included, where signing out didn't reach them.
     static let googleAPI: URLSession = makeGoogleAPI()
 
     /// `oldCache` is where earlier versions left Google's answers.
