@@ -127,6 +127,110 @@ final class TaskTextSizeTests: XCTestCase {
         XCTAssertEqual(field.font?.pointSize ?? 0, 12.5 * 1.15, accuracy: 0.01)
     }
 
+    func testAChangeKeepsTheCaretInTheInlineSubtaskField() async throws {
+        let state = makeState()
+        state.tasks = [makeTask(id: "a", title: "A")]
+        let content = makeHostedContentView()
+        let window = try XCTUnwrap(content.window)
+        window.orderFront(nil)
+        render(content, state, addingSubtaskParentID: "a")
+        window.layoutIfNeeded()
+        await settle()
+        let field = try XCTUnwrap(descendants(TaskMenuTextField.self, in: content).first)
+        field.stringValue = "Half a subt"
+        XCTAssertTrue(window.makeFirstResponder(field))
+        field.currentEditor()?.selectedRange = NSRange(location: 4, length: 0)
+
+        // Twice in a row, before the first reload has given the focus back.
+        for _ in 0..<2 {
+            state.increaseTextSize()
+            render(content, state, addingSubtaskParentID: "a")
+            window.layoutIfNeeded()
+        }
+        await settle()
+
+        let resized = try XCTUnwrap(descendants(TaskMenuTextField.self, in: content).first)
+        XCTAssertFalse(resized === field)
+        XCTAssertEqual(resized.stringValue, "Half a subt")
+        XCTAssertEqual(resized.currentEditor()?.selectedRange, NSRange(location: 4, length: 0))
+    }
+
+    /// Near the bottom of a long list, taller rows push the field out of view,
+    /// where its row isn't rebuilt. It is scrolled back, with its text and caret,
+    /// however many steps are taken at once.
+    func testAChangeKeepsTheInlineSubtaskFieldInViewInALongList() async throws {
+        let (state, content, window, outline) = try await longListWithInlineSubtaskField()
+        let composerRow = Self.longListParentRow + 1
+
+        for _ in 0..<2 {
+            state.increaseTextSize()
+            render(content, state, addingSubtaskParentID: Self.longListParentID)
+            window.layoutIfNeeded()
+        }
+        await settle()
+
+        XCTAssertTrue(outline.visibleRect.contains(outline.rect(ofRow: composerRow)))
+        let field = try XCTUnwrap(descendants(TaskMenuTextField.self, in: outline).first)
+        XCTAssertEqual(field.stringValue, "Half a subt")
+        XCTAssertEqual(field.currentEditor()?.selectedRange, NSRange(location: 4, length: 0))
+    }
+
+    /// Two changes in a row with no layout between, so the first one's row was
+    /// never built.
+    func testTwoChangesBeforeTheRowIsRebuiltKeepTheTypedText() async throws {
+        let (state, content, window, outline) = try await longListWithInlineSubtaskField()
+
+        for _ in 0..<2 {
+            state.increaseTextSize()
+            render(content, state, addingSubtaskParentID: Self.longListParentID)
+        }
+        window.layoutIfNeeded()
+        await settle()
+
+        let field = try XCTUnwrap(descendants(TaskMenuTextField.self, in: outline).first)
+        XCTAssertEqual(field.stringValue, "Half a subt")
+    }
+
+    func testTypedTextNeverShowsUnderAnotherTask() async throws {
+        let (state, content, window, outline) = try await longListWithInlineSubtaskField()
+
+        state.increaseTextSize()
+        render(content, state, addingSubtaskParentID: Self.longListParentID)
+        // Straight to another task's field, then closed and opened again.
+        for parentID in ["t0", nil, Self.longListParentID] as [String?] {
+            render(content, state, addingSubtaskParentID: parentID)
+            guard let parentID else { continue }
+            let row = (parentID == "t0" ? 0 : Self.longListParentRow) + 1
+            outline.scrollRowToVisible(row)
+            window.layoutIfNeeded()
+            await settle()
+            let field = try XCTUnwrap(descendants(TaskMenuTextField.self, in: outline).first)
+            XCTAssertEqual(field.stringValue, "", parentID)
+        }
+    }
+
+    /// With the inline field left open, typing goes on where it was.
+    func testAChangeDoesNotMoveFocusToTheInlineSubtaskField() async throws {
+        let state = makeState()
+        state.tasks = [makeTask(id: "a", title: "A")]
+        let content = makeHostedContentView()
+        let window = try XCTUnwrap(content.window)
+        window.orderFront(nil)
+        let other = NSTextField(frame: NSRect(x: 0, y: 0, width: 100, height: 20))
+        window.contentView?.addSubview(other)
+        render(content, state, addingSubtaskParentID: "a")
+        window.layoutIfNeeded()
+        await settle()
+        XCTAssertTrue(window.makeFirstResponder(other))
+
+        state.increaseTextSize()
+        render(content, state, addingSubtaskParentID: "a")
+        window.layoutIfNeeded()
+        await settle()
+
+        XCTAssertNotNil(other.currentEditor())
+    }
+
     // MARK: - Editor
 
     func testAnOpenEditorResizesAndKeepsWhatWasTyped() async throws {
@@ -193,18 +297,64 @@ final class TaskTextSizeTests: XCTestCase {
         XCTAssertEqual(editor.currentNotesText, "Bring the **form**")
     }
 
-    /// A three-line title at the largest size leaves the last rows inside
-    /// the popover: the notes and subtasks scroll instead.
-    func testTheEditorFitsThePopoverAtTheLargestSize() async throws {
-        let state = makeState()
-        state.setTextSize(1.5)
-        let task = makeTask(id: "a", title: String(repeating: "A long title ", count: 12), notes: "Notes")
-        state.tasks = [task] + (0..<8).map { makeTask(id: "s\($0)", title: "Subtask \($0)", parent: "a") }
-        let editor = TaskDetailAppKitViewController(appState: state, task: task, onDismiss: {})
-        host(editor)
-        editor.view.layoutSubtreeIfNeeded()
+    /// Each list marker stays in its column, with the item's text after it on
+    /// the same line.
+    func testListItemsStayBesideTheirMarkersAtEverySize() throws {
+        for scale in TaskTextSize.steps {
+            let rendered = MarkdownNotesRenderer.render(
+                "- [x] Agree\n- [ ] Check\n- Bullet\n10. Tenth",
+                font: .systemFont(ofSize: 13 * scale),
+                color: .labelColor
+            )
+            let storage = NSTextStorage(attributedString: rendered)
+            let layout = NSLayoutManager()
+            let container = NSTextContainer(size: NSSize(width: 270, height: CGFloat.greatestFiniteMagnitude))
+            layout.addTextContainer(container)
+            storage.addLayoutManager(layout)
+            layout.ensureLayout(for: container)
 
-        XCTAssertLessThanOrEqual(editor.view.fittingSize.height, TaskMenuMetrics.signedInPopoverHeight)
+            var lines = 0
+            layout.enumerateLineFragments(forGlyphRange: layout.glyphRange(for: container)) { _, _, _, _, _ in lines += 1 }
+            XCTAssertEqual(lines, 4, "an item wrapped after its marker at \(scale)")
+        }
+    }
+
+    /// A three-line title at the largest size leaves the last rows inside
+    /// the popover, with and without its strips: the notes and subtasks
+    /// scroll instead.
+    func testTheEditorFitsThePopoverAtTheLargestSize() throws {
+        let strips = TaskMenuMetrics.demoBannerHeight + TaskMenuMetrics.errorStripHeight
+        for height in [TaskMenuMetrics.signedInPopoverHeight,
+                       TaskMenuMetrics.signedInPopoverHeight - TaskMenuMetrics.errorStripHeight,
+                       TaskMenuMetrics.signedInPopoverHeight - strips] {
+            let state = makeState()
+            state.setTextSize(1.5)
+            let task = makeTask(id: "a", title: String(repeating: "A long title ", count: 12), notes: "Notes")
+            state.tasks = [task] + (0..<8).map { makeTask(id: "s\($0)", title: "Subtask \($0)", parent: "a") }
+            let editor = TaskDetailAppKitViewController(appState: state, task: task, onDismiss: {})
+            // Held at the pane's size by required constraints, as in the popover.
+            let pane = NSViewController()
+            pane.view = NSView(frame: NSRect(x: 0, y: 0, width: 320, height: height))
+            pane.view.translatesAutoresizingMaskIntoConstraints = false
+            NSLayoutConstraint.activate([
+                pane.view.widthAnchor.constraint(equalToConstant: 320),
+                pane.view.heightAnchor.constraint(equalToConstant: height)
+            ])
+            pane.addChild(editor)
+            pane.view.addSubview(editor.view)
+            TaskMenuAppKit.pin(editor.view, to: pane.view)
+            host(pane)
+
+            let subtasks = try XCTUnwrap(editor.subtaskListStack.enclosingScrollView)
+            let frame = subtasks.convert(subtasks.bounds, to: editor.view)
+            XCTAssertEqual(editor.view.frame.height, height, accuracy: 0.5)
+            XCTAssertTrue(editor.view.bounds.insetBy(dx: -0.5, dy: -0.5).contains(frame), "\(frame) at \(height)")
+            XCTAssertGreaterThanOrEqual(frame.height, 64 - 0.5, "pane height \(height)")
+            XCTAssertGreaterThanOrEqual(
+                editor.titleField.frame.height, editor.titleField.intrinsicContentSize.height - 0.5,
+                "the title is cut at \(height)"
+            )
+        }
     }
 
     // MARK: - Menu and shortcuts
@@ -265,6 +415,33 @@ final class TaskTextSizeTests: XCTestCase {
 
     // MARK: - Helpers
 
+    private static let longListParentRow = 11
+    private static let longListParentID = "t11"
+
+    /// 40 tasks in a 320 x 480 list, with "Half a subt" typed in the inline
+    /// field of the lowest task that shows its field without scrolling.
+    private func longListWithInlineSubtaskField() async throws -> (
+        AppState, TaskListContentView, NSWindow, NSOutlineView
+    ) {
+        let state = makeState()
+        state.tasks = (0..<40).map {
+            makeTask(id: "t\($0)", title: "Task \($0)", position: String(format: "%03d", $0))
+        }
+        let content = makeHostedContentView()
+        let window = try XCTUnwrap(content.window)
+        window.orderFront(nil)
+        render(content, state, addingSubtaskParentID: Self.longListParentID)
+        window.layoutIfNeeded()
+        await settle()
+        let outline = try XCTUnwrap(descendants(NSOutlineView.self, in: content).first)
+        XCTAssertTrue(outline.visibleRect.contains(outline.rect(ofRow: Self.longListParentRow + 1)))
+        let field = try XCTUnwrap(descendants(TaskMenuTextField.self, in: outline).first)
+        field.stringValue = "Half a subt"
+        XCTAssertTrue(window.makeFirstResponder(field))
+        field.currentEditor()?.selectedRange = NSRange(location: 4, length: 0)
+        return (state, content, window, outline)
+    }
+
     private func makeState() -> AppState {
         AppState(
             authService: GoogleAuthService(keychain: InMemoryKeychainService()),
@@ -296,8 +473,11 @@ final class TaskTextSizeTests: XCTestCase {
     private func makeHostedContentView() -> TaskListContentView {
         let content = TaskListContentView()
         let window = makeWindow()
-        window.contentView?.addSubview(content)
-        content.frame = NSRect(x: 0, y: 0, width: 320, height: 480)
+        if let contentView = window.contentView {
+            contentView.addSubview(content)
+            TaskMenuAppKit.pin(content, to: contentView)
+        }
+        window.layoutIfNeeded()
         return content
     }
 
