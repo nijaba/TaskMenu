@@ -63,7 +63,7 @@ final class WideEditorTests: XCTestCase {
         list.selectTasks(withIDs: ["today-review"])
         await WindowTestSupport.settle()
         let detail = try XCTUnwrap(list.embeddedDetail)
-        XCTAssertEqual(detail.titleField.stringValue, "Review the pull request queue")
+        XCTAssertEqual(detail.titleField.stringValue, "Review pull requests")
         XCTAssertFalse(isShown(placeholder(in: list)))
         XCTAssertEqual(list.selectedTaskIDs, ["today-review"], "the row stays selected")
     }

@@ -196,7 +196,9 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
             // without the deadline. The error strip says why it is missing.
             var rest = edited
             rest.deadline = opened.deadline
-            await appState.updateTask(rest, openedAs: opened, in: pane, openedInListID: openedListID)
+            await appState.updateTask(
+                rest, openedAs: opened, in: pane, openedInListID: openedListID, keepsDeadlineRefusal: true
+            )
         }
     }
 
@@ -356,7 +358,7 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         let stack = NSStackView()
         stack.orientation = .horizontal
         stack.alignment = .centerY
-        stack.spacing = 8
+        stack.spacing = Self.headerSpacing
         container.addSubview(stack)
         TaskMenuAppKit.pin(
             stack,
@@ -376,7 +378,11 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         stack.addArrangedSubview(backButton)
         self.backButton = backButton
 
-        stack.addArrangedSubview(TaskMenuAppKit.spacer())
+        let spacer = TaskMenuAppKit.spacer()
+        stack.addArrangedSubview(spacer)
+        // One gap between its neighbours, not two: in Edit, everything has to
+        // fit the 320 pt popover.
+        stack.setCustomSpacing(0, after: spacer)
 
         // An icon, because the 320 pt header also holds Back, the View / Edit
         // switch and Done. It sits right beside Done, so it asks first.
@@ -499,6 +505,10 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         return stack
     }
 
+    /// Between the header's groups. With 8 pt, Edit with the trash is wider
+    /// than the popover.
+    private static let headerSpacing: CGFloat = 5
+
     /// Room the whole button set needs beyond the narrow one: four more
     /// 22 pt buttons and their 2 pt spacing.
     static let wideFormatButtonsExtraWidth: CGFloat = 4 * (22 + 2)
@@ -508,15 +518,15 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
     /// Internal so tests can call it with a width.
     func fitFormatButtons(toHeaderWidth width: CGFloat) {
         guard let formatButtons, let modeControl = notesModeControl else { return }
-        let backWidth = (backButton?.isHidden ?? true) ? 0 : (backButton?.fittingSize.width ?? 0) + 8
+        let backWidth = (backButton?.isHidden ?? true) ? 0 : (backButton?.fittingSize.width ?? 0) + Self.headerSpacing
         let doneWidth = doneButton?.fittingSize.width ?? 50
         let narrowFormatsWidth = showsAllFormatButtons
             ? formatButtons.fittingSize.width - Self.wideFormatButtonsExtraWidth
             : formatButtons.fittingSize.width
-        // Header insets (10 + 10), the 24 pt trash, and the 8 pt gaps between
-        // the groups.
-        let needed = 20 + 24 + 8 + backWidth + modeControl.fittingSize.width + 8
-            + narrowFormatsWidth + Self.wideFormatButtonsExtraWidth + 8 + doneWidth
+        // Header insets (10 + 10), the 24 pt trash, and the gaps after View /
+        // Edit, the formats and the trash.
+        let needed = 20 + 24 + backWidth + modeControl.fittingSize.width + 3 * Self.headerSpacing
+            + narrowFormatsWidth + Self.wideFormatButtonsExtraWidth + doneWidth
         let showsAll = width >= needed
         guard showsAll != showsAllFormatButtons else { return }
         showsAllFormatButtons = showsAll

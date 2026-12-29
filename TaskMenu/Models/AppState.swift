@@ -3393,13 +3393,16 @@ final class AppState {
     /// `opened` is the copy an editor started from: only what differs from it
     /// is the user's change. The task may have been refreshed since, and when
     /// the same field changed there too, the replay asks which one to keep.
+    /// `keepsDeadlineRefusal` leaves the message saying why the deadline of
+    /// this same edit is missing.
     @discardableResult
     func updateTask(
         _ task: TaskItem,
         openedAs opened: TaskItem? = nil,
         changesDeadline: Bool = false,
         in pane: TaskListPane? = nil,
-        openedInListID: String? = nil
+        openedInListID: String? = nil,
+        keepsDeadlineRefusal: Bool = false
     ) async -> TaskSaveOutcome {
         guard !isDisconnecting else { return .failed }
         var task = withCurrentTaskIDs(task)
@@ -3446,7 +3449,9 @@ final class AppState {
                 )
             }
             guard isSignedIn else { return .failed }
-            clearDeadlineRefusal(in: pane)
+            if !keepsDeadlineRefusal {
+                clearDeadlineRefusal(in: pane)
+            }
             commitSavedTask(result, to: listId)
             await syncDueDateNotificationsIfNeeded()
             return .saved

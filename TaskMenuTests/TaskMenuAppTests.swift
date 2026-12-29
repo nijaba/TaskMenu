@@ -63,7 +63,9 @@ final class TaskMenuAppTests: XCTestCase {
 
     func testSettingsFlagNamesAPane() {
         XCTAssertEqual(TaskMenuApp.settingsPane(arguments: ["TaskMenu", "--settings", "about"]), .about)
-        XCTAssertNil(TaskMenuApp.settingsPane(arguments: ["TaskMenu", "--settings", "nope"]))
-        XCTAssertNil(TaskMenuApp.settingsPane(arguments: ["TaskMenu", "--settings"]))
+        XCTAssertEqual(TaskMenuApp.settingsPane(arguments: ["TaskMenu", "--settings", "sync"]), .sync)
+        XCTAssertEqual(TaskMenuApp.settingsPane(arguments: ["TaskMenu", "--settings", "nope"]), .general)
+        XCTAssertEqual(TaskMenuApp.settingsPane(arguments: ["TaskMenu", "--settings"]), .general)
+        XCTAssertNil(TaskMenuApp.settingsPane(arguments: ["TaskMenu"]))
     }
 }

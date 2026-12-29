@@ -39,7 +39,7 @@ final class SettingsAccountScrollTests: XCTestCase {
             ]
         )
         // A short screen: the pane scrolls instead of growing.
-        SettingsPaneViewController.maximumContentHeight = { 240 }
+        SettingsPaneViewController.maximumContentHeight = { 160 }
         let controller = SettingsWindowController(appState: appState)
         defer { controller.window?.close() }
         let window = try XCTUnwrap(controller.window)
