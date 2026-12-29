@@ -24,6 +24,10 @@ actor AccountFakeTasksAPI: TasksAPIProtocol {
     private var isOffline = false
     func setOffline(_ value: Bool) { isOffline = value }
 
+    /// Tasks arrive this much later, so after another account's answer.
+    private var tasksDelay: Duration?
+    func delayTasks(by delay: Duration?) { tasksDelay = delay }
+
     func setRejectsAsUnauthorized(_ value: Bool) {
         rejectsAsUnauthorized = value
     }
@@ -66,6 +70,7 @@ actor AccountFakeTasksAPI: TasksAPIProtocol {
     func listTasks(listId: String, showCompleted: Bool, showHidden: Bool) async throws -> [TaskItem] {
         try record("listTasks:\(listId)")
         if listId == stalledListID { try await Task.sleep(for: .seconds(60)) }
+        if let tasksDelay { try await Task.sleep(for: tasksDelay) }
         return tasksByListID[listId] ?? []
     }
 

@@ -1043,7 +1043,9 @@ final class AppState {
         do {
             let fetched = try await api(forListID: listId).listTasks(listId: listId)
             guard isSignedIn, generation == taskStateGeneration else { return false }
-            cacheFetchedTasks(fetched, for: listId, requestStartedAt: requestStartedAt)
+            // One of a view's lists, perhaps while another account can't be
+            // reached: `loadView` says whether the app is online.
+            cacheFetchedTasks(fetched, for: listId, requestStartedAt: requestStartedAt, marksOnline: false)
             for pane in visiblePanes where pane.selectedListId == listId {
                 pane.tasks = fetched
             }
@@ -4394,22 +4396,27 @@ final class AppState {
     /// had never been fetched. `requestStartedAt` is the wall-clock time the
     /// network request that produced `fetchedTasks` began — see
     /// `publishListToWidget(_:tasks:requestStartedAt:)`.
-    private func cacheFetchedTasks(_ fetchedTasks: [TaskItem], for listId: String, requestStartedAt: Date) {
+    private func cacheFetchedTasks(
+        _ fetchedTasks: [TaskItem],
+        for listId: String,
+        requestStartedAt: Date,
+        marksOnline: Bool = true
+    ) {
         taskCacheByListID[listId] = fetchedTasks
         partiallyCachedListIDs.remove(listId)
         rebuildViews(showing: listId)
-        noteFetched(listId)
+        noteFetched(listId, marksOnline: marksOnline)
         publishListToWidget(listId, tasks: fetchedTasks, requestStartedAt: requestStartedAt)
         scheduleTaskCacheSave()
     }
 
     /// `listID` is Google's copy now, no longer only the saved one, and Google
     /// answered: later edits are sent instead of queued.
-    private func noteFetched(_ listID: String) {
+    private func noteFetched(_ listID: String, marksOnline: Bool = true) {
         staleListIDs.remove(listID)
         savedOnlyListIDs.remove(listID)
         taskSavedAtByListID[listID] = currentDate()
-        lastRequestFailedOffline = false
+        if marksOnline { lastRequestFailedOffline = false }
     }
 
     private func applyLoadedTasks(_ loadedTasks: [TaskItem], for token: TaskLoadToken) {
