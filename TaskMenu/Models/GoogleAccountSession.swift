@@ -12,6 +12,10 @@ final class GoogleAccountSession {
     /// Google refused the sign-in, or there is none. The account stays listed
     /// and its lists are hidden until the user signs in again.
     var needsSignIn: Bool
+    /// The email of an account that is not in the list, for when Google
+    /// refuses the sign-in and `auth` forgets it: its unsent edits are saved
+    /// under it.
+    var lastKnownEmail: String?
 
     init(account: GoogleAccount?, auth: GoogleAuthService?, api: any TasksAPIProtocol) {
         self.account = account
@@ -20,7 +24,7 @@ final class GoogleAccountSession {
         self.needsSignIn = auth.map { !$0.isSignedIn } ?? false
     }
 
-    var email: String? { account?.email ?? auth?.accountProfile?.displayEmail }
+    var email: String? { account?.email ?? auth?.accountProfile?.displayEmail ?? lastKnownEmail }
 }
 
 /// An account as Settings and the list picker show it.

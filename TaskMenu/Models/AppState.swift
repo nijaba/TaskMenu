@@ -947,7 +947,12 @@ final class AppState {
 
     private var shownAccountProfile: GoogleAccountProfile? {
         let session = shownAccountSession
-        if session === firstSlotSession { return authService.accountProfile }
+        if session === firstSlotSession {
+            if let profile = authService.accountProfile { return profile }
+            // Refused, but not ended yet: the email is still needed.
+            guard isFirstSlotRefused else { return nil }
+            return GoogleAccountProfile(email: session.email, sub: session.account?.id)
+        }
         return session.account.map { GoogleAccountProfile(email: $0.email, sub: $0.id) }
     }
 
@@ -966,14 +971,23 @@ final class AppState {
 
     /// Matches the sessions to the stored accounts, keeping those already
     /// open. Called at launch and after every change to the accounts.
+    ///
+    /// A session Google has just refused stays as it is: `endSession(after:)`
+    /// ends it, which also sets its unsent edits aside.
     private func openAccountSessions() {
-        firstSlotSession.account = nil
-        firstSlotSession.needsSignIn = !authService.isSignedIn
+        let isFirstSlotRefused = isFirstSlotRefused
+        if !isFirstSlotRefused {
+            firstSlotSession.account = nil
+            firstSlotSession.needsSignIn = !authService.isSignedIn
+            firstSlotSession.lastKnownEmail = authService.accountProfile?.displayEmail
+        }
         // A list that can't be read is left alone, and the first slot's
         // account still works.
         let list = accountProvider.flatMap { try? $0.accountList() } ?? GoogleAccountList()
         // Until it is identified, the list may name another account for it.
-        let isFirstSlotKnown = !authService.needsAccountIdentification
+        let isFirstSlotKnown = isFirstSlotRefused
+            ? firstSlotSession.account != nil
+            : !authService.needsAccountIdentification
         var sessions: [GoogleAccountSession] = []
         for account in list.accounts {
             let session: GoogleAccountSession
@@ -982,7 +996,9 @@ final class AppState {
                 session = firstSlotSession
             } else if let open = accountSessions.first(where: { $0 !== firstSlotSession && $0.account?.id == account.id }) {
                 session = open
-                if let auth = open.auth { open.needsSignIn = !auth.isSignedIn }
+                if let auth = open.auth {
+                    if auth.isSignedIn { open.needsSignIn = false } else if !isSignedIn { open.needsSignIn = true }
+                }
             } else if let accountProvider {
                 session = accountProvider.makeSession(for: account)
             } else {
@@ -991,7 +1007,7 @@ final class AppState {
             session.account = account
             sessions.append(session)
         }
-        if !sessions.contains(where: { $0 === firstSlotSession }), authService.isSignedIn || sessions.isEmpty {
+        if !sessions.contains(where: { $0 === firstSlotSession }), !firstSlotSession.needsSignIn || sessions.isEmpty {
             sessions.insert(firstSlotSession, at: 0)
         }
         accountSessions = sessions
@@ -999,6 +1015,19 @@ final class AppState {
         defaultAccountID = list.resolvedDefaultAccountID
         listAccounts()
         tagTaskLists()
+    }
+
+    /// Google refused the first slot's sign-in, but the session here has not
+    /// ended yet: a request for the profile found it out.
+    private var isFirstSlotRefused: Bool {
+        isSignedIn && !isDemoMode && !authService.isSignedIn && !firstSlotSession.needsSignIn
+    }
+
+    private func endFirstSlotSessionIfRefused() {
+        guard isFirstSlotRefused else { return }
+        handleError(accountSessions.count > 1
+            ? AccountSignInError(accountID: firstSlotSession.account?.id, error: .unauthorized)
+            : APIError.unauthorized)
     }
 
     private func listAccounts() {
@@ -1261,6 +1290,9 @@ final class AppState {
                 openAccountSessions()
                 googleAccountProfile = shownAccountProfile
             }
+            // Else the new account could take its place, and its unsent edits.
+            endFirstSlotSessionIfRefused()
+            guard generation == sessionGeneration, isSignedIn else { return }
             // Said before the browser opens, not after the user signed in.
             guard !authService.needsAccountIdentification else {
                 throw GoogleAccountStoreError.firstAccountNotIdentified
@@ -1551,7 +1583,12 @@ final class AppState {
         await authService.refreshAccountProfile()
         // If Google refused the sign-in, the profile is gone from the service.
         // Keep the email: the sign-out that follows saves unsent edits under it.
-        guard generation == sessionGeneration, isSignedIn, authService.isSignedIn else { return }
+        guard generation == sessionGeneration, isSignedIn else { return }
+        guard authService.isSignedIn else {
+            // The other accounts go on, so there may be no such sign-out.
+            if accountSessions.count > 1 { endFirstSlotSessionIfRefused() }
+            return
+        }
         openAccountSessions()
         googleAccountProfile = shownAccountProfile
         widgetSnapshotPublisher.setAccountKey(widgetAccountKey)

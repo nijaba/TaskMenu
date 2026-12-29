@@ -205,6 +205,85 @@ final class AppStateAccountsTests: SeveralAccountsTestCase {
         XCTAssertNil(try keychain.read(key: "accounts"))
     }
 
+    // MARK: - Refused while Google is asked who the first account is
+
+    /// As an older build leaves the first slot: signed in, with no id saved.
+    private func forgetFirstAccountID() throws {
+        try keychain.save(key: "account_profile", data: Data(#"{"email":"old@example.com"}"#.utf8))
+    }
+
+    private func refuseTokenRefresh() {
+        MockURLProtocol.requestHandler = { request in
+            let url = try XCTUnwrap(request.url)
+            let response = try XCTUnwrap(
+                HTTPURLResponse(url: url, statusCode: 400, httpVersion: nil, headerFields: nil)
+            )
+            return (response, Data(#"{"error":"invalid_grant"}"#.utf8))
+        }
+    }
+
+    private func makeStateWithAnUnsentEdit() async -> AppState {
+        let state = await makeLoadedState()
+        await api.setOffline(true)
+        await secondAPI.setOffline(true)
+        monitor.send(false)
+        await state.selectList("list1")
+        await state.addTask(title: "Written offline")
+        XCTAssertEqual(state.pendingEditCount, 1)
+        return state
+    }
+
+    func testAnUnidentifiedFirstAccountKeepsItsEditsWhenRefused() async throws {
+        try forgetFirstAccountID()
+        let state = await makeStateWithAnUnsentEdit()
+        refuseTokenRefresh()
+
+        await state.refreshGoogleAccountProfileIfNeeded()
+
+        XCTAssertTrue(state.isSignedIn)
+        XCTAssertEqual(state.taskLists.map(\.id), ["list3", "list4"])
+        XCTAssertEqual(state.googleAccountProfile?.email, "second@example.com")
+        XCTAssertEqual(state.pendingEditCount, 0)
+        let kept = try XCTUnwrap(editStore.snapshot?.kept)
+        XCTAssertEqual(kept.map(\.accountEmail), ["old@example.com"])
+        XCTAssertEqual(kept.first?.queue.count, 1)
+        XCTAssertEqual(try keychain.readString(key: "refresh_token.222"), "second-refresh")
+    }
+
+    /// The new account must not take over the refused one's place and edits.
+    func testAddingAnAccountStopsWhenTheOnlyOneIsRefused() async throws {
+        try forgetFirstAccountID()
+        try keychain.delete(key: "accounts")
+        provider.signInResult = .success(Self.signInAnswer("333", "third@example.com"))
+        let state = await makeStateWithAnUnsentEdit()
+        refuseTokenRefresh()
+
+        await state.addAccount()
+
+        XCTAssertFalse(state.isSignedIn)
+        XCTAssertEqual(provider.signInEmails.count, 0, "Google's page does not open")
+        XCTAssertNil(try keychain.read(key: "refresh_token"))
+        XCTAssertEqual(editStore.snapshot?.accountEmail, "old@example.com")
+        XCTAssertEqual(editStore.snapshot?.queue.count, 1)
+    }
+
+    /// The same when opening Settings found the refusal first.
+    func testARefusalFoundEarlierAlsoStopsAddingAnAccount() async throws {
+        try forgetFirstAccountID()
+        try keychain.delete(key: "accounts")
+        provider.signInResult = .success(Self.signInAnswer("333", "third@example.com"))
+        let state = await makeStateWithAnUnsentEdit()
+        refuseTokenRefresh()
+        await state.refreshGoogleAccountProfileIfNeeded()
+        XCTAssertEqual(state.googleAccountProfile?.email, "old@example.com")
+
+        await state.addAccount()
+
+        XCTAssertFalse(state.isSignedIn)
+        XCTAssertEqual(provider.signInEmails.count, 0)
+        XCTAssertEqual(editStore.snapshot?.accountEmail, "old@example.com")
+    }
+
     // MARK: - Removing
 
     func testRemovingAnAccountLeavesTheOther() async throws {

@@ -769,8 +769,13 @@ final class GoogleAuthServiceTests: XCTestCase {
             let shared = try twoAccountKeychain()
             // Unsigned builds keep both locations in the login keychain.
             let auth = GoogleAuthService(
-                keychain: shared, legacyKeychain: shared, slot: slot, session: MockURLProtocol.mockSession()
+                keychain: shared,
+                legacyKeychain: shared,
+                slot: slot,
+                migration: KeychainMigration(legacyKeychain: shared, sharedKeychain: nil),
+                session: MockURLProtocol.mockSession()
             )
+            XCTAssertTrue(auth.isSignedIn)
             respond(status: 400)
 
             _ = try? await auth.validAccessToken()
