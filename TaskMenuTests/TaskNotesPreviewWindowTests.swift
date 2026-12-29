@@ -63,6 +63,33 @@ final class TaskNotesPreviewWindowTests: XCTestCase {
         XCTAssertEqual(WindowTestSupport.listControllers(in: content).map(\.notesPreviewLineLimit), [3, 3])
     }
 
+    // MARK: - Questions
+
+    /// The card is 280 pt wide; it must fit the window, never widen it.
+    func testAQuestionDoesNotGrowTheTinyWindow() async throws {
+        let state = await WindowTestSupport.makeSignedInState(userDefaults: isolated.defaults)
+        let controller = makeController(state: state)
+        controller.show()
+        let window = try XCTUnwrap(controller.window)
+        let alerts = try XCTUnwrap(window.contentViewController as? TaskPopoverViewController).alerts
+        for size in [NSSize(width: 200, height: 300), TaskWindowController.minimumContentSize] {
+            await resize(controller, to: size)
+            let before = window.frame.size
+            alerts.present(InAppAlert(
+                icon: .warning,
+                title: "Delete “Everything for the trip to the mountains”?",
+                message: "Its 14 tasks will be deleted.",
+                buttons: [.cancel, .init(title: "Delete", role: .destructive)]
+            )) { _ in }
+            // The window grows in its next display pass, not in layoutIfNeeded.
+            try await Task.sleep(for: .milliseconds(300))
+            window.layoutIfNeeded()
+            XCTAssertNotNil(alerts.current)
+            XCTAssertEqual(window.frame.size, before)
+            alerts.dismissCurrent()
+        }
+    }
+
     // MARK: - Measured lines
 
     func testShortNotesTakeOneLineWhateverTheLimit() {

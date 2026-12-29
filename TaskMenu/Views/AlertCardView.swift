@@ -23,7 +23,7 @@ final class AlertHostView: NSVisualEffectView {
         }
         guard let alert else { return }
         rememberFocus()
-        let overlay = AlertOverlayView(alert: alert, onAnswer: onAnswer)
+        let overlay = AlertOverlayView(alert: alert, hostHeight: bounds.height, onAnswer: onAnswer)
         overlay.onFocusLost = { [weak self, weak overlay] in
             guard let self, let overlay else { return }
             reclaimFocus(for: overlay)
@@ -89,6 +89,11 @@ final class AlertOverlayView: NSView {
     private static let minimumMargin: CGFloat = 8
     /// Leaves part of a line showing when a long message scrolls.
     private static let maxMessageHeight: CGFloat = 150
+    /// A lower host has no room for the icon.
+    private static let minimumHeightWithIcon: CGFloat = 220
+    /// Below `windowSizeStayPut`: a stronger wish for room would make AppKit
+    /// enlarge a small window to fit the card, and it would stay that way.
+    private static let yieldsToWindow = NSLayoutConstraint.Priority(NSLayoutConstraint.Priority.windowSizeStayPut.rawValue - 10)
 
     /// Called after focus moved off a card button, once the move is complete.
     var onFocusLost: (() -> Void)?
@@ -101,11 +106,11 @@ final class AlertOverlayView: NSView {
     private weak var titleLabel: NSTextField?
     private weak var messageLabel: NSTextField?
 
-    init(alert: InAppAlert, onAnswer: @escaping (InAppAlert.Button) -> Void) {
+    init(alert: InAppAlert, hostHeight: CGFloat, onAnswer: @escaping (InAppAlert.Button) -> Void) {
         self.alert = alert
         self.onAnswer = onAnswer
         super.init(frame: .zero)
-        setup()
+        setup(showsIcon: hostHeight >= Self.minimumHeightWithIcon)
     }
 
     @available(*, unavailable)
@@ -144,7 +149,7 @@ final class AlertOverlayView: NSView {
         super.layout()
     }
 
-    private func setup() {
+    private func setup(showsIcon: Bool) {
         translatesAutoresizingMaskIntoConstraints = false
         wantsLayer = true
 
@@ -175,11 +180,13 @@ final class AlertOverlayView: NSView {
         title.cell?.truncatesLastVisibleLine = true
         title.preferredMaxLayoutWidth = Self.cardWidth - 2 * Self.padding
         title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        title.setContentCompressionResistancePriority(Self.yieldsToWindow, for: .vertical)
         titleLabel = title
 
         let icon = NSImageView(image: iconImage ?? NSImage())
         icon.contentTintColor = .systemRed
         icon.setAccessibilityElement(false)
+        icon.isHidden = !showsIcon
 
         let buttonRow = NSStackView(views: makeButtons())
         buttonRow.orientation = .horizontal
@@ -197,7 +204,7 @@ final class AlertOverlayView: NSView {
         ))
         // The resizable window can be narrower or lower than the card.
         let fullWidth = card.widthAnchor.constraint(equalToConstant: Self.cardWidth)
-        fullWidth.priority = .defaultHigh
+        fullWidth.priority = Self.yieldsToWindow
         let fitsHeight = card.heightAnchor.constraint(lessThanOrEqualTo: heightAnchor, constant: -2 * Self.minimumMargin)
         NSLayoutConstraint.activate([
             fullWidth,
@@ -237,6 +244,7 @@ final class AlertOverlayView: NSView {
         messageLabel = message
         message.translatesAutoresizingMaskIntoConstraints = false
         // The scroll view gives way, never the text.
+        message.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         message.setContentCompressionResistancePriority(.required, for: .vertical)
 
         messageScroll.drawsBackground = false
@@ -244,7 +252,7 @@ final class AlertOverlayView: NSView {
         messageScroll.documentView = message
         let clip = messageScroll.contentView
         let fullHeight = messageScroll.heightAnchor.constraint(equalTo: message.heightAnchor)
-        fullHeight.priority = .defaultHigh
+        fullHeight.priority = Self.yieldsToWindow - 1
         NSLayoutConstraint.activate([
             message.leadingAnchor.constraint(equalTo: clip.leadingAnchor),
             message.topAnchor.constraint(equalTo: clip.topAnchor),
