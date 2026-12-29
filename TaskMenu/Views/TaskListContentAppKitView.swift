@@ -1843,6 +1843,29 @@ private final class TaskOutlineTaskCellView: NSTableCellView {
     private let textScale: CGFloat
     private let formatsMarkdown: Bool
     private let appLinkResolver: TaskAppLinkResolver
+    /// What keeps a color of its own, with that color: on the blue of a
+    /// selected row it takes the selected text's instead.
+    private var coloredParts: [(color: NSColor, apply: (NSColor) -> Void)] = []
+    /// Text with links, whose color AppKit leaves alone on a selected row.
+    private var linkedLabels: [(label: NSTextField, text: NSAttributedString)] = []
+
+    override var backgroundStyle: NSView.BackgroundStyle {
+        didSet {
+            guard backgroundStyle != oldValue else { return }
+            let isOnSelection = backgroundStyle == .emphasized
+            for part in coloredParts {
+                part.apply(isOnSelection ? .alternateSelectedControlTextColor : part.color)
+            }
+            for (label, text) in linkedLabels {
+                label.attributedStringValue = isOnSelection ? TaskLinkText.onSelection(text) : text
+            }
+        }
+    }
+
+    private func setColor(_ color: NSColor, _ apply: @escaping (NSColor) -> Void) {
+        apply(color)
+        coloredParts.append((color, apply))
+    }
 
     init(
         entry: TaskListTaskEntry,
@@ -1921,7 +1944,9 @@ private final class TaskOutlineTaskCellView: NSTableCellView {
         ) { [weak self] in
             self?.onToggle?()
         }
-        checkButton.contentTintColor = entry.task.isCompleted ? .controlAccentColor : .secondaryLabelColor
+        setColor(entry.task.isCompleted ? .controlAccentColor : .secondaryLabelColor) { [weak checkButton] in
+            checkButton?.contentTintColor = $0
+        }
         self.checkButton = checkButton
         checkButton.refusesFirstResponder = true
         checkButton.usesPointingHandCursor = true
@@ -1966,6 +1991,7 @@ private final class TaskOutlineTaskCellView: NSTableCellView {
         // VoiceOver each one is also a custom action on the row.
         let links = taskTextLinks(in: entry.task.title, appResolver: appLinkResolver)
         if !links.isEmpty {
+            linkedLabels.append((title, title.attributedStringValue))
             setAccessibilityCustomActions(links.map { link in
                 NSAccessibilityCustomAction(name: "Open \(link.url.absoluteString)") { [weak self] in
                     self?.onOpenLink?(link.url)
@@ -1997,7 +2023,7 @@ private final class TaskOutlineTaskCellView: NSTableCellView {
             let marker = NSImageView(
                 image: TaskMenuAppKit.symbol(PendingEditPresentation.pendingMarkerSymbol, pointSize: 11) ?? NSImage()
             )
-            marker.contentTintColor = .secondaryLabelColor
+            setColor(.secondaryLabelColor) { [weak marker] in marker?.contentTintColor = $0 }
             marker.setAccessibilityLabel(PendingEditPresentation.pendingMarkerLabel)
             marker.toolTip = PendingEditPresentation.pendingMarkerLabel
             marker.setContentCompressionResistancePriority(.required, for: .horizontal)
@@ -2045,7 +2071,7 @@ private final class TaskOutlineTaskCellView: NSTableCellView {
         dot.translatesAutoresizingMaskIntoConstraints = false
         dot.wantsLayer = true
         dot.layer?.cornerRadius = TaskListRowLayout.dueDotSize / 2
-        dot.layer?.backgroundColor = color.cgColor
+        setColor(color) { [weak dot] in dot?.layer?.backgroundColor = $0.cgColor }
         NSLayoutConstraint.activate([
             dot.widthAnchor.constraint(equalToConstant: TaskListRowLayout.dueDotSize),
             dot.heightAnchor.constraint(equalToConstant: TaskListRowLayout.dueDotSize)
@@ -2058,7 +2084,7 @@ private final class TaskOutlineTaskCellView: NSTableCellView {
         flag.identifier = NSUserInterfaceItemIdentifier("deadlineFlag")
         flag.image = NSImage(systemSymbolName: "flag.fill", accessibilityDescription: nil)?
             .withSymbolConfiguration(.init(pointSize: pointSize, weight: .regular))
-        flag.contentTintColor = color(for: tone)
+        setColor(color(for: tone)) { [weak flag] in flag?.contentTintColor = $0 }
         flag.setAccessibilityElement(false)
         flag.setContentCompressionResistancePriority(.required, for: .horizontal)
         return flag
@@ -2098,6 +2124,7 @@ private final class TaskOutlineTaskCellView: NSTableCellView {
         paragraph.lineBreakMode = notesPreviewLines > 1 ? .byWordWrapping : .byTruncatingTail
         styled.addAttribute(.paragraphStyle, value: paragraph, range: NSRange(location: 0, length: styled.length))
         label.attributedStringValue = styled
+        linkedLabels.append((label, styled))
         label.cell?.truncatesLastVisibleLine = true
         label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         label.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
@@ -2153,6 +2180,8 @@ private final class TaskOutlineTaskCellView: NSTableCellView {
             font: .systemFont(ofSize: 11 * textScale),
             color: color(for: dates.tone)
         )
+        label.identifier = NSUserInterfaceItemIdentifier("rowDate")
+        setColor(color(for: dates.tone)) { [weak label] in label?.textColor = $0 }
         // A long title is cut off before the date is.
         label.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
         guard let flagTone = dates.flagTone else { return label }
