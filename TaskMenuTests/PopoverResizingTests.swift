@@ -724,6 +724,53 @@ final class PopoverResizingTests: XCTestCase {
         XCTAssertFalse(lists.contains(where: \.showsEditorBeside))
     }
 
+    /// The list that stays keeps its add field and its open editor; the
+    /// second one keeps its add field until it comes back.
+    func testSwitchingBetweenOneAndTwoListsKeepsWhatIsOpenAndTyped() async throws {
+        let isolated = IsolatedDefaults()
+        defer { isolated.tearDown() }
+        let state = await WindowTestSupport.makeSignedInState(userDefaults: isolated.defaults)
+        let (popover, list) = try await makePopover(state, width: 700)
+        list.prefersReducedMotion = { true }
+        try addField(of: list).stringValue = "Buy milk"
+        list.openTask(withID: "today-review")
+        let editor = try XCTUnwrap(list.embeddedDetail)
+        editor.titleField.stringValue = "Half typed"
+
+        state.sideBySideListsEnabled = true
+        await WindowTestSupport.settle()
+        XCTAssertEqual(popover.children.count, 2)
+        XCTAssertTrue(popover.children.first === list)
+        XCTAssertTrue(list.detailController === editor, "over its list now")
+        XCTAssertEqual(editor.titleField.stringValue, "Half typed")
+        XCTAssertEqual(try addField(of: list).stringValue, "Buy milk")
+        let second = try XCTUnwrap(popover.children.last as? TaskListAppKitViewController)
+        second.prefersReducedMotion = { true }
+        try addField(of: second).stringValue = "Call Sam"
+        let task = try XCTUnwrap(state.secondaryPane.tasks.first)
+        second.presentTaskDetail(for: task)
+        try XCTUnwrap(second.detailController).titleField.stringValue = "Saved on the way"
+
+        state.sideBySideListsEnabled = false
+        await WindowTestSupport.settle()
+        XCTAssertEqual(popover.children.count, 1)
+        XCTAssertTrue(list.embeddedDetail === editor, "beside the list again")
+        XCTAssertEqual(editor.titleField.stringValue, "Half typed")
+        XCTAssertEqual(try addField(of: list).stringValue, "Buy milk")
+        XCTAssertNil(second.openEditor)
+
+        state.sideBySideListsEnabled = true
+        await WindowTestSupport.settle()
+        XCTAssertTrue(popover.children.last === second)
+        XCTAssertEqual(try addField(of: second).stringValue, "Call Sam")
+        XCTAssertEqual(state.secondaryPane.tasks.first { $0.id == task.id }?.title, "Saved on the way")
+    }
+
+    private func addField(of list: TaskListAppKitViewController) throws -> NSTextField {
+        let add = try XCTUnwrap(WindowTestSupport.descendants(of: TaskQuickAddView.self, in: list.view).first)
+        return try XCTUnwrap(WindowTestSupport.descendants(of: TaskMenuTextField.self, in: add).first)
+    }
+
     /// Signed in with one empty list, over defaults of its own.
     private func withState(stored: [String: [Double]] = [:], _ body: (AppState, () -> AppState) throws -> Void) throws {
         let (state, remake, tearDown) = try makeStates(stored: stored)

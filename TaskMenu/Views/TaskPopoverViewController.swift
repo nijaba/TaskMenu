@@ -42,6 +42,9 @@ final class TaskPopoverViewController: NSViewController {
     private let rootStack = NSStackView()
     private var widthConstraint: NSLayoutConstraint?
     private var currentMode: Mode?
+    /// The second list while the popover shows one: it keeps what is typed in
+    /// its add field until it comes back.
+    private var hiddenSecondList: TaskListAppKitViewController?
     private var signedInContentHeightConstraint: NSLayoutConstraint?
     private var errorSeparator: NSView?
     private var errorStrip: NSView?
@@ -401,13 +404,16 @@ final class TaskPopoverViewController: NSViewController {
         endResizing()
         // The panes are rebuilt: keep what was typed in their editors.
         editorPaneController?.saveIfEdited()
-        listControllers.forEach { $0.saveOpenEditors() }
+        let keptLists = listsToKeep(for: mode)
+        listControllers.filter { !keptLists.contains($0) }.forEach { $0.saveOpenEditors() }
         currentMode = mode
         if case .signedIn = mode {
             resizeHandles.forEach { $0.isHidden = false }
         } else {
             resizeHandles.forEach { $0.isHidden = true }
         }
+        // A list that stays may hold it itself.
+        signedInContentHeightConstraint?.isActive = false
         signedInContentHeightConstraint = nil
         signInButton = nil
         signInErrorLabel = nil
@@ -418,6 +424,7 @@ final class TaskPopoverViewController: NSViewController {
         errorSeparator = nil
         syncStrip = nil
         syncSeparator = nil
+        hiddenSecondList = nil
         children.forEach { child in
             child.view.removeFromSuperview()
             child.removeFromParent()
@@ -452,7 +459,10 @@ final class TaskPopoverViewController: NSViewController {
                 paneRow = makeWindowPanes()
             case nil:
                 let panes = isSideBySide ? [appState.primaryPane, appState.secondaryPane] : [appState.primaryPane]
-                let controllers = panes.map(makeListController(for:))
+                let controllers = panes.map { pane in
+                    keptLists.first { $0.paneID == pane.id } ?? makeListController(for: pane)
+                }
+                hiddenSecondList = keptLists.first { !controllers.contains($0) }
                 controllers.forEach(addChild)
                 paneRow = makePaneRow(controllers.map(\.view))
             }
@@ -471,6 +481,20 @@ final class TaskPopoverViewController: NSViewController {
             }
             updateErrorStrip()
         }
+    }
+
+    /// Between one list and two, the lists stay as they are, with their open
+    /// editor and what is typed in their add field. Anything else, such as
+    /// signing out, makes new ones.
+    private func listsToKeep(for mode: Mode) -> [TaskListAppKitViewController] {
+        guard case let .signedIn(wasDemo, wasSideBySide, nil) = currentMode,
+              case let .signedIn(isDemo, isSideBySide, nil) = mode,
+              wasDemo == isDemo, wasSideBySide != isSideBySide
+        else { return [] }
+        if isSideBySide {
+            return listControllers + [hiddenSecondList].compactMap { $0 }
+        }
+        return listControllers.filter { $0.paneID == .primary || $0.putAway() }
     }
 
     private func makeListController(for pane: TaskListPane) -> TaskListAppKitViewController {

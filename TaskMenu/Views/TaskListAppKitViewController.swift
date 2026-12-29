@@ -819,6 +819,21 @@ final class TaskListAppKitViewController: NSViewController {
         if hadFocus { restoreListFocus() }
     }
 
+    /// Before this list is put away while the popover shows one list: saves
+    /// and closes its editor. The add field keeps its text. False when a
+    /// page is sliding or a saved view is being edited, which a hidden list
+    /// can't keep.
+    func putAway() -> Bool {
+        guard canMoveEditor else { return false }
+        saveOpenEditors()
+        if let detail = detailController {
+            listPageView.isHidden = false
+            listLeadingConstraint?.constant = 0
+            removeDetail(detail)
+        }
+        return true
+    }
+
     // MARK: - Multi-Selection
 
     private func buildSelectionActionBar() {
