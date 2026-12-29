@@ -91,6 +91,15 @@ final class SettingsAccountsTests: SeveralAccountsTestCase {
         XCTAssertEqual(SettingsAccountsListView.destinationIndex(from: 1, droppedAboveRow: 1), 1)
     }
 
+    func testARowDroppedOntoAnotherTakesItsPlace() {
+        for from in 0..<3 {
+            for row in 0..<3 {
+                let above = SettingsAccountsListView.dropRow(from: from, ontoRow: row)
+                XCTAssertEqual(SettingsAccountsListView.destinationIndex(from: from, droppedAboveRow: above), row)
+            }
+        }
+    }
+
     func testRemovalNamesWhatWouldBeLost() {
         XCTAssertFalse(AccountRemovalPresentation.message(unsyncedChangeCount: 0).contains("lost"))
         XCTAssertTrue(AccountRemovalPresentation.message(unsyncedChangeCount: 1).hasPrefix("1 change to it hasn’t"))

@@ -91,9 +91,9 @@ final class SettingsAccountsListView: NSView, NSTableViewDataSource, NSTableView
         proposedRow row: Int,
         proposedDropOperation dropOperation: NSTableView.DropOperation
     ) -> NSDragOperation {
-        guard info.draggingSource as? NSTableView === tableView else { return [] }
+        guard info.draggingSource as? NSTableView === tableView, let from = draggedIndex(info) else { return [] }
         if dropOperation == .on {
-            tableView.setDropRow(row, dropOperation: .above)
+            tableView.setDropRow(Self.dropRow(from: from, ontoRow: row), dropOperation: .above)
         }
         return .move
     }
@@ -104,13 +104,23 @@ final class SettingsAccountsListView: NSView, NSTableViewDataSource, NSTableView
         row: Int,
         dropOperation: NSTableView.DropOperation
     ) -> Bool {
-        guard let accountID = info.draggingPasteboard.pasteboardItems?.first?.string(forType: Self.dragType),
-              let from = accounts.firstIndex(where: { $0.id == accountID })
-        else { return false }
-        let target = SettingsAccountsListView.destinationIndex(from: from, droppedAboveRow: row)
+        guard let from = draggedIndex(info) else { return false }
+        let target = Self.destinationIndex(from: from, droppedAboveRow: row)
         guard target != from else { return false }
-        onMove(accountID, target)
+        onMove(accounts[from].id, target)
         return true
+    }
+
+    private func draggedIndex(_ info: any NSDraggingInfo) -> Int? {
+        guard let accountID = info.draggingPasteboard.pasteboardItems?.first?.string(forType: Self.dragType)
+        else { return nil }
+        return accounts.firstIndex { $0.id == accountID }
+    }
+
+    /// The row to drop above when a row dragged from `from` is dropped onto
+    /// `row`, so that it takes that row's place in either direction.
+    nonisolated static func dropRow(from: Int, ontoRow row: Int) -> Int {
+        row > from ? row + 1 : row
     }
 
     /// The index a row dragged from `from` lands at when dropped above
