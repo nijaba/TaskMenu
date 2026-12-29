@@ -113,7 +113,9 @@ class SeveralAccountsTestCase: OfflineEditTestCase {
         AppState(
             authService: GoogleAuthService(
                 keychain: keychain,
-                legacyKeychain: keychain,
+                // Its own, as in a signed build: the migration at launch
+                // deletes from it what the shared one has.
+                legacyKeychain: InMemoryKeychainService(),
                 session: MockURLProtocol.mockSession()
             ),
             api: api,
