@@ -4,6 +4,8 @@ import AppKit
 final class TaskListHeaderView: NSView {
     var onSelectList: ((String) -> Void)?
     var onOpenSettings: (() -> Void)?
+    /// "Support TaskMenu…" was chosen from the "…" menu.
+    var onOpenSupport: (() -> Void)?
     var onRefresh: (() -> Void)?
     var onSignOut: (() -> Void)?
     var onSelectSortOrder: ((TaskSortOrder) -> Void)?
@@ -577,6 +579,9 @@ final class TaskListHeaderView: NSView {
 
         menu.addItem(ClosureMenuItem(title: "Settings…") { [weak self] in
             self?.onOpenSettings?()
+        })
+        menu.addItem(ClosureMenuItem(title: "Support TaskMenu…") { [weak self] in
+            self?.onOpenSupport?()
         })
         menu.addItem(ClosureMenuItem(title: signOutTitle) { [weak self] in
             self?.onSignOut?()

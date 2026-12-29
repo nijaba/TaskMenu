@@ -8,9 +8,14 @@
 
 ### Added
 - **Several Google accounts** — add accounts in Settings > Account and see all their lists in one picker, grouped by account, or side by side. New lists go to the account you choose, and the menu bar count and reminders cover every account. Change the order, choose the default account, which is the one the widget shows, or remove one account and keep the others. If one account has to sign in again, only its lists are hidden. Changes made offline are kept for each account. Tasks can't be moved between accounts, because Google doesn't allow it.
+- **Support TaskMenu** — a window for leaving a tip, in the "…" menu and in Settings › About. The Mac App Store version now has tips too, as three one-time In-App Purchases. The direct download and Homebrew versions open Buy Me a Coffee. Tips unlock nothing. After 50 completed tasks and two weeks, a card under the list mentions it once and never returns after you answer. The count stays on your Mac.
 
 ### Changed
 - Sign-ins are now stored per account. You stay signed in.
+
+### Fixed
+- Signing out while TaskMenu is still asking Google for your account's email no longer leaves that email in the Keychain.
+- The widget has the display name the Mac App Store requires. The App Store build of 1.9.0 already includes this.
 
 ## v1.9.0 (2026-12-28)
 
