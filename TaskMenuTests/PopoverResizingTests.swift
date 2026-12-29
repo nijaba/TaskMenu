@@ -396,10 +396,10 @@ final class PopoverResizingTests: XCTestCase {
             XCTAssertEqual(subtasks.frame.width, 520 - 24, accuracy: 0.5)
 
             // Wider in one step, as at the end of a drag.
-            state.setPopoverSize(CGSize(width: 620, height: 600), sideBySide: false)
+            state.setPopoverSize(CGSize(width: 550, height: 600), sideBySide: false)
             popover.fitToScreen()
             window.layoutIfNeeded()
-            XCTAssertEqual(subtasks.frame.width, 620 - 24, accuracy: 0.5)
+            XCTAssertEqual(subtasks.frame.width, 550 - 24, accuracy: 0.5)
             XCTAssertEqual(editor.subtaskListStack.frame.width, subtasks.contentSize.width, accuracy: 0.5)
             XCTAssertEqual(editor.notesTextView.frame.width, notes.contentSize.width, accuracy: 0.5)
         }
@@ -450,13 +450,125 @@ final class PopoverResizingTests: XCTestCase {
         await WindowTestSupport.settle()
         XCTAssertEqual(list.embeddedDetail?.taskID, "today-review-api")
 
-        // Narrow again: what was typed is saved, and the list has it all.
-        try XCTUnwrap(list.embeddedDetail).titleField.stringValue = "Sync the client"
+        // Narrow again: the same editor over its parent's, as if opened there.
+        let subtask = try XCTUnwrap(list.embeddedDetail)
+        subtask.titleField.stringValue = "Sync the client"
         setWidth(400, of: popover, state: state)
-        await WindowTestSupport.settle()
         XCTAssertFalse(list.showsEditorBeside)
         XCTAssertNil(list.embeddedDetail)
-        XCTAssertEqual(state.primaryPane.tasks.first { $0.id == "today-review-api" }?.title, "Sync the client")
+        XCTAssertTrue(list.subtaskDetailController === subtask)
+        XCTAssertEqual(subtask.titleField.stringValue, "Sync the client")
+        list.prefersReducedMotion = { true }
+        subtask.cancelOperation(nil)
+        XCTAssertNil(list.subtaskDetailController)
+        XCTAssertEqual(list.detailController?.taskID, "today-review")
+    }
+
+    /// The editor, its text, mode, focus and cursor go along both ways.
+    func testTheOpenTaskCrossesTheLimitUntouched() async throws {
+        let isolated = IsolatedDefaults()
+        defer { isolated.tearDown() }
+        let state = await WindowTestSupport.makeSignedInState(userDefaults: isolated.defaults)
+        let (popover, list) = try await makePopover(state, width: 400)
+        list.prefersReducedMotion = { true }
+        list.openTask(withID: "today-review")
+        let editor = try XCTUnwrap(list.detailController)
+        editor.setNotesMode(.edit, focus: true)
+        let window = try XCTUnwrap(popover.view.window)
+        editor.notesTextView.insertText("Half typed", replacementRange: NSRange(location: 0, length: 0))
+        editor.notesTextView.setSelectedRange(NSRange(location: 2, length: 3))
+        for width in [700, 400, 600, 500] as [CGFloat] {
+            setWidth(width, of: popover, state: state)
+            let beside = width > 560
+            XCTAssertTrue((beside ? list.embeddedDetail : list.detailController) === editor, "\(width)")
+            XCTAssertNil(beside ? list.detailController : list.embeddedDetail)
+            XCTAssertEqual(list.selectedTaskIDs, beside ? ["today-review"] : [])
+            XCTAssertEqual(editor.backButton?.isHidden, beside)
+            XCTAssertTrue(editor.notesTextView.string.hasPrefix("Half typed"))
+            XCTAssertEqual(editor.notesMode, .edit)
+            XCTAssertTrue(window.firstResponder === editor.notesTextView, "\(width)")
+            XCTAssertEqual(editor.notesTextView.selectedRange(), NSRange(location: 2, length: 3))
+        }
+        // The title field too, whose typing AppKit ends with the move.
+        window.makeFirstResponder(editor.titleField)
+        editor.titleField.currentEditor()?.string = "Half a title"
+        editor.titleField.currentEditor()?.selectedRange = NSRange(location: 4, length: 0)
+        setWidth(700, of: popover, state: state)
+        XCTAssertEqual(editor.titleField.stringValue, "Half a title")
+        XCTAssertEqual(editor.titleField.currentEditor()?.selectedRange, NSRange(location: 4, length: 0))
+        // Closing it gives the width back.
+        editor.cancelOperation(nil)
+        popover.view.layoutSubtreeIfNeeded()
+        XCTAssertNil(list.openEditor)
+        XCTAssertEqual(try XCTUnwrap(Self.outline(in: list.view)?.enclosingScrollView).frame.width, 700, accuracy: 0.5)
+    }
+
+    func testASubtaskOverItsParentCrossesTheLimitWithIt() async throws {
+        let isolated = IsolatedDefaults()
+        defer { isolated.tearDown() }
+        let state = await WindowTestSupport.makeSignedInState(userDefaults: isolated.defaults)
+        let (popover, list) = try await makePopover(state, width: 400)
+        list.prefersReducedMotion = { true }
+        list.openTask(withID: "today-review")
+        let parent = try XCTUnwrap(list.detailController)
+        parent.titleField.stringValue = "Half typed"
+        parent.openSubtask(try XCTUnwrap(state.primaryPane.tasks.first { $0.id == "today-review-api" }))
+        let subtask = try XCTUnwrap(list.subtaskDetailController)
+
+        setWidth(700, of: popover, state: state)
+        XCTAssertTrue(list.embeddedDetail === parent)
+        XCTAssertTrue(list.subtaskDetailController === subtask)
+        XCTAssertEqual(list.selectedTaskIDs, ["today-review-api"])
+        setWidth(400, of: popover, state: state)
+        XCTAssertTrue(list.detailController === parent)
+        XCTAssertTrue(list.subtaskDetailController === subtask)
+        setWidth(700, of: popover, state: state)
+        subtask.cancelOperation(nil)
+        XCTAssertNil(list.subtaskDetailController)
+        XCTAssertTrue(list.embeddedDetail === parent, "Back returns to the parent")
+        XCTAssertFalse(parent.view.isHidden)
+        XCTAssertEqual(parent.titleField.stringValue, "Half typed")
+        XCTAssertEqual(list.selectedTaskIDs, ["today-review"])
+    }
+
+    /// All the format buttons, which fit over the list, would hold the column
+    /// open beside it and cover the ends of the rows.
+    func testTheEditorNeverCoversTheListBesideIt() async throws {
+        let isolated = IsolatedDefaults()
+        defer { isolated.tearDown() }
+        let state = await WindowTestSupport.makeSignedInState(userDefaults: isolated.defaults)
+        let (popover, list) = try await makePopover(state, width: 500)
+        list.prefersReducedMotion = { true }
+        list.openTask(withID: "today-review")
+        let editor = try XCTUnwrap(list.detailController)
+        editor.setNotesMode(.edit, focus: false)
+        popover.view.layoutSubtreeIfNeeded()
+        XCTAssertTrue(editor.showsAllFormatButtons)
+        func check(_ width: CGFloat, line: UInt = #line) throws {
+            popover.view.layoutSubtreeIfNeeded()
+            let rows = try XCTUnwrap(Self.outline(in: list.view)?.enclosingScrollView)
+            let rowsEnd = rows.convert(rows.bounds, to: popover.view).maxX
+            let editorStart = editor.view.convert(editor.view.bounds, to: popover.view).minX
+            XCTAssertLessThanOrEqual(rowsEnd, editorStart, "\(width)", line: line)
+        }
+        for width in [700, 500, 560, 900, 600] as [CGFloat] {
+            setWidth(width, of: popover, state: state)
+            if width >= 560 { try check(width) }
+        }
+        list.setEditorFraction(0.7)
+        try check(0.7)
+        list.setEditorFraction(0.5)
+        try check(0.5)
+    }
+
+    func testAWidePopoverWithNoTaskOpenIsAllList() async throws {
+        let isolated = IsolatedDefaults()
+        defer { isolated.tearDown() }
+        let state = await WindowTestSupport.makeSignedInState(userDefaults: isolated.defaults)
+        let (popover, list) = try await makePopover(state, width: 700)
+        popover.view.layoutSubtreeIfNeeded()
+        XCTAssertTrue(list.showsEditorBeside)
+        XCTAssertEqual(try XCTUnwrap(Self.outline(in: list.view)?.enclosingScrollView).frame.width, 700, accuracy: 0.5)
     }
 
     /// In a real popover, as from the menu bar: it sizes the view itself.
@@ -537,16 +649,24 @@ final class PopoverResizingTests: XCTestCase {
             XCTAssertGreaterThan(dates, 0, line: line)
         }
         try checkRows()
+        list.openTask(withID: "today-walk")
+        await WindowTestSupport.settle()
         list.setEditorFraction(0.62)
         await WindowTestSupport.settle()
         try checkRows()
-        // What was typed is saved on the way, which draws the rows again.
+        // The editor goes over the list on the way, and Done draws the rows again.
+        list.prefersReducedMotion = { true }
         list.openTask(withID: "today-review-api")
         await WindowTestSupport.settle()
         try XCTUnwrap(list.embeddedDetail).titleField.stringValue = "Sync the client"
         try await drag(popover, by: -15, times: 12)
         XCTAssertFalse(list.showsEditorBeside)
         XCTAssertEqual(popover.preferredContentSize.width, 320)
+        let editor = try XCTUnwrap(list.openEditor)
+        try XCTUnwrap(editor.doneButton).performClick(nil)
+        await WindowTestSupport.settle()
+        XCTAssertNil(list.openEditor)
+        XCTAssertEqual(state.primaryPane.tasks.first { $0.id == "today-review-api" }?.title, "Sync the client")
         try checkRows()
         let outline = try XCTUnwrap(Self.outline(in: list.view))
         XCTAssertLessThanOrEqual(outline.frame.width, popover.preferredContentSize.width)
@@ -556,23 +676,25 @@ final class PopoverResizingTests: XCTestCase {
         [view as? NSTextField].compactMap { $0 } + view.subviews.flatMap { labels(in: $0) }
     }
 
-    func testAnEditorOverTheListStaysWhenThePopoverWidens() async throws {
+    func testASlidingEditorGoesBesideTheListOnceItHasSettled() async throws {
         let isolated = IsolatedDefaults()
         defer { isolated.tearDown() }
         let state = await WindowTestSupport.makeSignedInState(userDefaults: isolated.defaults)
         let (popover, list) = try await makePopover(state, width: 400)
+        list.prefersReducedMotion = { false }
+        var finish: (() -> Void)?
+        list.runDetailSlide = { _, _, completion in finish = completion }
         list.openTask(withID: "today-review")
-        try await Task.sleep(for: .milliseconds(700))
         let editor = try XCTUnwrap(list.detailController)
         editor.titleField.stringValue = "Half typed"
         setWidth(700, of: popover, state: state)
-        XCTAssertTrue(list.detailController === editor)
-        XCTAssertEqual(editor.titleField.stringValue, "Half typed")
+        XCTAssertTrue(list.detailController === editor, "not mid-slide")
         XCTAssertFalse(list.showsEditorBeside)
 
-        let left = await list.leaveOpenEditor()
-        XCTAssertTrue(left)
+        try XCTUnwrap(finish)()
         XCTAssertTrue(list.showsEditorBeside)
+        XCTAssertTrue(list.embeddedDetail === editor)
+        XCTAssertEqual(editor.titleField.stringValue, "Half typed")
     }
 
     func testAnotherListTakesTheEditorBesideItAway() async throws {

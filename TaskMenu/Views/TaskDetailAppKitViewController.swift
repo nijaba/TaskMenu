@@ -41,7 +41,12 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
     private let onDismiss: () -> Void
     /// Back button label; defaults to the list title. A subtask editor pushed
     /// from its parent's editor names the parent instead.
-    private let backTitle: String?
+    var backTitle: String? {
+        didSet {
+            guard backTitle != oldValue, isViewLoaded else { return }
+            showBackTitle()
+        }
+    }
     /// Set by the host to push a subtask's editor when a subtask row is clicked.
     var onOpenSubtask: ((TaskItem) -> Void)?
     /// Set once Done, Delete or a list move has started: the editor closes
@@ -75,7 +80,6 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
     /// Whether the header shows every format button rather than B, I,
     /// checklist and "Aa" (#42). Follows the header's width.
     private(set) var showsAllFormatButtons = false
-    private var backButtonTitle = ""
     private var defaultLinkTextAttributes: [NSAttributedString.Key: Any] = [:]
     private let notesPlaceholderLabel = TaskMenuAppKit.label(
         "Notes",
@@ -127,7 +131,9 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
     var notesScrollView: NSScrollView? { notesTextView.enclosingScrollView }
 
     /// Beside the list (wide tier) there is nothing to go back to.
-    var hidesBackButton = false
+    var hidesBackButton = false {
+        didSet { backButton?.isHidden = hidesBackButton }
+    }
     /// In the resizable window the editor stretches to its host: fields
     /// span the width, subtasks show every row that fits, and notes take
     /// the remaining height. The popover keeps the fixed 320 pt layout.
@@ -366,7 +372,7 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
             insets: NSEdgeInsets(top: 9, left: 10, bottom: 8, right: 10)
         )
 
-        let backButton = TaskMenuActionButton(title: backTitle ?? appState.paneTitle(pane), symbolName: "chevron.left", pointSize: 12, weight: .medium, accessibilityDescription: "Back") { [weak self] in
+        let backButton = TaskMenuActionButton(title: "", symbolName: "chevron.left", pointSize: 12, weight: .medium, accessibilityDescription: "Back") { [weak self] in
             self?.onDismiss()
         }
         backButton.imagePosition = .imageLeading
@@ -377,6 +383,7 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         backButton.isHidden = hidesBackButton
         stack.addArrangedSubview(backButton)
         self.backButton = backButton
+        showBackTitle()
 
         let spacer = TaskMenuAppKit.spacer()
         stack.addArrangedSubview(spacer)
@@ -407,7 +414,6 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         doneButton.controlSize = .small
         stack.addArrangedSubview(doneButton)
         self.doneButton = doneButton
-        backButtonTitle = backButton.title
 
         guard formatsMarkdown else {
             let title = TaskMenuAppKit.label(
@@ -427,10 +433,7 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         // Back, and stays put in both modes: the formatting buttons appear
         // to its right in Edit. Back is its arrow alone (the list or parent
         // name is its tooltip) so all of it fits the 320 pt popover.
-        backButton.title = ""
         backButton.imagePosition = .imageOnly
-        backButton.toolTip = backButtonTitle
-        backButton.setAccessibilityLabel("Back to \(backButtonTitle)")
 
         let modeControl = NSSegmentedControl(
             labels: ["View", "Edit"],
@@ -451,6 +454,16 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         self.formatButtons = formatButtons
         notesModeControl = modeControl
         return container
+    }
+
+    /// Names where Back goes: on the button, or in its tooltip when it is an
+    /// arrow alone.
+    private func showBackTitle() {
+        let title = backTitle ?? appState.paneTitle(pane)
+        backButton?.title = formatsMarkdown ? "" : title
+        guard formatsMarkdown else { return }
+        backButton?.toolTip = title
+        backButton?.setAccessibilityLabel("Back to \(title)")
     }
 
     private func makeFormatButtons() -> NSStackView {

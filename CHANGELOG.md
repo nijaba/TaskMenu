@@ -68,6 +68,7 @@
 
 ### Fixed
 
+- **A wide menu bar panel uses its width for the list** until you open a task, instead of keeping an empty “No task selected” column. Making the panel wider or narrower no longer closes the open task: it moves beside the list or over it, with what you typed and the cursor in place.
 - With Keep on Top off, the window no longer jumps over your other windows for a moment each time you switch Spaces. It now appears on the new Space, in its place, once the switch is done.
 - A long title in a narrow list on the Mac no longer squeezes the task's date down to a letter or two; the title is cut off instead.
 - The Extra Large widget uses about half the memory with two long lists. On an iPad it could go over what iPadOS allows a widget, and then stay empty or stop updating.

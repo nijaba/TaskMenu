@@ -197,12 +197,16 @@ final class EditorFillTests: XCTestCase {
     func testTheWideEditorNeverGoesUnderThePopoverWidth() async throws {
         let state = await WindowTestSupport.makeSignedInState(userDefaults: isolated.defaults)
         let list = await makeList(state: state, size: NSSize(width: 580, height: 600), wide: true)
+        list.selectTasks(withIDs: ["today-review"])
+        await WindowTestSupport.settle()
         XCTAssertEqual(list.editorColumnWidth, TaskMenuMetrics.popoverWidth + TaskMenuMetrics.paneDividerWidth, accuracy: 0.5)
     }
 
     func testDraggingTheDividerResizesAndIsRemembered() async throws {
         let state = await WindowTestSupport.makeSignedInState(userDefaults: isolated.defaults)
         let list = await makeList(state: state, size: NSSize(width: 1000, height: 600), wide: true)
+        list.selectTasks(withIDs: ["today-review"])
+        await WindowTestSupport.settle()
         list.setEditorFraction(0.7)
         window?.layoutIfNeeded()
         XCTAssertEqual(list.editorColumnWidth, 700, accuracy: 0.5)
@@ -216,6 +220,8 @@ final class EditorFillTests: XCTestCase {
     func testTheDividerLeavesTheListAUsableWidth() async throws {
         let state = await WindowTestSupport.makeSignedInState(userDefaults: isolated.defaults)
         let list = await makeList(state: state, size: NSSize(width: 1000, height: 600), wide: true)
+        list.selectTasks(withIDs: ["today-review"])
+        await WindowTestSupport.settle()
         list.setEditorFraction(0.95)
         window?.layoutIfNeeded()
         XCTAssertEqual(list.editorColumnWidth, 1000 - 240, accuracy: 0.5)
@@ -225,6 +231,8 @@ final class EditorFillTests: XCTestCase {
     func testTheSplitFollowsTheWindowWidth() async throws {
         let state = await WindowTestSupport.makeSignedInState(userDefaults: isolated.defaults)
         let list = await makeList(state: state, size: NSSize(width: 1000, height: 600), wide: true)
+        list.selectTasks(withIDs: ["today-review"])
+        await WindowTestSupport.settle()
         window?.setContentSize(NSSize(width: 1200, height: 600))
         window?.layoutIfNeeded()
         await WindowTestSupport.settle()
@@ -246,6 +254,9 @@ final class EditorFillTests: XCTestCase {
         let state = await WindowTestSupport.makeSignedInState(userDefaults: isolated.defaults)
         let list = await makeList(state: state, size: NSSize(width: 1000, height: 600), wide: true)
         let divider = try XCTUnwrap(WindowTestSupport.view(identifier: "editorDivider", in: list.view))
+        XCTAssertTrue(divider.isHidden, "no task is open")
+        list.selectTasks(withIDs: ["today-review"])
+        await WindowTestSupport.settle()
         XCTAssertFalse(divider.isHidden)
         list.showsEditorBeside = false
         XCTAssertTrue(divider.isHidden)

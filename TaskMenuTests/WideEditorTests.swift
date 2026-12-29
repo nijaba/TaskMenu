@@ -2,9 +2,9 @@ import AppKit
 import XCTest
 @testable import TaskMenu
 
-/// The wide tier: the list on the left and the task editor beside it,
-/// following the selection, with a quiet placeholder when no single task is
-/// selected. Switching tasks keeps what was typed.
+/// The wide tier: the list on the left and the open task beside it, following
+/// the selection. With no task open the list has the whole width. Switching
+/// tasks keeps what was typed.
 @MainActor
 final class WideEditorTests: XCTestCase {
     private var isolated: IsolatedDefaults!
@@ -45,8 +45,13 @@ final class WideEditorTests: XCTestCase {
         return list
     }
 
-    private func placeholder(in list: TaskListAppKitViewController) -> NSView? {
-        WindowTestSupport.view(identifier: "editorPlaceholder", in: list.view)
+    private func column(in list: TaskListAppKitViewController) -> NSView? {
+        WindowTestSupport.view(identifier: "editorColumn", in: list.view)
+    }
+
+    private func listWidth(_ list: TaskListAppKitViewController) throws -> CGFloat {
+        window?.layoutIfNeeded()
+        return try XCTUnwrap(WindowTestSupport.descendants(of: TaskListContentView.self, in: list.view).first).frame.width
     }
 
     private func isShown(_ view: NSView?) -> Bool {
@@ -54,18 +59,24 @@ final class WideEditorTests: XCTestCase {
         return !view.isHiddenOrHasHiddenAncestor
     }
 
-    func testThePlaceholderShowsUntilATaskIsSelected() async throws {
+    func testTheListHasTheWholeWidthUntilATaskIsOpen() async throws {
         let state = await WindowTestSupport.makeSignedInState(userDefaults: isolated.defaults)
         let list = await makeWideList(state: state)
-        XCTAssertTrue(isShown(placeholder(in: list)))
+        XCTAssertFalse(isShown(column(in: list)))
         XCTAssertNil(list.embeddedDetail)
+        XCTAssertEqual(try listWidth(list), 700, accuracy: 0.5)
 
         list.selectTasks(withIDs: ["today-review"])
         await WindowTestSupport.settle()
         let detail = try XCTUnwrap(list.embeddedDetail)
         XCTAssertEqual(detail.titleField.stringValue, "Review pull requests")
-        XCTAssertFalse(isShown(placeholder(in: list)))
+        XCTAssertTrue(isShown(column(in: list)))
+        XCTAssertEqual(try listWidth(list), 350, accuracy: 0.5)
         XCTAssertEqual(list.selectedTaskIDs, ["today-review"], "the row stays selected")
+
+        list.selectTasks(withIDs: [])
+        XCTAssertFalse(isShown(column(in: list)))
+        XCTAssertEqual(try listWidth(list), 700, accuracy: 0.5)
     }
 
     func testTheEditorSitsBesideTheListAndTakesHalfTheWidth() async throws {
@@ -98,19 +109,17 @@ final class WideEditorTests: XCTestCase {
         XCTAssertEqual(list.embeddedDetail?.titleField.stringValue, "Afternoon walk")
     }
 
-    func testSeveralSelectedShowThePlaceholderWithTheCount() async throws {
+    func testSeveralSelectedShowNoEditor() async throws {
         let state = await WindowTestSupport.makeSignedInState(userDefaults: isolated.defaults)
         let list = await makeWideList(state: state)
         list.selectTasks(withIDs: ["today-walk", "today-invoice"])
         await WindowTestSupport.settle()
         XCTAssertNil(list.embeddedDetail)
-        let placeholder = try XCTUnwrap(placeholder(in: list))
-        XCTAssertTrue(isShown(placeholder))
-        let texts = WindowTestSupport.descendants(of: NSTextField.self, in: placeholder).map(\.stringValue)
-        XCTAssertTrue(texts.contains("2 tasks selected"), "\(texts)")
+        XCTAssertFalse(isShown(column(in: list)))
+        XCTAssertEqual(try listWidth(list), 700, accuracy: 0.5)
     }
 
-    func testDoneSavesAndReturnsToThePlaceholder() async throws {
+    func testDoneSavesAndGivesTheWidthBack() async throws {
         let state = await WindowTestSupport.makeSignedInState(userDefaults: isolated.defaults)
         let list = await makeWideList(state: state)
         list.selectTasks(withIDs: ["today-walk"])
@@ -122,7 +131,7 @@ final class WideEditorTests: XCTestCase {
         XCTAssertEqual(state.primaryPane.tasks.first { $0.id == "today-walk" }?.title, "Evening walk")
         XCTAssertNil(list.embeddedDetail)
         XCTAssertEqual(list.selectedTaskIDs, [])
-        XCTAssertTrue(isShown(placeholder(in: list)))
+        XCTAssertEqual(try listWidth(list), 700, accuracy: 0.5)
     }
 
     func testReturnFocusesTheEditorTitle() async throws {
@@ -144,17 +153,20 @@ final class WideEditorTests: XCTestCase {
         XCTAssertEqual(list.selectedTaskIDs, ["today-walk"])
     }
 
-    func testLeavingWideTakesTheEditorAway() async throws {
+    func testLeavingWidePutsTheEditorOverTheList() async throws {
         let state = await WindowTestSupport.makeSignedInState(userDefaults: isolated.defaults)
         let list = await makeWideList(state: state)
         list.selectTasks(withIDs: ["today-walk"])
         await WindowTestSupport.settle()
+        let editor = try XCTUnwrap(list.embeddedDetail)
+        XCTAssertEqual(editor.backButton?.isHidden, true)
         list.showsEditorBeside = false
-        await WindowTestSupport.settle()
-        XCTAssertNil(list.embeddedDetail)
-        XCTAssertFalse(isShown(placeholder(in: list)))
-        let listContent = try XCTUnwrap(WindowTestSupport.descendants(of: TaskListContentView.self, in: list.view).first)
         window?.layoutIfNeeded()
-        XCTAssertEqual(listContent.frame.width, 700, accuracy: 0.5)
+        XCTAssertNil(list.embeddedDetail)
+        XCTAssertTrue(list.detailController === editor)
+        XCTAssertEqual(editor.backButton?.isHidden, false)
+        XCTAssertEqual(editor.view.frame.width, 700, accuracy: 0.5)
+        XCTAssertFalse(isShown(column(in: list)))
+        XCTAssertEqual(list.selectedTaskIDs, [], "no row stays lit under the editor")
     }
 }

@@ -61,16 +61,19 @@ final class TaskListAppKitViewController: NSViewController {
     var onOpenInWindow: (() -> Void)?
     /// Hosted by the resizable window, whose "…" menu offers Keep on Top.
     var isInResizableWindow = false
-    /// In a wide popover: the task editor sits beside the list instead of
-    /// sliding over it, and follows the selection.
+    /// In a wide popover: an open task sits beside the list instead of
+    /// sliding over it, and follows the selection. A change takes the open
+    /// editor along, with whatever is typed in it. Set it only while
+    /// `canMoveEditor`.
     var showsEditorBeside = false {
         didSet {
             guard showsEditorBeside != oldValue, isViewLoaded else { return }
             applyEditorBesideLayout()
         }
     }
-    /// A page that covered the list, such as a task's editor, is gone.
-    var onPageClosed: (() -> Void)?
+    /// A page that covered the list is gone, or a slide has ended:
+    /// `canMoveEditor` may have changed.
+    var onPageSettled: (() -> Void)?
     /// `--select <n>`: select the first n open tasks after the first load.
     var initialSelectionCount: Int?
     /// Draws this pane's questions and its editors': the popover's by
@@ -89,15 +92,22 @@ final class TaskListAppKitViewController: NSViewController {
             completion: completion
         )
     }
-    /// The editor shown beside the list, if a single task is selected.
-    private(set) var embeddedDetail: TaskDetailAppKitViewController?
+    /// The page holding the editor beside the list, while a task is open.
+    private struct EmbeddedPage {
+        let detail: TaskDetailAppKitViewController
+        let view: NSView
+        let contentLeading: NSLayoutConstraint
+        /// Set for a subtask clicked in its parent's editor. Over the list,
+        /// where the parent has no row beside it, Back returns to that one.
+        var parentID: String?
+    }
+    private var embeddedPage: EmbeddedPage?
+    /// The editor beside the list, while a task is open there. A subtask's
+    /// editor may cover it (`subtaskDetailController`).
+    var embeddedDetail: TaskDetailAppKitViewController? { embeddedPage?.detail }
+    /// While the selected row only follows the open editor.
+    private var isSelectingOpenTask = false
     private let editorColumn = NSView()
-    private let editorPlaceholder = NSStackView()
-    private let editorPlaceholderLabel = TaskMenuAppKit.label(
-        "No task selected",
-        font: .systemFont(ofSize: 13),
-        color: .tertiaryLabelColor
-    )
     private var listPageWidthConstraint: NSLayoutConstraint?
     private var editorColumnWidthConstraint: NSLayoutConstraint?
     /// Drag handle over the hairline between the list and the editor.
@@ -516,17 +526,6 @@ final class TaskListAppKitViewController: NSViewController {
         divider.translatesAutoresizingMaskIntoConstraints = false
         editorColumn.addSubview(divider)
 
-        editorPlaceholder.identifier = NSUserInterfaceItemIdentifier("editorPlaceholder")
-        editorPlaceholder.orientation = .vertical
-        editorPlaceholder.alignment = .centerX
-        editorPlaceholder.spacing = 6
-        editorPlaceholder.translatesAutoresizingMaskIntoConstraints = false
-        let icon = NSImageView(image: TaskMenuAppKit.symbol("square.and.pencil", pointSize: 22) ?? NSImage())
-        icon.contentTintColor = .tertiaryLabelColor
-        editorPlaceholder.addArrangedSubview(icon)
-        editorPlaceholder.addArrangedSubview(editorPlaceholderLabel)
-        editorColumn.addSubview(editorPlaceholder)
-
         containerView.addSubview(editorColumn)
         // Below the window's stay-put priority like the list page's width,
         // so the editor never sets a minimum window width.
@@ -554,76 +553,199 @@ final class TaskListAppKitViewController: NSViewController {
             divider.leadingAnchor.constraint(equalTo: editorColumn.leadingAnchor),
             divider.topAnchor.constraint(equalTo: editorColumn.topAnchor),
             divider.bottomAnchor.constraint(equalTo: editorColumn.bottomAnchor),
-            divider.widthAnchor.constraint(equalToConstant: TaskMenuMetrics.paneDividerWidth),
-            editorPlaceholder.centerXAnchor.constraint(equalTo: editorColumn.centerXAnchor, constant: TaskMenuMetrics.paneDividerWidth / 2),
-            editorPlaceholder.centerYAnchor.constraint(equalTo: editorColumn.centerYAnchor)
+            divider.widthAnchor.constraint(equalToConstant: TaskMenuMetrics.paneDividerWidth)
         ])
     }
 
     private func applyEditorBesideLayout() {
+        contentView.keepsSelectionWhenOpening = showsEditorBeside || editorPane != nil
         if showsEditorBeside {
             buildEditorColumnIfNeeded()
-        }
-        contentView.keepsSelectionWhenOpening = showsEditorBeside || editorPane != nil
-        editorColumn.isHidden = !showsEditorBeside
-        editorDivider.isHidden = !showsEditorBeside
-        applyEditorColumnWidth()
-        if showsEditorBeside {
-            // The editor now lives beside the list; a pushed one would cover it.
-            if let detail = detailPage {
-                listPageView.isHidden = false
-                listLeadingConstraint?.constant = 0
-                removeDetail(detail)
-                isTransitioningDetail = false
-            }
-            updateEmbeddedEditor(for: contentView.selectedTasks)
+            moveEditorBesideList()
         } else {
-            removeEmbeddedEditor(saving: true)
-            contentView.selectTasks(withIDs: [])
+            moveEditorOverList()
+        }
+        updateEditorColumn()
+    }
+
+    /// The column takes room only while a task is open in it.
+    private func updateEditorColumn() {
+        editorColumn.isHidden = !isEditorColumnShown
+        editorDivider.isHidden = !isEditorColumnShown
+        applyEditorColumnWidth()
+        if isEditorColumnShown { fitEditors(toColumnWidth: editorColumnWidth) }
+    }
+
+    private var isEditorColumnShown: Bool { showsEditorBeside && embeddedPage != nil }
+
+    /// Whether the open editor, if any, can change places now: not while it
+    /// slides, and not under a saved view's editor.
+    var canMoveEditor: Bool { !isTransitioningDetail && (detailPage == nil || detailController != nil) }
+
+    /// The editor over the list, and a subtask's over that, go beside it.
+    private func moveEditorBesideList() {
+        guard let detail = detailController,
+              let page = detailPageView,
+              let contentLeading = detailContentLeadingConstraint
+        else { return }
+        let focus = EditorFocus(in: page)
+        listPageView.isHidden = false
+        listLeadingConstraint?.constant = 0
+        detailPage = nil
+        detailPageView = nil
+        detailLeadingConstraint = nil
+        detailContentLeadingConstraint = nil
+        showInColumn(EmbeddedPage(detail: detail, view: page, contentLeading: contentLeading))
+        subtaskDetailController?.titleField.maximumLines = Self.maximumTitleLines(beside: true)
+        selectOpenTask()
+        focus?.restore()
+    }
+
+    /// The editor beside the list covers it, as if opened there.
+    private func moveEditorOverList() {
+        guard let embedded = embeddedPage else { return }
+        let focus = EditorFocus(in: embedded.view)
+        let listFocus = Self.focusedView(in: listPageView)
+        closeListFields()
+        embeddedPage = nil
+        selectWithoutOpening([])
+        let detail = embedded.detail
+        place(detail, beside: false)
+        if subtaskDetailController == nil,
+           let parentID = embedded.parentID,
+           let parent = pane.tasks.first(where: { $0.id == parentID }) {
+            let parentDetail = makeEditor(for: parent)
+            addChild(parentDetail)
+            let parentPage = makePage(holding: parentDetail.view)
+            showOverList(parentDetail, page: parentPage, contentLeading: pin(parentDetail.view, slidingIn: parentPage))
+            detail.backTitle = parent.title
+            subtaskDetailController = detail
+            subtaskPageView = embedded.view
+            subtaskLeadingConstraint = attach(embedded.view, to: parentPage)
+            parentDetail.view.isHidden = true
+        } else {
+            showOverList(detail, page: embedded.view, contentLeading: embedded.contentLeading)
+            subtaskDetailController?.titleField.maximumLines = Self.maximumTitleLines(beside: false)
+        }
+        listPageView.isHidden = true
+        if let focus {
+            focus.restore()
+        } else if let listFocus {
+            // The list is covered now: its keys go to the editor.
+            listFocusBeforeDetail = listFocus
+            view.window?.makeFirstResponder(openEditor?.view)
         }
     }
 
-    /// One selected task gets the editor; none or several get the placeholder.
-    private func updateEmbeddedEditor(for tasks: [TaskItem]) {
+    private func showInColumn(_ embedded: EmbeddedPage) {
+        place(embedded.detail, beside: true)
+        attach(embedded.view, to: editorColumn, leadingInset: TaskMenuMetrics.paneDividerWidth)
+        embeddedPage = embedded
+    }
+
+    private func showOverList(_ page: NSViewController, page pageView: NSView, contentLeading: NSLayoutConstraint, offset: CGFloat = 0) {
+        detailPage = page
+        detailPageView = pageView
+        detailContentLeadingConstraint = contentLeading
+        detailLeadingConstraint = attach(pageView, to: containerView, offset: offset)
+    }
+
+    /// Beside the list there is nothing to go back to, and room for a longer
+    /// title (#33).
+    private func place(_ detail: TaskDetailAppKitViewController, beside: Bool) {
+        detail.hidesBackButton = beside
+        detail.titleField.maximumLines = Self.maximumTitleLines(beside: beside)
+    }
+
+    private static func maximumTitleLines(beside: Bool) -> Int { beside ? 5 : 3 }
+
+    /// Highlights the row of the task that is open beside the list.
+    private func selectOpenTask() {
+        guard let taskID = openEditor?.taskID else { return }
+        selectWithoutOpening([taskID])
+    }
+
+    private func selectWithoutOpening(_ taskIDs: [String]) {
+        isSelectingOpenTask = true
+        selectTasks(withIDs: taskIDs)
+        isSelectingOpenTask = false
+    }
+
+    /// Opens the one selected task beside the list; none or several close
+    /// the editor there.
+    private func updateEmbeddedEditor(for tasks: [TaskItem], openedFrom parentID: String? = nil) {
         guard showsEditorBeside else { return }
-        if tasks.count == 1, let task = tasks.first {
-            if embeddedDetail?.taskID == task.id { return }
+        guard tasks.count == 1, let task = tasks.first else {
             removeEmbeddedEditor(saving: true)
-            let detail = TaskDetailAppKitViewController(appState: appState, pane: pane, task: task, alerts: alerts) { [weak self] in
-                self?.closeEmbeddedEditor()
-            }
-            // The list is right there, so its row opens the subtask.
-            detail.onOpenSubtask = { [weak self] child in
-                self?.selectTasks(withIDs: [child.id])
-            }
-            detail.hidesBackButton = true
-            detail.fillsAvailableSpace = true
-            detail.textScale = textScale
-            // Wide windows have room for five title lines (#33).
-            detail.titleField.maximumLines = 5
-            addChild(detail)
-            let detailView = detail.view
-            detailView.translatesAutoresizingMaskIntoConstraints = false
-            editorColumn.addSubview(detailView)
-            NSLayoutConstraint.activate([
-                detailView.topAnchor.constraint(equalTo: editorColumn.topAnchor),
-                detailView.bottomAnchor.constraint(equalTo: editorColumn.bottomAnchor),
-                detailView.trailingAnchor.constraint(equalTo: editorColumn.trailingAnchor),
-                detailView.leadingAnchor.constraint(equalTo: editorColumn.leadingAnchor, constant: TaskMenuMetrics.paneDividerWidth)
-            ])
-            embeddedDetail = detail
-            editorPlaceholder.isHidden = true
-        } else {
-            removeEmbeddedEditor(saving: true)
-            editorPlaceholderLabel.stringValue = tasks.isEmpty ? "No task selected" : "\(tasks.count) tasks selected"
-            editorPlaceholder.isHidden = false
+            return
         }
+        if openEditor?.taskID == task.id { return }
+        removeEmbeddedEditor(saving: true)
+        let detail = makeEditor(for: task)
+        // Before its view loads.
+        place(detail, beside: true)
+        addChild(detail)
+        let page = makePage(holding: detail.view)
+        showInColumn(EmbeddedPage(
+            detail: detail, view: page, contentLeading: pin(detail.view, slidingIn: page), parentID: parentID
+        ))
+        updateEditorColumn()
+    }
+
+    /// An editor that closes itself wherever it is by then: beside the list,
+    /// over it, or over its parent's. One no longer on screen (a late save)
+    /// closes nothing.
+    private func makeEditor(for task: TaskItem, backTitle: String? = nil) -> TaskDetailAppKitViewController {
+        weak var opened: TaskDetailAppKitViewController?
+        let detail = TaskDetailAppKitViewController(
+            appState: appState, pane: pane, task: task, backTitle: backTitle, alerts: alerts
+        ) { [weak self] in
+            guard let self, let opened else { return }
+            closeEditor(opened)
+        }
+        opened = detail
+        detail.onOpenSubtask = { [weak self] child in
+            self?.openSubtask(child)
+        }
+        // Fills the pane: in the popover the spare height goes to the notes,
+        // in the window the width too.
+        detail.fillsAvailableSpace = true
+        detail.textScale = textScale
+        return detail
+    }
+
+    private func closeEditor(_ detail: TaskDetailAppKitViewController) {
+        if subtaskDetailController === detail {
+            dismissSubtaskDetail(detail)
+        } else if embeddedDetail === detail {
+            closeEmbeddedEditor()
+        } else {
+            dismissPage(detail)
+        }
+    }
+
+    /// Beside the list its row is right there, so that opens the subtask;
+    /// over the list it slides over its parent's editor.
+    private func openSubtask(_ child: TaskItem) {
+        guard let parent = embeddedDetail else {
+            presentSubtaskDetail(for: child)
+            return
+        }
+        selectWithoutOpening([child.id])
+        updateEmbeddedEditor(for: [child], openedFrom: parent.taskID)
+    }
+
+    /// Saves what is typed in every open editor, before they go away.
+    func saveOpenEditors() {
+        subtaskDetailController?.saveIfEdited()
+        detailController?.saveIfEdited()
+        embeddedDetail?.saveIfEdited()
     }
 
     /// Splits the window by the saved fraction, clamped so the editor keeps
     /// the popover's width and the list keeps a usable one.
     private func applyEditorColumnWidth() {
-        guard showsEditorBeside else {
+        guard isEditorColumnShown else {
             listPageWidthConstraint?.constant = 0
             return
         }
@@ -633,8 +755,17 @@ final class TaskListAppKitViewController: NSViewController {
         )
         guard abs(width - editorColumnWidth) > 0.5 || listPageWidthConstraint?.constant != -width else { return }
         editorColumnWidth = width
+        fitEditors(toColumnWidth: width)
         editorColumnWidthConstraint?.constant = width
         listPageWidthConstraint?.constant = -width
+    }
+
+    /// Before the column narrows: all the format buttons of a wider header
+    /// would hold it open, over the list.
+    private func fitEditors(toColumnWidth width: CGFloat) {
+        for editor in [embeddedDetail, subtaskDetailController] {
+            editor?.fitFormatButtons(toHeaderWidth: width - TaskMenuMetrics.paneDividerWidth)
+        }
     }
 
     static let minimumEditorColumnWidth = TaskMenuMetrics.popoverWidth + TaskMenuMetrics.paneDividerWidth
@@ -669,21 +800,23 @@ final class TaskListAppKitViewController: NSViewController {
     }
 
     private func removeEmbeddedEditor(saving: Bool) {
-        guard let detail = embeddedDetail else { return }
-        if saving {
-            detail.saveIfEdited()
-        }
-        detail.view.removeFromSuperview()
-        detail.removeFromParent()
-        embeddedDetail = nil
+        guard let embedded = embeddedPage else { return }
+        if saving { saveOpenEditors() }
+        removeSubtaskDetail()
+        embedded.detail.view.removeFromSuperview()
+        embedded.detail.removeFromParent()
+        embedded.view.removeFromSuperview()
+        embeddedPage = nil
+        updateEditorColumn()
     }
 
     /// Done, Delete or a move in the editor: it has already saved, so it
     /// goes without saving again, and the selection is cleared.
     private func closeEmbeddedEditor() {
+        let hadFocus = embeddedPage.map { Self.firstResponder(in: $0.view) } ?? false
         removeEmbeddedEditor(saving: false)
         contentView.selectTasks(withIDs: [])
-        updateEmbeddedEditor(for: [])
+        if hadFocus { restoreListFocus() }
     }
 
     // MARK: - Multi-Selection
@@ -745,7 +878,7 @@ final class TaskListAppKitViewController: NSViewController {
         if pane.selectedViewID != nil {
             quickAddView.refreshPlaceholder()
         }
-        updateEmbeddedEditor(for: tasks)
+        if !isSelectingOpenTask { updateEmbeddedEditor(for: tasks) }
         // A selection here takes the editor pane over; clearing it only
         // empties the editor when the editor shows this pane's task.
         if let editorPane, !tasks.isEmpty || editorPane.source === self {
@@ -899,7 +1032,6 @@ final class TaskListAppKitViewController: NSViewController {
     /// The detail page is pushed over the list and stays non-nil for the
     /// duration of both slide transitions, so this is also false while animating.
     private var isShowingListPage: Bool { detailPage == nil }
-    var isShowingPage: Bool { detailPage != nil }
 
     // MARK: - Detail Navigation
 
@@ -909,39 +1041,29 @@ final class TaskListAppKitViewController: NSViewController {
     func presentTaskDetail(for task: TaskItem) {
         guard detailPage == nil, !isTransitioningDetail else { return }
 
-        // The detail screen has its own add-subtask field; leaving the list's
-        // inline one open would put a stale field behind the pushed page.
-        if addingSubtaskParentID != nil {
-            closeAddSubtaskField()
-            renderListContent()
-        }
-        // Same for the header's new-list and rename fields, and a pending
-        // delete question.
-        closeNewListComposer()
-        closeRenameField()
-        closeDeleteQuestion()
+        closeListFields()
         appState.clearDeadlineRefusal(in: pane)
         listFocusBeforeDetail = Self.focusedView(in: listPageView)
 
-        // Only the editor that is still on screen may close itself: a save
-        // landing after a newer editor opened must leave that one alone.
-        weak var openedDetail: TaskDetailAppKitViewController?
-        let detail = TaskDetailAppKitViewController(appState: appState, pane: pane, task: task, alerts: alerts) { [weak self] in
-            guard let self, let openedDetail else { return }
-            self.dismissPage(openedDetail)
-        }
-        openedDetail = detail
-        detail.onOpenSubtask = { [weak self] child in
-            self?.presentSubtaskDetail(for: child)
-        }
-        // Fills the pane: in the popover the spare height goes to the notes,
-        // in the window the width too.
-        detail.fillsAvailableSpace = true
-        detail.textScale = textScale
+        let detail = makeEditor(for: task)
         pushPage(detail)
         // Focus moves into the editor (its root, not a field), off the list
         // page it covers, so Escape reaches the editor and goes back.
         view.window?.makeFirstResponder(detail.view)
+    }
+
+    /// Before a page covers the list. The detail screen has its own
+    /// add-subtask field; leaving the list's inline one open would put a
+    /// stale field behind it. Same for the header's new-list and rename
+    /// fields, and a pending delete question.
+    private func closeListFields() {
+        if addingSubtaskParentID != nil {
+            closeAddSubtaskField()
+            renderListContent()
+        }
+        closeNewListComposer()
+        closeRenameField()
+        closeDeleteQuestion()
     }
 
     /// Before another task opens here from outside, such as a clicked
@@ -961,8 +1083,9 @@ final class TaskListAppKitViewController: NSViewController {
         return true
     }
 
-    /// The editor on screen over the list, a subtask's before its parent's.
-    var openEditor: TaskDetailAppKitViewController? { subtaskDetailController ?? detailController }
+    /// The editor on screen, over the list or beside it; a subtask's before
+    /// its parent's.
+    var openEditor: TaskDetailAppKitViewController? { subtaskDetailController ?? detailController ?? embeddedDetail }
 
     /// Opens a loaded task from outside the list, as a click on its row does.
     func openTask(withID taskID: String) {
@@ -999,16 +1122,14 @@ final class TaskListAppKitViewController: NSViewController {
     /// Slides `page` over the list page.
     private func pushPage(_ page: NSViewController) {
         addChild(page)
-        detailPage = page
-
-        let (pageView, leading) = addPage(holding: page.view, to: containerView)
-        detailPageView = pageView
-        detailLeadingConstraint = leading
+        let pageView = makePage(holding: page.view)
         // The editor follows its own leading constraint so a subtask editor
         // can parallax it aside.
-        detailContentLeadingConstraint = pin(page.view, slidingIn: pageView)
+        showOverList(
+            page, page: pageView, contentLeading: pin(page.view, slidingIn: pageView), offset: containerView.bounds.width
+        )
 
-        slide(push: true, front: leading, back: listLeadingConstraint) { [weak self] in
+        slide(push: true, front: detailLeadingConstraint, back: listLeadingConstraint) { [weak self] in
             self?.listPageView.isHidden = true
         }
     }
@@ -1072,31 +1193,14 @@ final class TaskListAppKitViewController: NSViewController {
         }
 
         appState.clearDeadlineRefusal(in: pane)
-        weak var openedSubtask: TaskDetailAppKitViewController?
-        let subtaskDetail = TaskDetailAppKitViewController(
-            appState: appState,
-            pane: pane,
-            task: child,
-            backTitle: parentDetail.titleField.stringValue.isEmpty
-                ? nil
-                : parentDetail.titleField.stringValue,
-            alerts: alerts
-        ) { [weak self] in
-            // A late save or delete closes only its own editor, never a
-            // subtask editor opened after it.
-            guard let self, let openedSubtask, self.subtaskDetailController === openedSubtask else { return }
-            self.dismissSubtaskDetail(openedSubtask)
-        }
-        openedSubtask = subtaskDetail
-        // Like its parent's: in the popover the spare height goes to the
-        // notes, in the window the width too.
-        subtaskDetail.fillsAvailableSpace = true
-        subtaskDetail.textScale = textScale
+        let parentTitle = parentDetail.titleField.stringValue
+        let subtaskDetail = makeEditor(for: child, backTitle: parentTitle.isEmpty ? nil : parentTitle)
         addChild(subtaskDetail)
         subtaskDetailController = subtaskDetail
 
-        let (subtaskPage, leading) = addPage(holding: subtaskDetail.view, to: pageView)
-        TaskMenuAppKit.pin(subtaskDetail.view, to: subtaskPage)
+        let subtaskPage = makePage(holding: subtaskDetail.view)
+        let leading = attach(subtaskPage, to: pageView, offset: pageView.bounds.width)
+        _ = pin(subtaskDetail.view, slidingIn: subtaskPage)
         subtaskPageView = subtaskPage
         subtaskLeadingConstraint = leading
 
@@ -1119,7 +1223,7 @@ final class TaskListAppKitViewController: NSViewController {
         }
         appState.clearDeadlineRefusal(in: pane)
         let hadFocus = Self.firstResponder(in: subtaskDetail.view)
-        guard let parentDetail = detailController else {
+        guard let parentDetail = detailController ?? embeddedDetail else {
             removeSubtaskDetail()
             return
         }
@@ -1128,8 +1232,15 @@ final class TaskListAppKitViewController: NSViewController {
         // rather than its title, where a held Return would save it too.
         let focusesTitle = hadFocus && !subtaskDetail.isClosingFromReturn
         view.window?.makeFirstResponder(focusesTitle ? parentDetail.titleField : parentDetail.view)
-        slide(push: false, front: subtaskLeadingConstraint, back: detailContentLeadingConstraint) { [weak self] in
-            self?.removeSubtaskDetail()
+        slide(
+            push: false,
+            front: subtaskLeadingConstraint,
+            back: detailContentLeadingConstraint ?? embeddedPage?.contentLeading,
+            across: subtaskPageView?.superview
+        ) { [weak self] in
+            guard let self else { return }
+            removeSubtaskDetail()
+            if embeddedDetail === parentDetail { selectOpenTask() }
         }
     }
 
@@ -1145,10 +1256,8 @@ final class TaskListAppKitViewController: NSViewController {
 
     // MARK: Slides
 
-    /// An opaque-ish page, matching the popover material, holding `content`
-    /// and laid over `container` one width to the right (off screen) so a
-    /// push can slide it in.
-    private func addPage(holding content: NSView, to container: NSView) -> (NSView, NSLayoutConstraint) {
+    /// An opaque-ish page, matching the popover material, for `content`.
+    private func makePage(holding content: NSView) -> NSView {
         let page = NSVisualEffectView()
         page.material = .popover
         page.blendingMode = .withinWindow
@@ -1156,15 +1265,26 @@ final class TaskListAppKitViewController: NSViewController {
         page.translatesAutoresizingMaskIntoConstraints = false
         content.translatesAutoresizingMaskIntoConstraints = false
         page.addSubview(content)
+        return page
+    }
+
+    /// Lays `page` over `container`, taking it from wherever it was. An
+    /// `offset` of the container's width puts it off screen to the right, so
+    /// a push can slide it in.
+    @discardableResult
+    private func attach(
+        _ page: NSView, to container: NSView, leadingInset: CGFloat = 0, offset: CGFloat = 0
+    ) -> NSLayoutConstraint {
+        page.removeFromSuperview()
         container.addSubview(page)
-        let leading = page.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: container.bounds.width)
+        let leading = page.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: leadingInset + offset)
         NSLayoutConstraint.activate([
             leading,
             page.topAnchor.constraint(equalTo: container.topAnchor),
             page.bottomAnchor.constraint(equalTo: container.bottomAnchor),
-            page.widthAnchor.constraint(equalTo: container.widthAnchor)
+            page.widthAnchor.constraint(equalTo: container.widthAnchor, constant: -leadingInset)
         ])
-        return (page, leading)
+        return leading
     }
 
     /// Pins `content` to fill `page` through a leading constraint (rather
@@ -1189,9 +1309,10 @@ final class TaskListAppKitViewController: NSViewController {
         push: Bool,
         front: NSLayoutConstraint?,
         back: NSLayoutConstraint?,
+        across container: NSView? = nil,
         completion: @escaping @MainActor () -> Void
     ) {
-        let width = containerView.bounds.width
+        let width = (container ?? containerView).bounds.width
         guard shouldAnimateDetailTransition else {
             front?.constant = push ? 0 : width
             back?.constant = 0
@@ -1213,6 +1334,7 @@ final class TaskListAppKitViewController: NSViewController {
             completion()
             self?.isTransitioningDetail = false
             self?.runPendingDismissals()
+            self?.onPageSettled?()
         })
     }
 
@@ -1250,7 +1372,7 @@ final class TaskListAppKitViewController: NSViewController {
 
     /// The view inside `container` with keyboard focus, if any; a field
     /// being edited stands for its field editor.
-    private static func focusedView(in container: NSView) -> NSView? {
+    static func focusedView(in container: NSView) -> NSView? {
         guard let responder = container.window?.firstResponder else { return nil }
         let view: NSView?
         if let textView = responder as? NSTextView, textView.isFieldEditor {
@@ -1271,7 +1393,7 @@ final class TaskListAppKitViewController: NSViewController {
         detailPage = nil
         detailLeadingConstraint = nil
         detailContentLeadingConstraint = nil
-        onPageClosed?()
+        onPageSettled?()
     }
 
     private var shouldAnimateDetailTransition: Bool {
@@ -1763,6 +1885,29 @@ extension TaskListAppKitViewController: NSMenuItemValidation {
         default:
             return true
         }
+    }
+}
+
+/// Where the keyboard was inside a view, to put it back once the view has
+/// moved: taking a view out of its window ends the typing in it.
+@MainActor
+struct EditorFocus {
+    private weak var view: NSView?
+    private let selection: NSRange?
+
+    /// nil when the focus is elsewhere.
+    init?(in container: NSView) {
+        guard let view = TaskListAppKitViewController.focusedView(in: container) else { return nil }
+        self.view = view
+        selection = (container.window?.firstResponder as? NSTextView)?.selectedRange()
+    }
+
+    func restore() {
+        guard let view, let window = view.window, window.makeFirstResponder(view),
+              let selection, let text = window.firstResponder as? NSTextView,
+              NSMaxRange(selection) <= (text.string as NSString).length
+        else { return }
+        text.setSelectedRange(selection)
     }
 }
 

@@ -243,13 +243,15 @@ final class TaskPopoverViewController: NSViewController {
     }
 
     /// A popover this wide with one list shows the open task beside it. (The
-    /// window has its editor pane for that.) An editor that covers the list
-    /// finishes first: moving it would lose what is being typed.
+    /// window has its editor pane for that.) Crossing the limit takes the
+    /// open editor along; one that is sliding follows once it has settled.
     private func applyEditorBeside(popoverWidth: CGFloat) {
+        guard host == .popover else { return }
         let lists = listControllers
-        guard host == .popover, lists.count == 1, let list = lists.first, !list.isShowingPage else { return }
-        let slack = list.showsEditorBeside ? TaskLayoutTier.hysteresis : 0
-        list.showsEditorBeside = popoverWidth >= TaskLayoutTier.wideMinimumWidth - slack
+        for list in lists where list.canMoveEditor {
+            let slack = list.showsEditorBeside ? TaskLayoutTier.hysteresis : 0
+            list.showsEditorBeside = lists.count == 1 && popoverWidth >= TaskLayoutTier.wideMinimumWidth - slack
+        }
     }
 
     private var listControllers: [TaskListAppKitViewController] {
@@ -399,10 +401,7 @@ final class TaskPopoverViewController: NSViewController {
         endResizing()
         // The panes are rebuilt: keep what was typed in their editors.
         editorPaneController?.saveIfEdited()
-        listControllers.forEach {
-            $0.detailController?.saveIfEdited()
-            $0.embeddedDetail?.saveIfEdited()
-        }
+        listControllers.forEach { $0.saveOpenEditors() }
         currentMode = mode
         if case .signedIn = mode {
             resizeHandles.forEach { $0.isHidden = false }
@@ -489,7 +488,7 @@ final class TaskPopoverViewController: NSViewController {
         switch host {
         case .popover:
             controller.onOpenInWindow = onOpenInWindow
-            controller.onPageClosed = { [weak self] in
+            controller.onPageSettled = { [weak self] in
                 guard let self else { return }
                 applyEditorBeside(popoverWidth: preferredContentSize.width)
             }
