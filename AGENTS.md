@@ -97,6 +97,7 @@ any issues early (e.g., macOS permission issues).
 - Adding `--announce-window` prints the window's number for `screencapture -l`. `python3 AppStorePreviews/screenshot_tour.py` uses it to photograph every main screen in one go.
 - Adding `--text-size <percent>` (e.g. `--text-size 130`) starts at that text size, or the closest step.
 - Everything is in memory: no Keychain access, no Google credentials, no network, no notifications, no update checks, no login-item registration (the Settings "Launch at login" switch flips an in-memory fake), no persisted defaults. Task mutations (add, add subtask, edit, complete, delete) creating a list from the picker's "New List…" item, and renaming or deleting the list shown from the same picker work against the fake API and reset on relaunch. The fake refuses to delete the first list ("Seeded Tasks") the way Google refuses the default list, so its Delete item is greyed out.
+- Settings > General has the iCloud switch, backed by an in-memory fake that already holds "another Mac's" menu bar count and text size (`TestingWindowSettingsSyncStore`), so turning it on changes both.
 - Adding `--settings <pane>` also opens Settings on that pane (`general`, `tasks`, `account` or `about`).
 - Adding `--support` opens the Support window with made-up prices, and `--tips <offline|pending|fails|cancelled>` picks what goes wrong; without it a tip goes through. `--support-card` shows the one-time thank-you card in the list.
 - Adding `--offline` opens on the seeded lists restored from a saved task cache (saved 25 minutes earlier) with every Google call failing like a lost connection, so the "Offline. Showing tasks saved at …" strip shows.
@@ -111,5 +112,5 @@ To try offline mode on a real Google account without turning off Wi-Fi, use a De
 
 - OAuth refresh/access tokens belong in Keychain only.
 - Keep sandbox and hardened-runtime settings intact.
-- Network access should stay limited to explicit product features: Google OAuth, Google Tasks, token revocation, in the direct download only, Sparkle's daily update check and downloads, which send no account or task data, and in the App Store version only, StoreKit for tips.
+- Network access should stay limited to explicit product features: Google OAuth, Google Tasks, token revocation, the optional iCloud settings sync (settings only, through Apple's key-value store), in the direct download only, Sparkle's daily update check and downloads, which send no account or task data, and in the App Store version only, StoreKit for tips.
 - MetricKit payloads are currently persisted locally; do not add upload behavior without explicit opt-in and a reviewed privacy path.

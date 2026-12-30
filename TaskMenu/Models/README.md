@@ -8,6 +8,7 @@ Models hold the app's main state container and Google Tasks data shapes. Keep th
 - `TaskListPane.swift` - per-pane task-list state (`selectedListId`, `tasks`, `searchText`, `collapsedTaskIDs`, `isLoading`, load token) and the default-secondary-list rule (`defaultSecondaryListID(in:after:)`).
 - `GoogleAccountList.swift` - `GoogleAccountProfile` (what Google says about a signed-in account), and `GoogleAccountList` with its `GoogleAccount`s: the content of the Keychain's `accounts` item, without tokens. `GoogleCredentialSlot` says which items hold an account's tokens. Read and written only through `GoogleAccountStore`; shared to `TaskMenuWidget`.
 - `TaskTextSize.swift` - the text size steps (80–150%), `snapped(_:)` for stored values, `bigger(than:)` / `smaller(than:)` (nil at the ends) and the percentage label.
+- `SyncedSetting.swift` - the settings kept the same on the user's Macs through iCloud: their keys, reading one from `AppState` and applying one that arrived. Add a case to sync another; never rename a raw value.
 - `TaskItem.swift` - Google Task model, completion helpers, parent/subtask fields, Google due-date conversion, and paged task-list response model.
 - `TaskList.swift` - Google Task List model and collection response model.
 - `MenuBarCounter.swift` - `MenuBarCounterMode` (Off / Open tasks / Scheduled today) and the pure `pendingTaskCount(in:mode:now:calendar:)` used for the menu-bar counter.
@@ -21,6 +22,7 @@ Models hold the app's main state container and Google Tasks data shapes. Keep th
 ## AppState Rules
 
 - `reduceTransparency` is a persistent, off-by-default appearance preference for a solid popover background; it applies immediately without rebuilding the task UI.
+- `settingsSyncEnabled` is a persistent, off-by-default preference of each Mac. While it is on, every `SyncedSetting` is sent from its property's `didSet`, and a change from another Mac is applied through the same property. iCloud's value wins when the sync starts; a missing one is filled in from this Mac; an unknown one is left alone. `canSyncSettings` is false in builds without the iCloud entitlement.
 - `popoverSize(sideBySide:)` is the size the user dragged the popover to: a width of its own for one list and for two, and one height for both (`setPopoverSize` gives the other layout the same height); nil means the usual size. `resetPopoverSizes()` (Settings > Tasks) clears both, and `hasCustomPopoverSize` says whether there is anything to clear.
 - `markdownNotesEnabled` (`Constants.UserDefaults.markdownNotesEnabledKey`) is a persistent, on-by-default preference: the task editor gets a View / Edit switch in place of its "Edit Task" title (View formats the notes, Edit shows the plain text as before) and list previews drop Markdown markers. Editors read it once at load.
 - `notesPreviewEnabled` (`Constants.UserDefaults.notesPreviewEnabledKey`) is a persistent, on-by-default preference for the grey notes preview under task titles in the list; turning it off reloads the rows at their old 34 pt height.

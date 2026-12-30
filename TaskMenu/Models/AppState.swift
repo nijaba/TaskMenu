@@ -397,6 +397,7 @@ final class AppState {
     var reduceTransparency: Bool {
         didSet {
             userDefaults.set(reduceTransparency, forKey: Constants.UserDefaults.reduceTransparencyKey)
+            sendSyncedSetting(.reduceTransparency)
         }
     }
 
@@ -405,6 +406,7 @@ final class AppState {
     var notesPreviewEnabled: Bool {
         didSet {
             userDefaults.set(notesPreviewEnabled, forKey: Constants.UserDefaults.notesPreviewEnabledKey)
+            sendSyncedSetting(.notesPreviewEnabled)
         }
     }
 
@@ -414,6 +416,7 @@ final class AppState {
     var markdownNotesEnabled: Bool {
         didSet {
             userDefaults.set(markdownNotesEnabled, forKey: Constants.UserDefaults.markdownNotesEnabledKey)
+            sendSyncedSetting(.markdownNotesEnabled)
         }
     }
 
@@ -422,7 +425,54 @@ final class AppState {
     private(set) var taskTextScale: Double {
         didSet {
             userDefaults.set(taskTextScale, forKey: Constants.UserDefaults.taskTextScaleKey)
+            sendSyncedSetting(.taskTextScale)
         }
+    }
+
+    // MARK: Settings sync
+
+    /// False in builds that can't use iCloud; Settings then shows no switch.
+    var canSyncSettings: Bool { settingsSyncStore != nil }
+
+    /// Keeps each `SyncedSetting` the same on the user's Macs. Persisted on
+    /// this Mac only; off by default. Turning it off leaves the settings as
+    /// they are, here and in iCloud.
+    var settingsSyncEnabled: Bool {
+        didSet {
+            userDefaults.set(settingsSyncEnabled, forKey: Constants.UserDefaults.settingsSyncEnabledKey)
+            guard settingsSyncEnabled != oldValue else { return }
+            if settingsSyncEnabled {
+                startSettingsSync()
+            } else {
+                settingsSyncStore?.stop()
+            }
+        }
+    }
+
+    private func startSettingsSync() {
+        settingsSyncStore?.start { [weak self] in self?.receiveSyncedSettings() }
+        receiveSyncedSettings()
+    }
+
+    /// What iCloud has wins; what it lacks (the first Mac, or a setting new in
+    /// this version) gets this Mac's value.
+    private func receiveSyncedSettings() {
+        guard settingsSyncEnabled, let settingsSyncStore else { return }
+        for setting in SyncedSetting.allCases {
+            if let stored = settingsSyncStore.object(forKey: setting.rawValue) {
+                setting.apply(stored, to: self)
+            } else {
+                sendSyncedSetting(setting)
+            }
+        }
+    }
+
+    /// Does nothing for a value that just came from iCloud.
+    private func sendSyncedSetting(_ setting: SyncedSetting) {
+        guard settingsSyncEnabled, let settingsSyncStore else { return }
+        let value = setting.value(in: self)
+        guard (settingsSyncStore.object(forKey: setting.rawValue) as? NSObject) != value else { return }
+        settingsSyncStore.set(value, forKey: setting.rawValue)
     }
 
     var canIncreaseTextSize: Bool { TaskTextSize.bigger(than: taskTextScale) != nil }
@@ -620,6 +670,7 @@ final class AppState {
     var menuBarCounterMode: MenuBarCounterMode {
         didSet {
             userDefaults.set(menuBarCounterMode.rawValue, forKey: Constants.UserDefaults.menuBarCounterModeKey)
+            sendSyncedSetting(.menuBarCounterMode)
             guard menuBarCounterMode != oldValue else { return }
             if menuBarCounterMode == .off {
                 stopMenuBarCountRefresh()
@@ -854,6 +905,8 @@ final class AppState {
     @ObservationIgnored private var takenWidgetCompletions: [UUID: String] = [:]
     /// Reports network path changes; nil means "always online".
     private let networkMonitor: (any NetworkPathMonitoring)?
+    /// Holds the synced settings; nil when this build can't use iCloud.
+    private let settingsSyncStore: (any SettingsSyncStoring)?
     /// The one-time thank-you card. Demo mode neither counts toward it nor
     /// shows it.
     private let supportCard: SupportCard
@@ -897,6 +950,7 @@ final class AppState {
         pendingEditStore: any PendingEditStoring = NoOpPendingEditStore(),
         widgetPendingCompletions: any TaskWidgetPendingCompletionStoring = NoOpTaskWidgetPendingCompletionStore(),
         networkMonitor: (any NetworkPathMonitoring)? = nil,
+        settingsSyncStore: (any SettingsSyncStoring)? = nil,
         menuBarCountRefreshInterval: Duration = .seconds(5 * 60),
         currentAppVersion: String = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.0",
         currentBuildCommit: String? = Bundle.main.infoDictionary?["GITCommitHash"] as? String
@@ -914,6 +968,7 @@ final class AppState {
         self.pendingEditStore = pendingEditStore
         self.widgetPendingCompletions = widgetPendingCompletions
         self.networkMonitor = networkMonitor
+        self.settingsSyncStore = settingsSyncStore
         self.supportCard = SupportCard(userDefaults: userDefaults)
         self.menuBarCountRefreshInterval = menuBarCountRefreshInterval
         self.currentAppVersion = currentAppVersion
@@ -951,6 +1006,7 @@ final class AppState {
         self.taskTextScale = TaskTextSize.snapped(
             userDefaults.object(forKey: Constants.UserDefaults.taskTextScaleKey) as? Double ?? TaskTextSize.normal
         )
+        self.settingsSyncEnabled = userDefaults.bool(forKey: Constants.UserDefaults.settingsSyncEnabledKey)
         self.isSignedIn = authService.isSignedIn
         self.googleAccountProfile = authService.accountProfile
         if isSignedIn {
@@ -968,6 +1024,7 @@ final class AppState {
         networkMonitor?.start { [weak self] isSatisfied in
             self?.networkPathChanged(isSatisfied: isSatisfied)
         }
+        if settingsSyncEnabled { startSettingsSync() }
     }
 
     var showsSupportCard: Bool { isSignedIn && !isDemoMode && supportCard.isShown }

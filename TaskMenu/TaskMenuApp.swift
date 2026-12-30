@@ -125,7 +125,8 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
             taskCacheStore: FileTaskCacheStore(),
             pendingEditStore: FilePendingEditStore(),
             widgetPendingCompletions: TaskWidgetPendingCompletionStore(),
-            networkMonitor: SystemNetworkPathMonitor()
+            networkMonitor: SystemNetworkPathMonitor(),
+            settingsSyncStore: ICloudSettingsSyncStore()
         )
     }()
 
@@ -211,7 +212,8 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
             pendingEditStore: hasOtherAccountEdits
                 ? OtherAccountTestingWindowEditStore() as any PendingEditStoring
                 : NoOpPendingEditStore(),
-            networkMonitor: queueNetwork
+            networkMonitor: queueNetwork,
+            settingsSyncStore: TestingWindowSettingsSyncStore()
         )
         if let queueAPI, let queueNetwork {
             testingWindowNetworkToggle = TestingWindowNetworkToggle(api: queueAPI, monitor: queueNetwork)
@@ -596,6 +598,21 @@ private final class TestingWindowLaunchAtLoginService: LaunchAtLoginServicing {
     }
 
     func openSystemSettingsLoginItems() {}
+}
+
+/// iCloud stand-in for testing-window launches. It already holds two settings
+/// from "another Mac", so turning on the switch in Settings changes something.
+@MainActor
+private final class TestingWindowSettingsSyncStore: SettingsSyncStoring {
+    private var values: [String: Any] = [
+        SyncedSetting.menuBarCounterMode.rawValue: MenuBarCounterMode.openTasks.rawValue,
+        SyncedSetting.taskTextScale.rawValue: 1.15
+    ]
+
+    func object(forKey key: String) -> Any? { values[key] }
+    func set(_ value: Any, forKey key: String) { values[key] = value }
+    func start(onChange: @escaping @MainActor () -> Void) {}
+    func stop() {}
 }
 
 /// Keychain stand-in for testing-window launches; data lives and dies with the process.

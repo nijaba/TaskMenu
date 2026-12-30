@@ -47,6 +47,7 @@ TaskMenu keeps your Google Tasks a click away while you work. Open a compact pop
 - Clickable web, email and app links in titles and notes
 - Secure token storage in the macOS Keychain
 - Optional launch at login
+- Optional sync of a few settings between your Macs with iCloud
 - In-app updates in the direct download and Homebrew versions, once a day or when you ask; the Mac App Store updates its own version
 - Native Settings window with General, Tasks, Account and About tabs
 - Two lists side by side, each with its own picker, filter, quick add, sort order, and editor
@@ -80,7 +81,7 @@ After opening TaskMenu, sign in with Google or choose **Explore the Demo** to tr
 
 ## Privacy
 
-TaskMenu connects directly to Google for OAuth 2.0 sign-in with PKCE and task sync. Sign-in tokens are stored in the macOS Keychain. There is no TaskMenu account or TaskMenu-operated server storing your tasks, and no third-party analytics SDK.
+TaskMenu connects directly to Google for OAuth 2.0 sign-in with PKCE and task sync. Sign-in tokens are stored in the macOS Keychain. There is no TaskMenu account or TaskMenu-operated server storing your tasks, and no third-party analytics SDK. If you turn on settings sync, a few display settings are kept in your iCloud account; tasks and Google account details never are.
 
 Reminders for scheduled tasks are local macOS notifications. Apple's MetricKit diagnostics are saved locally and are not uploaded. The direct download and Homebrew versions also check taskmenu.crazytan.dev for updates once a day, and download new versions from GitHub; you can turn the automatic check off in Settings. The App Store version has no updater of its own. TaskMenu keeps a copy of your task lists and tasks in its Caches folder so it can open offline; signing out deletes it. Edits made offline are kept in TaskMenu's Application Support folder until they reach Google; signing out deletes them, while an expired session keeps them for the same account's next sign-in. For the desktop widget, TaskMenu also keeps a smaller copy of your tasks in a folder it shares with the widget on your Mac. A task completed in the widget with no connection also waits there, with its title, until Google has it; signing out deletes it.
 
@@ -108,7 +109,7 @@ Requires **Xcode 26.4 or later**, **XcodeGen**, and a Google Cloud project with 
    cp Config.xcconfig.example Config.xcconfig
    ```
 
-   Fill in `GOOGLE_CLIENT_ID`, `GOOGLE_REDIRECT_SCHEME`, and your signing `DEVELOPMENT_TEAM` in `Config.xcconfig`. Keep this file private; it is excluded from Git. See [the release guide](docs/RELEASING.md#one-time-apple-developer-portal-setup-required-before-any-signed-build) for the App Group and Keychain Sharing capabilities needed by the app and widget.
+   Fill in `GOOGLE_CLIENT_ID`, `GOOGLE_REDIRECT_SCHEME`, and your signing `DEVELOPMENT_TEAM` in `Config.xcconfig`. Keep this file private; it is excluded from Git. See [the release guide](docs/RELEASING.md#one-time-apple-developer-portal-setup-required-before-any-signed-build) for the App Group, Keychain Sharing and iCloud key-value storage capabilities needed by the app and widget.
 
 4. Generate the Xcode project:
 

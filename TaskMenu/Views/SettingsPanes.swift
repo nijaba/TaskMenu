@@ -166,13 +166,23 @@ private final class GeneralSettingsViewController: SettingsPaneViewController {
                     isOn: { [appState] in appState.dueDateNotificationsEnabled },
                     onChange: { [appState] in appState.dueDateNotificationsEnabled = $0 }
                 )
-            ])
+            ] + settingsSyncRows())
         ]
         // Only the direct download updates itself (guideline 2.4.5(vii)).
         #if DIRECT_DOWNLOAD_BUILD
         sections.append(updatesSection())
         #endif
         return sections
+    }
+
+    private func settingsSyncRows() -> [SettingsRowView] {
+        guard appState.canSyncSettings else { return [] }
+        return [switchRow(
+            "Sync settings with iCloud",
+            detail: "Uses the same menu bar count, text size, transparency and notes settings on all your Macs.",
+            isOn: { [appState] in appState.settingsSyncEnabled },
+            onChange: { [appState] in appState.settingsSyncEnabled = $0 }
+        )]
     }
 
     private func setLaunchAtLogin(_ enabled: Bool) {
