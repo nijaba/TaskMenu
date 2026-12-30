@@ -76,7 +76,8 @@ struct TaskListWidgetProvider: AppIntentTimelineProvider {
             rowBudget: Self.rowBudget(for: context.family),
             store: store,
             keychain: keychain,
-            api: makeAPI()
+            api: makeAPI(),
+            isOffline: await TaskWidgetNetworkCheck.isOffline()
         )
         let entry = TaskListWidgetEntry(date: Date(), family: context.family, content: content)
         return Timeline(entries: [entry], policy: .after(Date().addingTimeInterval(30 * 60)))

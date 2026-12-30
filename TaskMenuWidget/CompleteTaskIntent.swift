@@ -48,7 +48,8 @@ struct CompleteTaskIntent: AppIntent {
             taskID: taskID,
             store: store,
             keychain: keychain,
-            api: api
+            api: api,
+            isOffline: await TaskWidgetNetworkCheck.isOffline()
         )
 
         // Only after the coordinated write actually commits something.
