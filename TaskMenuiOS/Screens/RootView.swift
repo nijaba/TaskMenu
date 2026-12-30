@@ -37,12 +37,17 @@ struct RootView: View {
                 BackgroundRefresh.schedule(for: state)
             }
             if phase == .active {
+                state.updateViewsForNewDay()
                 if !state.isSignedIn { checkSignIn() }
                 // Ticked in a widget without a connection: done here at once,
                 // and the refresh sends it.
                 if state.importWidgetCompletions() { needsRefresh = true }
             }
             refreshIfNeeded()
+        }
+        // Midnight, or another time zone: Today has other tasks now.
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in
+            state.updateViewsForNewDay()
         }
         // A load the background interrupted may still be ending on return.
         .onChange(of: state.isLoading) { refreshIfNeeded() }

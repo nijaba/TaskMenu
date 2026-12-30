@@ -11,8 +11,13 @@ enum BackgroundRefresh {
     /// iOS waits at least this long, usually much longer.
     static let interval: TimeInterval = 30 * 60
 
-    /// Replaces the request made before, if any.
+    /// The switch in Settings; on until it is turned off.
+    nonisolated static let isOnKey = "refreshesInBackground"
+    static var isOn: Bool { UserDefaults.standard.object(forKey: isOnKey) as? Bool ?? true }
+
+    /// Replaces the request made before, if any. Turned off it takes that back.
     static func schedule(for state: AppState) {
+        guard isOn else { return BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: identifier) }
         guard !state.isDemoMode else { return }
         // Before the first unlock after a restart the sign-in cannot be read.
         guard state.isSignedIn || !UIApplication.shared.isProtectedDataAvailable else { return }
@@ -23,6 +28,7 @@ enum BackgroundRefresh {
     }
 
     static func run(_ state: AppState) async {
+        guard isOn else { return }
         schedule(for: state)
         state.importWidgetCompletions()
         await untilCancelled { await state.refreshInBackground() }

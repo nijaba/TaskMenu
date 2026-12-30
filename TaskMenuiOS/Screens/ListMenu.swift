@@ -65,49 +65,33 @@ struct ListMenu: View {
     }
 }
 
-/// The "…" menu of the shown saved view. Its settings belong to the view.
+/// The "…" menu of the shown view. The four fixed ones are what they are; a
+/// saved view keeps how it is sorted.
 struct ViewMenu: View {
     let state: AppState
     let pane: TaskListPane
     let view: SavedView
     var showsTwoLists: Binding<Bool>?
     let select: () -> Void
-    /// The view being edited or deleted: the one on screen can change meanwhile.
-    @State private var viewToEdit: SavedView?
-    @State private var viewToDelete: SavedView?
 
     var body: some View {
         Menu("View Options", systemImage: "ellipsis") {
             Button("Select Tasks", systemImage: "checkmark.circle", action: select)
-            Picker("Sort by", selection: Binding { view.sort } set: { state.setViewSort($0, in: pane) }) {
-                ForEach(SavedViewSort.allCases, id: \.self) { Text($0.displayName).tag($0) }
-            }
-            .pickerStyle(.inline)
-            Section {
-                Toggle("Reverse order", isOn: Binding { view.isSortReversed } set: {
-                    state.setViewSortReversed($0, in: pane)
-                })
-                Toggle("Show completed", isOn: Binding { view.showsCompleted } set: {
-                    state.setViewShowsCompleted($0, in: pane)
-                })
+            if FixedView(id: view.id) == nil {
+                Picker("Sort by", selection: Binding { view.sort } set: { state.setViewSort($0, in: pane) }) {
+                    ForEach(SavedViewSort.allCases, id: \.self) { Text($0.displayName).tag($0) }
+                }
+                .pickerStyle(.inline)
+                Section {
+                    Toggle("Reverse order", isOn: Binding { view.isSortReversed } set: {
+                        state.setViewSortReversed($0, in: pane)
+                    })
+                    Toggle("Show completed", isOn: Binding { view.showsCompleted } set: {
+                        state.setViewShowsCompleted($0, in: pane)
+                    })
+                }
             }
             TwoListsToggle(isOn: showsTwoLists)
-            Section {
-                Button("Edit View…") { viewToEdit = view }
-                Button("Delete View…", role: .destructive) { viewToDelete = view }
-            }
-        }
-        .holdsLayout(while: viewToEdit != nil || viewToDelete != nil)
-        .sheet(item: $viewToEdit) { ViewEditor(state: state, view: $0) { _ in } }
-        .alert(
-            viewToDelete.map(SavedViewPresentation.deleteTitle) ?? "",
-            isPresented: Binding { viewToDelete != nil } set: { if !$0 { viewToDelete = nil } },
-            presenting: viewToDelete
-        ) { view in
-            Button("Cancel", role: .cancel) {}
-            Button("Delete View", role: .destructive) { state.deleteView(view.id) }
-        } message: { _ in
-            Text(SavedViewPresentation.deleteDetail)
         }
     }
 }

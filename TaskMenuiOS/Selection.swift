@@ -14,7 +14,31 @@ enum Selection: Hashable {
     }
 }
 
+/// A task found by the search on the home screen.
+struct FoundTask: Identifiable {
+    var task: TaskItem
+    var list: TaskList
+    /// Its list's title, with the account if another list has the same one.
+    var listTag: String
+    var id: String { list.id + "/" + task.id }
+}
+
 extension AppState {
+    /// The tasks of every list whose title or notes have `text`, open ones
+    /// first.
+    func findTasks(_ text: String) -> [FoundTask] {
+        let query = text.trimmingCharacters(in: .whitespaces).lowercased()
+        guard !query.isEmpty else { return [] }
+        let found = taskLists.flatMap { list in
+            let tag = SavedViewPresentation.rowTag(
+                for: list, among: taskLists, accountName: list.accountID.flatMap(accountDisplayName(forAccountID:))
+            )
+            return tasks(in: list.id).filter { taskMatchesQuery($0, query: query) }
+                .map { FoundTask(task: $0, list: list, listTag: tag) }
+        }
+        return found.filter { !$0.task.isCompleted } + found.filter(\.task.isCompleted)
+    }
+
     /// Nil until the lists are loaded, or when there are none.
     var selection: Selection? { selection(in: primaryPane) }
 
@@ -79,9 +103,10 @@ extension AppState {
         return "\(list.title) · \(account)"
     }
 
-    /// Under a view's name: "4 lists in 2 accounts", or "2 lists in Work".
+    /// Under a saved view's name: "4 lists in 2 accounts", or "2 lists in
+    /// Work". A fixed view always has them all.
     func viewSummary(in pane: TaskListPane) -> String? {
-        guard let lists = viewResolution(in: pane)?.lists else { return nil }
+        guard fixedView(in: pane) == nil, let lists = viewResolution(in: pane)?.lists else { return nil }
         let count = lists.count == 1 ? "1 list" : "\(lists.count) lists"
         let accountCount = Set(lists.map(\.accountID)).count
         if accountCount > 1 { return "\(count) in \(accountCount) accounts" }

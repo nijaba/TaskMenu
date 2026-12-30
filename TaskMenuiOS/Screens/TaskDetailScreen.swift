@@ -1,17 +1,90 @@
 import SwiftUI
 
-/// One task: title, notes, due date, deadline, list and subtasks. There is no Cancel:
-/// changes are saved by Done, by leaving the screen and by leaving the app.
-struct TaskDetailScreen: View {
+/// Details: a task with everything that has no place in the list. A sheet on
+/// iPhone, a popover beside the row on iPad. Subtasks open in it too.
+struct TaskDetails: View {
     let state: AppState
     /// The list it was opened from.
     let pane: TaskListPane
+    let openTask: OpenTask
+    /// The first ID the task had.
+    let taskID: String
+    let close: () -> Void
+    @State private var path: [String] = []
+
+    var body: some View {
+        NavigationStack(path: $path) {
+            page(taskID)
+                .navigationDestination(for: String.self) { page($0) }
+        }
+        .onChange(of: path) { left, path in
+            for id in Set(left).subtracting(path) where id != taskID { openTask.close(id, in: state) }
+        }
+        .onChange(of: path.last.map { state.openTask($0, in: pane) == nil }) { _, isGone in
+            if isGone == true { path.removeLast() }
+        }
+    }
+
+    private func page(_ id: String) -> some View {
+        TaskDetailPage(state: state, pane: pane, openTask: openTask, id: id) { task in
+            let next = state.firstID(ofTask: task.id)
+            // Back to the parent it was opened from, not another copy of it.
+            if next == taskID {
+                path = []
+            } else if let index = path.firstIndex(of: next) {
+                path.removeSubrange((index + 1)...)
+            } else {
+                path.append(next)
+            }
+        } leave: {
+            if path.isEmpty { close() } else { path.removeLast() }
+        } close: {
+            close()
+        }
+    }
+}
+
+/// Keeps the draft while the screen closes, when `OpenTask` has let go of it.
+private struct TaskDetailPage: View {
+    let state: AppState
+    let pane: TaskListPane
+    let openTask: OpenTask
+    let id: String
+    let open: (TaskItem) -> Void
+    let leave: () -> Void
+    let close: () -> Void
+    @State private var draft: TaskDraft?
+
+    var body: some View {
+        if let (task, listID) = state.openTask(id, in: pane) {
+            if let draft {
+                TaskDetailScreen(
+                    state: state, pane: pane, task: task, listID: listID, draft: draft,
+                    open: open, leave: leave, close: close
+                )
+            } else {
+                Color.clear.onAppear { draft = openTask.draft(id, task: task, listID: listID) }
+            }
+        } else {
+            ContentUnavailableView("This Task Is Gone", systemImage: "checkmark.circle")
+        }
+    }
+}
+
+/// One task: title, notes, dates, list and subtasks. There is no Cancel:
+/// changes are saved by the checkmark, by leaving the screen and by leaving
+/// the app.
+struct TaskDetailScreen: View {
+    let state: AppState
+    let pane: TaskListPane
     let task: TaskItem
     let listID: String
-    @Binding var selectedTaskID: String?
     @Bindable var draft: TaskDraft
-    /// Set where the open task can go below the list.
-    var isBelow: Binding<Bool>?
+    /// Shows a subtask, or the parent.
+    let open: (TaskItem) -> Void
+    /// This task is deleted.
+    let leave: () -> Void
+    let close: () -> Void
     @State private var confirmsDeletion = false
     @State private var focusesNotes = false
     @FocusState private var isAddingSubtask: Bool
@@ -29,9 +102,14 @@ struct TaskDetailScreen: View {
     private var form: some View {
         @Bindable var editor = draft.editor
         return Form {
+            if state.errorMessage != nil {
+                Section { StatusBanner(state: state) }
+                    .listRowInsets(EdgeInsets())
+                    .listRowBackground(Color.clear)
+            }
             Section {
                 TextField("Title", text: $editor.title, axis: .vertical)
-                    .font(.title2.bold())
+                    .font(.title3.bold())
                 // The title is a field, where a tap places the cursor.
                 ForEach(TaskLinks.addresses(in: editor.title)) { address in
                     Link(destination: address.url) {
@@ -41,29 +119,17 @@ struct TaskDetailScreen: View {
                     }
                     .accessibilityLabel("Open \(address.text)")
                 }
-                if state.markdownNotesEnabled, !draft.editsNotes {
-                    MarkdownNotesView(notes: editor.notes) { location in
-                        editor.toggleCheckbox(at: location, in: state)
-                    }
-                    .id("notes")
-                } else {
-                    NotesField(
-                        text: $editor.notes,
-                        formatsMarkdown: state.markdownNotesEnabled,
-                        takesFocus: $focusesNotes
-                    )
-                    .id("notes")
-                }
+                notes($editor.notes)
             }
             Section {
                 DueDateMenu(date: $editor.dueDate) {
-                    valueRow("Scheduled", editor.dueDate.map { DateFormatting.relativeString(from: $0) } ?? "None")
+                    valueRow("Date", "calendar", editor.dueDate.map { DateFormatting.relativeString(from: $0) } ?? "None")
                 }
                 DueDateMenu(
                     name: "Deadline", date: $editor.deadline,
                     firstDate: TaskDetailDeadline.defaultDate(dueDate: editor.dueDate)
                 ) {
-                    valueRow("Deadline", editor.deadline.map { DateFormatting.relativeString(from: $0) } ?? "None")
+                    valueRow("Deadline", "flag", editor.deadline.map { DateFormatting.relativeString(from: $0) } ?? "None")
                 }
                 if let parent { parentRow(parent) } else { listRow }
             }
@@ -72,65 +138,75 @@ struct TaskDetailScreen: View {
                 Button("Delete Task", role: .destructive) { confirmsDeletion = true }
                     .deleteConfirmation(of: [task], isPresented: $confirmsDeletion) {
                         save()
-                        selectedTaskID = nil
+                        leave()
                         await state.deleteTask(task, in: pane)
                     }
             }
         }
         .compactTop()
-        .navigationTitle("Task")
+        .navigationTitle("Details")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            if state.markdownNotesEnabled { ToolbarItem(placement: .principal) { notesModePicker } }
-            if let isBelow {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button(
-                        isBelow.wrappedValue ? "Move Beside List" : "Move Below List",
-                        systemImage: isBelow.wrappedValue ? "rectangle.split.2x1" : "rectangle.split.1x2"
-                    ) { withAnimation { isBelow.wrappedValue.toggle() } }
-                }
-            }
             ToolbarItem(placement: .confirmationAction) {
-                Button("Done") {
+                Button("Done", systemImage: "checkmark") {
                     save()
-                    selectedTaskID = nil
+                    close()
                 }
             }
         }
-        .safeAreaInset(edge: .bottom) { if state.errorMessage != nil { StatusFooter(state: state) } }
         .onChange(of: task) { _, task in editor.follow(task) }
         // A field can still take over a correction as it goes away.
         .onDisappear { if draft.isClosed { save() } }
         .holdsLayout(while: confirmsDeletion)
     }
 
-    private var notesModePicker: some View {
-        Picker("Notes", selection: Binding(
-            get: { draft.editsNotes },
-            set: { edits in
-                draft.editsNotes = edits
-                focusesNotes = edits
+    /// Formatted until they are tapped.
+    @ViewBuilder
+    private func notes(_ text: Binding<String>) -> some View {
+        if state.markdownNotesEnabled, !draft.editsNotes {
+            MarkdownNotesView(notes: editor.notes) { location in
+                editor.toggleCheckbox(at: location, in: state)
             }
-        )) {
-            Text("View").tag(false)
-            Text("Edit").tag(true)
+            .contentShape(.rect)
+            .onTapGesture { editNotes() }
+            .accessibilityAction(named: "Edit Notes") { editNotes() }
+            .id("notes")
+        } else {
+            NotesField(
+                text: text,
+                formatsMarkdown: state.markdownNotesEnabled,
+                takesFocus: $focusesNotes,
+                ended: { draft.editsNotes = !editor.hasNotes }
+            )
+            .id("notes")
         }
-        .pickerStyle(.segmented)
-        .fixedSize()
+    }
+
+    private func editNotes() {
+        draft.editsNotes = true
+        focusesNotes = true
     }
 
     private func save() {
         draft.save(in: state)
     }
 
-    private func valueRow(_ title: LocalizedStringKey, _ value: String) -> some View {
+    private func valueRow(_ title: LocalizedStringKey, _ symbol: String, _ value: String) -> some View {
         LabeledContent {
             HStack(spacing: 6) {
-                Text(value)
+                Text(value).lineLimit(1)
                 Image(systemName: "chevron.up.chevron.down").imageScale(.small).accessibilityHidden(true)
             }
         } label: {
+            rowLabel(title, symbol)
+        }
+    }
+
+    private func rowLabel(_ title: LocalizedStringKey, _ symbol: String) -> some View {
+        Label {
             Text(title).foregroundStyle(Color.primary)
+        } icon: {
+            Image(systemName: symbol).foregroundStyle(.tint)
         }
     }
 
@@ -139,11 +215,11 @@ struct TaskDetailScreen: View {
     }
 
     private func parentRow(_ parent: TaskItem) -> some View {
-        Button { selectedTaskID = parent.id } label: {
+        Button { open(parent) } label: {
             LabeledContent {
                 Text(parent.title).lineLimit(1)
             } label: {
-                Text("Subtask of").foregroundStyle(Color.primary)
+                rowLabel("Subtask of", "arrow.turn.down.right")
             }
         }
     }
@@ -154,14 +230,14 @@ struct TaskDetailScreen: View {
             .map { state.title(of: $0, namesAccount: state.hasMultipleAccounts) } ?? ""
         let destinations = state.moveDestinationLists(for: task, in: pane)
         if destinations.isEmpty {
-            LabeledContent("List", value: title)
+            LabeledContent { Text(title).lineLimit(1) } label: { rowLabel("List", "list.bullet") }
         } else {
             Menu {
                 ForEach(destinations) { list in
                     Button(list.title) { move(to: list) }
                 }
             } label: {
-                valueRow("List", title)
+                valueRow("List", "list.bullet", title)
             }
         }
     }
@@ -169,30 +245,37 @@ struct TaskDetailScreen: View {
     private func move(to list: TaskList) {
         // The move takes the task as it is, so what was typed goes first.
         save()
-        selectedTaskID = nil
+        close()
         Task { await state.moveTask(task, toList: list.id, from: pane) }
     }
 
     private var subtasksSection: some View {
-        Section("Subtasks") {
+        Section {
             ForEach(subtasksWithCompletedLast(state.subtasks(of: task.id, inList: listID))) { subtask in
-                HStack(alignment: .firstTextBaseline, spacing: 12) {
-                    TaskCheckbox(task: subtask, isSubtask: true) { Task { await state.toggleTask(subtask) } }
-                    Button { selectedTaskID = subtask.id } label: {
-                        TaskRowText(task: subtask, showsNotes: false, isPending: state.isPending(taskID: subtask.id))
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .contentShape(.rect)
+                HStack(alignment: .firstTextBaseline, spacing: TaskRowMetrics.spacing) {
+                    TaskCheckbox(task: subtask, isSubtask: true) {
+                        Task { await state.toggleTask(subtask, in: pane, listID: listID) }
+                    }
+                    Button { open(subtask) } label: {
+                        TaskRowText(
+                            task: subtask, showsNotes: false,
+                            isPending: state.isOffline && state.isPending(taskID: subtask.id)
+                        )
+                        .contentShape(.rect)
                     }
                     .buttonStyle(.plain)
                 }
             }
-            HStack(spacing: 12) {
-                Image(systemName: "plus").foregroundStyle(.tint).accessibilityHidden(true)
-                TextField("Add subtask", text: $draft.newSubtask)
+            HStack(spacing: TaskRowMetrics.spacing) {
+                Image(systemName: "plus").foregroundStyle(.tint).frame(width: 28, alignment: .leading)
+                    .accessibilityHidden(true)
+                TextField("Add Subtask", text: $draft.newSubtask, prompt: Text("Add Subtask").foregroundStyle(.tint))
                     .focused($isAddingSubtask)
-                    .submitLabel(.done)
+                    .submitLabel(.next)
                     .onSubmit(addSubtask)
             }
+        } header: {
+            Text("Subtasks").textCase(nil)
         }
     }
 

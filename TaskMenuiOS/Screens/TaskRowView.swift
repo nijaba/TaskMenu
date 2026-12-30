@@ -1,11 +1,11 @@
 import SwiftUI
 
-/// The Mac's task row (`TaskListRowLayout`), at the size of iOS text.
 enum TaskRowMetrics {
-    static let foldSlot: CGFloat = 18
+    /// Between the circle and the title.
+    static let spacing: CGFloat = 10
     /// Puts a subtask's circle under the start of its parent's title.
-    static let indent: CGFloat = 26
-    static let insets = EdgeInsets(top: 5, leading: 8, bottom: 5, trailing: 16)
+    static let indent: CGFloat = 38
+    static let insets = EdgeInsets(top: 9, leading: 16, bottom: 9, trailing: 16)
 }
 
 /// Ticks a task without opening it.
@@ -23,7 +23,7 @@ struct TaskCheckbox: View {
         Image(systemName: task.isCompleted ? "checkmark.circle.fill" : "circle")
             .font(.system(size: isSubtask ? subtaskSize : size))
             .foregroundStyle(task.isCompleted ? Color.accentColor : .secondary)
-            .frame(width: width)
+            .frame(width: width, alignment: .leading)
             // The row is lower than a finger: the space around counts too.
             .padding(.vertical, 8)
             .contentShape(.rect)
@@ -53,49 +53,37 @@ struct SelectionMark: View {
         Image(systemName: isSelected ? "checkmark.circle.fill" : "circle.dotted")
             .font(.system(size: isSubtask ? subtaskSize : size))
             .foregroundStyle(isSelected ? Color.accentColor : .secondary)
-            .frame(width: width)
+            .frame(width: width, alignment: .leading)
             .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 6 }
             .accessibilityHidden(true)
     }
 }
 
-/// The arrow that folds the subtasks of a task; an empty slot of the same
-/// width, with `isFolded` nil, before a task without any.
+/// The arrow at the end of a row that folds the subtasks of its task.
 struct FoldButton: View {
-    let isFolded: Bool?
+    let isFolded: Bool
     let title: String
     let toggle: () -> Void
 
     var body: some View {
-        if let isFolded {
-            FoldChevron(isFolded: isFolded)
-                .foregroundStyle(.secondary)
-                .padding(.vertical, 12)
-                .contentShape(.rect)
-                .onTapGesture(perform: toggle)
-                .padding(.vertical, -12)
-                .accessibilityElement()
-                .accessibilityLabel(isFolded ? "Expand subtasks of \(title)" : "Collapse subtasks of \(title)")
-                .accessibilityAddTraits(.isButton)
-                .accessibilityAction(.default, toggle)
-        } else {
-            Color.clear.frame(width: TaskRowMetrics.foldSlot, height: 1).accessibilityHidden(true)
-        }
+        Image(systemName: "chevron.down")
+            .font(.footnote.weight(.semibold))
+            .foregroundStyle(.tint)
+            .rotationEffect(.degrees(isFolded ? -90 : 0))
+            .frame(width: 28)
+            .padding(.vertical, 12)
+            .contentShape(.rect)
+            .onTapGesture(perform: toggle)
+            .padding(.vertical, -12)
+            .accessibilityElement()
+            .accessibilityLabel(isFolded ? "Expand subtasks of \(title)" : "Collapse subtasks of \(title)")
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction(.default, toggle)
     }
 }
 
-struct FoldChevron: View {
-    let isFolded: Bool
-
-    var body: some View {
-        Image(systemName: isFolded ? "chevron.right" : "chevron.down")
-            .font(.caption.weight(.semibold))
-            .frame(width: TaskRowMetrics.foldSlot)
-            .accessibilityHidden(true)
-    }
-}
-
-/// The title with the list and the date at its right, then the notes preview.
+/// The title over the whole width, the notes preview, then a line with the
+/// date and, in a view, the list.
 struct TaskRowText: View {
     let task: TaskItem
     let showsNotes: Bool
@@ -103,42 +91,60 @@ struct TaskRowText: View {
     /// Whether a tap on an address in the title opens it. Not inside a button,
     /// which takes every tap.
     var linksTitle = false
+    /// Off under the heading of its day.
+    var showsDate = true
     let isPending: Bool
-    /// In a saved view: the task's list, and its account when several mix.
+    /// In a view: the task's list.
     var listTag: String?
     @Environment(\.dynamicTypeSize) private var typeSize
-    @Environment(\.horizontalSizeClass) private var widthClass
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 1) {
-            // Very large text needs the whole width for the title.
-            let layout = typeSize.isAccessibilitySize
-                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 3))
-                : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 8))
-            layout {
-                (linksTitle ? Text(TaskLinks.linked(task.title)) : Text(task.title))
-                    .strikethrough(task.isCompleted)
-                    .foregroundStyle(task.isCompleted ? .secondary : .primary)
-                    .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                if listTag != nil || dates != nil || isPending {
-                    HStack(alignment: .firstTextBaseline, spacing: 8) { details }
-                        .font(.footnote)
-                        .layoutPriority(1)
-                }
-            }
-            if showsNotes, let notes = notesPreview {
-                Text(notes)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
-            }
+        VStack(alignment: .leading, spacing: 2) {
+            (linksTitle ? Text(TaskLinks.linked(task.title)) : Text(task.title))
+                .strikethrough(task.isCompleted)
+                .foregroundStyle(task.isCompleted ? .secondary : .primary)
+                .lineLimit(typeSize.isAccessibilitySize ? nil : 4)
+            TaskRowDetails(
+                task: task, showsNotes: showsNotes, formatsNotes: formatsNotes, showsDate: showsDate,
+                isPending: isPending, listTag: listTag
+            )
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
         .accessibilityValue(task.isCompleted ? "Completed" : "")
     }
+}
 
-    private var dates: TaskRowDateLabel? { TaskRowDateLabel(row: task) }
+/// The lines under the title.
+struct TaskRowDetails: View {
+    let task: TaskItem
+    let showsNotes: Bool
+    var formatsNotes = false
+    var showsDate = true
+    let isPending: Bool
+    var listTag: String?
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        if showsNotes, let notes = notesPreview {
+            Text(notes)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .lineLimit(2)
+        }
+        if listTag != nil || dates != nil || isPending {
+            let layout = typeSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
+                : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 10))
+            layout { details }.font(.footnote)
+        }
+    }
+
+    private var dates: TaskRowDateLabel? {
+        guard let label = TaskRowDateLabel(row: task) else { return nil }
+        // A deadline is news also under the heading of the day.
+        return showsDate || label.flagTone != nil ? label : nil
+    }
 
     private var notesPreview: AttributedString? {
         formatsNotes
@@ -148,17 +154,13 @@ struct TaskRowText: View {
 
     @ViewBuilder
     private var details: some View {
-        if let listTag {
-            WidthLimit(width: typeSize.isAccessibilitySize ? .infinity : widthClass == .regular ? 160 : 72) {
-                Text(listTag).foregroundStyle(.secondary).lineLimit(1)
-            }
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("List: \(listTag)")
-        }
         if let dates {
-            HStack(alignment: .firstTextBaseline, spacing: 3) {
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
                 if let flagTone = dates.flagTone {
                     Image(systemName: "flag.fill").imageScale(.small).foregroundStyle(flagTone.color)
+                }
+                if !dates.showsDeadline {
+                    Image(systemName: "calendar").imageScale(.small).foregroundStyle(dates.tone.color)
                 }
                 Text(dates.text).foregroundStyle(dates.tone.color)
             }
@@ -166,26 +168,19 @@ struct TaskRowText: View {
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(dates.spoken)
         }
-        if isPending {
-            Image(systemName: PendingEditPresentation.pendingMarkerSymbol)
-                .foregroundStyle(.tertiary)
-                .accessibilityLabel(PendingEditPresentation.pendingMarkerLabel)
+        if let listTag {
+            Text(listTag).foregroundStyle(.secondary).lineLimit(1)
+                .accessibilityLabel("List: \(listTag)")
         }
-    }
-}
-
-/// As wide as its content, up to `width`. A frame would always take it all.
-private struct WidthLimit: Layout {
-    let width: CGFloat
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        guard let content = subviews.first else { return .zero }
-        let ideal = content.sizeThatFits(.unspecified).width
-        return content.sizeThatFits(ProposedViewSize(width: min(ideal, width, proposal.width ?? .infinity), height: nil))
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
+        if isPending {
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                Image(systemName: "clock.arrow.circlepath").imageScale(.small)
+                Text("Not sent yet")
+            }
+            .foregroundStyle(Color.readableOrange)
+            .fixedSize()
+            .accessibilityElement(children: .combine)
+        }
     }
 }
 
@@ -219,19 +214,8 @@ private extension TaskRowDateLabel.Tone {
         switch self {
         case .normal: .secondary
         case .dueToday: .accentColor
-        // System orange is too pale for small text on a light background.
-        case .deadlineSoon: Color(uiColor: UIColor {
-            $0.userInterfaceStyle == .dark ? .systemOrange : UIColor(red: 0.72, green: 0.35, blue: 0, alpha: 1)
-        })
+        case .deadlineSoon: .readableOrange
         case .overdue: .red
         }
-    }
-}
-
-extension View {
-    /// A second line under the title in the bar, where iOS has one.
-    @ViewBuilder
-    func barSubtitle(_ subtitle: String?) -> some View {
-        if #available(iOS 26, *) { navigationSubtitle(subtitle ?? "") } else { self }
     }
 }
