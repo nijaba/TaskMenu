@@ -285,7 +285,7 @@ final class SettingsSyncAppTests: SeveralAccountsTestCase {
 
     func testTheSwitchNeedsASignIn() throws {
         let app = AppState(
-            authService: GoogleAuthService(keychain: InMemoryKeychainService(), legacyKeychain: nil),
+            authService: GoogleAuthService(keychain: InMemoryKeychainService(), legacyKeychain: InMemoryKeychainService()),
             api: cloud, userDefaults: userDefaults,
             dueDateNotificationService: TestDueDateNotificationService()
         )
@@ -313,7 +313,7 @@ final class SettingsSyncAppTests: SeveralAccountsTestCase {
         // First launched signed out: that launch is what counts.
         let empty = InMemoryKeychainService()
         _ = AppState(
-            authService: GoogleAuthService(keychain: empty, legacyKeychain: nil),
+            authService: GoogleAuthService(keychain: empty, legacyKeychain: InMemoryKeychainService()),
             api: cloud, userDefaults: userDefaults,
             dueDateNotificationService: TestDueDateNotificationService(),
             accountProvider: TestAccountProvider(keychain: empty, apis: [:])
