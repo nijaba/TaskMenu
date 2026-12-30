@@ -272,12 +272,6 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
                 )
             }
         }
-        // `--list <id>` switches to that seeded list (e.g. `seeded-due-dates`)
-        // once the first load lands, so screenshots need no clicking, and
-        // `--secondary-list <id>` does the same for the second pane. The
-        // bootstrap only runs while nothing is selected, so this cannot preset
-        // the selection up front. The wait is bounded so a `--signed-out`
-        // launch, which never loads, does not poll forever.
         // `--view <name>` opens on a view: today, scheduled, all or completed.
         if let flagIndex = arguments.firstIndex(of: "--view"),
            arguments.indices.contains(flagIndex + 1),
@@ -292,6 +286,12 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
                 await state.selectView(view.id)
             }
         }
+        // `--list <id>` switches to that seeded list (e.g. `seeded-due-dates`)
+        // once the first load lands, so screenshots need no clicking, and
+        // `--secondary-list <id>` does the same for the second pane. The
+        // bootstrap only runs while nothing is selected, so this cannot preset
+        // the selection up front. The wait is bounded so a `--signed-out`
+        // launch, which never loads, does not poll forever.
         let paneListFlags: [(flag: String, pane: TaskListPane)] = [
             ("--list", state.primaryPane),
             ("--secondary-list", state.secondaryPane)
