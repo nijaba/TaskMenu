@@ -157,6 +157,33 @@ final class TaskNotesPreviewTests: XCTestCase {
         }
     }
 
+    /// Measured notes are kept between renders, but not across these changes.
+    func testTurningMarkdownOffOrResizingTextMeasuresAgain() throws {
+        let state = makeState()
+        state.tasks = (1...30).map { count in
+            makeTask(
+                id: "\(count)",
+                notes: String(repeating: "**bold** _word_ ", count: count),
+                position: String(format: "%03d", count)
+            )
+        }
+        let content = makeHostedContentView(width: 580)
+        content.render(appState: state, showCompleted: false, expandedCompletedSubtaskParentIDs: [])
+        let outline = try XCTUnwrap(findOutlineView(in: content))
+        let changes: [(AppState) -> Void] = [{ $0.markdownNotesEnabled = false }, { $0.setTextSize(1.5) }]
+        for change in changes {
+            let before = rowHeights(outline)
+            change(state)
+            content.render(appState: state, showCompleted: false, expandedCompletedSubtaskParentIDs: [])
+            content.layoutSubtreeIfNeeded()
+
+            let fresh = makeHostedContentView(width: 580)
+            fresh.render(appState: state, showCompleted: false, expandedCompletedSubtaskParentIDs: [])
+            XCTAssertEqual(rowHeights(outline), rowHeights(try XCTUnwrap(findOutlineView(in: fresh))))
+            XCTAssertNotEqual(rowHeights(outline), before)
+        }
+    }
+
     func testAWideListShowsMoreThanTheOneLineLimit() throws {
         let state = makeState()
         state.tasks = [makeTask(id: "long", notes: String(repeating: "word ", count: 300), position: "1")]
@@ -204,6 +231,39 @@ final class TaskNotesPreviewTests: XCTestCase {
 
         XCTAssertEqual(outline.rows(in: outline.visibleRect).location, 15)
         XCTAssertEqual(outline.visibleRect.minY - outline.rect(ofRow: 15).minY, 5, accuracy: 1)
+    }
+
+    func testNarrowingAListScrolledToItsEndLeavesNoGap() throws {
+        // Three and two lines down to one, and three down to two.
+        for (wide, narrow) in [(580, 320), (580, 440), (440, 320)] as [(CGFloat, CGFloat)] {
+            // The short list is barely taller than the view when wide, so its
+            // first row is still the top one at the end.
+            for count in [40, 6, 5, 4] {
+                let state = makeState()
+                state.tasks = (0..<count).map {
+                    makeTask(id: "\($0)", notes: longNotes, position: String(format: "%03d", $0))
+                }
+                let content = makeHostedContentView(width: wide)
+                content.render(appState: state, showCompleted: false, expandedCompletedSubtaskParentIDs: [])
+                let outline = try XCTUnwrap(findOutlineView(in: content))
+                let clipView = try XCTUnwrap(outline.enclosingScrollView?.contentView)
+                outline.scrollRowToVisible(count - 1)
+
+                resize(content, width: narrow)
+
+                let end = max(0, outline.frame.maxY - clipView.bounds.height)
+                XCTAssertLessThanOrEqual(
+                    content.scrollOffset.y, end + 1,
+                    "\(count) tasks, \(wide) to \(narrow) pt: empty space under the last task"
+                )
+                XCTAssertEqual(
+                    outline.frame.maxY,
+                    max(clipView.bounds.height, outline.rect(ofRow: count - 1).maxY),
+                    accuracy: 20,
+                    "the list's height follows its rows"
+                )
+            }
+        }
     }
 
     // MARK: - Setting

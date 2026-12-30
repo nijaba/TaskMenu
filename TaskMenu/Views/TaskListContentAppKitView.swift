@@ -92,7 +92,8 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
     /// Whether notes show under task titles at all (the setting).
     private var showsNotesPreviews = true
     /// Notes ready to measure, by task ID, so dragging the popover's edge
-    /// doesn't format every note again at each step. Emptied by each reload.
+    /// or typing in the filter doesn't format every note again. Emptied when
+    /// the text size or the Markdown setting changes.
     private var notesPreviewMeasures: [String: NotesPreviewMeasure] = [:]
     /// The list and row widths the previews' lines were last fitted to.
     private var fittedPreviewWidths: [CGFloat] = []
@@ -164,8 +165,11 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
         }
         moveDestinationLists = appState.taskLists.filter { $0.id != pane.selectedListId }
         showsNotesPreviews = appState.notesPreviewEnabled
-        formatsMarkdownPreviews = appState.markdownNotesEnabled
         let newTextScale = CGFloat(appState.taskTextScale)
+        if newTextScale != textScale || appState.markdownNotesEnabled != formatsMarkdownPreviews {
+            notesPreviewMeasures = [:]
+        }
+        formatsMarkdownPreviews = appState.markdownNotesEnabled
         let changesTextSize = hasRenderedOnce && newTextScale != textScale
         textScale = newTextScale
 
@@ -205,7 +209,10 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
                 subtaskDraft = draft
             }
             collapsedTaskIDs = newCollapsedTaskIDs
-            notesPreviewMeasures = [:]
+            if !notesPreviewMeasures.isEmpty {
+                let taskIDs = Set(pane.tasks.map(\.id))
+                notesPreviewMeasures = notesPreviewMeasures.filter { taskIDs.contains($0.key) }
+            }
             rebuildNodes(appState: appState, pane: pane, showCompleted: showCompleted)
             outlineView.reloadData()
             restoreExpansionState()
@@ -960,16 +967,22 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
         guard !resizedRows.isEmpty else { return }
 
         // In a scrolled list, the row at the top stays there while the rows
-        // above it change height.
+        // above it change height. Near the end, shorter rows may no longer
+        // fill the view below it, so the list stops at its end instead.
         let visible = outlineView.visibleRect
-        let topRow = visible.minY > 0 ? outlineView.rows(in: visible).location : 0
+        let topRow = outlineView.rows(in: visible).location
         let topOffset = visible.minY - outlineView.rect(ofRow: topRow).minY
         NSAnimationContext.runAnimationGroup { context in
             context.duration = 0
             outlineView.noteHeightOfRows(withIndexesChanged: resizedRows)
         }
-        if topRow > 0 {
-            restoreScrollOffset(NSPoint(x: visible.minX, y: outlineView.rect(ofRow: topRow).minY + topOffset))
+        if visible.minY > 0 {
+            // Brings the list's own height up to date with its rows.
+            outlineView.tile()
+            let clipView = scrollView.contentView
+            var target = clipView.bounds
+            target.origin = NSPoint(x: visible.minX, y: outlineView.rect(ofRow: topRow).minY + topOffset)
+            restoreScrollOffset(clipView.constrainBoundsRect(target).origin)
         }
     }
 
