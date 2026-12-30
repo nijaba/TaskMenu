@@ -15,6 +15,7 @@
 
 ### Changed
 - **Shorter "…" menu** — it now has only Settings, Support TaskMenu and Quit. To leave your account, use Disconnect in Settings > Account. To leave the demo, use Exit Demo at the top of the list.
+- **The widget ticks at once** — clicking a circle in the desktop widget fills it right away, while the task is sent to Google. If that fails, it opens again.
 - Sign-ins are now stored per account, in preparation for several Google accounts. Nothing changes on screen, and you stay signed in.
 
 ### Fixed
