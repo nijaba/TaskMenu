@@ -224,6 +224,46 @@ final class TaskQuickAddDetailsTests: XCTestCase {
         XCTAssertEqual(task.dueDate(in: .current), DueDateChoice.tomorrow.date())
     }
 
+    /// The draft waits while the popover is closed, also overnight.
+    func testTheChosenDayKeepsUpWithTheCalendar() async throws {
+        let state = await WindowTestSupport.makeSignedInState(userDefaults: isolated.defaults)
+        let list = TaskListAppKitViewController(appState: state, pane: state.primaryPane, onOpenSettings: {}, onRequestClose: {})
+        list.loadViewIfNeeded()
+        await WindowTestSupport.settle()
+        let quickAdd = try XCTUnwrap(WindowTestSupport.descendants(of: TaskQuickAddView.self, in: list.view).first)
+        try type("Pay rent", in: quickAdd)
+        quickAdd.setDueDate(DueDateChoice.today.date())
+        let chip = try XCTUnwrap(WindowTestSupport.descendants(of: TaskQuickAddDateChip.self, in: quickAdd).first)
+        chip.title = "Tomorrow"
+
+        NotificationCenter.default.post(name: .NSCalendarDayChanged, object: nil)
+        for _ in 0..<100 where chip.title != "Today" {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+
+        XCTAssertEqual(chip.title, "Today")
+        withExtendedLifetime(list) {}
+    }
+
+    func testClosingThePopoverClosesTheCalendar() async throws {
+        let state = await WindowTestSupport.makeSignedInState(userDefaults: isolated.defaults)
+        let list = TaskListAppKitViewController(appState: state, pane: state.primaryPane, onOpenSettings: {}, onRequestClose: {})
+        let window = hosted(list.view)
+        await WindowTestSupport.settle()
+        let quickAdd = try XCTUnwrap(WindowTestSupport.descendants(of: TaskQuickAddView.self, in: list.view).first)
+        try type("Pay rent", in: quickAdd)
+        quickAdd.openCalendar()
+        XCTAssertNotNil(quickAdd.calendarOverlay)
+
+        list.viewDidDisappear()
+
+        XCTAssertNil(quickAdd.calendarOverlay)
+        let editor = try XCTUnwrap(titleField(in: quickAdd).currentEditor(), "reopening types in the field")
+        XCTAssertEqual(editor.string, "Pay rent")
+        XCTAssertEqual(editor.selectedRange, NSRange(location: 8, length: 0), "the next key replaces nothing")
+        withExtendedLifetime(window) {}
+    }
+
     // MARK: Counts in the list picker
 
     func testThePickerCountsOpenTasksAsItOpens() async throws {

@@ -11,6 +11,7 @@ final class TaskListAppKitViewController: NSViewController {
     private let onOpenSettings: () -> Void
     private let onRequestClose: () -> Void
     private let appStateObserver = TaskMenuAppStateObserver()
+    private var dayChangeObserver: (any NSObjectProtocol)?
 
     private var showCompleted = false
     private var expandedCompletedSubtaskParentIDs: Set<String> = []
@@ -270,6 +271,9 @@ final class TaskListAppKitViewController: NSViewController {
     deinit {
         MainActor.assumeIsolated {
             appStateObserver.invalidate()
+            if let dayChangeObserver {
+                NotificationCenter.default.removeObserver(dayChangeObserver)
+            }
         }
     }
 
@@ -290,6 +294,7 @@ final class TaskListAppKitViewController: NSViewController {
         buildListPage()
         renderListScreen()
         observeAppState()
+        observeDayChanges()
     }
 
     /// The editor beside the list keeps its share as the window resizes.
@@ -334,6 +339,7 @@ final class TaskListAppKitViewController: NSViewController {
     /// quick-add focus in `viewDidAppear` never competes with the field.
     override func viewDidDisappear() {
         super.viewDidDisappear()
+        quickAddView.dismissCalendar()
         closeNewListComposer()
         closeRenameField()
         closeDeleteQuestion()
@@ -1876,6 +1882,19 @@ final class TaskListAppKitViewController: NSViewController {
         resetPerListUIState()
         Task { [appState, pane] in
             await appState.selectList(listID, in: pane)
+        }
+    }
+
+    /// A date chosen for the next task can wait in the add field overnight.
+    private func observeDayChanges() {
+        dayChangeObserver = NotificationCenter.default.addObserver(
+            forName: .NSCalendarDayChanged,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.quickAddView.refreshDateTitle()
+            }
         }
     }
 

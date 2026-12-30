@@ -142,11 +142,14 @@ final class TaskQuickAddView: NSView, NSTextViewDelegate {
             guard let self else { return }
             // Already typing here: focusing again would select the title.
             guard self.field.currentEditor() == nil else { return }
-            self.window?.makeFirstResponder(self.field)
-            // The cursor after what is typed, so the next key does not
-            // replace it.
-            self.field.currentEditor()?.selectedRange = NSRange(location: (self.field.stringValue as NSString).length, length: 0)
+            self.focusFieldNow()
         }
+    }
+
+    private func focusFieldNow() {
+        window?.makeFirstResponder(field)
+        // The cursor after what is typed, so the next key does not replace it.
+        field.currentEditor()?.selectedRange = NSRange(location: (field.stringValue as NSString).length, length: 0)
     }
 
     // MARK: Date and notes
@@ -180,8 +183,13 @@ final class TaskQuickAddView: NSView, NSTextViewDelegate {
 
     func setDueDate(_ date: Date?) {
         dueDate = date
-        dateChip.title = date.map { DateFormatting.relativeString(from: $0) } ?? ""
+        refreshDateTitle()
         updateDetails()
+    }
+
+    /// Also called when the day changes: "Tomorrow" is then "Today".
+    func refreshDateTitle() {
+        dateChip.title = dueDate.map { DateFormatting.relativeString(from: $0) } ?? ""
     }
 
     private func popUpDateMenu(from anchor: NSView) {
@@ -198,13 +206,26 @@ final class TaskQuickAddView: NSView, NSTextViewDelegate {
         ) { [weak self] date in
             self?.setDueDate(Calendar.current.startOfDay(for: date))
         } onClose: { [weak self] in
-            self?.calendarOverlay = nil
-            self?.focusField()
+            guard let self, calendarOverlay != nil else { return }
+            calendarOverlay = nil
+            focusField()
         }
     }
 
     func closeCalendar() {
         calendarOverlay?.close()
+    }
+
+    /// For when the window or panel closes. The field takes the focus before the
+    /// calendar goes: after a calendar removed with the focus, reopening would
+    /// leave no field to type in.
+    func dismissCalendar() {
+        let overlay = calendarOverlay
+        calendarOverlay = nil
+        if overlay != nil {
+            focusFieldNow()
+        }
+        overlay?.close()
     }
 
     func toggleNotes() {
