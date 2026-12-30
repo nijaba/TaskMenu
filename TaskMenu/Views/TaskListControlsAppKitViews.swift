@@ -1,8 +1,13 @@
 import AppKit
 
 @MainActor
-final class TaskListHeaderView: NSView {
+final class TaskListHeaderView: NSView, NSMenuDelegate {
     var onSelectList: ((String) -> Void)?
+    /// How many open tasks a list has, for the picker; nil while that is not
+    /// known.
+    var openTaskCountOfList: ((String) -> Int?)?
+    /// The picker opened. Refreshes what `openTaskCountOfList` counts.
+    var onRefreshCounts: (() async -> Void)?
     var onOpenSettings: (() -> Void)?
     /// "Support TaskMenu…" was chosen from the "…" menu.
     var onOpenSupport: (() -> Void)?
@@ -396,6 +401,7 @@ final class TaskListHeaderView: NSView {
         representedListIDs = [:]
         let menu = NSMenu()
         menu.autoenablesItems = false
+        menu.delegate = self
 
         for list in taskLists {
             let item = NSMenuItem(title: list.title, action: nil, keyEquivalent: "")
@@ -435,6 +441,28 @@ final class TaskListHeaderView: NSView {
         listPopup.menu = menu
         if let selectedIndex = taskLists.firstIndex(where: { $0.id == selectedListID }) {
             listPopup.selectItem(at: selectedIndex)
+        }
+    }
+
+    /// Counted as the picker opens, so it isn't redrawn whenever tasks change.
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        updateCounts(in: menu)
+    }
+
+    func menuWillOpen(_ menu: NSMenu) {
+        Task { [weak self, weak menu] in
+            await self?.onRefreshCounts?()
+            guard let menu else { return }
+            self?.updateCounts(in: menu)
+        }
+    }
+
+    /// No number for an empty list, or one not fetched yet.
+    private func updateCounts(in menu: NSMenu) {
+        for item in menu.items {
+            guard let listID = item.representedObject as? String else { continue }
+            let count = openTaskCountOfList?(listID) ?? 0
+            item.badge = count > 0 ? NSMenuItemBadge(count: count) : nil
         }
     }
 
