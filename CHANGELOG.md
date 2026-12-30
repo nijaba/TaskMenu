@@ -15,6 +15,7 @@
 
 ### Changed
 - **Shorter "…" menu** — it now has only Settings, Support TaskMenu and Quit. To leave your account, use Disconnect in Settings > Account. To leave the demo, use Exit Demo at the top of the list.
+- **Completing a task shows the tick** — a clicked circle fills at once and the task keeps its place for half a second before it moves, instead of leaving the list right away. A second click in that time undoes it, subtasks included.
 - Sign-ins are now stored per account. You stay signed in.
 
 ### Fixed
