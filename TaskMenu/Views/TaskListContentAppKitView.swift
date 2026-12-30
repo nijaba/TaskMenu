@@ -183,8 +183,8 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
             return
         }
         lastHoldKey = holdKey
-        let released = stopSettling()
-        defer { reloadRows(notShowing: released) }
+        let releasedTaskIDs = stopSettling()
+        defer { releasedTaskIDs.forEach(reloadRow(forTaskID:)) }
 
         isRenderingRows = true
         defer { isRenderingRows = false }
@@ -306,29 +306,21 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
 
     private func finishSettling() {
         let held = heldRender
-        let settled = stopSettling()
+        let settledTaskIDs = stopSettling()
         held?()
-        reloadRows(notShowing: settled)
+        // A refused or undone change leaves the tasks as they were, so no
+        // render reloads those rows.
+        settledTaskIDs.forEach(reloadRow(forTaskID:))
     }
 
-    /// Reloads the rows whose circle turned out wrong: a refused change leaves
-    /// the task as it was, so no render does. The others are left alone, since
-    /// reloading a row that has just started to move blanks it for a frame.
-    private func reloadRows(notShowing shown: [String: Bool]) {
-        for (taskID, completed) in shown {
-            guard let task = nodeByTaskID[taskID]?.task, task.isCompleted != completed else { continue }
-            reloadRow(forTaskID: taskID)
-        }
-    }
-
-    /// Ends the hold and returns the circles it showed.
-    private func stopSettling() -> [String: Bool] {
+    /// Ends the hold and returns the tasks whose circles follow the model again.
+    private func stopSettling() -> [String] {
         settleWork?.cancel()
         settleWork = nil
         heldRender = nil
         childrenTickedWithParent = [:]
         defer { shownCompletion = [:] }
-        return shownCompletion
+        return Array(shownCompletion.keys)
     }
 
     /// `entry` with the circle it shows for now.
