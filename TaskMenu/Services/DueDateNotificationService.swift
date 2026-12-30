@@ -2,6 +2,9 @@ import Foundation
 @preconcurrency import UserNotifications
 
 protocol DueDateNotificationServicing: Sendable {
+    /// False once the user has refused TaskMenu's notifications in macOS.
+    /// True before macOS has asked.
+    func canShowNotifications() async -> Bool
     func syncNotifications(for tasks: [TaskItem], in list: TaskList) async
     func removeNotifications(forTaskIDs taskIDs: [String], inListID listID: String) async
     /// Removes every pending and delivered reminder of list `listID`,
@@ -84,6 +87,10 @@ struct DueDateNotificationService: DueDateNotificationServicing, Sendable {
         ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil
             ? UserNotificationCenterClient()
             : InertUserNotificationCenterClient()
+    }
+
+    func canShowNotifications() async -> Bool {
+        await center.authorizationStatus() != .denied
     }
 
     func syncNotifications(for tasks: [TaskItem], in list: TaskList) async {

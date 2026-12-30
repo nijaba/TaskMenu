@@ -13,6 +13,7 @@
 - **Text size** — make the text of your task lists and the task editor bigger or smaller, from 80% to 150%, with ⌘+, ⌘− and ⌘0 or in Settings > Tasks. It is remembered, and the widget keeps its own size.
 
 ### Changed
+- **Reminders for every list** — tasks scheduled in any of your lists now give a reminder, not only those in the lists on screen. With the menu bar count off, TaskMenu checks the other lists when it starts and then every hour, and not at all when its notifications are off.
 - Sign-ins are now stored per account, in preparation for several Google accounts. Nothing changes on screen, and you stay signed in.
 
 ### Fixed

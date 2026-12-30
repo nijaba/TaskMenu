@@ -638,6 +638,7 @@ private final class InMemoryKeychainService: KeychainServiceProtocol, @unchecked
 }
 
 private struct NoOpDueDateNotificationService: DueDateNotificationServicing {
+    func canShowNotifications() async -> Bool { false }
     func syncNotifications(for tasks: [TaskItem], in list: TaskList) async {}
     func removeNotifications(forTaskIDs taskIDs: [String], inListID listID: String) async {}
     func removeNotifications(forListID listID: String) async {}

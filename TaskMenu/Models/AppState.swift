@@ -622,9 +622,16 @@ final class AppState {
             userDefaults.set(menuBarCounterMode.rawValue, forKey: Constants.UserDefaults.menuBarCounterModeKey)
             guard menuBarCounterMode != oldValue else { return }
             if menuBarCounterMode == .off {
-                stopMenuBarCountRefresh()
+                // Reminders may still need the lists, less often.
+                if loadsEveryList {
+                    restartMenuBarCountRefreshLoop()
+                } else {
+                    stopMenuBarCountRefresh()
+                }
             } else if oldValue == .off {
-                // Other lists have not been fetched while the counter was off.
+                // Other lists have not been fetched while the counter was
+                // off, or less often.
+                restartMenuBarCountRefreshLoop()
                 scheduleMenuBarCountRefresh()
             }
             // .openTasks <-> .dueToday needs no fetch; the count is recomputed from cache.
@@ -667,6 +674,13 @@ final class AppState {
                 dueDateNotificationsEnabled,
                 forKey: Constants.UserDefaults.dueDateNotificationsEnabledKey
             )
+            if dueDateNotificationsEnabled != oldValue {
+                if dueDateNotificationsEnabled {
+                    scheduleMenuBarCountRefresh()
+                } else if !loadsEveryList {
+                    stopMenuBarCountRefresh()
+                }
+            }
             // Enqueue synchronously so rapid flips run in flip order; each
             // operation re-reads the preference when it executes, so the
             // final notification state always matches the last flip.
@@ -680,6 +694,14 @@ final class AppState {
             }
         }
     }
+
+    /// Whether the lists no pane shows are fetched in the background too: for
+    /// the menu-bar count, for reminders, or for both. Demo tasks never give
+    /// reminders.
+    private var loadsEveryList: Bool {
+        menuBarCounterMode != .off || (dueDateNotificationsEnabled && !isDemoMode)
+    }
+
     let currentAppVersion: String
     /// Short git commit the running build was stamped with, or nil for builds
     /// made outside a git checkout.
@@ -877,7 +899,12 @@ final class AppState {
     private var notificationWorkTask: Task<Void, Never>?
     /// Pacing of the background count refresh loop; tests inject a short value.
     private let menuBarCountRefreshInterval: Duration
-    /// The 5-minute loop; nil while the counter is off or the app is signed out.
+    /// The loop's pace while only reminders need the lists. Longer, because
+    /// reminders are on by default and Google's daily request limit is shared
+    /// by everyone who uses the app.
+    private let reminderRefreshInterval: Duration
+    /// The loop; nil while neither the counter nor reminders need every list,
+    /// or the app is signed out.
     private var menuBarCountRefreshLoop: Task<Void, Never>?
     /// The sweep currently fetching lists, so ticks and re-triggers never overlap.
     private var menuBarCountRefreshTask: Task<Void, Never>?
@@ -898,6 +925,7 @@ final class AppState {
         widgetPendingCompletions: any TaskWidgetPendingCompletionStoring = NoOpTaskWidgetPendingCompletionStore(),
         networkMonitor: (any NetworkPathMonitoring)? = nil,
         menuBarCountRefreshInterval: Duration = .seconds(5 * 60),
+        reminderRefreshInterval: Duration = .seconds(60 * 60),
         currentAppVersion: String = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.0",
         currentBuildCommit: String? = Bundle.main.infoDictionary?["GITCommitHash"] as? String
     ) {
@@ -916,6 +944,7 @@ final class AppState {
         self.networkMonitor = networkMonitor
         self.supportCard = SupportCard(userDefaults: userDefaults)
         self.menuBarCountRefreshInterval = menuBarCountRefreshInterval
+        self.reminderRefreshInterval = reminderRefreshInterval
         self.currentAppVersion = currentAppVersion
         let trimmedBuildCommit = currentBuildCommit?.trimmingCharacters(in: .whitespacesAndNewlines)
         self.currentBuildCommit = (trimmedBuildCommit?.isEmpty ?? true) ? nil : trimmedBuildCommit
@@ -1249,7 +1278,9 @@ final class AppState {
             // so stale lists cannot repopulate signed-out state.
             guard isSignedIn else { return }
             // A list created meanwhile is not on Google yet: keep it.
+            let previousListIDs = taskLists.map(\.id)
             taskLists = lists + taskLists.filter { isPending(listID: $0.id) }
+            removeReminders(ofListsGoneFrom: previousListIDs)
             // The lists are fresh; each restored list's tasks stay the saved
             // copy (`savedOnlyListIDs`) until they are fetched too.
             savedTasksDate = nil
@@ -1596,11 +1627,12 @@ final class AppState {
     // MARK: - Menu-bar counter refresh
 
     /// Kicks off the account-wide fetch that keeps `menuBarPendingCount` covering
-    /// every list, and makes sure the periodic loop is running. No-op when the
-    /// counter is Off or the app is signed out; a sweep already in flight is not
-    /// duplicated. Never awaited by the callers on the visible load path.
+    /// every list and reminds about all of them, and makes sure the periodic
+    /// loop is running. No-op when neither needs the lists (`loadsEveryList`)
+    /// or the app is signed out; a sweep already in flight is not duplicated.
+    /// Never awaited by the callers on the visible load path.
     private func scheduleMenuBarCountRefresh(includingSelectedList: Bool = false) {
-        guard menuBarCounterMode != .off, isSignedIn else { return }
+        guard loadsEveryList, isSignedIn else { return }
         startMenuBarCountRefreshLoopIfNeeded()
         guard menuBarCountRefreshTask == nil else { return }
         menuBarCountSweepID += 1
@@ -1622,7 +1654,7 @@ final class AppState {
 
     private func startMenuBarCountRefreshLoopIfNeeded() {
         guard menuBarCountRefreshLoop == nil else { return }
-        let interval = menuBarCountRefreshInterval
+        let interval = menuBarCounterMode == .off ? reminderRefreshInterval : menuBarCountRefreshInterval
         menuBarCountRefreshLoop = Task { [weak self] in
             while !Task.isCancelled {
                 do {
@@ -1630,12 +1662,21 @@ final class AppState {
                 } catch {
                     return
                 }
-                guard let self, self.isSignedIn, self.menuBarCounterMode != .off else { return }
+                guard let self, self.isSignedIn, self.loadsEveryList else { return }
                 // Ticks refresh the selected list too, so a popover left closed
                 // for hours does not pin a stale contribution.
                 self.scheduleMenuBarCountRefresh(includingSelectedList: true)
             }
         }
+    }
+
+    /// Picks up the pace that fits the counter, which was just switched on or
+    /// off. A sweep in flight goes on.
+    private func restartMenuBarCountRefreshLoop() {
+        menuBarCountRefreshLoop?.cancel()
+        menuBarCountRefreshLoop = nil
+        guard isSignedIn else { return }
+        startMenuBarCountRefreshLoopIfNeeded()
     }
 
     private func stopMenuBarCountRefresh() {
@@ -1645,8 +1686,8 @@ final class AppState {
         menuBarCountRefreshTask = nil
     }
 
-    /// Fetches each known list into `taskCacheByListID` for counting. Off the
-    /// visible load path on purpose: never toggles `isLoading`, never sets
+    /// Fetches each known list into `taskCacheByListID` for counting, and
+    /// brings its reminders up to date. Off the visible load path on purpose: never toggles `isLoading`, never sets
     /// `errorMessage` (failures are skipped), never bumps a pane's
     /// `taskLoadRequestID`, and never calls `handleError` (a background 401
     /// must not sign the user out; the next foreground refresh surfaces it).
@@ -1659,9 +1700,15 @@ final class AppState {
     /// the cache entry are replaced. Fetches are sequential on purpose (small
     /// N, no request burst).
     private func refreshMenuBarCounts(includingSelectedList: Bool) async {
+        // With only reminders to serve, ask Google nothing while macOS would
+        // not show them. The counter may be switched on during the check.
+        if menuBarCounterMode == .off {
+            let canRemind = await dueDateNotificationService.canShowNotifications()
+            guard canRemind || menuBarCounterMode != .off else { return }
+        }
         let listIDs = taskLists.map(\.id)
         for listID in listIDs {
-            guard isSignedIn, menuBarCounterMode != .off, !Task.isCancelled else { return }
+            guard isSignedIn, loadsEveryList, !Task.isCancelled else { return }
             // Fetched lists would overwrite queued edits shown in the caches.
             // Checked before each fetch: an edit may be queued during one.
             guard pendingEdits.isEmpty else { return }
@@ -1675,8 +1722,15 @@ final class AppState {
             // Captured before the request for the same stale-write reason as
             // `loadTasks(for:into:)`.
             let requestStartedAt = Date()
-            guard let fetched = try? await api.listTasks(listId: listID) else { continue }
-            guard isSignedIn, menuBarCounterMode != .off,
+            let fetched: [TaskItem]
+            do {
+                fetched = try await api.listTasks(listId: listID)
+            } catch {
+                // Deleted on another device: its reminders would still come.
+                if isSignedIn, isMissingListError(error) { removeReminders(ofListIDs: [listID]) }
+                continue
+            }
+            guard isSignedIn, loadsEveryList,
                   taskStateGeneration == generation,
                   taskLists.contains(where: { $0.id == listID })
             else { continue }
@@ -1698,6 +1752,11 @@ final class AppState {
                 continue
             }
             cacheFetchedTasks(fetched, for: listID, requestStartedAt: requestStartedAt)
+            // Not awaited: the first sync can wait for the answer to macOS's
+            // permission question, and the count should not.
+            enqueueNotificationWork { [weak self] in
+                await self?.performDueDateNotificationSync(forListID: listID)
+            }
         }
     }
 
@@ -2861,6 +2920,22 @@ final class AppState {
                   let list = taskLists.first(where: { $0.id == targetListID })
             else { continue }
             await dueDateNotificationService.syncNotifications(for: tasks(in: targetListID), in: list)
+        }
+    }
+
+    /// Lists deleted on another device are never synced again, so their
+    /// reminders would still come.
+    private func removeReminders(ofListsGoneFrom previousListIDs: [String]) {
+        removeReminders(ofListIDs: Set(previousListIDs).subtracting(taskLists.map(\.id)))
+    }
+
+    private func removeReminders(ofListIDs listIDs: Set<String>) {
+        guard !isDemoMode, !listIDs.isEmpty else { return }
+        let dueDateNotificationService = dueDateNotificationService
+        enqueueNotificationWork {
+            for listID in listIDs {
+                await dueDateNotificationService.removeNotifications(forListID: listID)
+            }
         }
     }
 
