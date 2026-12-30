@@ -46,6 +46,8 @@ final class TaskListAppKitViewController: NSViewController {
     var listPickerMenu: NSMenu? { headerView.listPickerMenu }
     private let searchBarView = TaskSearchBarView()
     private let quickAddView = TaskQuickAddView()
+    private let quickAddSeparator = TaskMenuAppKit.separator()
+    var isQuickAddHidden: Bool { quickAddView.isHidden }
     private let contentView = TaskListContentView()
 
     /// Internal (read-only) so tests can drive the editor push and pop.
@@ -159,6 +161,11 @@ final class TaskListAppKitViewController: NSViewController {
         headerView.onSelectList = { [weak self] listID in
             self?.selectList(listID)
         }
+        headerView.onSelectView = { [weak self] view in
+            self?.selectView(view)
+        }
+        headerView.openTaskCount = { [appState] view in appState.openTaskCount(of: view.view) }
+        headerView.onRefreshCounts = { [appState] in await appState.refreshViewCounts() }
         headerView.onOpenSettings = onOpenSettings
         headerView.onOpenSupport = onOpenSupport
         headerView.onRefresh = { [appState, pane] in
@@ -257,7 +264,7 @@ final class TaskListAppKitViewController: NSViewController {
         listPageView.addArrangedSubview(searchBarView)
         listPageView.addArrangedSubview(TaskMenuAppKit.separator())
         listPageView.addArrangedSubview(contentView)
-        listPageView.addArrangedSubview(TaskMenuAppKit.separator())
+        listPageView.addArrangedSubview(quickAddSeparator)
         listPageView.addArrangedSubview(quickAddView)
 
         containerView.addSubview(listPageView)
@@ -277,7 +284,7 @@ final class TaskListAppKitViewController: NSViewController {
     /// ⌘N (File > New Task). Reached from the main menu through the responder
     /// chain, so it works from any field on the list page.
     @objc func focusQuickAdd(_ sender: Any?) {
-        guard isShowingListPage else { return }
+        guard isShowingListPage, !quickAddView.isHidden else { return }
         quickAddView.focusField()
     }
 
@@ -714,8 +721,9 @@ final class TaskListAppKitViewController: NSViewController {
         closeNewListComposer()
         resetPerListUIState()
         quickAddView.focusField()
+        let accountID = headerView.newListAccountID
         Task { [appState, pane] in
-            await appState.createTaskList(title: title, in: pane)
+            await appState.createTaskList(title: title, in: pane, accountID: accountID)
         }
     }
 
@@ -855,7 +863,8 @@ final class TaskListAppKitViewController: NSViewController {
     private func renderListScreen() {
         presentTaskDetailForCaptureIfNeeded()
         renderSupportCard()
-        let listTitle = appState.selectedList(in: pane)?.title ?? "Tasks"
+        let listTitle = appState.paneTitle(pane)
+        let view = appState.fixedView(in: pane)
         // A list deleted or switched away from elsewhere (the other pane, a
         // refresh) takes its pending rename or question with it.
         if let deleteQuestion, deleteQuestion.listID != pane.selectedListId {
@@ -866,6 +875,7 @@ final class TaskListAppKitViewController: NSViewController {
         }
         let selectedListID = pane.selectedListId
         headerView.isSideBySideEnabled = appState.sideBySideListsEnabled
+        headerView.hasSeveralAccounts = appState.hasSeveralAccounts
         #if DEBUG
         headerView.isForcingOffline = appState.forcesOffline
         #endif
@@ -873,6 +883,7 @@ final class TaskListAppKitViewController: NSViewController {
             listTitle: listTitle,
             taskLists: appState.taskLists,
             selectedListID: pane.selectedListId,
+            selectedView: view,
             sortOrder: pane.sortOrder,
             isSortReversed: pane.isSortReversed,
             isLoading: pane.isLoading,
@@ -880,10 +891,14 @@ final class TaskListAppKitViewController: NSViewController {
             isRenamingList: renamingListID != nil,
             canRenameList: selectedListID.map(appState.canManageTaskList) ?? false,
             canDeleteList: selectedListID.map(appState.canDeleteTaskList) ?? false,
-            isDefaultList: selectedListID != nil && selectedListID == appState.defaultTaskListID,
-            pendingListIDs: Set(appState.taskLists.map(\.id).filter { appState.isPending(listID: $0) })
+            isDefaultList: selectedListID.map(appState.isDefaultTaskList) ?? false,
+            pendingListIDs: Set(appState.taskLists.map(\.id).filter { appState.isPending(listID: $0) }),
+            accounts: appState.accounts
         )
-        quickAddView.render(listTitle: listTitle)
+        quickAddView.render(listTitle: appState.addTargetList(in: pane)?.title ?? listTitle)
+        // Nothing can be added to Completed.
+        quickAddView.isHidden = view == .completed
+        quickAddSeparator.isHidden = view == .completed
         searchBarView.render(
             searchText: pane.searchText,
             isSearching: pane.isSearching,
@@ -920,6 +935,17 @@ final class TaskListAppKitViewController: NSViewController {
         }
     }
 
+    private func selectView(_ view: FixedView) {
+        guard view.id != pane.selectedViewID else { return }
+        closeNewListComposer()
+        closeRenameField()
+        closeDeleteQuestion()
+        resetPerListUIState()
+        Task { [appState, pane] in
+            await appState.selectView(view.id, in: pane)
+        }
+    }
+
     /// Tracks the pane's own state, never the primary-pane forwarders on
     /// `AppState`, so the secondary pane re-renders on its own changes.
     private func observeAppState() {
@@ -928,7 +954,10 @@ final class TaskListAppKitViewController: NSViewController {
             _ = appState.savedTasksDate
             _ = appState.savedOnlyListIDs
             _ = appState.taskLists
+            _ = appState.accounts
             _ = pane.selectedListId
+            _ = pane.selectedViewID
+            _ = pane.viewListIDByTaskID
             _ = pane.tasks
             _ = pane.collapsedTaskIDs
             _ = pane.searchText
@@ -962,6 +991,7 @@ extension TaskListAppKitViewController: NSMenuItemValidation {
         switch menuItem.action {
         case #selector(focusQuickAdd(_:)), #selector(focusFilterField(_:)):
             return isShowingListPage
+                && (menuItem.action != #selector(focusQuickAdd(_:)) || !quickAddView.isHidden)
         default:
             return true
         }
