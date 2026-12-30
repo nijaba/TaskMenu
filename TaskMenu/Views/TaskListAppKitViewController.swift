@@ -342,6 +342,41 @@ final class TaskListAppKitViewController: NSViewController {
         view.window?.makeFirstResponder(detail.view)
     }
 
+    /// The editor on top, if one is open.
+    var openEditor: TaskDetailAppKitViewController? { subtaskDetailController ?? detailController }
+
+    func shows(_ taskID: String, inList listID: String) -> Bool {
+        pane.selectedListId == listID && pane.tasks.contains { $0.id == taskID }
+    }
+
+    func refresh() async { await appState.refreshTasks(in: pane) }
+
+    /// Opens a loaded task from outside the list, as a click on its row does.
+    func openTask(withID taskID: String) {
+        guard let task = pane.tasks.first(where: { $0.id == taskID }) else { return }
+        presentTaskDetail(for: task)
+    }
+
+    /// Before another task opens here from a clicked reminder: saves and
+    /// closes the open editor. False when it could not.
+    func leaveOpenEditor() async -> Bool {
+        for _ in 0..<40 where isTransitioningDetail {
+            try? await Task.sleep(for: .milliseconds(25))
+        }
+        guard let detail = detailController else { return true }
+        guard !isTransitioningDetail else { return false }
+        subtaskDetailController?.saveIfEdited()
+        detail.saveIfEdited()
+        listPageView.isHidden = false
+        listLeadingConstraint?.constant = 0
+        let hadFocus = detailPageView.map { Self.firstResponder(in: $0) } ?? false
+        removeDetail(detail)
+        if hadFocus {
+            restoreListFocus()
+        }
+        return true
+    }
+
     /// Pops the edit screen and slides the list page back into place. A
     /// save can land within a slide (demo mode, a fast response), so a pop
     /// asked for meanwhile waits for the slide instead of being dropped,
@@ -911,13 +946,24 @@ final class TaskListAppKitViewController: NSViewController {
 
     private func selectList(_ listID: String) {
         guard listID != pane.selectedListId else { return }
+        prepareToShowAnotherList()
+        Task { [appState, pane] in
+            await appState.selectList(listID, in: pane)
+        }
+    }
+
+    /// Shows another list, as the picker does, with its last loaded tasks.
+    func showList(_ listID: String) {
+        guard listID != pane.selectedListId else { return }
+        prepareToShowAnotherList()
+        appState.selectListWithoutRefresh(listID, in: pane)
+    }
+
+    private func prepareToShowAnotherList() {
         closeNewListComposer()
         closeRenameField()
         closeDeleteQuestion()
         resetPerListUIState()
-        Task { [appState, pane] in
-            await appState.selectList(listID, in: pane)
-        }
     }
 
     /// Tracks the pane's own state, never the primary-pane forwarders on

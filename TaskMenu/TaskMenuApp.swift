@@ -1,6 +1,7 @@
 import AppKit
 import CoreServices
 import ServiceManagement
+import UserNotifications
 
 enum TaskMenuUIMode: Equatable {
     case menuBar
@@ -121,12 +122,15 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
             return Self.makeTestingWindowAppState()
         }
 
-        return AppState(
+        let state = AppState(
             taskCacheStore: FileTaskCacheStore(),
             pendingEditStore: FilePendingEditStore(),
             widgetPendingCompletions: TaskWidgetPendingCompletionStore(),
             networkMonitor: SystemNetworkPathMonitor()
         )
+        // A due task reminds from any list, not only the ones opened.
+        state.remindsAboutEveryList = true
+        return state
     }()
 
     /// Builds a fully in-memory `AppState` for `--testing-window` launches:
@@ -401,6 +405,23 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
         routeDeepLink(url)
     }
 
+    /// Clicked due-date reminders. The notification center holds it weakly.
+    private lazy var reminderClickDelegate = ReminderClickDelegate { [weak self] identifier in
+        self?.openReminder(identifier)
+    }
+
+    private func openReminder(_ identifier: String) {
+        guard let statusBarController else { return }
+        Task { @MainActor [appState] in
+            await ReminderClickRouter.route(
+                identifier: identifier,
+                activate: { NSApp.activate(ignoringOtherApps: true) },
+                appState: appState,
+                presenter: statusBarController
+            )
+        }
+    }
+
     private func routeDeepLink(_ url: URL) {
         guard let statusBarController else { return }
         let appState = appState
@@ -477,6 +498,8 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
             _ = tipJar
             #endif
             statusBarController = StatusBarController(appState: appState)
+            // Before launching ends, or a click that launched the app is lost.
+            UNUserNotificationCenter.current().delegate = reminderClickDelegate
             #if DIRECT_DOWNLOAD_BUILD
             // Creating the service starts Sparkle's daily check.
             _ = SoftwareUpdateService.shared
