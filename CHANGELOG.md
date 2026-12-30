@@ -21,6 +21,7 @@
 - The widget has the display name the Mac App Store requires. The App Store build of 1.9.0 already includes this.
 - Signing out while TaskMenu is renewing its access to Google no longer leaves a token in the Keychain. The same goes for the widget.
 - Switching between one and two lists side by side keeps what you typed in the add-task fields, and any task you have open.
+- Dates, deadline flags and links are readable on a selected task: they take the selected text's color instead of staying red, orange or blue on blue.
 
 ## v1.9.0 (2026-12-28)
 
