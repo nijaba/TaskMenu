@@ -660,6 +660,16 @@ final class TaskListAppKitViewController: NSViewController {
                 await appState.toggleTask(task, in: pane)
             }
         }
+        contentView.onToggleSelected = { [weak self] task in
+            guard let self else { return }
+            self.contentView.selectNeighbor(afterLeaving: task)
+            Task { [appState, pane] in
+                await appState.toggleTask(task, in: pane)
+            }
+        }
+        contentView.onDeleteSelected = { [weak self] task in
+            self?.askToDelete(task)
+        }
         contentView.onDeleteTask = { [appState, pane] task in
             Task {
                 await appState.deleteTask(task, in: pane)
@@ -721,6 +731,25 @@ final class TaskListAppKitViewController: NSViewController {
                     expandedCompletedSubtaskParentIDs.insert(parentID)
                 }
                 renderListContent()
+            }
+        }
+    }
+
+    /// The Delete key: asks as the editor's trash button does, since a key is
+    /// easily pressed by mistake.
+    private func askToDelete(_ task: TaskItem) {
+        let listID = pane.selectedListId
+        let alert = TaskDetailEditing.deleteAlert(
+            title: task.title.trimmingCharacters(in: .whitespacesAndNewlines),
+            subtaskCount: appState.subtasks(of: task.id, in: pane).count
+        )
+        appState.alerts.present(alert) { [weak self] button in
+            // A refresh can move the pane to another list meanwhile, where
+            // this task isn't.
+            guard let self, button.role == .destructive, pane.selectedListId == listID else { return }
+            contentView.selectNeighbor(afterLeaving: task)
+            Task { [appState, pane] in
+                await appState.deleteTask(task, in: pane)
             }
         }
     }
@@ -948,6 +977,7 @@ final class TaskListAppKitViewController: NSViewController {
            !pane.tasks.contains(where: { $0.id == parentID && $0.parent == nil && !$0.isCompleted }) {
             closeAddSubtaskField()
         }
+        let rowsHadFocus = contentView.rowsFocusView.map { Self.firstResponder(in: $0) } ?? false
         contentView.render(
             appState: appState,
             pane: pane,
@@ -955,6 +985,10 @@ final class TaskListAppKitViewController: NSViewController {
             expandedCompletedSubtaskParentIDs: expandedCompletedSubtaskParentIDs,
             addingSubtaskParentID: addingSubtaskParentID
         )
+        // The last task went from the keyboard: the hidden rows can't keep it.
+        if rowsHadFocus, contentView.rowsFocusView == nil {
+            quickAddView.focusField()
+        }
     }
 
     private func selectList(_ listID: String) {
