@@ -44,6 +44,15 @@ struct TaskListWidgetView: View {
         #endif
     }
 
+    /// None in the medium size on iOS, where it would cost the third task.
+    private var verticalPadding: CGFloat {
+        #if os(iOS)
+        entry.family == .systemMedium ? 0 : 2
+        #else
+        2
+        #endif
+    }
+
     private var homeScreen: some View {
         HStack(alignment: .top, spacing: TaskListPane.columnSpacing) {
             TaskListPane(content: entry.content, family: entry.family, isPaired: entry.secondContent != nil)
@@ -51,7 +60,7 @@ struct TaskListWidgetView: View {
                 TaskListPane(content: second, family: entry.family, isPaired: true)
             }
         }
-        .padding(.vertical, 2)
+        .padding(.vertical, verticalPadding)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .widgetURL(widgetURL)
         .containerBackground(for: .widget) {
@@ -90,8 +99,13 @@ private struct TaskListPane: View {
         #if os(macOS)
         4
         #else
-        // Medium: three tasks with their lists just fit.
-        family == .systemSmall || family == .systemMedium ? 4 : 8
+        switch family {
+        case .systemSmall: 4
+        // Three tasks with their lists just fit on an iPhone 18 Pro, with
+        // `verticalPadding`.
+        case .systemMedium: 2
+        default: 8
+        }
         #endif
     }
 

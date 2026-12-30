@@ -237,6 +237,26 @@ final class IOSInlineEditTests: XCTestCase {
         XCTAssertEqual(closes, 1, "Return in the empty field closes it")
     }
 
+    /// In a long list the new row is hidden until it is scrolled to.
+    func testAHiddenRowTakesTheKeyboardOnceItShows() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 300, height: 100)
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        let row = UIView(frame: window.bounds)
+        row.isHidden = true
+        window.addSubview(row)
+        let view = RowTitleFieldView(text: "")
+        view.frame = CGRect(x: 0, y: 0, width: 300, height: 30)
+        row.addSubview(view)
+        XCTAssertFalse(view.field.isFirstResponder)
+
+        row.isHidden = false
+        for _ in 0..<40 where !view.field.isFirstResponder { try await Task.sleep(for: .milliseconds(25)) }
+        XCTAssertTrue(view.field.isFirstResponder)
+    }
+
     func testPastedLinesBecomeOne() {
         let view = RowTitleFieldView(text: "")
         view.field.text = "Milk\nBread\n"

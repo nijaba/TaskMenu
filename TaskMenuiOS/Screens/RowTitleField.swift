@@ -91,9 +91,20 @@ final class RowTitleFieldView: UIView, UITextViewDelegate {
     /// end.
     override func didMoveToWindow() {
         super.didMoveToWindow()
+        takeKeyboard(triesLeft: 20)
+    }
+
+    /// Far down a list the row is made before it is scrolled to, and hidden
+    /// until then: the keyboard is refused, so this asks again for a second.
+    private func takeKeyboard(triesLeft: Int) {
         guard window != nil else { return }
-        field.becomeFirstResponder()
-        moveCursorToEnd()
+        if field.becomeFirstResponder() {
+            moveCursorToEnd()
+        } else if triesLeft > 0 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+                self?.takeKeyboard(triesLeft: triesLeft - 1)
+            }
+        }
     }
 
     /// Shows text that was not typed here.

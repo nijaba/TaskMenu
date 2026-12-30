@@ -103,12 +103,15 @@ struct TaskListScreen: View {
     }
 
     private func withSheets(_ content: some View) -> some View {
-        content
+        let details = detailsPlace
+        return content
         .onGeometryChange(for: CGPoint.self) { $0.frame(in: .global).origin } action: { origin = $0 }
         .popover(
             item: openedTask,
-            attachmentAnchor: .rect(.rect(detailsAnchor)),
-            arrowEdge: .trailing
+            attachmentAnchor: .rect(.rect(details.anchor)),
+            // The side of the details that has the arrow, on iOS: leading opens
+            // them to the right of the anchor.
+            arrowEdge: details.opensRight ? .leading : .trailing
         ) { opened in
             TaskDetails(state: state, pane: pane, openTask: openTask, taskID: opened.id) { selectedTaskID = nil }
                 .frame(minWidth: 320, idealWidth: Self.detailsWidth, minHeight: 320, idealHeight: 680)
@@ -269,15 +272,17 @@ struct TaskListScreen: View {
         }
     }
 
-    /// The start of the open task's row, so that the details beside it leave
-    /// its title in sight; all of the row where there is no room for that.
-    private var detailsAnchor: CGRect {
+    /// Beside the start of the open task's row, so that its title stays in
+    /// sight; to the left of the row where there is no room for that, as in the
+    /// right one of two lists.
+    private var detailsPlace: (anchor: CGRect, opensRight: Bool) {
         guard var row = selectedTaskID.flatMap({ frames.inWindow[state.firstID(ofTask: $0)] }) else {
-            return CGRect(x: 0, y: 0, width: 200, height: 60)
+            return (CGRect(x: 0, y: 0, width: 200, height: 60), true)
         }
         let room = windowWidth - row.minX - Self.detailsWidth - 40
-        if room >= 160 { row.size.width = min(row.width, room) }
-        return row.offsetBy(dx: -origin.x, dy: -origin.y)
+        let opensRight = room >= 160
+        if opensRight { row.size.width = min(row.width, room) }
+        return (row.offsetBy(dx: -origin.x, dy: -origin.y), opensRight)
     }
 
     private static let detailsWidth: CGFloat = 400
