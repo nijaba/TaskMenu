@@ -62,6 +62,8 @@ final class IOSStatusTests: XCTestCase {
     func testTheSearchLooksInEveryList() async throws {
         let state = AppStateFactory.testing(LaunchOptions(arguments: ["TaskMenu", "--testing-window", "--accounts", "2"]))
         await state.refreshEverything()
+        // The lists that are not on screen come after it.
+        await state.refreshInBackground()
         XCTAssertTrue(state.findTasks("  ").isEmpty)
         let title = try XCTUnwrap(state.tasks(in: "seeded-due-dates").first).title
         let found = state.findTasks(" " + title.uppercased() + " ")

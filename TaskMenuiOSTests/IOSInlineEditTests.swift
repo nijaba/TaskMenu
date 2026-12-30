@@ -12,8 +12,9 @@ final class IOSInlineEditTests: XCTestCase {
         await state.show(selection)
     }
 
+    /// The open ones: completed subtasks stay below a new one.
     private func subtaskTitles(of id: String) -> [String] {
-        TaskRows(state: state).active.filter { $0.task.parent == id }.map(\.task.title)
+        TaskRows(state: state).active.filter { $0.task.parent == id && !$0.task.isCompleted }.map(\.task.title)
     }
 
     private func newEdit(under parentID: String? = nil) throws -> InlineEdit {
@@ -175,7 +176,7 @@ final class IOSInlineEditTests: XCTestCase {
         XCTAssertEqual(ids(nil), entries.map(\.task.id))
         XCTAssertEqual(ids(.init(listID: "seeded-list")).last, TaskListRow.newTaskID)
         let under = ids(.init(listID: "seeded-list", parentID: "active-parent"))
-        let lastChild = try XCTUnwrap(entries.last { $0.task.parent == "active-parent" }?.task.id)
+        let lastChild = try XCTUnwrap(entries.last { $0.task.parent == "active-parent" && !$0.task.isCompleted }?.task.id)
         let place = try XCTUnwrap(under.firstIndex(of: TaskListRow.newTaskID))
         XCTAssertEqual(under[place - 1], lastChild)
     }
