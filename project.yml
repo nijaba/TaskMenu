@@ -100,6 +100,7 @@ targets:
       - path: TaskMenu/Models/TaskList.swift
       - path: TaskMenu/Models/TaskSortOrder.swift
       - path: TaskMenu/Models/TaskOrdering.swift
+      - path: TaskMenu/Models/FixedView.swift
       - path: TaskMenu/Models/SavedView.swift
       - path: TaskMenu/Utilities/DateFormatting.swift
       - path: TaskMenu/Utilities/SharedConstants.swift
@@ -165,6 +166,7 @@ targets:
       - path: TaskMenu/Models/AppState+BulkActions.swift
       - path: TaskMenu/Models/AppState+WindowPanes.swift
       - path: TaskMenu/Models/AppState.swift
+      - path: TaskMenu/Models/FixedView.swift
       - path: TaskMenu/Models/GlobalShortcut.swift
       - path: TaskMenu/Models/GoogleAccounts.swift
       - path: TaskMenu/Models/MarkdownParsing.swift
@@ -291,6 +293,7 @@ targets:
       - path: TaskMenu/Models/TaskList.swift
       - path: TaskMenu/Models/TaskSortOrder.swift
       - path: TaskMenu/Models/TaskOrdering.swift
+      - path: TaskMenu/Models/FixedView.swift
       - path: TaskMenu/Models/SavedView.swift
       - path: TaskMenu/Utilities/DateFormatting.swift
       - path: TaskMenu/Utilities/SharedConstants.swift
@@ -346,6 +349,7 @@ targets:
       - path: TaskMenuTests/AlertServiceTests.swift
       - path: TaskMenuTests/AppStateAccountsTests.swift
       - path: TaskMenuTests/AppStateBehaviorTests.swift
+      - path: TaskMenuTests/AppStateFixedViewsTests.swift
       - path: TaskMenuTests/AppStateMultiAccountOfflineTests.swift
       - path: TaskMenuTests/AppStateOfflineEditTests.swift
       - path: TaskMenuTests/AppStateReplayTests.swift
@@ -361,6 +365,7 @@ targets:
       - path: TaskMenuTests/DateFormattingTests.swift
       - path: TaskMenuTests/DemoModeTests.swift
       - path: TaskMenuTests/DueDateNotificationServiceTests.swift
+      - path: TaskMenuTests/FixedViewTests.swift
       - path: TaskMenuTests/GoogleAccountKeychainTests.swift
       - path: TaskMenuTests/GoogleAccountListUpgradeTests.swift
       - path: TaskMenuTests/GoogleAccountStoreTests.swift

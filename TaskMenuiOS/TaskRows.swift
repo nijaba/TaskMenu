@@ -11,6 +11,12 @@ struct TaskRows {
 
     init(state: AppState, pane: TaskListPane? = nil, showsCompleted: Bool = true) {
         let pane = pane ?? state.primaryPane
+        if state.savedView(in: pane)?.show == .completed {
+            active = TaskListPresentation.displayRootTasks(from: state, pane: pane).map {
+                TaskListTaskEntry(task: $0, indentLevel: 0, section: .completed, listTag: state.listTag(for: $0, in: pane))
+            }
+            return
+        }
         for task in TaskListPresentation.incompleteRootTasks(from: state, pane: pane) {
             active.append(TaskListTaskEntry(
                 task: task, indentLevel: 0, section: .active,

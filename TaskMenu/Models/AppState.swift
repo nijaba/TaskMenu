@@ -769,9 +769,44 @@ final class AppState {
     /// task's own list and account.
     private(set) var savedViews: [SavedView] = []
 
+    /// A fixed view or a saved one.
+    func view(withID id: UUID) -> SavedView? {
+        FixedView(id: id)?.view ?? savedViews.first { $0.id == id }
+    }
+
+    /// The fixed view `pane` shows, if it shows one.
+    func fixedView(in pane: TaskListPane) -> FixedView? {
+        pane.selectedViewID.flatMap(FixedView.init(id:))
+    }
+
+    /// The list picked for tasks added in a fixed view, see `newTaskList`.
+    private(set) var newTaskListID: String?
+
+    /// Where a task added in a fixed view goes: the picked list, else the
+    /// default account's default list.
+    var newTaskList: TaskList? {
+        taskLists.first { $0.id == newTaskListID }
+            ?? taskLists.first { $0.accountID == defaultAccountID }
+            ?? taskLists.first
+    }
+
+    /// Nil goes back to the default account's default list.
+    func setNewTaskList(_ listID: String?) {
+        newTaskListID = listID
+        // An ID from before Google has the list is not kept: it changes.
+        guard !isDemoMode, listID.map(PendingEditQueue.isTemporaryID) != true else { return }
+        userDefaults.set(listID, forKey: Constants.UserDefaults.newTaskListIDKey)
+    }
+
+    /// The day changed: Today and the overdue tasks are others now.
+    func updateViewsForNewDay() {
+        for pane in visiblePanes where pane.selectedViewID != nil { rebuildView(in: pane) }
+    }
+
     /// Adds `view`, or replaces the saved view with its ID, and saves. Panes
     /// showing it update at once.
     func saveView(_ view: SavedView) {
+        guard FixedView(id: view.id) == nil else { return }
         var view = view
         // One of its lists may have reached Google while it was edited.
         view.replaceListIDs(syncedListIDs)
@@ -814,7 +849,7 @@ final class AppState {
     /// once, then a fresh fetch of each of its lists.
     func selectView(_ id: UUID, in pane: TaskListPane? = nil) async {
         let pane = pane ?? primaryPane
-        guard savedViews.contains(where: { $0.id == id }) else { return }
+        guard view(withID: id) != nil else { return }
         selectViewWithoutRefresh(id, in: pane)
         await refreshTasks(in: pane)
     }
@@ -822,7 +857,7 @@ final class AppState {
     /// The view with its lists' tasks as last loaded.
     func selectViewWithoutRefresh(_ id: UUID, in pane: TaskListPane? = nil) {
         let pane = pane ?? primaryPane
-        guard let view = savedViews.first(where: { $0.id == id }) else { return }
+        guard let view = view(withID: id) else { return }
         setSelectedView(id, in: pane)
         pane.searchText = view.searchText
         rebuildView(in: pane)
@@ -830,7 +865,7 @@ final class AppState {
 
     func savedView(in pane: TaskListPane) -> SavedView? {
         guard let id = pane.selectedViewID else { return nil }
-        return savedViews.first { $0.id == id }
+        return view(withID: id)
     }
 
     /// What `pane`'s view shows now. Nothing counts as gone before any list
@@ -851,6 +886,7 @@ final class AppState {
     /// The list tasks added in `pane`'s view go to.
     func viewDefaultList(in pane: TaskListPane) -> TaskList? {
         guard let view = savedView(in: pane), let resolution = viewResolution(in: pane) else { return nil }
+        if view.includesEveryAccount, view.defaultListID == nil { return newTaskList }
         return view.defaultList(in: resolution)
     }
 
@@ -921,10 +957,11 @@ final class AppState {
     func openTaskCount(of view: SavedView) -> Int? {
         let lists = view.resolve(taskLists: taskLists, knownAccountIDs: []).lists
         let query = view.searchText.trimmingCharacters(in: .whitespaces).isEmpty ? "" : view.searchText.lowercased()
+        let now = currentDate()
         var count = 0
         for list in lists {
             guard let tasks = taskCacheByListID[list.id] else { return nil }
-            count += tasks.filter { !$0.isCompleted && (query.isEmpty || taskMatchesQuery($0, query: query)) }.count
+            count += tasks.filter { !$0.isCompleted && view.show.includes($0, now: now) && (query.isEmpty || taskMatchesQuery($0, query: query)) }.count
         }
         return count
     }
@@ -936,6 +973,12 @@ final class AppState {
               let listID = pane.viewListIDByTaskID[task.id],
               let list = taskLists.first(where: { $0.id == listID })
         else { return nil }
+        if savedView(in: pane)?.includesEveryAccount == true {
+            return SavedViewPresentation.rowTag(
+                for: list, among: resolution.lists,
+                accountName: list.accountID.flatMap(accountDisplayName(forAccountID:))
+            )
+        }
         return SavedViewPresentation.rowTag(
             listTitle: list.title,
             accountName: list.accountID.flatMap { accountAppearances[$0]?.shortName },
@@ -945,9 +988,11 @@ final class AppState {
     }
 
     /// The account of `task`'s row in a view that mixes accounts; its icon
-    /// goes before the checkbox. Nil in a list or a one-account view.
+    /// goes before the checkbox. Nil in a list, a one-account view or a fixed
+    /// view, whose rows name the account only where that is needed.
     func rowAccount(for task: TaskItem, in pane: TaskListPane) -> AccountSummary? {
-        guard let resolution = viewResolution(in: pane), resolution.spansAccounts,
+        guard fixedView(in: pane) == nil,
+              let resolution = viewResolution(in: pane), resolution.spansAccounts,
               let listID = pane.viewListIDByTaskID[task.id],
               let accountID = taskLists.first(where: { $0.id == listID })?.accountID
         else { return nil }
@@ -981,7 +1026,7 @@ final class AppState {
     }
 
     private func updateView(in pane: TaskListPane, _ change: (inout SavedView) -> Void) {
-        guard var view = savedView(in: pane) else { return }
+        guard fixedView(in: pane) == nil, var view = savedView(in: pane) else { return }
         change(&view)
         if let index = savedViews.firstIndex(where: { $0.id == view.id }) {
             savedViews[index] = view
@@ -995,10 +1040,12 @@ final class AppState {
     /// Fills a view pane from the caches of the lists it shows.
     private func rebuildView(in pane: TaskListPane) {
         guard let view = savedView(in: pane), let resolution = viewResolution(in: pane) else { return }
+        let now = currentDate()
         var merged: [TaskItem] = []
         var listIDByTaskID: [String: String] = [:]
         for list in resolution.lists {
-            for task in taskCacheByListID[list.id] ?? [] where view.showsCompleted || !task.isCompleted {
+            for task in taskCacheByListID[list.id] ?? []
+            where (view.showsCompleted || !task.isCompleted) && view.show.includes(task, now: now) {
                 merged.append(task)
                 listIDByTaskID[task.id] = list.id
             }
@@ -1299,7 +1346,11 @@ final class AppState {
 
     /// Root-level tasks of `pane` in the user's chosen sort order.
     func rootTasks(in pane: TaskListPane) -> [TaskItem] {
-        sortedRoots(pane.tasks.filter { $0.parent == nil }, in: pane)
+        sortedRoots(roots(of: pane.tasks, in: pane), in: pane)
+    }
+
+    private func roots(of tasks: [TaskItem], in pane: TaskListPane) -> [TaskItem] {
+        (savedView(in: pane)?.show ?? .all).roots(of: tasks)
     }
 
     /// `pane`'s sort, or its view's.
@@ -1375,7 +1426,7 @@ final class AppState {
     }
 
     func searchFilteredRootTasks(in pane: TaskListPane) -> [TaskItem] {
-        sortedRoots(searchFilteredTasks(in: pane).filter { $0.parent == nil }, in: pane)
+        sortedRoots(roots(of: searchFilteredTasks(in: pane), in: pane), in: pane)
     }
 
     /// Subtasks of a given task from the search-filtered set, in Google order.
@@ -1551,6 +1602,7 @@ final class AppState {
             // A view opens with its own filter.
             pane.searchText = savedViews.first { $0.id == pane.selectedViewID }?.searchText ?? ""
         }
+        self.newTaskListID = userDefaults.string(forKey: Constants.UserDefaults.newTaskListIDKey)
         self.menuBarCounterMode = userDefaults.string(forKey: Constants.UserDefaults.menuBarCounterModeKey)
             .flatMap(MenuBarCounterMode.init(rawValue:)) ?? .off
         self.sideBySideListsEnabled = userDefaults.object(
@@ -2295,6 +2347,8 @@ final class AppState {
         // so this never has a chance to publish sample data — it only ever
         // wipes real (or already-empty) shared state.
         widgetSnapshotPublisher.clear()
+        newTaskListID = nil
+        userDefaults.removeObject(forKey: Constants.UserDefaults.newTaskListIDKey)
         // Enqueue on the notification chain so the removal deterministically
         // runs after any sync already in flight; post-sign-out continuations
         // re-check `isSignedIn` before enqueueing new syncs.
@@ -6226,6 +6280,7 @@ final class AppState {
         for index in savedViews.indices {
             savedViews[index].replaceListIDs([temporaryID: list.id])
         }
+        if newTaskListID == temporaryID { setNewTaskList(list.id) }
         persistSavedViews()
         // Their tasks must not point at the temporary list any more.
         for pane in allPanes where pane.selectedViewID != nil { rebuildView(in: pane) }

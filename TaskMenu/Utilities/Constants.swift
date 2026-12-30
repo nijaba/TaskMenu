@@ -78,6 +78,7 @@ enum Constants {
         static let secondarySelectedListIdKey = "secondarySelectedListId"
         /// Saved combined views (settings only), JSON.
         static let savedViewsKey = "savedViews"
+        static let newTaskListIDKey = "newTaskListID"
         /// Each account's color and short name, keyed by account ID.
         static let accountAppearancesKey = "accountAppearances"
         /// The settings sync's account, list and last synced values, JSON;
