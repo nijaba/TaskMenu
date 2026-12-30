@@ -1111,6 +1111,7 @@ final class AppState {
     private func fetchIntoCache(_ listId: String) async -> Bool {
         let generation = taskStateGeneration
         let requestStartedAt = Date()
+        let session = self.session(forListID: listId)
         do {
             let fetched = try await api(forListID: listId).listTasks(listId: listId)
             guard isSignedIn, generation == taskStateGeneration else { return false }
@@ -1131,7 +1132,7 @@ final class AppState {
                 isRecoveringFromMissingList = false
                 return false
             }
-            handleError(error, listID: listId)
+            handleError(error, listID: listId, session: session)
             return false
         }
     }
@@ -2156,6 +2157,23 @@ final class AppState {
         return accountSessions.first { $0.accountID == accountID }
     }
 
+    /// Whether `session`'s account was removed since a request of it began.
+    /// The answer is then nobody's: the lists and edits went with the account.
+    private func wasRemoved(_ session: GoogleAccountSession?) -> Bool {
+        guard let session else { return false }
+        return !accountSessions.contains { $0 === session }
+    }
+
+    /// The accounts of lists that left with a removed account or an expired
+    /// sign-in. A screen still open on one may save what was typed there.
+    @ObservationIgnored private var accountIDByDroppedListID: [String: String] = [:]
+
+    /// Whether `listID` belonged to an account that was removed.
+    private func wasRemoved(listID: String) -> Bool {
+        guard session(forListID: listID) == nil, let accountID = accountIDByDroppedListID[listID] else { return false }
+        return !accountSessions.contains { $0.accountID == accountID }
+    }
+
     /// The Tasks client for `listID`'s account. Demo mode, one account, and
     /// lists without an account use the client the app started with.
     private func api(forListID listID: String) -> any TasksAPIProtocol {
@@ -2179,6 +2197,9 @@ final class AppState {
     private func dropLists(_ listIDs: [String]) {
         guard !listIDs.isEmpty else { return }
         let dropped = Set(listIDs)
+        for list in taskLists where dropped.contains(list.id) {
+            accountIDByDroppedListID[list.id] = list.accountID
+        }
         taskLists.removeAll { dropped.contains($0.id) }
         for listID in listIDs {
             taskCacheByListID[listID] = nil
@@ -2257,7 +2278,7 @@ final class AppState {
         taskLists = lists.filter { $0.accountID.map(present.contains) ?? true }
         sortTaskListsByAccount()
         removeReminders(ofListsGoneFrom: previousLists)
-        for (session, error) in expired {
+        for (session, error) in expired where !wasRemoved(session) {
             expireAccount(session, error: error)
         }
         guard isSignedIn else { return }
@@ -2330,6 +2351,7 @@ final class AppState {
         pendingEdits = PendingEditQueue()
         syncedTaskIDs = [:]
         syncedListIDs = [:]
+        accountIDByDroppedListID = [:]
         pendingEditConflicts = []
         pendingEditSyncProgress = nil
         pendingSignOut = nil
@@ -2572,6 +2594,11 @@ final class AppState {
         let pane = pane ?? primaryPane
         let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedTitle.isEmpty, isSignedIn, acceptsListTitle(trimmedTitle) else { return nil }
+        // Settings may have removed it while the title was typed.
+        if let accountID, !isDemoMode, !accountSessions.contains(where: { $0.accountID == accountID }) {
+            errorMessage = Self.listAccountGoneMessage
+            return nil
+        }
         // The account asked for, else the one the pane shows, else the first.
         let targetSession: GoogleAccountSession? = isDemoMode ? nil
             : accountID.flatMap { id in accountSessions.first { $0.accountID == id } }
@@ -2635,6 +2662,8 @@ final class AppState {
             return nil
         }
     }
+
+    static let listAccountGoneMessage = "List not created: its account is signed out."
 
     /// A list with the settings list's name would be hidden.
     private func acceptsListTitle(_ title: String) -> Bool {
@@ -2727,6 +2756,7 @@ final class AppState {
               current.title != trimmedTitle,
               acceptsListTitle(trimmedTitle)
         else { return false }
+        let session = self.session(forListID: listID)
         do {
             let renamed = try await api(forListID: listID).renameTaskList(listId: listID, title: trimmedTitle)
             // Sign-out during the request cleared the lists; a delete that
@@ -2739,7 +2769,7 @@ final class AppState {
             return true
         } catch {
             guard isSignedIn else { return false }
-            handleError(error)
+            handleError(error, session: session)
             return false
         }
     }
@@ -2751,6 +2781,7 @@ final class AppState {
     /// first, so the count is what Google will delete.
     func deletionSummary(forList listID: String) async -> TaskListDeletionSummary? {
         guard canDeleteTaskList(listID), await sendEdits(using: listID) else { return nil }
+        let session = self.session(forListID: listID)
         do {
             let tasks = try await api(forListID: listID).listTasks(listId: listID, showCompleted: true, showHidden: true)
             guard isSignedIn, let list = taskLists.first(where: { $0.id == listID }) else { return nil }
@@ -2762,7 +2793,7 @@ final class AppState {
             )
         } catch {
             guard isSignedIn else { return nil }
-            handleError(error)
+            handleError(error, session: session)
             return nil
         }
     }
@@ -2804,11 +2835,12 @@ final class AppState {
         guard canDeleteTaskList(listID), await sendEdits(using: listID) else { return false }
         taskListIDsBeingDeleted.insert(listID)
         defer { taskListIDsBeingDeleted.remove(listID) }
+        let session = self.session(forListID: listID)
         do {
             try await api(forListID: listID).deleteTaskList(listId: listID)
         } catch {
             guard isSignedIn else { return false }
-            handleError(error)
+            handleError(error, session: session)
             return false
         }
         guard isSignedIn, let index = taskLists.firstIndex(where: { $0.id == listID }) else { return false }
@@ -3542,7 +3574,12 @@ final class AppState {
             ? []
             : [.update(listID: listId, before: before, after: task)]
         do {
-            let result = try await sendDirectly(request, changing: [task.id], edits: edits) { [task] in
+            let result = try await sendDirectly(
+                request,
+                changing: [task.id],
+                edits: edits,
+                accountID: session(forListID: listId)?.accountID
+            ) { [task] in
                 try await api(forListID: listId).updateTask(
                     listId: listId,
                     taskId: task.id,
@@ -3638,7 +3675,7 @@ final class AppState {
     /// made on.
     func saveEdit(before: TaskItem, after: TaskItem, listID: String) {
         guard !isDisconnecting else { return }
-        guard isSignedIn, !PendingEditQueue.hasSameFields(before, after) else { return }
+        guard isSignedIn, !wasRemoved(listID: listID), !PendingEditQueue.hasSameFields(before, after) else { return }
         guard !isDemoMode else {
             Task { await updateTask(after) }
             return
@@ -3667,6 +3704,7 @@ final class AppState {
     ) {
         guard isSignedIn, !isDisconnecting else { return }
         let listID = syncedListIDs[listID] ?? listID
+        guard !wasRemoved(listID: listID) else { return }
         let parentID = parentID.map(currentTaskID)
         guard !isDemoMode else {
             Task {
@@ -4023,6 +4061,7 @@ final class AppState {
     private func sendQueuedMoves() async {
         while let move = queuedMoves.first {
             var failure: (any Error)?
+            let session = self.session(forListID: move.listID)
             // Deleted or moved to another list while it waited: nothing to send.
             if tasks(in: move.listID).contains(where: { $0.id == move.taskID }) {
                 do {
@@ -4043,6 +4082,7 @@ final class AppState {
                 // Signing out emptied the queue; what is in it now, if
                 // anything, belongs to a newer session and its own sender.
                 guard queuedMoves.first === move else { return }
+                if wasRemoved(session) { failure = nil }
                 if let failure, canQueue(after: failure) {
                     // Google could not be reached: keep this move and the
                     // ones behind it for the replay instead of undoing them.
@@ -4304,6 +4344,7 @@ final class AppState {
     /// `listID` or `session` says which account a request went to: with two
     /// or more accounts, an expired sign-in only takes that account out.
     private func handleError(_ error: Error, listID: String? = nil, session: GoogleAccountSession? = nil) {
+        if wasRemoved(session) { return }
         if isMultiAccount, isAuthorizationError(error),
            let session = session ?? listID.flatMap(session(forListID:)) {
             expireAccount(session, error: error)
@@ -4916,6 +4957,8 @@ final class AppState {
         _ request: @MainActor () async throws -> Answer
     ) async throws -> Answer {
         let generation = sessionGeneration
+        let session = accountID.flatMap { id in accountSessions.first { $0.accountID == id } }
+            ?? edits.first.flatMap { self.session(forListID: PendingEdit(kind: $0).listID) }
         unansweredRequests[order] = UnansweredRequest(
             taskIDs: Set(taskIDs),
             listIDs: Set(listIDs),
@@ -4929,10 +4972,10 @@ final class AppState {
         }
         do {
             let answer = try await request()
-            guard generation == sessionGeneration else { throw SessionEndedError() }
+            guard generation == sessionGeneration, !wasRemoved(session) else { throw SessionEndedError() }
             return answer
         } catch {
-            throw generation == sessionGeneration ? error : SessionEndedError()
+            throw generation == sessionGeneration && !wasRemoved(session) ? error : SessionEndedError()
         }
     }
 
@@ -5165,7 +5208,9 @@ final class AppState {
     /// The account a list belongs to; with one account, that account.
     private func offlineSession(forListID listID: String) -> GoogleAccountSession? {
         guard !isDemoMode else { return nil }
-        return session(forListID: listID) ?? accountSessions.first
+        return session(forListID: listID)
+            ?? accountIDByDroppedListID[listID].flatMap { id in accountSessions.first { $0.accountID == id } }
+            ?? accountSessions.first
     }
 
     /// The account named by an offline file saved before accounts: the
@@ -5772,6 +5817,8 @@ final class AppState {
             let outcome = await replay(edit, checkingConflicts: true)
             pendingEditInFlightID = nil
             guard generation == sessionGeneration else { return false }
+            // Its account was removed meanwhile, and the edit with it.
+            guard isWaiting(edit) else { continue }
             switch outcome {
             case .sent:
                 pendingEdits.remove(id: edit.id)
@@ -5839,6 +5886,12 @@ final class AppState {
 
     /// Shown while a temporary error at Google holds the queue up.
     static let syncDelayedMessage = "Google can’t save changes now. Will retry."
+
+    /// Whether `edit` still waits to be sent, in the queue or for review: it
+    /// leaves both when its account is removed, during any fetch of a replay.
+    private func isWaiting(_ edit: PendingEdit) -> Bool {
+        pendingEdits.edits.contains { $0.id == edit.id } || pendingEditConflicts.contains { $0.id == edit.id }
+    }
 
     /// Sends one queued edit. With `checkingConflicts`, an edit to a task
     /// that changed or vanished on Google since it was queued is not sent.
@@ -5929,28 +5982,38 @@ final class AppState {
             pendingEdits.markSendAttempted(id: edit.id, knownIDs: knownIDs)
             savePendingEdits()
         }
+        // The other accounts' edits can still be sent.
+        guard isWaiting(edit) else { return .continued }
         do {
             switch edit.kind {
             case let .createList(temporaryID, title):
+                var existing: TaskList?
+                if edit.sendAttempted == true {
+                    // Sent before without a reply: Google may have it.
+                    existing = try await api.listTaskLists().first { list in
+                        list.title == title && !isKnownList(list.id, to: edit)
+                    }
+                    guard isWaiting(edit) else { return .continued }
+                }
                 let list: TaskList
-                if edit.sendAttempted == true,
-                   let existing = try await api.listTaskLists().first(where: { list in
-                       list.title == title && !isKnownList(list.id, to: edit)
-                   }) {
-                    // Sent before without a reply: Google created it then.
+                if let existing {
                     list = existing
                 } else {
                     list = try await api.createTaskList(title: title)
                 }
                 guard isSignedIn else { return .stopped }
+                guard isWaiting(edit) else { return .continued }
                 adoptCreatedList(temporaryID: temporaryID, list: list)
                 return .sent
 
             case let .createTask(listID, task):
+                var existing: TaskItem?
+                if edit.sendAttempted == true {
+                    existing = try await taskCreatedWithoutReply(task, in: listID, knownIDs: edit.knownIDs, api: api)
+                    guard isWaiting(edit) else { return .continued }
+                }
                 let created: TaskItem
-                if edit.sendAttempted == true, let existing = try await taskCreatedWithoutReply(
-                    task, in: listID, knownIDs: edit.knownIDs, api: api
-                ) {
+                if let existing {
                     created = existing
                 } else {
                     created = try await api.createTask(
@@ -5962,6 +6025,7 @@ final class AppState {
                     )
                 }
                 guard isSignedIn else { return .stopped }
+                guard isWaiting(edit) else { return .continued }
                 adoptCreatedTask(temporaryID: task.id, created: created, in: listID)
                 replayWrittenTaskIDs.insert(created.id)
                 // Google creates tasks open and without a deadline; what was
@@ -5988,6 +6052,7 @@ final class AppState {
                     sent = latest.applyingChanges(from: before, to: after)
                     guard generation == sessionGeneration else { return .stopped }
                 }
+                guard isWaiting(edit) else { return .continued }
                 let changesDeadline = PendingEditQueue.changesDeadline(from: before, to: after)
                 let result: TaskItem
                 do {
@@ -5999,6 +6064,7 @@ final class AppState {
                     )
                 } catch APIError.serverError(400, let body) where changesDeadline && after.deadline != nil {
                     guard generation == sessionGeneration else { return .stopped }
+                    guard isWaiting(edit) else { return .continued }
                     return await saveWithoutRefusedDeadline(edit, sent: sent, body: body, api: api)
                 }
                 guard isSignedIn else { return .stopped }
@@ -6255,6 +6321,7 @@ final class AppState {
     /// change) tries again. An expired session goes through the usual
     /// sign-out; anything else is reported for review and the replay moves on.
     private func outcome(for error: Error, edit: PendingEdit) -> ReplayOutcome {
+        guard isWaiting(edit) else { return .continued }
         if Self.isNetworkError(error) { return .offline }
         if case let APIError.serverError(status, body) = error {
             if status >= 500 {

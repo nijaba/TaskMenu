@@ -76,6 +76,7 @@
 - Clicking the menu bar icon again right after closing the panel opens it. That click used to be lost while the panel was still fading out.
 - Opening the menu bar panel again with a task open puts the cursor back in that task. Typing used to go into the hidden add-task field.
 - Google's answers, with your tasks in them, are no longer kept in a system cache that signing out didn't empty. Copies left by earlier versions are deleted when TaskMenu starts.
+- Removing one of several accounts while TaskMenu is sending its changes no longer signs you out of the others, or leaves one of its changes for review, and what was not sent yet stays unsent. A list you were naming for that account is no longer created in another one.
 - Signing out while TaskMenu is still waiting for Google no longer leaves your account's email or an access token in the Keychain.
 - With Keep on Top off, the window no longer jumps over your other windows for a moment each time you switch Spaces. It now appears on the new Space, in its place, once the switch is done.
 - A long title in a narrow list on the Mac no longer squeezes the task's date down to a letter or two; the title is cut off instead.
