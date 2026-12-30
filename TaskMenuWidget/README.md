@@ -52,6 +52,9 @@ tasks in the header, bigger tap targets, and contents marked private.
   and `snapshot(for:in:)` in preview context never touch I/O; `snapshot`
   otherwise reads the cache only; `timeline(for:in:)` is live-first with
   cache fallback and always schedules `.after(now + 30 minutes)`.
+  On the Mac it first asks `TaskWidgetReplacementGuard` to quit a process left
+  over from a replaced build; `CompleteTaskIntent` runs inside the guard's
+  `whileTicking`, so a tick is always saved first.
 - `WidgetServices.swift` - the snapshot store, Keychain and API client that
   every type here uses; in an iOS Debug build, the sample ones while the app
   is in testing mode (`WidgetTestingMode`).

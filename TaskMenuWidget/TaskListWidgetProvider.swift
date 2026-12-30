@@ -135,6 +135,10 @@ struct TaskListWidgetProvider: AppIntentTimelineProvider {
     /// asks WidgetKit for the next refresh ~30 minutes out. WidgetKit owns
     /// actual scheduling — this is a request, not a guarantee.
     func timeline(for configuration: TaskListWidgetConfigurationIntent, in context: Context) async -> Timeline<TaskListWidgetEntry> {
+        #if os(macOS)
+        // An app replaced on the Mac: nothing this process draws would show.
+        await TaskWidgetReplacementGuard.shared.quitIfReplaced()
+        #endif
         let next = TimelineReloadPolicy.after(Date().addingTimeInterval(30 * 60))
         let second = secondChoice(for: configuration, family: context.family)
         let budget = Self.rowBudget(for: context.family, isPaired: second != nil)

@@ -68,6 +68,7 @@
 
 ### Fixed
 
+- **The Mac widget no longer freezes after TaskMenu is replaced by another build.** macOS could keep the old widget running and refuse its updates, so a ticked task stayed. The old widget now quits by itself, once any tick is saved. This works from the build after this one on.
 - **A wide menu bar panel uses its width for the list** until you open a task, instead of keeping an empty “No task selected” column. Making the panel wider or narrower no longer closes the open task: it moves beside the list or over it, with what you typed and the cursor in place.
 - Switching between one and two lists in the menu bar panel keeps the task you have open in the first list, and what you typed in the add-task fields.
 - Dates, deadline flags and links are readable on a selected task: they turn white on the blue, instead of staying red, orange or blue.

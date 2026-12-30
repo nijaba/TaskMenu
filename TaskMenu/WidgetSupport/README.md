@@ -79,6 +79,11 @@ security boundary and invariants agents must preserve.
   before the widget completes a task or loads a timeline. Offline, both use the
   shared files at once: a request over a connection still open from before
   takes about 7 seconds to fail.
+- `TaskWidgetReplacedBuild.swift` - Mac only: `TaskWidgetBuild` (the version
+  and build in an Info.plist) and `TaskWidgetReplacementGuard`, which quits
+  the widget's process at its next refresh once another build of TaskMenu is
+  installed, except while a tick is being saved. macOS would keep the old
+  process and refuse all it draws.
 - `TaskWidgetPendingCompletionStore.swift` - `TaskWidgetPendingCompletion`
   (list id, the minimized task as the widget saw it, including Google's
   `updated` stamp, when it was queued, the list's account ID and the account key), the

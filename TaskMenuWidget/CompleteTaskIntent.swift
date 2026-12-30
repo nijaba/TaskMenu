@@ -45,6 +45,15 @@ struct CompleteTaskIntent: AppIntent {
     }
 
     func perform() async throws -> some IntentResult {
+        #if os(macOS)
+        try await TaskWidgetReplacementGuard.shared.whileTicking { try await complete() }
+        #else
+        try await complete()
+        #endif
+        return .result()
+    }
+
+    private func complete() async throws {
         let store = WidgetServices.store
         let keychain = WidgetServices.keychain
         let account: String?
@@ -83,7 +92,7 @@ struct CompleteTaskIntent: AppIntent {
         switch outcome.result {
         case .success, .queued:
             // Queued: TaskMenu sends it when the Mac is back online.
-            return .result()
+            return
         case .partialFailure, .transientFailure, .authFailure, .taskNotInList:
             // The circle ticked on the tap: a reload shows it open again.
             Self.reloadWidgets()
