@@ -1926,6 +1926,10 @@ private final class TaskOutlineTaskCellView: NSTableCellView {
             font: .systemFont(ofSize: 11 * textScale),
             color: color(for: dates.tone)
         )
+        // A long title is cut off before the date is. A wrapping label gives way
+        // as easily as the title does unless told otherwise.
+        label.setContentCompressionResistancePriority(.required, for: .horizontal)
+        label.setContentHuggingPriority(.required, for: .horizontal)
         guard let flagTone = dates.flagTone else { return label }
 
         let flag = NSImageView()
@@ -1944,7 +1948,6 @@ private final class TaskOutlineTaskCellView: NSTableCellView {
         stack.orientation = .horizontal
         stack.alignment = .centerY
         stack.spacing = 3
-        // A long title is cut off before the date is.
         stack.setHuggingPriority(.required, for: .horizontal)
         return stack
     }
