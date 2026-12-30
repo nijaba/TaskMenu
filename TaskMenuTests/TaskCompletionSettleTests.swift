@@ -175,17 +175,6 @@ final class TaskCompletionSettleTests: OfflineEditTestCase {
         XCTAssertEqual(asked, ["t3 false", "t3 true"])
     }
 
-    /// Only the ticked rows wait: anything else shows at once.
-    func testOtherChangesDoNotWait() async throws {
-        let (state, view) = try await makeList(settleDelay: held)
-        try click("Call Sam", in: view)
-        await waitUntil { await self.isCompletedAtGoogle("t2") == true }
-
-        await state.deleteTask(try XCTUnwrap(liveTask("t3", in: state)))
-        await waitUntil { self.circles(in: view) == ["-Buy milk", "-Whole milk"] }
-        XCTAssertEqual(circles(in: view), ["-Buy milk", "-Whole milk"])
-    }
-
     func testASearchDoesNotWait() async throws {
         let (state, view) = try await makeList(settleDelay: held)
         try click("Call Sam", in: view)
@@ -222,18 +211,5 @@ final class TaskCompletionSettleTests: OfflineEditTestCase {
         XCTAssertEqual(writes, [])
         XCTAssertEqual(liveTask("t2", in: state)?.isCompleted, false)
         XCTAssertEqual(circles(in: view), openRows)
-    }
-
-    func testATickedRowCannotBeMovedWhileItWaits() async throws {
-        let (_, view) = try await makeList(settleDelay: held)
-        let content = try XCTUnwrap(descendants(TaskListContentView.self, in: view).first)
-        let outline = try XCTUnwrap(descendants(NSOutlineView.self, in: view).first)
-        try click("Call Sam", in: view)
-
-        outline.selectRowIndexes(IndexSet(integer: 2), byExtendingSelection: false)
-        XCTAssertFalse(content.performMoveCommand(.up))
-        let titles = content.contextMenu(forRow: 2)?.items.map(\.title) ?? []
-        XCTAssertFalse(titles.contains("Add Subtask"))
-        XCTAssertTrue(titles.contains("Delete"))
     }
 }
