@@ -941,6 +941,7 @@ final class TaskListAppKitViewController: NSViewController {
             _ = appState.sideBySideListsEnabled
             _ = appState.notesPreviewEnabled
             _ = appState.markdownNotesEnabled
+            _ = appState.taskTextScale
             // Row markers clear as Google confirms each queued edit.
             _ = appState.pendingEdits
             _ = appState.showsSupportCard
