@@ -48,7 +48,7 @@ The iOS app target, in SwiftUI. It has only screens and launch code: `AppState`,
 - Keys queue in `KeyCommands`, since a held key repeats faster than SwiftUI calls `onChange`.
 - XCUITest's `typeKey` does not deliver Return, ⌫ and Esc on the simulator; real key events do.
 - Two lists on iPad are `AppState.primaryPane` and `secondaryPane`, as in the Mac's popover, with the same switch (`sideBySideListsEnabled`), which is not in the settings sync. Whatever a list screen reads or changes goes through its `pane`. The sidebar, reminders and widgets open in the first one. The keys go to the list touched last. `OpenTask` keeps the drafts.
-- Accounts have a name, color and icon only with two or more, as on the Mac. Those are shared by the settings sync; the order, changed by dragging in Settings, stays on the device.
+- Accounts have a name, color and icon only with two or more, as on the Mac. Those are shared by the settings sync, and so is the order, changed by dragging in Settings.
 - Notes open formatted, and a task without notes opens ready to type; View / Edit switches. Ticking a checklist box saves at once. With "Format notes as Markdown" off there is only the plain field, without format buttons. A new task's row has a plain notes field.
 - `NotesField` is a `UITextView`, because SwiftUI's fields tell the selection only from iOS 18 on. It grows with its text and does not scroll, so it scrolls the form to the cursor itself.
 - Web and mail links open from the formatted notes. App links (`slack://…`) stay text: iOS tells only which apps the Info.plist names in advance are installed.

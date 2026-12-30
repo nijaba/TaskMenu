@@ -1951,6 +1951,7 @@ final class AppState {
                 }
             } else {
                 accountSessions.append(session)
+                applyAccountOrder(settingsSync.order(of: accountOrder, adding: accountID))
                 // Changes kept when this account was signed out before, and
                 // an old single queue naming it.
                 moveSingleQueueFileToItsAccount()
@@ -2111,9 +2112,17 @@ final class AppState {
 
     func moveAccount(_ accountID: String, to index: Int) {
         guard let from = accountSessions.firstIndex(where: { $0.accountID == accountID }) else { return }
-        let session = accountSessions.remove(at: from)
-        accountSessions.insert(session, at: min(max(index, 0), accountSessions.count))
-        accountProvider?.saveOrder(accountSessions.compactMap(\.accountID))
+        var sessions = accountSessions
+        let session = sessions.remove(at: from)
+        sessions.insert(session, at: min(max(index, 0), sessions.count))
+        reorderAccounts(sessions)
+    }
+
+    /// Saved first: changing `accountSessions` reloads the widgets, which
+    /// read the saved order.
+    private func reorderAccounts(_ sessions: [GoogleAccountSession]) {
+        accountProvider?.saveOrder(sessions.compactMap(\.accountID))
+        accountSessions = sessions
         sortTaskListsByAccount()
     }
 
@@ -6814,6 +6823,21 @@ extension AppState: SettingsSyncHost {
     func settingsSyncAPI(forAccountID accountID: String) -> (any TasksAPIProtocol)? {
         guard !isDemoMode else { return nil }
         return accountSessions.first { $0.accountID == accountID && !$0.needsSignIn }?.api
+    }
+
+    var accountOrder: [String] { isDemoMode ? [] : accountSessions.compactMap(\.accountID) }
+
+    /// Accounts `accountIDs` doesn't name go last, in the order they have.
+    func applyAccountOrder(_ accountIDs: [String]) {
+        guard !isDemoMode else { return }
+        let rank = { (session: GoogleAccountSession) in
+            session.accountID.flatMap { accountIDs.firstIndex(of: $0) } ?? accountIDs.count
+        }
+        let sessions = accountSessions.enumerated()
+            .sorted { (rank($0.element), $0.offset) < (rank($1.element), $1.offset) }
+            .map(\.element)
+        guard !zip(sessions, accountSessions).allSatisfy({ $0 === $1 }) else { return }
+        reorderAccounts(sessions)
     }
 
     var settingsSyncAccountIDs: [String] {

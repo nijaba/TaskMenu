@@ -7,7 +7,8 @@ import Foundation
 // list says. Pure logic: no network and no app state; `SettingsSync` runs it.
 
 /// Each shared setting under its key ("setting/windowKeepsOnTop",
-/// "account/<ID>/color", "view/<UUID>") as text two devices can compare.
+/// "account/<ID>/color", "accounts/order", "view/<UUID>") as text two
+/// devices can compare.
 typealias SettingsSyncValues = [String: String]
 
 /// One task of the settings list.
@@ -31,6 +32,7 @@ enum SettingsSyncPage: Hashable, Sendable {
         case "setting" where Self.allDevicesKeys.contains(parts[1]): self = .allDevices
         case "setting" where Self.macKeys.contains(parts[1]): self = .macs
         case "account": self = .accounts
+        case "accounts" where key == SettingsSyncAccountOrder.key: self = .accounts
         case "view":
             guard let id = UUID(uuidString: parts[1]) else { return nil }
             self = .view(id)
@@ -77,6 +79,72 @@ enum SettingsSyncPage: Hashable, Sendable {
     }
 }
 
+/// The order of the accounts, which every device shares. A device may lack
+/// some of them: those keep their place in the shared order.
+enum SettingsSyncAccountOrder {
+    static let key = "accounts/order"
+    /// Its line in the Accounts task, before the first account.
+    static let lineName = "Account order"
+
+    static func value(_ accountIDs: [String]) -> String {
+        accountIDs.joined(separator: ", ")
+    }
+
+    /// The IDs in a value or a line written by hand, each once. Nil when one
+    /// of them can't be an ID.
+    static func accountIDs(in value: String) -> [String]? {
+        var accountIDs: [String] = []
+        for part in value.split(separator: ",") {
+            let text = SettingsText.unquoted(String(part))
+            if text.isEmpty { continue }
+            guard let id = SettingsTransfer.identifier(text) else { return nil }
+            if !accountIDs.contains(id) { accountIDs.append(id) }
+        }
+        return accountIDs.isEmpty ? nil : accountIDs
+    }
+
+    /// What this device says: `here`, its own accounts, in the order last
+    /// synced. Nil when there is nothing to say yet.
+    static func local(_ here: [String], base: String?) -> String? {
+        guard let base = base.flatMap(accountIDs(in:)) else { return here.count > 1 ? value(here) : nil }
+        return value(placing(here, in: base))
+    }
+
+    /// `order` with the accounts of `here` in the order they have there. An
+    /// account only `here` has goes after the one it follows there, or last.
+    static func placing(_ here: [String], in order: [String]) -> [String] {
+        var known = here.filter(order.contains)[...]
+        let placed = order.map { here.contains($0) ? known.removeFirst() : $0 }
+        return adding(here, to: placed)
+    }
+
+    private static func adding(_ here: [String], to order: [String]) -> [String] {
+        var order = order
+        for (index, id) in here.enumerated() where !order.contains(id) {
+            if !here[index...].contains(where: order.contains) {
+                order.append(id)
+            } else if index > 0, let previous = order.firstIndex(of: here[index - 1]) {
+                order.insert(id, at: previous + 1)
+            } else {
+                order.insert(id, at: order.firstIndex(where: here.contains) ?? order.endIndex)
+            }
+        }
+        return order
+    }
+
+    /// What both sides should have. The list's order counts unless the
+    /// accounts were moved here since the last sync; an account that was
+    /// only added here is no move.
+    static func merged(base: String?, mine: String?, theirs: String?) -> String? {
+        guard let shared = theirs.flatMap(accountIDs(in:)) else { return mine ?? base }
+        guard let here = mine.flatMap(accountIDs(in:)) else { return theirs }
+        if let old = base.flatMap(accountIDs(in:)), here.filter(old.contains) != old {
+            return value(placing(here, in: shared))
+        }
+        return value(adding(here, to: shared))
+    }
+}
+
 extension SettingsText {
     // MARK: Settings as single values
 
@@ -108,6 +176,7 @@ extension SettingsText {
             case .allDevices, .macs:
                 _ = fields.first { "setting/\($0.key)" == key }?.read(value, &settings)
             case .accounts:
+                guard key != SettingsSyncAccountOrder.key else { continue }
                 let id = accountID(ofKey: key)
                 guard accounts[id] == nil, let color = values["account/\(id)/color"] else { continue }
                 let icon = values["account/\(id)/icon"]
@@ -232,13 +301,19 @@ struct SettingsSyncRemote {
     ) -> (SettingsSyncValues, skipped: [String]) {
         var viewID: UUID?
         if case .view(let id) = page { viewID = id }
+        var notes = notes
+        var order: String?
+        var orderMistake: String?
+        if page == .accounts { (notes, order, orderMistake) = takingAccountOrder(from: notes) }
         var (settings, skipped) = SettingsText.parsePage(
             notes, keys: Set(page.settingKeys), current: current, names: names, viewID: viewID
         )
         guard let viewID else {
             settings.views = nil
             if page != .accounts { settings.accounts = nil }
-            return (SettingsText.syncValues(of: settings, includingMacs: true), skipped)
+            var values = SettingsText.syncValues(of: settings, includingMacs: true)
+            values[SettingsSyncAccountOrder.key] = order
+            return (values, (orderMistake.map { [$0] } ?? []) + skipped)
         }
         let key = "view/\(viewID.uuidString)"
         if (settings.views ?? []).count > 1 { skipped.append("only one view per task is read") }
@@ -248,6 +323,18 @@ struct SettingsSyncRemote {
             skipped = ["its \u{201C}View: name\u{201D} line is missing"]
         }
         return ([key: value], skipped)
+    }
+
+    /// The Accounts task without its order line, which isn't part of any
+    /// account wherever it stands. The other lines keep their numbers.
+    private static func takingAccountOrder(from notes: String) -> (notes: String, order: String?, mistake: String?) {
+        var lines = SettingsSyncNotes.lines(of: notes)
+        guard let index = SettingsSyncNotes.accountOrderLine(in: lines) else { return (notes, nil, nil) }
+        let text = SettingsSyncNotes.value(of: lines[index])
+        for other in lines.indices where SettingsSyncNotes.isAccountOrder(lines[other]) { lines[other] = "" }
+        let order = SettingsSyncAccountOrder.accountIDs(in: text).map(SettingsSyncAccountOrder.value)
+        let mistake = "line \(index + 1): \(SettingsSyncAccountOrder.lineName) (\(SettingsText.quoted(text)) is not a valid value)"
+        return (lines.joined(separator: "\n"), order, order == nil ? mistake : nil)
     }
 }
 
@@ -303,7 +390,11 @@ struct SettingsSyncMerge {
             // An account's look is kept for when the account is added here;
             // any other value this build lacks is not its business.
             guard mine != nil || page == .accounts else { continue }
-            if old == nil || mine == nil {
+            if key == SettingsSyncAccountOrder.key {
+                merged = isKept
+                    ? theirs ?? old
+                    : SettingsSyncAccountOrder.merged(base: old, mine: mine, theirs: theirs)
+            } else if old == nil || mine == nil {
                 merged = theirs ?? old ?? mine
             } else {
                 merged = changedHere ? mine : theirs ?? old
@@ -361,6 +452,15 @@ enum SettingsSyncNotes {
             .map { line[line.index(after: $0)...].trimmingCharacters(in: .whitespaces) } ?? ""
     }
 
+    static func isAccountOrder(_ line: String) -> Bool {
+        name(of: line) == SettingsText.folded(SettingsSyncAccountOrder.lineName)
+    }
+
+    /// The line with the order of the accounts that counts, the last one.
+    static func accountOrderLine(in lines: [String]) -> Int? {
+        lines.lastIndex(where: isAccountOrder)
+    }
+
     /// `page`'s title and notes with `changes` in them, or nil when they
     /// don't fit a task. `read` is what the list has now.
     static func write(
@@ -376,7 +476,16 @@ enum SettingsSyncNotes {
                 set(field.name, value, in: &lines, range: lines.indices)
             }
         case .accounts:
-            for key in changes.keys.sorted(by: Self.accountOrder) {
+            if let order = changes[SettingsSyncAccountOrder.key] {
+                let line = "\(SettingsSyncAccountOrder.lineName): \(order)"
+                if let index = accountOrderLine(in: lines) {
+                    lines[index] = line
+                } else {
+                    let isEmpty = lines.allSatisfy { $0.trimmingCharacters(in: .whitespaces).isEmpty }
+                    lines = isEmpty ? [line] : [line, ""] + lines
+                }
+            }
+            for key in changes.keys.filter({ $0 != SettingsSyncAccountOrder.key }).sorted(by: Self.lookOrder) {
                 guard let value = changes[key], let field = key.split(separator: "/").last else { continue }
                 let id = SettingsText.accountID(ofKey: key)
                 if block(ofAccount: id, in: lines) == nil {
@@ -452,7 +561,7 @@ enum SettingsSyncNotes {
     private static func length(_ lines: [String]) -> Int { joined(lines).utf16.count }
 
     /// By account, then name, color, icon.
-    private static func accountOrder(_ a: String, _ b: String) -> Bool {
+    private static func lookOrder(_ a: String, _ b: String) -> Bool {
         let fields = ["name", "color", "icon"]
         let first = SettingsText.accountID(ofKey: a), second = SettingsText.accountID(ofKey: b)
         if first != second { return first < second }

@@ -14,6 +14,10 @@ protocol SettingsSyncHost: AnyObject {
     var settingsSyncAccountIDs: [String] { get }
     func applyAppSettings(_ settings: AppSettings)
     func deleteView(_ id: UUID)
+    /// The IDs of this device's accounts, in the user's order.
+    var accountOrder: [String] { get }
+    /// `accountIDs` may name accounts this device doesn't have.
+    func applyAccountOrder(_ accountIDs: [String])
 }
 
 /// What this device remembers between syncs.
@@ -304,6 +308,17 @@ final class SettingsSync {
         }
     }
 
+    /// `accountIDs`, this device's accounts, with the one just added where
+    /// the synced order has it: signing in on a new device is no wish for
+    /// another order.
+    func order(of accountIDs: [String], adding accountID: String) -> [String] {
+        guard let order = record?.base[SettingsSyncAccountOrder.key].flatMap(SettingsSyncAccountOrder.accountIDs(in:)),
+              order.contains(accountID)
+        else { return accountIDs }
+        return SettingsSyncAccountOrder.placing(accountIDs.filter { $0 != accountID }, in: order)
+            .filter(accountIDs.contains)
+    }
+
     /// Signed out. The record stays: signing back in to the same account
     /// continues where it stopped.
     func sessionEnded() {
@@ -336,6 +351,7 @@ final class SettingsSync {
         let watch = watchID
         withObservationTracking {
             _ = host.currentAppSettings
+            _ = host.accountOrder
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self, self.watchID == watch else { return }
@@ -356,10 +372,19 @@ final class SettingsSync {
         }
     }
 
+    /// This device's shared settings as values. `base` has the accounts it
+    /// lacks, which keep their place in the order.
+    private func localValues(of host: any SettingsSyncHost, base: SettingsSyncValues) -> SettingsSyncValues {
+        var values = SettingsText.syncValues(of: host.currentAppSettings, includingMacs: includesMacs)
+        let key = SettingsSyncAccountOrder.key
+        values[key] = SettingsSyncAccountOrder.local(host.accountOrder, base: base[key])
+        return values
+    }
+
     /// Whether this device has values the list lacks.
     var hasChangesToSave: Bool {
         guard let record, let host else { return false }
-        let local = SettingsText.syncValues(of: host.currentAppSettings, includingMacs: includesMacs)
+        let local = localValues(of: host, base: record.base)
         let isChanged = local.contains { key, value in
             record.base[key] != value && record.refused[key] != value
                 && !viewClashes.contains { $0.mineKey == key && $0.mine == value }
@@ -504,7 +529,7 @@ final class SettingsSync {
     ) async throws {
         guard var known = record else { return }
         let names = host.settingsNames
-        var local = SettingsText.syncValues(of: host.currentAppSettings, includingMacs: includesMacs)
+        var local = localValues(of: host, base: known.base)
         // A value kept in place of a refused one is a change once it changes.
         known.refused = known.refused.filter { local[$0.key] == $0.value }
         var remote = SettingsSyncRemote(
@@ -527,7 +552,7 @@ final class SettingsSync {
         updated.base.merge(plan.settled) { $1 }
         for key in plan.forgotten { updated.base[key] = nil }
         updated.pageTaskIDs = Dictionary(uniqueKeysWithValues: remote.pages.map { ($0.key.id, $0.value.id) })
-        let settledHere = SettingsText.syncValues(of: host.currentAppSettings, includingMacs: includesMacs)
+        let settledHere = localValues(of: host, base: known.base.merging(plan.toApply) { $1 })
         for (key, value) in plan.toApply where !key.hasPrefix("view/") {
             updated.refused[key] = settledHere[key] == value ? nil : settledHere[key]
         }
@@ -571,7 +596,7 @@ final class SettingsSync {
     }
 
     private func apply(_ plan: SettingsSyncMerge, to host: any SettingsSyncHost) {
-        if !plan.toApply.isEmpty {
+        if plan.toApply.keys.contains(where: { $0 != SettingsSyncAccountOrder.key }) {
             var settings = SettingsText.settings(from: plan.toApply)
             let views = host.currentAppSettings.views ?? []
             settings.views = settings.views?.map { view in
@@ -582,6 +607,9 @@ final class SettingsSync {
                 settings.accounts = (settings.accounts ?? [:]).merging([id: look]) { $1 }
             }
             host.applyAppSettings(settings)
+        }
+        if let order = plan.toApply[SettingsSyncAccountOrder.key].flatMap(SettingsSyncAccountOrder.accountIDs(in:)) {
+            host.applyAccountOrder(order)
         }
         for id in plan.viewsToDelete { host.deleteView(id) }
     }

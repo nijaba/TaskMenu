@@ -345,6 +345,10 @@ final class AppStateAccountsTests: XCTestCase {
         XCTAssertEqual(state.accounts.map(\.id), [D.accountB, D.accountA])
         XCTAssertEqual(provider.accountOrder, [D.accountB, D.accountA])
 
+        state.applyAccountOrder([D.accountC, D.accountA])
+        XCTAssertEqual(state.accountOrder, [D.accountA, D.accountB])
+        XCTAssertEqual(provider.accountOrder, [D.accountA, D.accountB])
+
         state.setDefaultAccount(D.accountB)
         XCTAssertEqual(provider.defaultAccountID, D.accountB)
         XCTAssertEqual(state.accounts.first(where: \.isDefault)?.id, D.accountB)
