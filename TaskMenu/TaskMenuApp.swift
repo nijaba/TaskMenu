@@ -278,6 +278,20 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
         // bootstrap only runs while nothing is selected, so this cannot preset
         // the selection up front. The wait is bounded so a `--signed-out`
         // launch, which never loads, does not poll forever.
+        // `--view <name>` opens on a view: today, scheduled, all or completed.
+        if let flagIndex = arguments.firstIndex(of: "--view"),
+           arguments.indices.contains(flagIndex + 1),
+           let view = FixedView.allCases.first(where: { $0.name.lowercased() == arguments[flagIndex + 1] }) {
+            Task { @MainActor in
+                var remainingPolls = 200
+                while !state.hasCompletedInitialTaskLoad, remainingPolls > 0 {
+                    remainingPolls -= 1
+                    try? await Task.sleep(for: .milliseconds(50))
+                }
+                guard state.hasCompletedInitialTaskLoad else { return }
+                await state.selectView(view.id)
+            }
+        }
         let paneListFlags: [(flag: String, pane: TaskListPane)] = [
             ("--list", state.primaryPane),
             ("--secondary-list", state.secondaryPane)
@@ -749,7 +763,8 @@ private actor TestingWindowTasksAPI: TasksAPIProtocol {
                     title: title,
                     notes: nil,
                     status: .needsAction,
-                    due: nil,
+                    // So the views have something from this account.
+                    due: index == 0 ? DateFormatting.formatGoogleTaskDueDate(Date()) : nil,
                     selfLink: nil,
                     parent: nil,
                     position: String(format: "%020d", index),
