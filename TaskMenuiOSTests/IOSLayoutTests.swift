@@ -24,13 +24,15 @@ final class MainLayoutTests: XCTestCase {
         XCTAssertEqual(split.share(from: 0.68, draggedBy: -80), 0.5, accuracy: 0.001)
     }
 
-    func testTheSidebarNeedsRoomBesideBothPanes() {
-        func hasRoom(_ width: CGFloat, _ height: CGFloat) -> Bool {
-            MainLayout.hasRoomForSidebar(in: CGSize(width: width, height: height), sidebarWidth: 300)
+    func testTheSidebarNeedsRoomBesideTheTasks() {
+        func hasRoom(_ width: CGFloat, _ height: CGFloat, lists: Int = 1) -> Bool {
+            MainLayout.hasRoomForSidebar(in: CGSize(width: width, height: height), sidebarWidth: 300, listCount: lists)
         }
         XCTAssertTrue(hasRoom(1180, 820))
         XCTAssertFalse(hasRoom(820, 1180), "upright")
-        XCTAssertFalse(hasRoom(750, 650), "a small window")
+        XCTAssertTrue(hasRoom(750, 650), "a small window")
+        XCTAssertFalse(hasRoom(750, 650, lists: 2), "a small window with two lists")
+        XCTAssertFalse(hasRoom(610, 500), "a tiny one")
         XCTAssertFalse(hasRoom(1024, 1366), "upright, also when wide")
     }
 
