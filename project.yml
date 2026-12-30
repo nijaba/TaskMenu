@@ -289,6 +289,7 @@ targets:
         excludes: ["README.md", "Info.plist", "*.entitlements"]
       - path: TaskMenu/WidgetSupport
         excludes: ["README.md"]
+      - path: TaskMenuiOS/FixedViewLook.swift
       - path: TaskMenu/Models/TaskItem.swift
       - path: TaskMenu/Models/TaskList.swift
       - path: TaskMenu/Models/TaskSortOrder.swift
@@ -397,6 +398,7 @@ targets:
       - path: TaskMenuTests/TaskWidgetAccountLookTests.swift
       - path: TaskMenuTests/TaskWidgetDeepLinkRoutingTests.swift
       - path: TaskMenuTests/TaskWidgetDeepLinkTests.swift
+      - path: TaskMenuTests/TaskWidgetFixedViewTests.swift
       - path: TaskMenuTests/TaskWidgetIntentMetadataTests.swift
       - path: TaskMenuTests/TaskWidgetProjectionTests.swift
       - path: TaskMenuTests/TaskWidgetProviderTests.swift

@@ -48,6 +48,26 @@ struct TaskWidgetProjectedRow: Sendable, Equatable, Identifiable {
     /// The task's own list and account, in a view, which has several.
     var listID: String? = nil
     var accountID: String? = nil
+    /// That list's name, with the account's when two accounts have a list
+    /// of this name.
+    var listName: String? = nil
+}
+
+extension TaskWidgetProjectedRow {
+    /// Its day in as few letters as say it: "Yesterday", "Dec 19", and the
+    /// year only when it is another one.
+    func shortDateText(now: Date = Date(), calendar: Calendar = .current, locale: Locale = .current) -> String? {
+        guard let date = task.due.flatMap({ DateFormatting.parseGoogleTaskDueDate($0, calendar: calendar) }) else { return nil }
+        let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: now), to: calendar.startOfDay(for: date)).day
+        switch days {
+        case -1: return "Yesterday"
+        case 0: return "Today"
+        case 1: return "Tomorrow"
+        default:
+            let style = Date.FormatStyle(locale: locale, calendar: calendar, timeZone: calendar.timeZone).month(.abbreviated).day()
+            return date.formatted(calendar.isDate(date, equalTo: now, toGranularity: .year) ? style : style.year())
+        }
+    }
 }
 
 /// The rows selected for one widget rendering, plus how many additional
@@ -72,9 +92,13 @@ enum TaskWidgetColumns {
     /// How many of `rows` go in the first column: the break that keeps the
     /// taller column shortest, the first column being the longer one when it
     /// can. `hasFooter` is whether "+N more" follows the second column.
-    static func firstColumnCount(of rows: [TaskWidgetProjectedRow], hasFooter: Bool) -> Int {
+    /// `isTall` says which rows have a second line.
+    static func firstColumnCount(
+        of rows: [TaskWidgetProjectedRow], hasFooter: Bool,
+        isTall: (TaskWidgetProjectedRow) -> Bool = { $0.dueTreatment != .undated }
+    ) -> Int {
         guard rows.count > 1 else { return rows.count }
-        let heights = rows.map { $0.dueTreatment == .undated ? undatedRowHeight : datedRowHeight }
+        let heights = rows.map { isTall($0) ? datedRowHeight : undatedRowHeight }
         let total = heights.reduce(0, +) + (hasFooter ? footerHeight : 0)
         var first = 0
         var best = (count: rows.count, cost: Int.max)
@@ -120,10 +144,11 @@ enum TaskWidgetArrangements {
     /// not fit in one. `remainderCount` is what the row budget left out.
     static func candidates(
         rows: [TaskWidgetProjectedRow], remainderCount: Int, showsLastUpdated: Bool,
-        allowsTwoColumns: Bool, rowSpacing: Double, height: Double
+        allowsTwoColumns: Bool, rowSpacing: Double, height: Double,
+        isTall: (TaskWidgetProjectedRow) -> Bool = { $0.dueTreatment != .undated }
     ) -> [TaskWidgetArrangement] {
         func rowsHeight(_ rows: ArraySlice<TaskWidgetProjectedRow>) -> Double {
-            rows.reduce(0) { $0 + ($1.dueTreatment == .undated ? undatedRowHeight : datedRowHeight) }
+            rows.reduce(0) { $0 + (isTall($1) ? datedRowHeight : undatedRowHeight) }
                 + rowSpacing * Double(max(rows.count - 1, 0))
         }
         func footerHeight(visibleCount: Int) -> Double {
@@ -145,7 +170,8 @@ enum TaskWidgetArrangements {
         if allowsTwoColumns, rows.count > 1 {
             all += (2...rows.count).reversed().map { count in
                 TaskWidgetArrangement(visibleCount: count, firstColumnCount: TaskWidgetColumns.firstColumnCount(
-                    of: Array(rows.prefix(count)), hasFooter: remainderCount > 0 || count < rows.count
+                    of: Array(rows.prefix(count)), hasFooter: remainderCount > 0 || count < rows.count,
+                    isTall: isTall
                 ))
             }
             all.append(TaskWidgetArrangement(visibleCount: 1))
@@ -237,22 +263,32 @@ enum TaskWidgetProjection {
 
     /// A saved view's rows: roots ordered by `SavedViewSorting` (the app's
     /// own view sort), each followed by its subtasks in Google's order.
+    /// A `show` such as Today keeps the tasks it includes and makes subtasks
+    /// rows of their own, as in the app.
     /// `total` counts every row, those past `rowBudget` included.
     static func projectView(
         tasks: [TaskWidgetTaskSnapshot],
+        show: SavedViewFilter = .all,
         sort: SavedViewSort,
         reversed: Bool,
         listIDByTaskID: [String: String],
         lists: [TaskList],
         look: (String) -> TaskWidgetAccountLook?,
+        accountNames: [String: String] = [:],
         rowBudget: Int,
         now: Date = Date(),
         calendar: Calendar = .current
     ) -> (list: TaskWidgetProjectedList, total: Int) {
-        let openTasks = tasks.filter { $0.status == .needsAction }
+        let openTasks = tasks.filter {
+            $0.status == .needsAction && show.includes(
+                isCompleted: false,
+                dueDate: $0.due.flatMap { DateFormatting.parseGoogleTaskDueDate($0, calendar: calendar) },
+                now: now, calendar: calendar
+            )
+        }
         let openIDs = Set(openTasks.map(\.id))
         func isRoot(_ task: TaskWidgetTaskSnapshot) -> Bool {
-            guard let parent = task.parent else { return true }
+            guard !show.isFlat, let parent = task.parent else { return true }
             return !openIDs.contains(parent)
         }
         let roots = orderPreservingTaskItemSort(openTasks.filter(isRoot)) {
@@ -263,6 +299,9 @@ enum TaskWidgetProjection {
             if let parent = task.parent { subtasksByParent[parent, default: []].append(task) }
         }
         var rows: [TaskWidgetProjectedRow] = []
+        let listNames = Dictionary(lists.map { list in
+            (list.id, SavedViewPresentation.rowTag(for: list, among: lists, accountName: list.accountID.flatMap { accountNames[$0] }))
+        }, uniquingKeysWith: { first, _ in first })
         let accountIDByListID = Dictionary(lists.map { ($0.id, $0.accountID) }, uniquingKeysWith: { first, _ in first })
         func row(_ task: TaskWidgetTaskSnapshot, isSubtask: Bool) -> TaskWidgetProjectedRow {
             let listID = listIDByTaskID[task.id]
@@ -272,7 +311,8 @@ enum TaskWidgetProjection {
                 dueTreatment: dueTreatment(for: task.due, now: now, calendar: calendar),
                 accountLook: look(task.id),
                 listID: listID,
-                accountID: listID.flatMap { accountIDByListID[$0] ?? nil }
+                accountID: listID.flatMap { accountIDByListID[$0] ?? nil },
+                listName: listID.flatMap { listNames[$0] }
             )
         }
         for root in roots {

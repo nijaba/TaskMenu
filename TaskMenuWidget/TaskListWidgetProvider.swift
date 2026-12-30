@@ -56,7 +56,12 @@ struct TaskListWidgetProvider: AppIntentTimelineProvider {
         if let show = configuration.show, let choice = self.choice(identifier: show.id, title: show.title) {
             return choice
         }
+        #if os(iOS)
+        // Every iPhone and iPad widget has "Show": this one is not set yet.
+        return .view(id: FixedView.today.id.uuidString, title: FixedView.today.name)
+        #else
         return configuration.list.map { .list(id: $0.id, title: $0.title, configuredAccountID: configuration.account?.id) }
+        #endif
     }
 
     /// The list beside the first: only the wide Extra Large has room for it.
@@ -69,6 +74,14 @@ struct TaskListWidgetProvider: AppIntentTimelineProvider {
     /// TaskMenu's accounts in its order.
     private var accountOrder: [String] {
         TaskWidgetAccounts.entries(keychain: keychain).map(\.id)
+    }
+
+    /// Their emails, to tell two lists of one name apart in a view.
+    private var accountNames: [String: String] {
+        Dictionary(
+            TaskWidgetAccounts.entries(keychain: keychain).compactMap { entry in entry.email.map { (entry.id, $0) } },
+            uniquingKeysWith: { first, _ in first }
+        )
     }
 
     /// The account of a list saved before accounts were recorded: not
@@ -103,7 +116,7 @@ struct TaskListWidgetProvider: AppIntentTimelineProvider {
         case .view(let id, let title):
             return TaskWidgetTimelineLoader.viewContent(
                 viewID: id, viewTitle: title, snapshot: store.read(),
-                accountOrder: accountOrder, defaultAccountID: defaultAccountID,
+                accountOrder: accountOrder, defaultAccountID: defaultAccountID, accountNames: accountNames,
                 rowBudget: rowBudget
             )
         case .list(let listID, let listTitle, let configuredAccountID):
@@ -132,14 +145,18 @@ struct TaskListWidgetProvider: AppIntentTimelineProvider {
     }
 
     /// Live-first, cache-fallback load; always returns exactly one entry and
-    /// asks WidgetKit for the next refresh ~30 minutes out. WidgetKit owns
+    /// asks WidgetKit for the next refresh ~30 minutes out, or at midnight,
+    /// when Today and the dates change, if that is sooner. WidgetKit owns
     /// actual scheduling — this is a request, not a guarantee.
     func timeline(for configuration: TaskListWidgetConfigurationIntent, in context: Context) async -> Timeline<TaskListWidgetEntry> {
         #if os(macOS)
         // An app replaced on the Mac: nothing this process draws would show.
         await TaskWidgetReplacementGuard.shared.quitIfReplaced()
         #endif
-        let next = TimelineReloadPolicy.after(Date().addingTimeInterval(30 * 60))
+        let calendar = Calendar.current
+        let halfHour = Date().addingTimeInterval(30 * 60)
+        let midnight = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: Date())) ?? halfHour
+        let next = TimelineReloadPolicy.after(min(halfHour, midnight))
         let second = secondChoice(for: configuration, family: context.family)
         let budget = Self.rowBudget(for: context.family, isPaired: second != nil)
         let isOffline = await TaskWidgetNetworkCheck.isOffline()
@@ -165,7 +182,7 @@ struct TaskListWidgetProvider: AppIntentTimelineProvider {
         case .view(let id, let title):
             return await TaskWidgetTimelineLoader.loadLiveView(
                 viewID: id, viewTitle: title, store: store, keychain: keychain,
-                accountOrder: accountOrder, defaultAccountID: defaultAccountID, makeAPI: WidgetServices.api,
+                accountOrder: accountOrder, defaultAccountID: defaultAccountID, accountNames: accountNames, makeAPI: WidgetServices.api,
                 rowBudget: rowBudget,
                 isOffline: isOffline
             )

@@ -125,6 +125,7 @@ struct TaskListEntityQuery: EntityQuery {
 /// One choice of the widget's "Show" menu: a saved view or a list, from
 /// `TaskWidgetSourceCatalog`. Identity is a `TaskWidgetSource.identifier`
 /// ("view:<id>" or "list:<id>"); the title is the view's or list's name.
+/// On iOS each has its icon.
 struct TaskWidgetSourceEntity: AppEntity {
     let id: String
     let title: String
@@ -133,7 +134,11 @@ struct TaskWidgetSourceEntity: AppEntity {
     static let defaultQuery = TaskWidgetSourceEntityQuery()
 
     var displayRepresentation: DisplayRepresentation {
+        #if os(iOS)
+        DisplayRepresentation(title: "\(title)", image: .init(systemName: sourceSymbolName(id)))
+        #else
         DisplayRepresentation(title: "\(title)")
+        #endif
     }
 
     init(id: String, title: String) {
@@ -147,7 +152,15 @@ struct TaskWidgetSourceEntity: AppEntity {
     }
 }
 
-/// The "Show" menu: saved views, then each account's lists in TaskMenu's
+/// The icon of a choice, by its identifier.
+private func sourceSymbolName(_ identifier: String) -> String {
+    switch TaskWidgetSource(identifier: identifier) {
+    case .view(let id): UUID(uuidString: id).flatMap(FixedView.init(id:))?.symbolName ?? "rectangle.stack"
+    case .list, nil: "list.bullet"
+    }
+}
+
+/// The "Show" menu: on iOS Today, Scheduled and All, then saved views, then each account's lists in TaskMenu's
 /// account order, one section each. Section titles are account emails read
 /// from the shared Keychain for this menu only (as the Account menu does);
 /// the shared snapshot never holds them.
@@ -159,6 +172,16 @@ struct TaskWidgetSourceEntityQuery: EntityQuery {
     init() {}
 
     private var store: TaskWidgetSnapshotStore { WidgetServices.store }
+
+    /// Views of every account to offer. Not Completed: a widget has open
+    /// tasks only. The Mac app does not have them yet.
+    static var fixedViews: [FixedView] {
+        #if os(iOS)
+        [.today, .scheduled, .all]
+        #else
+        []
+        #endif
+    }
 
     private var accounts: [TaskWidgetAccountEntry] {
         TaskWidgetAccounts.entries(keychain: WidgetServices.keychain)
@@ -181,7 +204,7 @@ struct TaskWidgetSourceEntityQuery: EntityQuery {
     fileprivate func sections<Item: AppEntity>(of item: (TaskWidgetSourceCatalogEntry) -> Item) -> [IntentItemSection<Item>] {
         let accounts = accounts
         let entries = TaskWidgetSourceCatalog.entries(
-            in: store.read(), accountOrder: accounts.map(\.id), defaultAccountID: defaultAccountID
+            in: store.read(), fixedViews: Self.fixedViews, accountOrder: accounts.map(\.id), defaultAccountID: defaultAccountID
         )
         var sections: [IntentItemSection<Item>] = []
         var current: (section: TaskWidgetSourceCatalogEntry.Section, items: [Item])?
@@ -201,7 +224,11 @@ struct TaskWidgetSourceEntityQuery: EntityQuery {
         return sections
     }
 
+    /// A new widget shows Today, on the Mac TaskMenu's selected list.
     func defaultResult() async -> TaskWidgetSourceEntity? {
+        #if os(iOS)
+        return TaskWidgetSourceEntity(TaskWidgetSourceCatalog.fixedEntry(.today))
+        #else
         let accounts = accounts
         return TaskWidgetSourceCatalog.defaultEntry(
             in: store.read(),
@@ -210,10 +237,13 @@ struct TaskWidgetSourceEntityQuery: EntityQuery {
             defaultAccountID: defaultAccountID
         )
         .map(TaskWidgetSourceEntity.init)
+        #endif
     }
 
     private func title(for section: TaskWidgetSourceCatalogEntry.Section, accounts: [TaskWidgetAccountEntry]) -> LocalizedStringResource {
         switch section {
+        case .fixedViews:
+            return "Views, all accounts"
         case .views:
             return "Saved Views"
         case .account(let accountID):
