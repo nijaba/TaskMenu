@@ -23,7 +23,10 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
             (outlineView.view(atColumn: 0, row: row, makeIfNecessary: true) as? TaskOutlineTaskCellView)?.isToggleEnabled
         }
     }
-    var onToggleTask: ((TaskItem) -> Void)?
+    /// A click on a task's circle: (task, whether it should be completed now).
+    /// Says which way rather than "toggle", because the circle can be ahead of
+    /// the task (see `clickCompletion`).
+    var onSetCompleted: ((TaskItem, Bool) -> Void)?
     var onDeleteTask: ((TaskItem) -> Void)?
     /// Right-click "Move to <list>": (task, destination list ID).
     var onMoveTaskToList: ((TaskItem, String) -> Void)?
@@ -100,6 +103,20 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
     /// switch (different list, search keystroke, sort or reverse change)
     /// re-renders without row animations.
     private var lastRenderContextKey = ""
+
+    /// How long a clicked task stays where it is, showing its new circle,
+    /// before the list moves it. The change itself is sent at once.
+    var settleDelay: TimeInterval = 0.5
+    /// Circles shown ahead of the last render, by task ID, while rows settle.
+    private var shownCompletion: [String: Bool] = [:]
+    /// The open subtasks a click on their parent ticked with it.
+    private var childrenTickedWithParent: [String: [TaskItem]] = [:]
+    /// Ends the hold; nil when nothing settles.
+    private var settleWork: DispatchWorkItem?
+    /// The latest render asked for while rows settle.
+    private var heldRender: (() -> Void)?
+    /// Everything the last render showed besides the tasks (see `holdsRender`).
+    private var lastHoldKey: [String] = []
     /// Whether the last `render` took the keyed animated-diff path rather than
     /// a plain reload. Read by tests; rendering never consults it.
     private(set) var lastRenderWasAnimated = false
@@ -141,6 +158,36 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
         addingSubtaskParentID: String? = nil
     ) {
         let pane = pane ?? appState.primaryPane
+        let holdKey = [
+            pane.selectedListId ?? "",
+            pane.searchText,
+            pane.sortOrder.rawValue,
+            String(pane.isSortReversed),
+            pane.collapsedTaskIDs.sorted().joined(separator: ","),
+            String(showCompleted),
+            expandedCompletedSubtaskParentIDs.sorted().joined(separator: ","),
+            addingSubtaskParentID ?? "",
+            String(appState.notesPreviewEnabled),
+            String(appState.markdownNotesEnabled),
+            String(appState.taskTextScale)
+        ]
+        if holdsRender(of: pane.tasks, holdKey: holdKey) {
+            heldRender = { [weak self, weak appState, weak pane] in
+                guard let self, let appState, let pane else { return }
+                render(
+                    appState: appState,
+                    pane: pane,
+                    showCompleted: showCompleted,
+                    expandedCompletedSubtaskParentIDs: expandedCompletedSubtaskParentIDs,
+                    addingSubtaskParentID: addingSubtaskParentID
+                )
+            }
+            return
+        }
+        lastHoldKey = holdKey
+        let releasedTaskIDs = stopSettling()
+        defer { releasedTaskIDs.forEach(reloadRow(forTaskID:)) }
+
         isRenderingRows = true
         defer { isRenderingRows = false }
         isSearching = pane.isSearching
@@ -214,6 +261,93 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
         applyPendingFlashes()
         reselectMovedTask()
         hasRenderedOnce = true
+    }
+
+    // MARK: - Settling After A Click
+
+    /// Whether a render waits for the clicked rows to settle: only one that
+    /// brings nothing but their new circles does. Another list, search, sort or
+    /// open group, and any other change to the tasks, shows at once.
+    private func holdsRender(of tasks: [TaskItem], holdKey: [String]) -> Bool {
+        guard settleWork != nil, holdKey == lastHoldKey, tasks.map(\.id) == moveCommandTasks.map(\.id) else {
+            return false
+        }
+        // The clicked tasks are left out: they are what changed.
+        return tasks.filter { shownCompletion[$0.id] == nil }
+            == moveCommandTasks.filter { shownCompletion[$0.id] == nil }
+    }
+
+    /// A click on a circle changes it at once, and the row moves after
+    /// `settleDelay`. A second click before that undoes the first, with the
+    /// subtasks it ticked.
+    private func clickCompletion(of task: TaskItem) {
+        let completed = !(shownCompletion[task.id] ?? task.isCompleted)
+        let tickedChildren = childrenTickedWithParent.removeValue(forKey: task.id) ?? []
+        var changed = [task]
+        if !completed {
+            // One the user has opened again meanwhile is open already.
+            changed += tickedChildren.filter { shownCompletion[$0.id] == true }
+        }
+        settle(changed, completed: completed)
+        changed.forEach { onSetCompleted?($0, completed) }
+    }
+
+    /// Shows `tasks` (and, when completing, their open subtasks) with their new
+    /// circles, and holds the rows still for `settleDelay` from the last click.
+    /// Outside a window nothing is seen, so nothing waits.
+    private func settle(_ tasks: [TaskItem], completed: Bool) {
+        guard window != nil else { return }
+        settleWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.finishSettling() }
+        settleWork = work
+        for task in tasks {
+            var changed = [task]
+            if completed {
+                // `AppState.toggleTask` completes these with their parent.
+                let children = moveCommandTasks.filter {
+                    $0.parent == task.id && !(shownCompletion[$0.id] ?? $0.isCompleted)
+                }
+                childrenTickedWithParent[task.id] = children
+                changed += children
+            }
+            for task in changed {
+                shownCompletion[task.id] = completed
+                reloadRow(forTaskID: task.id)
+            }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + settleDelay, execute: work)
+    }
+
+    private func finishSettling() {
+        let held = heldRender
+        let settledTaskIDs = stopSettling()
+        held?()
+        // A refused or undone change leaves the tasks as they were, so no
+        // render reloads those rows.
+        settledTaskIDs.forEach(reloadRow(forTaskID:))
+    }
+
+    /// Ends the hold and returns the tasks whose circles follow the model again.
+    private func stopSettling() -> [String] {
+        settleWork?.cancel()
+        settleWork = nil
+        heldRender = nil
+        childrenTickedWithParent = [:]
+        defer { shownCompletion = [:] }
+        return Array(shownCompletion.keys)
+    }
+
+    /// `entry` with the circle it shows for now.
+    private func shownEntry(_ entry: TaskListTaskEntry) -> TaskListTaskEntry {
+        guard let completed = shownCompletion[entry.task.id] else { return entry }
+        var shown = entry
+        shown.task.isCompleted = completed
+        return shown
+    }
+
+    /// Whether `entry` is an open task, also counting a circle just ticked.
+    private func isOpen(_ entry: TaskListTaskEntry) -> Bool {
+        entry.section == .active && !shownEntry(entry).task.isCompleted
     }
 
     private var selectedTaskID: String? {
@@ -525,7 +659,7 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
         let task = entry.task
         let menu = NSMenu()
         menu.autoenablesItems = false
-        if entry.section == .active, entry.indentLevel == 0 {
+        if isOpen(entry), entry.indentLevel == 0 {
             menu.addItem(ClosureMenuItem(title: "Add Subtask", symbolName: "plus") { [weak self] in
                 self?.onBeginAddSubtask?(task)
             })
@@ -567,7 +701,7 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
     /// while searching or adding a subtask (hidden rows and the composer make
     /// "the next task" ambiguous, as for dragging).
     private func moveCommandMenuItems(for entry: TaskListTaskEntry) -> [NSMenuItem] {
-        guard isMoveCommandAllowed, entry.section == .active else { return [] }
+        guard isMoveCommandAllowed, isOpen(entry) else { return [] }
         let task = entry.task
         let nesting: TaskMoveCommand = task.parent == nil ? .makeSubtask : .moveOutOfParent
         let commands: [TaskMoveCommand] = [.up, .down, .top, .bottom, nesting]
@@ -607,7 +741,7 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
               outlineView.selectedRow >= 0,
               let node = outlineView.item(atRow: outlineView.selectedRow) as? TaskOutlineNode,
               let entry = node.taskEntry,
-              entry.section == .active,
+              isOpen(entry),
               canPerform(command, on: entry.task)
         else {
             return false
@@ -939,7 +1073,9 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
         // The composer row sits among a parent's children without being one of
         // its task siblings, so drop indices would be off by one under it.
         // Reordering during a half-typed subtask is not worth that math.
+        // Nor can one start while a ticked row still sits among the open ones.
         guard isDragReorderingAllowed,
+              settleWork == nil,
               addingSubtaskParentID == nil,
               let node = item as? TaskOutlineNode,
               let entry = node.taskEntry,
@@ -1162,7 +1298,7 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
             return row
         case .task(let entry):
             let row = TaskOutlineTaskCellView(
-                entry: entry,
+                entry: shownEntry(entry),
                 isFlashing: entry.section == .active && flashingTaskIDs.contains(entry.task.id),
                 hasChildren: !node.children.isEmpty,
                 isCollapsed: collapsedTaskIDs.contains(entry.task.id),
@@ -1175,7 +1311,7 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
                 appLinkResolver: linkOpener.appResolver
             )
             row.onToggle = { [weak self] in
-                self?.onToggleTask?(entry.task)
+                self?.clickCompletion(of: entry.task)
             }
             row.onToggleCollapse = { [weak self] in
                 guard let self, !self.isSearching else { return }
