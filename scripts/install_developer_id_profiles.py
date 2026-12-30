@@ -57,10 +57,6 @@ def install_profiles():
         ]:
             if not any(fnmatch.fnmatchcase(required, allowed) for allowed in entitlements.get(key, [])):
                 raise ValueError(f"Profile for {bundle} does not authorize {key}")
-        # A string, unlike the lists above. Only the app syncs settings.
-        store = entitlements.get("com.apple.developer.ubiquity-kvstore-identifier", "")
-        if suffix == "APP" and not fnmatch.fnmatchcase(f"{team}.{bundle}", store):
-            raise ValueError(f"Profile for {bundle} does not authorize iCloud key-value storage")
         fingerprints = {hashlib.sha1(certificate).hexdigest().upper() for certificate in profile["DeveloperCertificates"]}
         candidates = fingerprints & available
         if expected:

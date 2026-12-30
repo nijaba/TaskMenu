@@ -50,8 +50,6 @@ for bundle in "$app" "$widget"; do
 done
 
 app_entitlements="$(entitlements "$app")"
-# Without it the app hides the settings sync.
-grep -q com.apple.developer.ubiquity-kvstore-identifier <<<"$app_entitlements" || die "the app lacks the iCloud key-value entitlement"
 linked="$(otool -L "$executable")"
 sparkle_files="$(find "$app/Contents" -iname '*sparkle*' -o -name Autoupdate -o -name Updater.app -o -name Installer.xpc)"
 

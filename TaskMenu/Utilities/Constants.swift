@@ -60,8 +60,6 @@ enum Constants {
         static let markdownNotesEnabledKey = "markdownNotesEnabled"
         /// Text size of the task lists and editor, a scale of the normal size.
         static let taskTextScaleKey = "taskTextScale"
-        /// "Sync settings with iCloud", chosen on each Mac.
-        static let settingsSyncEnabledKey = "settingsSyncEnabled"
         /// Last list each pane showed, restored on launch when it still exists.
         static let primarySelectedListIdKey = "primarySelectedListId"
         static let secondarySelectedListIdKey = "secondarySelectedListId"

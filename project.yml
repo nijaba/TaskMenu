@@ -76,8 +76,6 @@ targets:
     entitlements:
       path: TaskMenu/Resources/TaskMenu.entitlements
       properties:
-        # Settings sync: iCloud's key-value store, and no other iCloud service.
-        com.apple.developer.ubiquity-kvstore-identifier: "$(DEVELOPMENT_TEAM).dev.crazytan.TaskMenu"
         com.apple.security.app-sandbox: true
         com.apple.security.network.client: true
         com.apple.security.application-groups:
