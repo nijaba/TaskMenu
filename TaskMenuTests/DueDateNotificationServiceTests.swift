@@ -4,6 +4,16 @@ import XCTest
 final class DueDateNotificationServiceTests: XCTestCase {
     /// Many tests build an `AppState` with its default services. In a signed
     /// test host the real center asks for permission, and nobody answers.
+    func testNotificationsCanShowUntilTheyAreRefused() async {
+        for (status, expected) in [
+            (NotificationAuthorizationStatus.notDetermined, true), (.authorized, true), (.provisional, true), (.denied, false)
+        ] {
+            let center = TestUserNotificationCenterClient(authorizationStatus: status)
+            let canShow = await DueDateNotificationService(center: center).canShowNotifications()
+            XCTAssertEqual(canShow, expected, "\(status)")
+        }
+    }
+
     func testDefaultServiceNeverReachesTheRealNotificationCenterUnderXCTest() {
         XCTAssertFalse(DueDateNotificationService().center is UserNotificationCenterClient)
     }

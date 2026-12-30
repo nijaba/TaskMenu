@@ -7,6 +7,9 @@ actor TestDueDateNotificationService: DueDateNotificationServicing {
         let list: TaskList
     }
 
+    /// Off, so that only tests about reminders fetch lists no pane shows.
+    private var canShow = false
+
     private(set) var syncCalls: [SyncCall] = []
     private(set) var removedTaskIDs: [[String]] = []
     private(set) var removedListIDs: [String] = []
@@ -15,6 +18,12 @@ actor TestDueDateNotificationService: DueDateNotificationServicing {
     private(set) var removeAllCallCount = 0
     /// Ordered record of every call ("sync", "removeTasks", "removeList", "removeAll").
     private(set) var eventLog: [String] = []
+
+    func setCanShowNotifications(_ canShow: Bool) {
+        self.canShow = canShow
+    }
+
+    func canShowNotifications() async -> Bool { canShow }
 
     func syncNotifications(for tasks: [TaskItem], in list: TaskList) async {
         syncCalls.append(SyncCall(tasks: tasks, list: list))
