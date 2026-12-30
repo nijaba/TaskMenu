@@ -94,8 +94,8 @@ final class RowTitleFieldView: UIView, UITextViewDelegate {
         takeKeyboard(triesLeft: 20)
     }
 
-    /// Far down a list the row is made before it is scrolled to, and hidden
-    /// until then: the keyboard is refused, so this asks again for a second.
+    /// Far down a list the row is made before it is scrolled to, and the
+    /// keyboard is refused until it shows, so this asks again for a second.
     private func takeKeyboard(triesLeft: Int) {
         guard window != nil else { return }
         if field.becomeFirstResponder() {

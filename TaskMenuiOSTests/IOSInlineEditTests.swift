@@ -237,22 +237,30 @@ final class IOSInlineEditTests: XCTestCase {
         XCTAssertEqual(closes, 1, "Return in the empty field closes it")
     }
 
-    /// In a long list the new row is hidden until it is scrolled to.
-    func testAHiddenRowTakesTheKeyboardOnceItShows() async throws {
+    /// In a long list the keyboard is refused at first. Here another field
+    /// refuses to let go of it.
+    func testARowRefusedTheKeyboardAsksAgain() async throws {
+        final class Holder: NSObject, UITextFieldDelegate {
+            var letsGo = false
+            func textFieldShouldEndEditing(_ textField: UITextField) -> Bool { letsGo }
+        }
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
         window.frame = CGRect(x: 0, y: 0, width: 300, height: 100)
         window.makeKeyAndVisible()
         defer { window.isHidden = true }
-        let row = UIView(frame: window.bounds)
-        row.isHidden = true
-        window.addSubview(row)
+        let holder = Holder()
+        let other = UITextField(frame: CGRect(x: 0, y: 50, width: 300, height: 30))
+        other.delegate = holder
+        window.addSubview(other)
+        XCTAssertTrue(other.becomeFirstResponder())
+
         let view = RowTitleFieldView(text: "")
         view.frame = CGRect(x: 0, y: 0, width: 300, height: 30)
-        row.addSubview(view)
+        window.addSubview(view)
         XCTAssertFalse(view.field.isFirstResponder)
 
-        row.isHidden = false
+        holder.letsGo = true
         for _ in 0..<40 where !view.field.isFirstResponder { try await Task.sleep(for: .milliseconds(25)) }
         XCTAssertTrue(view.field.isFirstResponder)
     }

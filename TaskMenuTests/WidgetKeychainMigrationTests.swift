@@ -16,6 +16,10 @@ final class WidgetKeychainMigrationTests: XCTestCase {
     // Only a real signed host models an omitted access group's wildcard
     // matching. Each run uses its own disposable service, never OAuth items.
     private func signedKeychains() throws -> (legacy: KeychainService, shared: KeychainService) {
+        // iOS has one Keychain, so there is no second place to migrate from.
+        guard KeychainService.legacyLoginKeychain != nil else {
+            throw XCTSkip("Requires the Mac's legacy login Keychain")
+        }
         guard let group = SharedConstants.keychainAccessGroup else {
             throw XCTSkip("Requires a signed host with the shared Keychain group")
         }
