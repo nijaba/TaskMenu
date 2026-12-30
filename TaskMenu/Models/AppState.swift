@@ -300,6 +300,10 @@ final class AppState {
 
     var pendingEditCount: Int { pendingEdits.count }
 
+    /// How many tasks and lists have changes waiting. A new task can wait as
+    /// several edits, but is one change to whoever added it.
+    var pendingItemCount: Int { Set(pendingEdits.edits.map { $0.taskID ?? $0.id.uuidString }).count }
+
     /// What "Sync and Sign Out" (or "Sync and Disconnect") is waiting to do
     /// once the queue has reached Google. Nil when no sign-out is pending.
     enum PendingSignOut: Equatable, Sendable {
@@ -1438,7 +1442,7 @@ final class AppState {
         tasksSortedByGooglePosition(searchFilteredTasks(in: pane).filter { $0.parent == taskID })
     }
 
-    private func taskMatchesQuery(_ task: TaskItem, query: String) -> Bool {
+    func taskMatchesQuery(_ task: TaskItem, query: String) -> Bool {
         if task.title.lowercased().contains(query) { return true }
         if let notes = task.notes, notes.lowercased().contains(query) { return true }
         return false
@@ -3357,11 +3361,12 @@ final class AppState {
         }
     }
 
-    func toggleTask(_ task: TaskItem, in pane: TaskListPane? = nil) async {
+    /// `knownListID` is the task's list where no pane shows it.
+    func toggleTask(_ task: TaskItem, in pane: TaskListPane? = nil, listID knownListID: String? = nil) async {
         guard !isDisconnecting else { return }
         let task = withCurrentTaskIDs(task)
         let pane = pane ?? primaryPane
-        guard let listId = listID(ofTaskID: task.id, in: pane) else { return }
+        guard let listId = knownListID ?? listID(ofTaskID: task.id, in: pane) else { return }
         // Hand over a pending Move burst first: its place is counted among
         // the open tasks, which this changes.
         enqueuePendingMoveBurst()
@@ -3647,15 +3652,76 @@ final class AppState {
         Task { await syncDueDateNotificationsIfNeeded() }
     }
 
-    /// Adds a subtask the way `saveEdit` saves an edit.
-    func saveNewSubtask(title: String, parentID: String, listID: String) {
-        guard !isDisconnecting else { return }
-        guard isSignedIn else { return }
+    /// Adds a task typed in a list the way `saveEdit` saves an edit. Google
+    /// puts a new task first; `isLast` moves it after its open siblings.
+    /// `added` gets the task, which has a temporary ID unless in demo mode.
+    func saveNewTask(
+        title: String,
+        notes: String? = nil,
+        due: Date? = nil,
+        deadline: Date? = nil,
+        parentID: String? = nil,
+        listID: String,
+        isLast: Bool = false,
+        added: (@MainActor (TaskItem) -> Void)? = nil
+    ) {
+        guard isSignedIn, !isDisconnecting else { return }
+        let listID = syncedListIDs[listID] ?? listID
+        let parentID = parentID.map(currentTaskID)
         guard !isDemoMode else {
-            Task { await addSubtask(title: title, parentId: parentID) }
+            Task {
+                await addDemoTask(
+                    title: title, notes: notes, due: due, deadline: deadline,
+                    parentID: parentID, listID: listID, added: added
+                )
+            }
             return
         }
-        _ = createTaskOffline(title: title, parentId: parentID, in: listID)
+        let siblings = tasksSortedByGooglePosition(tasks(in: listID).filter { $0.parent == parentID && !$0.isCompleted })
+        let task = createTaskOffline(
+            title: title,
+            notes: notes,
+            due: due.map { DateFormatting.formatGoogleTaskDueDate($0) },
+            parentId: parentID,
+            in: listID
+        )
+        if isLast, let last = siblings.last, let reordered = tasksReorderedAfterMove(
+            tasks(in: listID), movedTaskID: task.id, newParentID: parentID, previousTaskID: last.id
+        ) {
+            commitTaskChange(to: listID) { $0 = reordered }
+            queueEdit(.move(
+                listID: listID, task: task, parentID: parentID, previousID: last.id, destinationListID: nil
+            ))
+        }
+        // Google takes a deadline only on a task it has.
+        if deadline != nil, let created = tasks(in: listID).first(where: { $0.id == task.id }) {
+            var edited = created
+            edited.deadlineDate = deadline
+            saveEdit(before: created, after: edited, listID: listID)
+        }
+        if let created = tasks(in: listID).first(where: { $0.id == task.id }) { added?(created) }
+    }
+
+    /// Demo mode has no queue, so there a new task is ready a moment later.
+    private func addDemoTask(
+        title: String, notes: String?, due: Date?, deadline: Date?, parentID: String?, listID: String,
+        added: (@MainActor (TaskItem) -> Void)?
+    ) async {
+        let task = if let parentID {
+            await addSubtask(title: title, parentId: parentID)
+        } else {
+            await addTask(
+                title: title, notes: notes, due: due.map { DateFormatting.formatGoogleTaskDueDate($0) }, toList: listID
+            )
+        }
+        guard var task else { return }
+        if deadline != nil || (parentID != nil && (notes != nil || due != nil)) {
+            task.notes = notes
+            task.dueDate = due
+            task.deadlineDate = deadline
+            await updateTask(task, changesDeadline: deadline != nil)
+        }
+        added?(task)
     }
 
     func deleteTask(_ task: TaskItem, in pane: TaskListPane? = nil) async {
