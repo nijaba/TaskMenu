@@ -14,6 +14,7 @@
 
 ### Changed
 - **Completing a task shows the tick** — a clicked circle fills at once and the task keeps its place for half a second before it moves, instead of leaving the list right away. A second click in that time undoes it, subtasks included.
+- **The widget ticks at once** — clicking a circle in the desktop widget fills it right away, while the task is sent to Google. If that fails, it opens again.
 - Sign-ins are now stored per account, in preparation for several Google accounts. Nothing changes on screen, and you stay signed in.
 
 ### Fixed
