@@ -45,7 +45,14 @@ struct TaskListScreen: View {
         // A search shows every match.
         let active = pane.isSearching ? rows.active : rows.active(folding: pane.collapsedTaskIDs)
         let shown = active.map(\.task) + (expandsCompleted || pane.isSearching ? rows.completed.map(\.task) : [])
-        list(rows, active: active, isHeld: held != nil)
+        let list = laidOut(list(rows, active: active, isHeld: held != nil))
+        withSheets(withBars(followingChanges(list, isEmpty: rows.isEmpty), shown: shown))
+    }
+
+    // `body` in parts: in one piece it takes the compiler too long.
+
+    private func laidOut(_ content: some View) -> some View {
+        content
         .listStyle(.plain)
         .environment(\.defaultMinListRowHeight, 40)
         .contentMargins(.top, 0, for: .scrollContent)
@@ -59,6 +66,10 @@ struct TaskListScreen: View {
             },
             including: edit == nil ? .subviews : .all
         )
+    }
+
+    private func followingChanges(_ content: some View, isEmpty: Bool) -> some View {
+        content
         .onChange(of: pane.searchText) { if pane.isSearching, edit?.isNew != true { endEditing() } }
         .onChange(of: state.selection(in: pane)) { _, selection in if edit?.shownIn != selection { endEditing() } }
         .onChange(of: scenePhase) { _, phase in if phase == .background { endEditing() } }
@@ -69,7 +80,11 @@ struct TaskListScreen: View {
             startNewTask()
         }
         .onDisappear { endEditing() }
-        .overlay { if rows.isEmpty, edit == nil { emptyState } }
+        .overlay { if isEmpty, edit == nil { emptyState } }
+    }
+
+    private func withBars(_ content: some View, shown: [TaskItem]) -> some View {
+        content
         .refreshable { await state.refreshShownList(in: pane) }
         .searchable(text: $pane.searchText, isPresented: $isSearchOpen, prompt: searchPrompt)
         .navigationTitle(picks.isSelecting ? selectionTitle(shown) : barTitle)
@@ -82,6 +97,10 @@ struct TaskListScreen: View {
         .toolbar { toolbar(shown) }
         .safeAreaInset(edge: .bottom) { bottomBar(shown) }
         .holdsLayout(while: !tasksToDelete.isEmpty || edit != nil || selectedTaskID != nil)
+    }
+
+    private func withSheets(_ content: some View) -> some View {
+        content
         .popover(
             item: openedTask,
             attachmentAnchor: .rect(.rect(selectedTaskID.flatMap { frames.byRow[state.firstID(ofTask: $0)] } ?? CGRect(x: 0, y: 0, width: 400, height: 60))),

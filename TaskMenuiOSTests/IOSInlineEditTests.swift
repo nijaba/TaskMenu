@@ -183,7 +183,7 @@ final class IOSInlineEditTests: XCTestCase {
     func testTodayIsCutIntoOverdueAndToday() async throws {
         await start(showing: .view(FixedView.today.id))
         let entries = TaskRows(state: state).active
-        let sections = TaskSection.make(entries, in: .today, listID: { self.state.listID(ofTaskID: $0) })
+        let sections = TaskSection.make(entries, in: .today, listID: { self.state.listID(ofTaskID: $0, in: self.state.primaryPane) })
         XCTAssertEqual(sections.map(\.heading), [.overdue, .today])
         XCTAssertEqual(sections.last?.start, sections.first?.rows.count)
         XCTAssertEqual(rowIDs(sections).flatMap { $0 }, entries.map(\.task.id))
