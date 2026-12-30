@@ -268,6 +268,19 @@ final class TaskWidgetProjectionTests: XCTestCase {
         XCTAssertEqual(arrangements("rrrrrr", remainder: 1, stale: true, height: 180).first?.visibleCount, 4)
     }
 
+    /// The iPhone's medium size, 134 points high: three tasks, and the count
+    /// in the header instead of "+N more".
+    func testAWidgetWithoutTheMoreLineHasRoomForATask() {
+        func most(showsRemainder: Bool) -> Int? {
+            TaskWidgetArrangements.candidates(
+                rows: columnRows("RRRR"), remainderCount: 0, showsLastUpdated: false, allowsTwoColumns: false,
+                rowSpacing: 4, height: 134 - TaskWidgetArrangements.tolerance, showsRemainder: showsRemainder
+            ).first?.visibleCount
+        }
+        XCTAssertEqual(most(showsRemainder: false), 3)
+        XCTAssertEqual(most(showsRemainder: true), 2)
+    }
+
     func testTwoColumnsOnlyOnceTheRowsDoNotFitInOne() {
         XCTAssertEqual(
             arrangements("rrrr", twoColumns: true, height: 300).first, TaskWidgetArrangement(visibleCount: 4)

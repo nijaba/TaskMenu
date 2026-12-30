@@ -55,6 +55,8 @@ struct HomeScreen: View {
             }
         }
         .safeAreaInset(edge: .bottom) { if !state.taskLists.isEmpty { bottomBar } }
+        // As the sidebar it stays put while a task is typed beside it.
+        .ignoresSafeArea(.keyboard, edges: isSidebar && !isSearching ? .bottom : [])
     }
 
     // MARK: - Tiles and lists

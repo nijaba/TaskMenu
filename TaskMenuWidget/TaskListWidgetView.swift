@@ -90,7 +90,18 @@ private struct TaskListPane: View {
         #if os(macOS)
         4
         #else
-        family == .systemSmall ? 4 : 8
+        // Medium: three tasks with their lists just fit.
+        family == .systemSmall || family == .systemMedium ? 4 : 8
+        #endif
+    }
+
+    /// "+N more". The medium size on iOS has the count in its header, and
+    /// the line would take the place of a task.
+    private var showsRemainder: Bool {
+        #if os(macOS)
+        true
+        #else
+        family != .systemMedium
         #endif
     }
 
@@ -129,6 +140,7 @@ private struct TaskListPane: View {
             allowsTwoColumns: family == .systemExtraLarge && !isPaired,
             rowSpacing: rowSpacing,
             height: height,
+            showsRemainder: showsRemainder,
             isTall: isTall
         )
     }
@@ -155,9 +167,18 @@ private struct TaskListPane: View {
                         } else {
                             statusContent(visibleCount: arrangement.visibleCount)
                             #if os(iOS)
-                            Spacer(minLength: 0)
-                            #endif
+                            // One view, and none without a footer: the space
+                            // around the spacer would cost a task.
+                            if hasFooter(hiddenRows: rowCount - arrangement.visibleCount) {
+                                VStack(spacing: 0) {
+                                    Spacer(minLength: 0)
+                                    footer(hiddenRows: rowCount - arrangement.visibleCount)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                }
+                            }
+                            #else
                             footer(hiddenRows: rowCount - arrangement.visibleCount)
+                            #endif
                         }
                     }
                     #if os(macOS)
@@ -325,6 +346,10 @@ private struct TaskListPane: View {
 
     // MARK: Footer — "Last updated" (medium/large only) and "+N more".
 
+    private func hasFooter(hiddenRows: Int) -> Bool {
+        showsLastUpdated || (showsRemainder && (content.projection?.remainderCount ?? 0) + hiddenRows > 0)
+    }
+
     @ViewBuilder
     private func footer(hiddenRows: Int) -> some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -332,7 +357,7 @@ private struct TaskListPane: View {
                 lastUpdatedText(lastUpdated)
             }
             let remainder = (content.projection?.remainderCount ?? 0) + hiddenRows
-            if remainder > 0 {
+            if showsRemainder, remainder > 0 {
                 if let deepLinkURL {
                     Link(destination: deepLinkURL) {
                         Text("+\(remainder) more")

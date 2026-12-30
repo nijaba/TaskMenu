@@ -60,6 +60,7 @@ struct MainView: View {
             }
         }
         .environment(hold)
+        .environment(\.windowWidth, windowSize.width)
         .modifier(KeyInput(
             keys: keys, isActive: takesKeys, showsList: showsList, showsTwoLists: showsTwoLists, perform: perform
         ))

@@ -22,7 +22,8 @@ struct EditBar: View {
     var body: some View {
         HStack(spacing: 2) {
             DueDateMenu(date: $editor.dueDate) {
-                pill(editor.dueDate.map { DateFormatting.relativeString(from: $0) } ?? "Date", "calendar")
+                pill(editor.dueDate.map { DateFormatting.shortString(from: $0) } ?? "Date", "calendar")
+                    .fixedSize()
             }
             .accessibilityLabel("Date")
             .accessibilityValue(editor.dueDate.map { DateFormatting.relativeString(from: $0) } ?? "None")
@@ -42,6 +43,7 @@ struct EditBar: View {
             }
             .accessibilityLabel(indentation?.isOut == true ? "Outdent" : "Indent")
             .disabled(indentation == nil)
+            .opacity(indentation == nil ? 0.35 : 1)
             Menu {
                 ForEach(lists) { section in
                     Section(section.title ?? "") {
@@ -54,6 +56,8 @@ struct EditBar: View {
             .accessibilityLabel("List")
             .accessibilityValue(listTitle ?? "")
             .disabled(lists.isEmpty)
+            // Its name comes before the room around the icons.
+            .layoutPriority(1)
         }
         .padding(5)
         .background(.background.secondary, in: .capsule)
@@ -81,8 +85,9 @@ struct EditBar: View {
     private func icon(_ symbol: String, isOn: Bool) -> some View {
         Image(systemName: symbol)
             .font(.body)
-            .foregroundStyle(isOn ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary))
-            .frame(maxWidth: .infinity, minHeight: 38)
+            // The color itself: inside a button `.primary` is the tint.
+            .foregroundStyle(isOn ? Color.accentColor : Color.primary)
+            .frame(minWidth: 34, maxWidth: .infinity, minHeight: 38)
             .contentShape(.rect)
     }
 }

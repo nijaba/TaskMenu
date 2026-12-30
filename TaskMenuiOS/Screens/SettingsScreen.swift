@@ -76,7 +76,7 @@ struct SettingsScreen: View {
             }
             .navigationDestination(for: String.self) { AccountScreen(state: state, accountID: $0) }
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) { Button("Done", systemImage: "checkmark") { dismiss() } }
             }
         }
     }

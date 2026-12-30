@@ -57,16 +57,8 @@ extension TaskWidgetProjectedRow {
     /// Its day in as few letters as say it: "Yesterday", "Dec 19", and the
     /// year only when it is another one.
     func shortDateText(now: Date = Date(), calendar: Calendar = .current, locale: Locale = .current) -> String? {
-        guard let date = task.due.flatMap({ DateFormatting.parseGoogleTaskDueDate($0, calendar: calendar) }) else { return nil }
-        let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: now), to: calendar.startOfDay(for: date)).day
-        switch days {
-        case -1: return "Yesterday"
-        case 0: return "Today"
-        case 1: return "Tomorrow"
-        default:
-            let style = Date.FormatStyle(locale: locale, calendar: calendar, timeZone: calendar.timeZone).month(.abbreviated).day()
-            return date.formatted(calendar.isDate(date, equalTo: now, toGranularity: .year) ? style : style.year())
-        }
+        task.due.flatMap { DateFormatting.parseGoogleTaskDueDate($0, calendar: calendar) }
+            .map { DateFormatting.shortString(from: $0, relativeTo: now, calendar: calendar, locale: locale) }
     }
 }
 
@@ -144,7 +136,7 @@ enum TaskWidgetArrangements {
     /// not fit in one. `remainderCount` is what the row budget left out.
     static func candidates(
         rows: [TaskWidgetProjectedRow], remainderCount: Int, showsLastUpdated: Bool,
-        allowsTwoColumns: Bool, rowSpacing: Double, height: Double,
+        allowsTwoColumns: Bool, rowSpacing: Double, height: Double, showsRemainder: Bool = true,
         isTall: (TaskWidgetProjectedRow) -> Bool = { $0.dueTreatment != .undated }
     ) -> [TaskWidgetArrangement] {
         func rowsHeight(_ rows: ArraySlice<TaskWidgetProjectedRow>) -> Double {
@@ -152,7 +144,8 @@ enum TaskWidgetArrangements {
                 + rowSpacing * Double(max(rows.count - 1, 0))
         }
         func footerHeight(visibleCount: Int) -> Double {
-            let lines = (showsLastUpdated ? 1 : 0) + (remainderCount + rows.count - visibleCount > 0 ? 1 : 0)
+            let lines = (showsLastUpdated ? 1 : 0) 
+                + (showsRemainder && remainderCount + rows.count - visibleCount > 0 ? 1 : 0)
             return lines == 0 ? 0 : headerSpacing + footerLineHeight * Double(lines)
         }
         func mayFit(_ arrangement: TaskWidgetArrangement) -> Bool {

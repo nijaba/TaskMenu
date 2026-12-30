@@ -31,6 +31,9 @@ struct TaskListScreen: View {
     /// The row being typed in.
     @State private var edit: InlineEdit?
     @State private var frames = RowFrames()
+    /// Where this screen is in the window: the details point at a row from there.
+    @State private var origin = CGPoint.zero
+    @Environment(\.windowWidth) private var windowWidth
     /// Whether the title in the list is scrolled away, so the bar shows it.
     @State private var isTitleHidden = false
     @FocusState private var isInNotes: Bool
@@ -101,17 +104,21 @@ struct TaskListScreen: View {
 
     private func withSheets(_ content: some View) -> some View {
         content
+        .onGeometryChange(for: CGPoint.self) { $0.frame(in: .global).origin } action: { origin = $0 }
         .popover(
             item: openedTask,
-            attachmentAnchor: .rect(.rect(selectedTaskID.flatMap { frames.byRow[state.firstID(ofTask: $0)] } ?? CGRect(x: 0, y: 0, width: 400, height: 60))),
+            attachmentAnchor: .rect(.rect(detailsAnchor)),
             arrowEdge: .trailing
         ) { opened in
             TaskDetails(state: state, pane: pane, openTask: openTask, taskID: opened.id) { selectedTaskID = nil }
-                .frame(minWidth: 320, idealWidth: 400, minHeight: 320, idealHeight: 680)
+                .frame(minWidth: 320, idealWidth: Self.detailsWidth, minHeight: 320, idealHeight: 680)
                 .presentationCompactAdaptation(.sheet)
         }
         .deleteConfirmation(
             of: tasksToDelete,
+            haveSubtasks: tasksToDelete.contains { task in
+                state.listID(ofTaskID: task.id, in: pane).map { !state.subtasks(of: task.id, inList: $0).isEmpty } ?? false
+            },
             isPresented: asksToDelete
         ) { [tasksToDelete] in
             if picks.isSelecting { withAnimation { picks.clear() } }
@@ -261,6 +268,19 @@ struct TaskListScreen: View {
             if $0 == nil { selectedTaskID = nil }
         }
     }
+
+    /// The start of the open task's row, so that the details beside it leave
+    /// its title in sight; all of the row where there is no room for that.
+    private var detailsAnchor: CGRect {
+        guard var row = selectedTaskID.flatMap({ frames.inWindow[state.firstID(ofTask: $0)] }) else {
+            return CGRect(x: 0, y: 0, width: 200, height: 60)
+        }
+        let room = windowWidth - row.minX - Self.detailsWidth - 40
+        if room >= 160 { row.size.width = min(row.width, room) }
+        return row.offsetBy(dx: -origin.x, dy: -origin.y)
+    }
+
+    private static let detailsWidth: CGFloat = 400
 
     private func openDetails(of task: TaskItem) {
         endEditing()
@@ -443,6 +463,9 @@ struct TaskListScreen: View {
                     .onGeometryChange(for: Bool.self) { $0.frame(in: .named(Self.space)).maxY < 0 } action: {
                         isTitleHidden = $0
                     }
+                    // The list lets go of the row once it is out of sight, and
+                    // of all rows when another screen covers it.
+                    .onAppear { isTitleHidden = false }
                     .onDisappear { isTitleHidden = true }
             }
             if let subtitle { Text(subtitle).font(.subheadline).foregroundStyle(.secondary) }
@@ -626,7 +649,13 @@ struct TaskListScreen: View {
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.space)) } action: { [frames] in
             frames.byRow[id] = $0
         }
-        .onDisappear { [frames] in frames.byRow[id] = nil }
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { [frames] in
+            frames.inWindow[id] = $0
+        }
+        .onDisappear { [frames] in
+            frames.byRow[id] = nil
+            frames.inWindow[id] = nil
+        }
         .listRowInsets(TaskRowMetrics.insets)
     }
 
@@ -777,7 +806,9 @@ struct TaskListScreen: View {
 /// of the details. Not observed: it changes with every scroll.
 @MainActor
 private final class RowFrames {
+    /// In the list, where the taps are.
     var byRow: [String: CGRect] = [:]
+    var inWindow: [String: CGRect] = [:]
 }
 
 private extension FixedViewHeading? {
