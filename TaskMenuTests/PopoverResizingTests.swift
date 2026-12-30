@@ -343,6 +343,36 @@ final class PopoverResizingTests: XCTestCase {
         }
     }
 
+    /// The title is cut off, never the date, with and without a flag.
+    func testDatesStayWholeInANarrowerList() throws {
+        try withState { state, _ in
+            func dated(_ id: String, deadline: TaskDeadline? = nil) -> TaskItem {
+                TaskItem(
+                    id: id, title: "Compare the quotes for repainting the kitchen and the hallway before the end of the month",
+                    notes: nil, status: .needsAction, due: "2031-12-30T00:00:00.000Z", selfLink: nil, parent: nil,
+                    position: id, updated: nil, deadline: deadline
+                )
+            }
+            state.tasks = [dated("1"), dated("2", deadline: TaskDeadline(year: 2031, month: 12, day: 31))]
+            state.setPopoverSize(CGSize(width: 620, height: 480), sideBySide: false)
+            let popover = TaskPopoverViewController(appState: state, onRequestClose: {})
+            let window = show(popover, size: NSSize(width: 620, height: 480))
+            defer { window.close() }
+            let widths = Array(stride(from: 320, through: 620, by: 20)).map { CGFloat($0) }
+            for width in widths + widths.reversed() {
+                state.setPopoverSize(CGSize(width: width, height: 480), sideBySide: false)
+                popover.fitToScreen()
+                window.layoutIfNeeded()
+                window.displayIfNeeded()
+                let dates = Self.descendants(NSTextField.self, in: popover.view).filter { $0.identifier?.rawValue == "rowDate" }
+                XCTAssertEqual(dates.count, 2)
+                for date in dates {
+                    XCTAssertGreaterThanOrEqual(date.frame.width, (date.cell?.cellSize.width ?? 0) - 1, "\(date.stringValue) at \(width)")
+                }
+            }
+        }
+    }
+
     private static func outline(in view: NSView) -> NSOutlineView? {
         (view as? NSOutlineView) ?? view.subviews.lazy.compactMap { outline(in: $0) }.first
     }
