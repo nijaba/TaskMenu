@@ -41,13 +41,15 @@ struct CompleteTaskIntent: AppIntent {
     func perform() async throws -> some IntentResult {
         let store = TaskWidgetSnapshotStore()
         let keychain = KeychainService(accessGroup: SharedConstants.keychainAccessGroup)
-        let api = GoogleTasksAPI(tokenProvider: WidgetGoogleAccessTokenProvider())
+        let slot = GoogleAccountStore(keychain: keychain).widgetSlot
+        let api = GoogleTasksAPI(tokenProvider: WidgetGoogleAccessTokenProvider(slot: slot))
 
         let outcome = await TaskWidgetCompletionCoordinator.complete(
             listID: listID,
             taskID: taskID,
             store: store,
             keychain: keychain,
+            slot: slot,
             api: api
         )
 
@@ -58,7 +60,8 @@ struct CompleteTaskIntent: AppIntent {
         }
 
         switch outcome.result {
-        case .success:
+        case .success, .queued:
+            // Queued: TaskMenu sends it when the Mac is back online.
             return .result()
         case .partialFailure, .transientFailure, .authFailure, .taskNotInList:
             throw CompleteTaskIntentError.notCompleted

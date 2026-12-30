@@ -16,6 +16,7 @@ enum TaskWidgetTimelineLoader {
         listID: String,
         listTitle: String?,
         sortOrder: TaskSortOrder,
+        sortReversed: Bool = false,
         rowBudget: Int,
         snapshot: TaskWidgetSnapshot,
         now: Date = Date(),
@@ -28,7 +29,8 @@ enum TaskWidgetTimelineLoader {
             return TaskWidgetEntryContent(status: .noCache, listID: listID, listTitle: listTitle, sortOrder: sortOrder, projection: nil)
         }
         let projection = TaskWidgetProjection.project(
-            tasks: cachedList.tasks, sortOrder: sortOrder, rowBudget: rowBudget, now: now, calendar: calendar
+            tasks: cachedList.tasks, sortOrder: sortOrder, sortReversed: sortReversed, rowBudget: rowBudget,
+            now: now, calendar: calendar
         )
         return TaskWidgetEntryContent(
             status: .stale(lastUpdated: cachedList.refreshedAt),
@@ -49,6 +51,8 @@ enum TaskWidgetTimelineLoader {
     ///   - keychain: the shared-access-group Keychain, used only to clear
     ///     credentials on a definitive auth rejection; never read directly
     ///     here — token handling belongs to `api`'s injected token provider.
+    ///   - slot: the account `api` signs in with, the one whose credentials a
+    ///     rejection clears.
     ///   - api: the Google Tasks client for this one request. Production
     ///     passes `GoogleTasksAPI(tokenProvider: WidgetGoogleAccessTokenProvider())`;
     ///     tests pass a fake conforming to `TasksAPIProtocol`.
@@ -56,9 +60,11 @@ enum TaskWidgetTimelineLoader {
         listID: String,
         listTitle: String?,
         sortOrder: TaskSortOrder,
+        sortReversed: Bool = false,
         rowBudget: Int,
         store: TaskWidgetSnapshotStore,
         keychain: any KeychainServiceProtocol,
+        slot: GoogleCredentialSlot = .first,
         api: any TasksAPIProtocol,
         now: Date = Date(),
         calendar: Calendar = .current
@@ -67,7 +73,7 @@ enum TaskWidgetTimelineLoader {
 
         guard snapshot.authentication == .signedIn else {
             return cachedContent(
-                listID: listID, listTitle: listTitle, sortOrder: sortOrder, rowBudget: rowBudget,
+                listID: listID, listTitle: listTitle, sortOrder: sortOrder, sortReversed: sortReversed, rowBudget: rowBudget,
                 snapshot: snapshot, now: now, calendar: calendar
             )
         }
@@ -76,9 +82,14 @@ enum TaskWidgetTimelineLoader {
         // `TaskWidgetSnapshotStore.replaceList(_:requestStartedAt:)`'s
         // stale-write protection, which this call relies on below.
         let requestStartedAt = Date()
+        // Read before the request as well as after it: a completion the app
+        // sends meanwhile is no longer waiting when an answer from before it
+        // arrives.
+        var waiting = store.pendingCompletions.pendingTaskIDs(inList: listID)
         do {
             let tasks = try await api.listTasks(listId: listID, showCompleted: false, showHidden: false)
-            let minimized = minimize(tasks)
+            waiting.formUnion(store.pendingCompletions.pendingTaskIDs(inList: listID))
+            let minimized = minimize(tasks).filter { !waiting.contains($0.id) }
             let resolvedTitle = snapshot.lists.first(where: { $0.id == listID })?.title ?? listTitle ?? listID
             let listSnapshot = TaskWidgetListSnapshot(
                 id: listID, title: resolvedTitle, refreshedAt: Date(), refreshStartedAt: requestStartedAt, tasks: minimized
@@ -89,14 +100,15 @@ enum TaskWidgetTimelineLoader {
             _ = try? store.replaceList(listSnapshot, requestStartedAt: requestStartedAt)
 
             let projection = TaskWidgetProjection.project(
-                tasks: minimized, sortOrder: sortOrder, rowBudget: rowBudget, now: now, calendar: calendar
+                tasks: minimized, sortOrder: sortOrder, sortReversed: sortReversed, rowBudget: rowBudget,
+                now: now, calendar: calendar
             )
             return TaskWidgetEntryContent(status: .live, listID: listID, listTitle: resolvedTitle, sortOrder: sortOrder, projection: projection)
         } catch APIError.unauthorized {
             // Definitive rejection (or no valid refresh token at all): clear
-            // both the shared credentials and every cached task title so
+            // both this account's credentials and every cached task title so
             // nothing private survives in the widget.
-            try? keychain.deleteAll()
+            try? GoogleAccountStore(keychain: keychain).clearCredentials(in: slot)
             try? store.clear()
             return TaskWidgetEntryContent(status: .signedOut, listID: listID, listTitle: listTitle, sortOrder: sortOrder, projection: nil)
         } catch APIError.serverError(404, _) {
@@ -109,7 +121,7 @@ enum TaskWidgetTimelineLoader {
             // `GoogleTasksAPI` as `URLError.cancelled`) — is transient: keep
             // showing the cache, never persist the error itself.
             return cachedContent(
-                listID: listID, listTitle: listTitle, sortOrder: sortOrder, rowBudget: rowBudget,
+                listID: listID, listTitle: listTitle, sortOrder: sortOrder, sortReversed: sortReversed, rowBudget: rowBudget,
                 snapshot: snapshot, now: now, calendar: calendar
             )
         }
@@ -122,7 +134,10 @@ enum TaskWidgetTimelineLoader {
     /// with `TaskWidgetCompletionCoordinator`'s post-completion refetch.
     static func minimize(_ tasks: [TaskItem]) -> [TaskWidgetTaskSnapshot] {
         tasks.filter { $0.status == .needsAction }.map {
-            TaskWidgetTaskSnapshot(id: $0.id, title: $0.title, status: $0.status, due: $0.due, parent: $0.parent, position: $0.position)
+            TaskWidgetTaskSnapshot(
+                id: $0.id, title: $0.title, status: $0.status, due: $0.due, parent: $0.parent, position: $0.position,
+                updated: $0.updated
+            )
         }
     }
 }

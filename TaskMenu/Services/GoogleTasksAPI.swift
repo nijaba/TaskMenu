@@ -15,7 +15,7 @@ actor GoogleTasksAPI: TasksAPIProtocol {
 
     init(
         tokenProvider: any AccessTokenProviding,
-        session: URLSession = .shared,
+        session: URLSession = .googleAPI,
         baseURL: String = SharedConstants.googleTasksBaseURL
     ) {
         self.tokenProvider = tokenProvider
@@ -48,6 +48,16 @@ actor GoogleTasksAPI: TasksAPIProtocol {
         let bodyData = try JSONSerialization.data(withJSONObject: ["title": title])
         let data = try await request(path: "/users/@me/lists", method: "POST", body: bodyData)
         return try decode(TaskList.self, from: data)
+    }
+
+    func renameTaskList(listId: String, title: String) async throws -> TaskList {
+        let bodyData = try JSONSerialization.data(withJSONObject: ["title": title])
+        let data = try await request(path: "/users/@me/lists/\(listId)", method: "PATCH", body: bodyData)
+        return try decode(TaskList.self, from: data)
+    }
+
+    func deleteTaskList(listId: String) async throws {
+        _ = try await request(path: "/users/@me/lists/\(listId)", method: "DELETE")
     }
 
     // MARK: - Tasks
@@ -88,7 +98,11 @@ actor GoogleTasksAPI: TasksAPIProtocol {
     }
 
     func updateTask(listId: String, taskId: String, task: TaskItem) async throws -> TaskItem {
-        let body = try makeTaskUpdateBody(for: task)
+        try await updateTask(listId: listId, taskId: taskId, task: task, changesDeadline: false)
+    }
+
+    func updateTask(listId: String, taskId: String, task: TaskItem, changesDeadline: Bool) async throws -> TaskItem {
+        let body = try makeTaskUpdateBody(for: task, changesDeadline: changesDeadline)
         let data = try await request(path: "/lists/\(listId)/tasks/\(taskId)", method: "PATCH", body: body)
         return try decode(TaskItem.self, from: data)
     }
@@ -182,13 +196,22 @@ actor GoogleTasksAPI: TasksAPIProtocol {
         }
     }
 
-    private func makeTaskUpdateBody(for task: TaskItem) throws -> Data {
-        let body: [String: Any] = [
+    private func makeTaskUpdateBody(for task: TaskItem, changesDeadline: Bool) throws -> Data {
+        var body: [String: Any] = [
             "title": task.title,
             "status": task.status.rawValue,
             "notes": task.notes ?? NSNull(),
             "due": task.due ?? NSNull(),
         ]
+        if changesDeadline {
+            if let day = task.deadline?.date, let year = day.year, let month = day.month, let dayOfMonth = day.day {
+                body["deadline"] = ["date": ["year": year, "month": month, "day": dayOfMonth]]
+            } else {
+                // null clears the deadline. Google accepts an empty object too,
+                // but then keeps the deadline.
+                body["deadline"] = NSNull()
+            }
+        }
 
         return try JSONSerialization.data(withJSONObject: body)
     }
@@ -196,12 +219,27 @@ actor GoogleTasksAPI: TasksAPIProtocol {
 
 /// Match Google's machine-readable scope errors, never arbitrary 403 messages
 /// (which can also describe quotas, Workspace policy, or resource permissions).
-private struct GoogleTasksErrorResponse: Decodable {
+struct GoogleTasksErrorResponse: Decodable {
     let error: ErrorBody
 
     var isInsufficientScope: Bool {
         error.details?.contains { $0.reason == "ACCESS_TOKEN_SCOPE_INSUFFICIENT" } == true
             || error.errors?.contains { $0.domain == "global" && $0.reason == "insufficientPermissions" } == true
+    }
+
+    /// Whether a failed request ran into a usage limit, which Google may
+    /// report as a 403 instead of a 429. It passes with time, unlike other
+    /// 403s; `body` is the message of an `APIError.serverError`.
+    static func isUsageLimit(status: Int, body: String?) -> Bool {
+        guard status == 403, let body,
+              let response = try? JSONDecoder().decode(Self.self, from: Data(body.utf8))
+        else { return false }
+        let limits: Set<String> = [
+            "rateLimitExceeded", "userRateLimitExceeded", "dailyLimitExceeded", "quotaExceeded",
+            "RATE_LIMIT_EXCEEDED",
+        ]
+        let reasons = (response.error.errors ?? []) + (response.error.details ?? [])
+        return reasons.contains { $0.reason.map(limits.contains) == true }
     }
 
     struct ErrorBody: Decodable {
@@ -212,5 +250,56 @@ private struct GoogleTasksErrorResponse: Decodable {
     struct Reason: Decodable {
         let domain: String?
         let reason: String?
+    }
+}
+
+/// Reads the text of an `APIError.serverError`, which is Google's whole
+/// response body: usually JSON, sometimes plain text.
+enum GoogleErrorText {
+    private struct Response: Decodable {
+        struct Body: Decodable { let message: String? }
+        let error: Body
+    }
+
+    /// Google's own sentence, on one line. Nil when there is no text.
+    static func message(in body: String?) -> String? {
+        guard let body else { return nil }
+        let decoded = try? JSONDecoder().decode(Response.self, from: Data(body.utf8))
+        let line = (decoded?.error.message ?? body)
+            .split(whereSeparator: \.isWhitespace)
+            .joined(separator: " ")
+        return line.isEmpty ? nil : line
+    }
+
+    /// Whether Google refused because the task repeats. Its exact wording
+    /// isn't documented, so this matches loosely, but not a bare "repeat":
+    /// Google calls list-valued JSON fields "repeated" and "repeating" too.
+    static func isAboutRepeatingTask(_ body: String?) -> Bool {
+        guard let text = body?.lowercased() else { return false }
+        return ["recurring", "recurrence", "repeating task", "repeated task", "task repeats"]
+            .contains { text.contains($0) }
+    }
+}
+
+extension URLSession {
+    /// The session for Google requests. URLSession's default waits a minute
+    /// for a stalled request, so on a network that drops packets (connected
+    /// Wi-Fi with no internet, a dead VPN) the refresh button spun for a
+    /// minute or more per request. 15 s is an idle limit between bytes, not
+    /// a cap on the whole request, so slow but working connections are fine.
+    ///
+    /// It keeps no answers on disk: `URLSessionConfiguration.default` saved
+    /// them, tasks included, where signing out didn't reach them.
+    static let googleAPI: URLSession = makeGoogleAPI()
+
+    /// `oldCache` is where earlier versions left Google's answers.
+    static func makeGoogleAPI(emptying oldCache: URLCache = .shared) -> URLSession {
+        oldCache.removeAllCachedResponses()
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.urlCache = nil
+        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+        configuration.timeoutIntervalForRequest = 15
+        configuration.waitsForConnectivity = false
+        return URLSession(configuration: configuration)
     }
 }

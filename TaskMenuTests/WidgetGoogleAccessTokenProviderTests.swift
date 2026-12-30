@@ -219,6 +219,110 @@ final class WidgetGoogleAccessTokenProviderTests: XCTestCase {
         XCTAssertNil(try shared.readString(key: SharedConstants.Keychain.refreshTokenKey))
     }
 
+    // MARK: - Signing out during a refresh
+
+    func testSigningOutDuringARefreshLeavesNothingBehind() async throws {
+        let shared = InMemoryKeychainService(accessGroup: "shared-group")
+        try shared.save(key: SharedConstants.Keychain.refreshTokenKey, string: "refresh-token")
+        MockURLProtocol.requestHandler = { request in
+            // TaskMenu signs out before Google's answer arrives.
+            try shared.deleteAll()
+            let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            return (response, Data(#"{"access_token":"late","refresh_token":"late","expires_in":3600}"#.utf8))
+        }
+
+        do {
+            _ = try await makeProvider(shared: shared).validAccessToken()
+            XCTFail("Expected APIError.unauthorized")
+        } catch APIError.unauthorized {
+            // expected
+        }
+
+        for key in ["refresh_token", "access_token", "token_expiration"] {
+            XCTAssertNil(try shared.readString(key: key), key)
+        }
+    }
+
+    /// Neither a late token nor a late refusal may touch the new sign-in, and
+    /// the error must not be the one that makes the widget delete it.
+    func testSigningInAgainDuringARefreshKeepsTheNewSignIn() async throws {
+        let answers = [
+            (200, #"{"access_token":"late","refresh_token":"late","expires_in":3600}"#),
+            (400, #"{"error":"invalid_grant"}"#)
+        ]
+        for (status, body) in answers {
+            let shared = InMemoryKeychainService(accessGroup: "shared-group")
+            try shared.save(key: SharedConstants.Keychain.refreshTokenKey, string: "old-refresh")
+            MockURLProtocol.requestHandler = { request in
+                try shared.save(key: SharedConstants.Keychain.refreshTokenKey, string: "new-refresh")
+                try shared.save(key: SharedConstants.Keychain.accessTokenKey, string: "new-access")
+                let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!
+                return (response, Data(body.utf8))
+            }
+
+            do {
+                _ = try await makeProvider(shared: shared).validAccessToken()
+                XCTFail("Expected an error for \(status)")
+            } catch is CancellationError {
+                // expected
+            }
+
+            XCTAssertEqual(try shared.readString(key: SharedConstants.Keychain.refreshTokenKey), "new-refresh")
+            XCTAssertEqual(try shared.readString(key: SharedConstants.Keychain.accessTokenKey), "new-access")
+        }
+    }
+
+    // MARK: - Several Accounts
+
+    private func makeAddedAccountProvider(shared: InMemoryKeychainService) -> WidgetGoogleAccessTokenProvider {
+        WidgetGoogleAccessTokenProvider(
+            keychain: shared,
+            slot: .added("222"),
+            refresher: GoogleTokenRefresher(session: MockURLProtocol.mockSession())
+        )
+    }
+
+    func testRejectedAccountKeepsTheOthersAndTheList() async throws {
+        let shared = try twoAccountKeychain()
+        let list = try shared.read(key: "accounts")
+        MockURLProtocol.requestHandler = { request in
+            let response = HTTPURLResponse(url: request.url!, statusCode: 400, httpVersion: nil, headerFields: nil)!
+            return (response, Data(#"{"error":"invalid_grant"}"#.utf8))
+        }
+
+        do {
+            _ = try await makeAddedAccountProvider(shared: shared).validAccessToken()
+            XCTFail("Expected APIError.unauthorized")
+        } catch APIError.unauthorized {
+            // expected
+        }
+
+        XCTAssertNil(try shared.readString(key: "refresh_token.222"))
+        XCTAssertNil(try shared.readString(key: "access_token.222"))
+        XCTAssertEqual(try shared.readString(key: "refresh_token"), "first-refresh")
+        XCTAssertEqual(try shared.readString(key: "access_token"), "first-access")
+        XCTAssertEqual(try shared.read(key: "accounts"), list)
+    }
+
+    func testRotatedRefreshTokenIsSavedForItsAccountOnly() async throws {
+        let shared = try twoAccountKeychain()
+        let list = try shared.read(key: "accounts")
+        MockURLProtocol.requestHandler = { request in
+            let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            let json = #"{"access_token":"new-access","refresh_token":"rotated-refresh","expires_in":3600}"#
+            return (response, Data(json.utf8))
+        }
+
+        let token = try await makeAddedAccountProvider(shared: shared).validAccessToken()
+
+        XCTAssertEqual(token, "new-access")
+        XCTAssertEqual(try shared.readString(key: "access_token.222"), "new-access")
+        XCTAssertEqual(try shared.readString(key: "refresh_token.222"), "rotated-refresh")
+        XCTAssertEqual(try shared.readString(key: "refresh_token"), "first-refresh")
+        XCTAssertEqual(try shared.readString(key: "access_token"), "first-access")
+        XCTAssertEqual(try shared.read(key: "accounts"), list, "the widget never writes the list")
+    }
+
     func testInvalidClientClearsSharedCredentials() async throws {
         let shared = InMemoryKeychainService(accessGroup: "shared-group")
         try shared.save(key: SharedConstants.Keychain.refreshTokenKey, string: "refresh-token")
