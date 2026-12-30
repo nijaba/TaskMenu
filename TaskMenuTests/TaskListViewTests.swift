@@ -57,6 +57,50 @@ final class TaskListViewTests: XCTestCase {
         return content
     }
 
+    /// Widening a list and narrowing it again used to leave dates cut to "D…"
+    /// beside a long title.
+    @MainActor
+    func testDatesStayWholeAfterWideningAndNarrowing() throws {
+        let longTitle = String(repeating: "A long title that has to be cut off ", count: 6)
+        let state = makeIsolatedAppState()
+        state.tasks = [
+            makeTask(id: "plain", title: longTitle, position: "1", dueInDays: 40),
+            makeTask(id: "deadline", title: longTitle, position: "2")
+        ]
+        state.tasks[1].deadline = TaskDeadline(year: 2031, month: 12, day: 30)
+
+        let content = makeHostedContentView()
+        content.translatesAutoresizingMaskIntoConstraints = true
+        content.render(appState: state, showCompleted: false, expandedCompletedSubtaskParentIDs: [])
+        let outline = try XCTUnwrap(findOutlineView(in: content))
+
+        for width in [320, 700, 500, 320] as [CGFloat] {
+            content.window?.setContentSize(NSSize(width: width, height: 400))
+            content.frame = NSRect(x: 0, y: 0, width: width, height: 400)
+            content.layoutSubtreeIfNeeded()
+            content.layoutSubtreeIfNeeded()
+
+            for row in 0..<outline.numberOfRows {
+                let task = state.tasks[row]
+                let text = try XCTUnwrap(TaskRowDateLabel(task: task)).text
+                let cell = try XCTUnwrap(outline.view(atColumn: 0, row: row, makeIfNecessary: true))
+                cell.layoutSubtreeIfNeeded()
+                let label = try XCTUnwrap(self.label(text, in: cell), "the date of \(task.id)")
+                XCTAssertGreaterThanOrEqual(
+                    label.frame.width, label.attributedStringValue.size().width,
+                    "\(task.id) at \(width) pt"
+                )
+                XCTAssertLessThanOrEqual(cell.convert(label.bounds, from: label).maxX, cell.bounds.maxX)
+            }
+        }
+    }
+
+    @MainActor
+    private func label(_ text: String, in view: NSView) -> NSTextField? {
+        if let field = view as? NSTextField, field.stringValue == text { return field }
+        return view.subviews.lazy.compactMap { self.label(text, in: $0) }.first
+    }
+
     @MainActor
     func testTaskListScrollIndicatorsUseTransientOverlayStyle() {
         let scrollView = NSScrollView()
