@@ -597,6 +597,7 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
     }
 
     @objc private func outlineViewClicked() {
+        let press = outlineView.takePress()
         let row = outlineView.clickedRow
         guard row >= 0,
               let node = outlineView.item(atRow: row) as? TaskOutlineNode
@@ -608,8 +609,8 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
         } else if let parentID = node.completedSubtasksParentID {
             onToggleCompletedSubtasks?(parentID)
         } else if node.task != nil, TaskSelectionRules.opensOnClick(
-            modifiers: outlineView.pressModifiers,
-            selectedCount: outlineView.selectedCountAtPress
+            modifiers: press.modifiers,
+            selectedCount: press.selectedCount
         ) {
             openTask(atRow: row)
         }
@@ -2242,8 +2243,20 @@ final class TaskListOutlineView: NSOutlineView {
     var onWidthChange: (() -> Void)?
     /// The modifier keys, and how many rows were selected, as the mouse went
     /// down for the click being handled.
-    private(set) var pressModifiers: NSEvent.ModifierFlags = []
-    private(set) var selectedCountAtPress = 0
+    private var pressModifiers: NSEvent.ModifierFlags = []
+    private var selectedCountAtPress = 0
+
+    /// The press behind the action being handled, which uses it up.
+    func takePress() -> (modifiers: NSEvent.ModifierFlags, selectedCount: Int) {
+        defer { clearPress() }
+        return (pressModifiers, selectedCountAtPress)
+    }
+
+    private func clearPress() {
+        pressModifiers = []
+        selectedCountAtPress = 0
+    }
+
     /// Test seam: where the link-press tracking loop reads its next mouse
     /// event. Nil in the app, which reads the window's event queue.
     var linkTrackingEventSource: (() -> NSEvent?)?
@@ -2265,8 +2278,9 @@ final class TaskListOutlineView: NSOutlineView {
         pressModifiers = event.modifierFlags
         selectedCountAtPress = numberOfSelectedRows
         defer {
-            pressModifiers = []
-            selectedCountAtPress = 0
+            // A click on one of several selected rows is sent later, once it
+            // can't become a double-click: `takePress` clears it then.
+            if selectedCountAtPress <= 1 { clearPress() }
         }
         guard let url = linkURL(for: event) else {
             handToOutline(event)

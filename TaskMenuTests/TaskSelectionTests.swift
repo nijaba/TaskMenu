@@ -83,12 +83,15 @@ final class TaskSelectionTests: XCTestCase {
         XCTAssertEqual(harness.isCompleted("today-standup"), false)
     }
 
-    func testCommandNGoesBackToTheAddField() {
+    func testCommandNGoesBackToTheAddField() async {
         harness.select(["today-invoice", "today-walk"])
         harness.list.focusQuickAdd(nil)
         XCTAssertEqual(harness.selectedIDs, [])
         XCTAssertFalse(harness.isBarShown)
-        XCTAssertEqual((harness.window.firstResponder as? NSTextView)?.isFieldEditor, true)
+        // The field takes the keyboard on the next turn of the run loop.
+        await harness.wait("the add field to have the keyboard") {
+            (self.harness.window.firstResponder as? NSTextView)?.isFieldEditor == true
+        }
     }
 
     // MARK: - Keys
@@ -146,6 +149,42 @@ final class TaskSelectionTests: XCTestCase {
         XCTAssertFalse(harness.content.performMoveCommand(.up))
         harness.select(["today-walk"])
         XCTAssertTrue(harness.content.performMoveCommand(.up))
+    }
+
+    // MARK: - Clicks
+
+    /// AppKit sends this click's action only once it can't become a
+    /// double-click, after `mouseDown` has returned.
+    func testAClickOnOneOfSeveralSelectedOnlySelectsIt() async throws {
+        // The first click in a window that isn't key only brings it to the front.
+        NSApp.activate(ignoringOtherApps: true)
+        harness.window.makeKeyAndOrderFront(nil)
+        await harness.wait("the window to be key") { self.harness.window.isKeyWindow }
+        harness.select(["today-standup", "today-invoice", "today-walk"])
+        try click("today-invoice")
+        await harness.wait("the clicked task alone") { self.harness.selectedIDs == ["today-invoice"] }
+        await harness.settle()
+        XCTAssertNil(harness.list.detailController)
+        XCTAssertFalse(harness.isBarShown)
+
+        try click("today-invoice")
+        await harness.wait("the next click to open it") { self.harness.list.detailController != nil }
+    }
+
+    /// A press and a release on the task's row, through AppKit's own tracking.
+    private func click(_ id: String) throws {
+        let outline = harness.outline
+        let row = try XCTUnwrap((0..<outline.numberOfRows).first { harness.content.task(atRow: $0)?.id == id })
+        let rect = outline.rect(ofRow: row)
+        let point = outline.convert(NSPoint(x: rect.maxX - 8, y: rect.maxY - 3), to: nil)
+        func event(_ type: NSEvent.EventType) throws -> NSEvent {
+            try XCTUnwrap(NSEvent.mouseEvent(
+                with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: harness.window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
+            ))
+        }
+        NSApp.postEvent(try event(.leftMouseUp), atStart: true)
+        harness.window.sendEvent(try event(.leftMouseDown))
     }
 
     // MARK: - Right-click
