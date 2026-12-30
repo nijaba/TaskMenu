@@ -179,7 +179,7 @@ private final class GeneralSettingsViewController: SettingsPaneViewController {
         guard appState.canSyncSettings else { return [] }
         return [switchRow(
             "Sync settings with iCloud",
-            detail: "Uses the same menu bar count, text size, transparency and notes settings on all your Macs.",
+            detail: "Uses the same menu bar count, text size, transparency and notes settings on all your devices.",
             isOn: { [appState] in appState.settingsSyncEnabled },
             onChange: { [appState] in appState.settingsSyncEnabled = $0 }
         )]
