@@ -223,6 +223,77 @@ final class AppStateFixedViewsTests: SeveralAccountsTestCase {
         XCTAssertEqual(state.fixedView(in: state.primaryPane), .today)
     }
 
+    func testRemovingAnAccountTakesItsTasksOutOfTheView() async {
+        let state = await showing(.today)
+
+        await state.removeAccount("222")
+
+        XCTAssertEqual(rows(state), ["late", "today", "child"])
+        XCTAssertEqual(state.fixedView(in: state.primaryPane), .today)
+        XCTAssertEqual(state.addTargetList(in: state.primaryPane)?.id, "list1")
+        XCTAssertNil(state.primaryPane.viewListIDByTaskID["other today"])
+    }
+
+    /// The removed account's list is in the second group fetched, so it is
+    /// asked for only after the account has gone.
+    func testRemovingAnAccountDuringARefreshRefreshesTheRest() async {
+        api = ServerTasksAPI(
+            taskLists: ["a", "b", "c", "d"].map { Self.list($0, $0) },
+            tasksByListID: ["a": [dated("today", 0)], "b": [dated("late", -3)]]
+        )
+        let state = await showing(.today)
+        XCTAssertEqual(rows(state), ["late", "today", "other today"])
+        await api.editElsewhere("late", in: "b", title: "Changed there")
+        await api.pauseFetch(ofList: "a")
+        let refresh = Task { await state.refreshTasks() }
+        await waitUntil { await self.api.isPaused }
+
+        await state.removeAccount("222")
+        await api.resume()
+        await refresh.value
+        await waitUntil { !state.isLoading && state.rootTasks.first?.title == "Changed there" }
+
+        XCTAssertEqual(state.rootTasks.map(\.title), ["Changed there", "today"])
+        XCTAssertEqual(state.tasks(in: "list3"), [])
+        XCTAssertFalse(state.primaryPane.isLoading)
+        XCTAssertNil(state.errorMessage)
+    }
+
+    func testANewListTakesTheViewsPlace() async throws {
+        let state = await showing(.today)
+
+        let created = await state.createTaskList(title: "Ideas", accountID: "222")
+
+        let list = try XCTUnwrap(created)
+        XCTAssertNil(state.primaryPane.selectedViewID)
+        XCTAssertEqual(state.selectedListId, list.id)
+        XCTAssertEqual(state.tasks, [])
+        XCTAssertEqual(userDefaults.string(forKey: Constants.UserDefaults.primarySelectedListIdKey), list.id)
+    }
+
+    func testANewListMadeOfflineTakesTheViewsPlaceAndIsThenInTheViews() async throws {
+        let state = await showing(.today)
+        await api.setOffline(true)
+        await secondAPI.setOffline(true)
+        monitor.send(false)
+        await state.createTaskList(title: "Ideas", accountID: "222")
+        XCTAssertNil(state.primaryPane.selectedViewID)
+        await state.addTask(title: "Sketch")
+        await state.selectView(FixedView.all.id)
+        XCTAssertTrue(state.rootTasks.contains { $0.title == "Sketch" })
+
+        await api.setOffline(false)
+        await secondAPI.setOffline(false)
+        await goOnline(state)
+
+        let sketch = try XCTUnwrap(state.rootTasks.first { $0.title == "Sketch" })
+        let listID = try XCTUnwrap(state.listID(ofTaskID: sketch.id, in: state.primaryPane))
+        XCTAssertEqual(state.listHeading(forListID: listID), "Ideas · second@example.com")
+        let sent = await secondAPI.serverTasks(in: listID).map(\.title)
+        XCTAssertEqual(sent, ["Sketch"])
+        XCTAssertEqual(state.fixedView(in: state.primaryPane), .all)
+    }
+
     func testTheViewReopensAtTheNextLaunch() async {
         _ = await showing(.scheduled)
 

@@ -99,6 +99,41 @@ final class FixedViewsInterfaceTests: SeveralAccountsTestCase {
         ])
     }
 
+    func testHeadingsAndListNamesFollowTheTextSize() async throws {
+        let (state, page) = try await makePage(showing: .today)
+        let outline = try XCTUnwrap(subviews(TaskListOutlineView.self, in: page.view).first)
+        XCTAssertEqual((0..<2).map { outline.rect(ofRow: $0).height }, [28, 45])
+
+        state.setTextSize(1.5)
+        await waitUntil { outline.rect(ofRow: 0).height == 42 }
+
+        XCTAssertEqual((0..<2).map { outline.rect(ofRow: $0).height }, [42, 68])
+        let heading = try XCTUnwrap(outline.view(atColumn: 0, row: 0, makeIfNecessary: true))
+        XCTAssertEqual(subviews(NSTextField.self, in: heading).first?.font?.pointSize ?? 0, 16.5, accuracy: 0.01)
+        let row = try XCTUnwrap(outline.view(atColumn: 0, row: 1, makeIfNecessary: true))
+        let listName = try XCTUnwrap(subviews(NSTextField.self, in: row).first { $0.stringValue == "Inbox" })
+        let font = listName.attributedStringValue.attribute(.font, at: 0, effectiveRange: nil) as? NSFont
+        XCTAssertEqual(font?.pointSize ?? 0, 17.25, accuracy: 0.01)
+    }
+
+    func testANewTextSizeKeepsASubtaskBeingTypedInAll() async throws {
+        let (state, page) = try await makePage(showing: .all)
+        let content = try XCTUnwrap(subviews(TaskListContentView.self, in: page.view).first)
+        let parent = try XCTUnwrap(state.tasks.first { $0.id == "t2" })
+        func field() -> NSTextField? {
+            _ = try? rowTexts(page)
+            return subviews(NSTextField.self, in: content).first { $0.accessibilityLabel() == "Add subtask" }
+        }
+        content.onBeginAddSubtask?(parent)
+        await waitUntil { field() != nil }
+        try XCTUnwrap(field()).stringValue = "Half a subt"
+
+        state.setTextSize(1.5)
+        await waitUntil { field()?.font?.pointSize == 18.75 }
+
+        XCTAssertEqual(field()?.stringValue, "Half a subt")
+    }
+
     func testCompletedHasNoAddField() async throws {
         await api.completeElsewhere("t3", in: "list1")
         let (_, page) = try await makePage(showing: .completed)

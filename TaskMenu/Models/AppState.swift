@@ -987,17 +987,20 @@ final class AppState {
 
     /// Fetches one of a view's lists. Returns what went wrong, if anything.
     private func fetchIntoCache(_ listID: String) async -> (any Error)? {
+        // Its account may have been removed since the refresh started.
+        func isListed() -> Bool { taskLists.contains { $0.id == listID } }
+        guard isSignedIn, isListed() else { return nil }
         let generation = taskStateGeneration
         let requestStartedAt = Date()
         do {
             let fetched = try await api.listTasks(listId: listID)
             // Dropped as in `loadTasks(for:into:)`.
-            guard isSignedIn, generation == taskStateGeneration else { return nil }
+            guard isSignedIn, generation == taskStateGeneration, isListed() else { return nil }
             for pane in visiblePanes where pane.selectedListId == listID { pane.tasks = fetched }
             cacheFetchedTasks(fetched, for: listID, requestStartedAt: requestStartedAt)
             return nil
         } catch {
-            return isSignedIn ? error : nil
+            return isSignedIn && isListed() ? error : nil
         }
     }
 
@@ -1574,6 +1577,9 @@ final class AppState {
             setSelectedList(nil, in: pane)
             pane.tasks = []
         }
+        // A view stays, without those lists. What it was fetching of the
+        // others is dropped too, so it starts over.
+        let refreshingViews = visiblePanes.filter { $0.selectedViewID != nil && $0.isLoading }
         isLoading = primaryPane.isLoading || secondaryPane.isLoading
         reconcilePaneSelections()
         publishCatalogToWidget()
@@ -1585,6 +1591,9 @@ final class AppState {
             }
         }
         for pane in panes where visiblePanes.contains(where: { $0 === pane }) && pane.selectedListId != nil {
+            Task { [weak self] in await self?.refreshTasks(in: pane) }
+        }
+        for pane in refreshingViews {
             Task { [weak self] in await self?.refreshTasks(in: pane) }
         }
     }
