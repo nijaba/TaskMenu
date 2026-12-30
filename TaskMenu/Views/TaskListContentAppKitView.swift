@@ -747,8 +747,7 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
             indentLevel: level,
             section: task.isCompleted ? .completed : .active,
             isPending: appState.isPending(taskID: task.id),
-            // All names the list in its headings.
-            listTag: appState.savedView(in: pane)?.show.isFlat == true ? appState.listTag(for: task, in: pane) : nil
+            listTag: appState.namesListInRow(of: task, in: pane) ? appState.listTag(for: task, in: pane) : nil
         )
         let nodeKey = TaskOutlineNode.key(forTaskID: task.id)
         // While searching, matching completed subtasks render inline instead of

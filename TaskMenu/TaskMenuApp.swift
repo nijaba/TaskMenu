@@ -80,7 +80,7 @@ enum TaskMenuApp {
     }
 
     /// `--testing-window --settings <pane>` also opens Settings on that pane
-    /// ("general", "tasks", "account" or "about").
+    /// ("general", "tasks", "account", "sync" or "about").
     static func settingsPane(arguments: [String]) -> SettingsPane? {
         guard let flagIndex = arguments.firstIndex(of: "--settings"),
               arguments.indices.contains(flagIndex + 1)
@@ -210,9 +210,23 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
         let legacyKeychain = InMemoryKeychainService()
         let canHaveAccounts = !isCapture && !isOffline && !isOfflineQueue && !hasOtherAccountEdits
             && !arguments.contains("--signed-out") && !arguments.contains("--demo")
-        let accountCount = canHaveAccounts ? TaskMenuApp.testingAccountCount(arguments: arguments) : nil
+        // `--settings-sync`: two accounts, joining the settings another
+        // device shares, with one line nobody can read.
+        // `--view-clash` adds a view here with the name of the synced one.
+        let hasViewClash = canHaveAccounts && arguments.contains("--view-clash")
+        let syncsSettings = canHaveAccounts && (hasViewClash || arguments.contains("--settings-sync"))
+        // `--sync-question`: two accounts on a new device, neither with a
+        // settings list, so it asks about the settings sync.
+        let asksAboutSync = canHaveAccounts && arguments.contains("--sync-question")
+        let accountCount = canHaveAccounts
+            ? TaskMenuApp.testingAccountCount(arguments: arguments) ?? (syncsSettings || asksAboutSync ? 2 : nil)
+            : nil
         let accountProvider = accountCount.map {
-            TestingWindowAccountProvider(count: $0, isSecondExpired: arguments.contains("--expired-account"))
+            TestingWindowAccountProvider(
+                count: $0,
+                isSecondExpired: arguments.contains("--expired-account"),
+                hasSyncedSettings: syncsSettings
+            )
         }
         let state = AppState(
             authService: GoogleAuthService(
@@ -237,6 +251,7 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
             networkMonitor: queueNetwork,
             accountProvider: accountProvider
         )
+        if asksAboutSync { state.settingsSync.forgetDecision() }
         if let queueAPI, let queueNetwork {
             testingWindowNetworkToggle = TestingWindowNetworkToggle(api: queueAPI, monitor: queueNetwork)
         }
@@ -334,6 +349,10 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
         state.googleAccountProfile = GoogleAccountProfile(
             email: isCapture ? "you@example.com" : "testing-window@example.com"
         )
+        if syncsSettings {
+            if hasViewClash { state.saveView(TestingWindowAccountProvider.clashingView) }
+            state.settingsSync.turnOn(accountID: "1")
+        }
         if isOffline {
             // Seeded only now: `init` saw a signed-out session, which clears
             // the store, and restores only for one already signed in.
@@ -688,9 +707,22 @@ private final class TestingWindowAccountProvider: GoogleAccountProviding {
     )
     private let apis: [String: TestingWindowTasksAPI]
 
-    init(count: Int, isSecondExpired: Bool) {
+    /// `--view-clash`: made here, with the name of the synced one.
+    static let clashingView = SavedView(
+        id: UUID(uuidString: "5EEDED00-0000-4000-8000-000000000003") ?? UUID(),
+        name: "From another device",
+        members: [SavedViewAccountMember(accountID: "2", includesAllLists: true, listIDs: [])],
+        searchText: "",
+        showsCompleted: false,
+        sort: .title,
+        defaultListID: nil
+    )
+
+    /// `hasSyncedSettings` gives the first account the settings list another
+    /// device made (`--settings-sync`).
+    init(count: Int, isSecondExpired: Bool, hasSyncedSettings: Bool) {
         apis = [
-            "1": TestingWindowTasksAPI(),
+            "1": TestingWindowTasksAPI(hasSyncedSettings: hasSyncedSettings),
             "2": TestingWindowTasksAPI(secondAccountRefusingSignIn: isSecondExpired),
             "3": TestingWindowTasksAPI(lists: [
                 (TaskList(id: "home-list", title: "Home", selfLink: nil, updated: nil), ["Water the plants"])
@@ -755,8 +787,32 @@ private actor TestingWindowTasksAPI: TasksAPIProtocol {
 
     private var refusesSignIn = false
 
-    init() {
+    init(hasSyncedSettings: Bool = false) {
         tasksByListID = Self.seededTasksByListID()
+        if hasSyncedSettings {
+            lists.append(TaskList(
+                id: Self.syncedSettingsListID, title: "TaskMenu settings", selfLink: nil, updated: nil
+            ))
+            tasksByListID[Self.syncedSettingsListID] = Self.syncedSettings
+        }
+    }
+
+    private static let syncedSettingsListID = "seeded-settings"
+
+    /// With one mistake, so Settings shows how it is reported.
+    private static let syncedSettings: [TaskItem] = [
+        ("all", "Settings for all devices", "Show notes in the task list: off\nFormat notes as Markdown: perhaps"),
+        ("view", "View: From another device", """
+        View: From another device
+        ID: 5EEDED00-0000-4000-8000-000000000002
+        Sort: Due date
+        List: Due Dates (id seeded-due-dates, account 1)
+        """)
+    ].map { id, title, notes in
+        TaskItem(
+            id: "seeded-settings-\(id)", title: title, notes: notes, status: .needsAction, due: nil,
+            selfLink: nil, parent: nil, position: nil, updated: nil
+        )
     }
 
     /// Lists of another fake account, each with the titles of its tasks.

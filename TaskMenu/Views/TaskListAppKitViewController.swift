@@ -161,10 +161,12 @@ final class TaskListAppKitViewController: NSViewController {
         headerView.onSelectList = { [weak self] listID in
             self?.selectList(listID)
         }
-        headerView.onSelectView = { [weak self] view in
-            self?.selectView(view)
+        headerView.onSelectView = { [weak self] viewID in
+            self?.selectView(viewID)
         }
-        headerView.openTaskCount = { [appState] view in appState.openTaskCount(of: view.view) }
+        headerView.openTaskCount = { [appState] viewID in
+            appState.view(withID: viewID).flatMap(appState.openTaskCount(of:))
+        }
         headerView.onRefreshCounts = { [appState] in await appState.refreshViewCounts() }
         headerView.onOpenSettings = onOpenSettings
         headerView.onOpenSupport = onOpenSupport
@@ -864,7 +866,6 @@ final class TaskListAppKitViewController: NSViewController {
         presentTaskDetailForCaptureIfNeeded()
         renderSupportCard()
         let listTitle = appState.paneTitle(pane)
-        let view = appState.fixedView(in: pane)
         // A list deleted or switched away from elsewhere (the other pane, a
         // refresh) takes its pending rename or question with it.
         if let deleteQuestion, deleteQuestion.listID != pane.selectedListId {
@@ -883,7 +884,9 @@ final class TaskListAppKitViewController: NSViewController {
             listTitle: listTitle,
             taskLists: appState.taskLists,
             selectedListID: pane.selectedListId,
-            selectedView: view,
+            selectedViewID: pane.selectedViewID,
+            // Their lists are not in the demo.
+            savedViews: appState.isDemoMode ? [] : appState.savedViews,
             sortOrder: pane.sortOrder,
             isSortReversed: pane.isSortReversed,
             isLoading: pane.isLoading,
@@ -896,9 +899,10 @@ final class TaskListAppKitViewController: NSViewController {
             accounts: appState.accounts
         )
         quickAddView.render(listTitle: appState.addTargetList(in: pane)?.title ?? listTitle)
-        // Nothing can be added to Completed.
-        quickAddView.isHidden = view == .completed
-        quickAddSeparator.isHidden = view == .completed
+        // Completed, or a view from the settings list with none of its lists here.
+        let takesNoTasks = pane.selectedViewID != nil && appState.addTargetList(in: pane) == nil
+        quickAddView.isHidden = takesNoTasks
+        quickAddSeparator.isHidden = takesNoTasks
         searchBarView.render(
             searchText: pane.searchText,
             isSearching: pane.isSearching,
@@ -935,14 +939,14 @@ final class TaskListAppKitViewController: NSViewController {
         }
     }
 
-    private func selectView(_ view: FixedView) {
-        guard view.id != pane.selectedViewID else { return }
+    private func selectView(_ viewID: UUID) {
+        guard viewID != pane.selectedViewID else { return }
         closeNewListComposer()
         closeRenameField()
         closeDeleteQuestion()
         resetPerListUIState()
         Task { [appState, pane] in
-            await appState.selectView(view.id, in: pane)
+            await appState.selectView(viewID, in: pane)
         }
     }
 
@@ -957,6 +961,7 @@ final class TaskListAppKitViewController: NSViewController {
             _ = appState.accounts
             _ = pane.selectedListId
             _ = pane.selectedViewID
+            _ = appState.savedViews
             _ = pane.viewListIDByTaskID
             _ = pane.tasks
             _ = pane.collapsedTaskIDs

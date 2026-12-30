@@ -3,10 +3,10 @@ import AppKit
 @MainActor
 final class TaskListHeaderView: NSView, NSMenuDelegate {
     var onSelectList: ((String) -> Void)?
-    var onSelectView: ((FixedView) -> Void)?
+    var onSelectView: ((UUID) -> Void)?
     /// The picker is opening: how many open tasks a view has, nil while that
     /// is not known.
-    var openTaskCount: ((FixedView) -> Int?)?
+    var openTaskCount: ((UUID) -> Int?)?
     /// The picker opened. Refreshes what `openTaskCount` counts.
     var onRefreshCounts: (() async -> Void)?
     var onOpenSettings: (() -> Void)?
@@ -96,7 +96,7 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
     /// Selected list from the last render, restored after "New List…",
     /// "Rename List…" or "Delete List…" moves the popup's selection onto itself.
     private var lastSelectedListID: String?
-    private var lastSelectedView: FixedView?
+    private var lastSelectedViewID: UUID?
     private let refreshButton = TaskMenuActionButton(
         symbolName: "arrow.clockwise",
         pointSize: 14,
@@ -139,7 +139,8 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
         listTitle: String,
         taskLists: [TaskList],
         selectedListID: String?,
-        selectedView: FixedView? = nil,
+        selectedViewID: UUID? = nil,
+        savedViews: [SavedView] = [],
         sortOrder: TaskSortOrder,
         isSortReversed: Bool = false,
         isLoading: Bool,
@@ -155,9 +156,9 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
         self.isSortReversed = isSortReversed
         updateSortButton()
         lastSelectedListID = selectedListID
-        lastSelectedView = selectedView
+        lastSelectedViewID = selectedViewID
         // A view has its own order.
-        sortButton.superview?.isHidden = selectedView != nil
+        sortButton.superview?.isHidden = selectedViewID != nil
         let selectedTitle = taskLists.first { $0.id == selectedListID }?.title
         self.canRenameList = canRenameList
         self.canDeleteList = canDeleteList
@@ -165,7 +166,8 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
         rebuildListMenu(
             taskLists: taskLists,
             selectedListID: selectedListID,
-            selectedView: selectedView,
+            selectedViewID: selectedViewID,
+            savedViews: savedViews,
             pendingListIDs: pendingListIDs,
             accounts: accounts
         )
@@ -421,7 +423,8 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
     private func rebuildListMenu(
         taskLists: [TaskList],
         selectedListID: String?,
-        selectedView: FixedView?,
+        selectedViewID: UUID?,
+        savedViews: [SavedView],
         pendingListIDs: Set<String>,
         accounts: [SignedInAccount]
     ) {
@@ -431,11 +434,13 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
         menu.delegate = self
 
         if !taskLists.isEmpty {
-            for view in FixedView.allCases {
+            let views = FixedView.allCases.map { (id: $0.id, name: $0.name, symbolName: $0.symbolName) }
+                + savedViews.map { (id: $0.id, name: $0.name, symbolName: "square.stack") }
+            for view in views {
                 let item = NSMenuItem(title: view.name, action: #selector(viewMenuItemSelected(_:)), keyEquivalent: "")
                 item.target = self
-                item.state = view == selectedView ? .on : .off
-                item.representedObject = view
+                item.state = view.id == selectedViewID ? .on : .off
+                item.representedObject = view.id
                 item.image = NSImage(systemSymbolName: view.symbolName, accessibilityDescription: nil)
                 Self.showImage(of: item)
                 menu.addItem(item)
@@ -500,8 +505,8 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
 
     /// The item of the list or view on screen.
     private func indexOfShownItem(in items: [NSMenuItem]) -> Int? {
-        if let lastSelectedView {
-            return items.firstIndex { $0.representedObject as? FixedView == lastSelectedView }
+        if let lastSelectedViewID {
+            return items.firstIndex { $0.representedObject as? UUID == lastSelectedViewID }
         }
         guard let lastSelectedListID else { return nil }
         return items.firstIndex { $0.representedObject as? String == lastSelectedListID }
@@ -523,8 +528,8 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
     /// None on Completed, whose number only grows.
     private func updateCounts(in menu: NSMenu) {
         for item in menu.items {
-            guard let view = item.representedObject as? FixedView, view != .completed else { continue }
-            let count = openTaskCount?(view) ?? 0
+            guard let viewID = item.representedObject as? UUID, viewID != FixedView.completed.id else { continue }
+            let count = openTaskCount?(viewID) ?? 0
             item.badge = count > 0 ? NSMenuItemBadge(count: count) : nil
         }
     }
@@ -688,8 +693,8 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
     @objc private func listSelectionChanged(_ sender: NSPopUpButton) {
         if let listID = sender.selectedItem?.representedObject as? String {
             onSelectList?(listID)
-        } else if let view = sender.selectedItem?.representedObject as? FixedView {
-            onSelectView?(view)
+        } else if let viewID = sender.selectedItem?.representedObject as? UUID {
+            onSelectView?(viewID)
         } else if let selectedItem = sender.selectedItem {
             // AppKit may dispatch through the item's action, the popup's
             // action, or both; the controller side is idempotent.
@@ -709,8 +714,8 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
     }
 
     @objc private func viewMenuItemSelected(_ sender: NSMenuItem) {
-        guard let view = sender.representedObject as? FixedView else { return }
-        onSelectView?(view)
+        guard let viewID = sender.representedObject as? UUID else { return }
+        onSelectView?(viewID)
     }
 
     @objc private func newListMenuItemSelected(_ sender: NSMenuItem) {
