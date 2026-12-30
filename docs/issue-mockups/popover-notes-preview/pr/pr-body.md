@@ -26,7 +26,7 @@ A wider list shows more of a task's notes under its title: up to two lines from 
 - Only rows whose line count changes are rebuilt during a drag, so a half-typed inline subtask keeps its text and caret.
 - Formatted notes are kept between drag steps and filter keystrokes, and measured again when the note, the text size or the Markdown setting changes.
 - Wide lists read up to 2,000 characters of a note instead of 300, enough for three lines in a very wide popover.
-- With 300 tasks that all have long notes, a drag step takes about 20 ms, the same as on `main`. The first time a list gets wider than 400 pt there is one pause of 70 to 100 ms while all notes are measured.
+- With 300 tasks, most with long notes, a drag step takes about 20 ms, the same as on `main`. The first time a list gets wider than 400 pt there is one pause of 70 to 100 ms while all notes are measured.
 - Not part of this change: on `main` too, dragging the popover wider and back to narrow can shorten dates to "D…". I can send a separate fix.
 
 ## Testing
