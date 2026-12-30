@@ -572,11 +572,14 @@ final class TaskPopoverViewController: NSViewController {
         let icon = NSImageView(image: TaskMenuAppKit.symbol("exclamationmark.triangle.fill", pointSize: 11) ?? NSImage())
         icon.contentTintColor = .systemRed
         stack.addArrangedSubview(icon)
-        stack.addArrangedSubview(TaskMenuAppKit.label(
-            error,
+        // Room for both ends of an email after "Sign in again in Settings:".
+        let label = TaskMenuAppKit.label(
+            error.withEmailsShortened(to: 17),
             font: .systemFont(ofSize: NSFont.smallSystemFontSize),
             color: .systemRed
-        ))
+        )
+        label.toolTip = error
+        stack.addArrangedSubview(label)
         stack.addArrangedSubview(TaskMenuAppKit.spacer())
 
         let clearButton = TaskMenuActionButton(
@@ -800,6 +803,29 @@ final class TaskPopoverViewController: NSViewController {
         }
     }
 
+    // MARK: - Text Size (⌘+ ⌘− ⌘0)
+
+    @objc func increaseTextSize(_ sender: Any?) {
+        guard canChangeTextSize else { return }
+        appState.increaseTextSize()
+    }
+
+    @objc func decreaseTextSize(_ sender: Any?) {
+        guard canChangeTextSize else { return }
+        appState.decreaseTextSize()
+    }
+
+    @objc func resetTextSize(_ sender: Any?) {
+        guard canChangeTextSize else { return }
+        appState.resetTextSize()
+    }
+
+    /// Only while there are tasks to resize, not on the sign-in screen.
+    private var canChangeTextSize: Bool {
+        if case .signedIn = currentMode { return true }
+        return false
+    }
+
     @objc private func signIn() {
         appState.signIn()
     }
@@ -814,5 +840,20 @@ final class TaskPopoverViewController: NSViewController {
 
     @objc private func quit() {
         NSApplication.shared.terminate(nil)
+    }
+}
+
+extension TaskPopoverViewController: NSMenuItemValidation {
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        switch menuItem.action {
+        case #selector(increaseTextSize(_:)):
+            canChangeTextSize && appState.canIncreaseTextSize
+        case #selector(decreaseTextSize(_:)):
+            canChangeTextSize && appState.canDecreaseTextSize
+        case #selector(resetTextSize(_:)):
+            canChangeTextSize && !appState.isTextSizeNormal
+        default:
+            true
+        }
     }
 }

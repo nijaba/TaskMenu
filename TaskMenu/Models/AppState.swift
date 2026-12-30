@@ -420,6 +420,41 @@ final class AppState {
         }
     }
 
+    /// Text size of the task lists and the task editor, as a scale of the
+    /// normal size (one of `TaskTextSize.steps`). Persisted.
+    private(set) var taskTextScale: Double {
+        didSet {
+            userDefaults.set(taskTextScale, forKey: Constants.UserDefaults.taskTextScaleKey)
+        }
+    }
+
+    var canIncreaseTextSize: Bool { TaskTextSize.bigger(than: taskTextScale) != nil }
+    var canDecreaseTextSize: Bool { TaskTextSize.smaller(than: taskTextScale) != nil }
+    var isTextSizeNormal: Bool { taskTextScale == TaskTextSize.normal }
+
+    /// ⌘+: one step bigger; nothing at the largest size.
+    func increaseTextSize() {
+        guard let next = TaskTextSize.bigger(than: taskTextScale) else { return }
+        taskTextScale = next
+    }
+
+    /// ⌘−: one step smaller; nothing at the smallest size.
+    func decreaseTextSize() {
+        guard let next = TaskTextSize.smaller(than: taskTextScale) else { return }
+        taskTextScale = next
+    }
+
+    /// Picks the step closest to `scale`.
+    func setTextSize(_ scale: Double) {
+        taskTextScale = TaskTextSize.snapped(scale)
+    }
+
+    /// ⌘0: back to the normal size.
+    func resetTextSize() {
+        guard !isTextSizeNormal else { return }
+        taskTextScale = TaskTextSize.normal
+    }
+
     /// Two-pane popover preference. Persisted; off by default. Turning it on
     /// while signed in gives the secondary pane a list and loads it; turning
     /// it off tears nothing down, so the secondary remembers its selection.
@@ -1163,6 +1198,9 @@ final class AppState {
         self.markdownNotesEnabled = userDefaults.object(
             forKey: Constants.UserDefaults.markdownNotesEnabledKey
         ) as? Bool ?? true
+        self.taskTextScale = TaskTextSize.snapped(
+            userDefaults.object(forKey: Constants.UserDefaults.taskTextScaleKey) as? Double ?? TaskTextSize.normal
+        )
         accountRouter?.accountIDOfList = { [weak self] in self?.accountID(ofList: $0) }
         openAccountSessions()
         self.isSignedIn = authService.isSignedIn || hasWorkingAccount
@@ -2118,6 +2156,12 @@ final class AppState {
         let pane = pane ?? primaryPane
         let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedTitle.isEmpty, isSignedIn else { return nil }
+        // Settings may have removed it while the New List field was open.
+        if let accountID, !isDemoMode,
+           !accountSessions.contains(where: { $0.account?.id == accountID && !$0.needsSignIn }) {
+            errorMessage = Self.listAccountGoneMessage
+            return nil
+        }
         // Without a choice, the account of the list `pane` shows.
         let accountID = accountID
             ?? pane.selectedListId.flatMap(self.accountID(ofList:))
@@ -4884,8 +4928,16 @@ final class AppState {
         return true
     }
 
+    static let listAccountGoneMessage = "List not created: its account is signed out."
+
     /// Shown while a temporary error at Google holds the queue up.
     static let syncDelayedMessage = "Google can’t save changes now. Will retry."
+
+    /// Whether `edit` still waits to be sent, in the queue or for review: it
+    /// leaves both when its account is removed, during any fetch of a replay.
+    private func isWaiting(_ edit: PendingEdit) -> Bool {
+        pendingEdits.edits.contains { $0.id == edit.id } || pendingEditConflicts.contains { $0.id == edit.id }
+    }
 
     /// Sends one queued edit. With `checkingConflicts`, an edit to a task
     /// that changed or vanished on Google since it was queued is not sent.
@@ -4974,15 +5026,21 @@ final class AppState {
             pendingEdits.markSendAttempted(id: edit.id, knownIDs: knownIDs)
             savePendingEdits()
         }
+        // The other accounts' edits can still be sent.
+        guard isWaiting(edit) else { return .continued }
         do {
             switch edit.kind {
             case let .createList(temporaryID, title):
+                var existing: TaskList?
+                if edit.sendAttempted == true {
+                    // Sent before without a reply: Google may have it.
+                    existing = try await api.listTaskLists(accountID: accountID(of: edit)).first { list in
+                        list.title == title && !isKnownList(list.id, to: edit)
+                    }
+                    guard isWaiting(edit) else { return .continued }
+                }
                 let list: TaskList
-                if edit.sendAttempted == true,
-                   let existing = try await api.listTaskLists(accountID: accountID(of: edit)).first(where: { list in
-                       list.title == title && !isKnownList(list.id, to: edit)
-                   }) {
-                    // Sent before without a reply: Google created it then.
+                if let existing {
                     list = existing
                 } else {
                     list = try await api.createTaskList(title: title, accountID: accountID(of: edit))
@@ -4992,8 +5050,13 @@ final class AppState {
                 return .sent
 
             case let .createTask(listID, task):
+                var existing: TaskItem?
+                if edit.sendAttempted == true {
+                    existing = try await taskCreatedWithoutReply(task, in: listID, knownIDs: edit.knownIDs)
+                    guard isWaiting(edit) else { return .continued }
+                }
                 let created: TaskItem
-                if edit.sendAttempted == true, let existing = try await taskCreatedWithoutReply(task, in: listID, knownIDs: edit.knownIDs) {
+                if let existing {
                     created = existing
                 } else {
                     created = try await api.createTask(
@@ -5031,6 +5094,7 @@ final class AppState {
                     sent = latest.applyingChanges(from: before, to: after)
                     guard generation == sessionGeneration else { return .stopped }
                 }
+                guard isWaiting(edit) else { return .continued }
                 let changesDeadline = PendingEditQueue.changesDeadline(from: before, to: after)
                 let result: TaskItem
                 do {
@@ -5042,6 +5106,7 @@ final class AppState {
                     )
                 } catch APIError.serverError(400, let body) where changesDeadline && after.deadline != nil {
                     guard generation == sessionGeneration else { return .stopped }
+                    guard isWaiting(edit) else { return .continued }
                     return await saveWithoutRefusedDeadline(edit, sent: sent, body: body)
                 }
                 guard isSignedIn else { return .stopped }
