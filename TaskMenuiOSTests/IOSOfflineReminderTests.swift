@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 @testable import TaskMenu
 
@@ -83,6 +84,38 @@ final class IOSOfflineReminderTests: OfflineEditTestCase {
         let target = OpenRequests.Target(selection: .list("l"), taskID: "t")
         XCTAssertEqual(requests.take(), target)
         XCTAssertNil(requests.take(), "only once")
+    }
+
+    /// The reminder's task opens in the same moment as the open one closes.
+    /// The details must not keep the draft of the one before.
+    func testAReminderTappedWhileATaskIsOpenShowsItsOwnTask() async throws {
+        let state = await loadedState()
+        let (first, second) = (state.tasks[0], try XCTUnwrap(state.tasks(in: "list2").first))
+        let model = OpenDetails()
+        model.taskID = first.id
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = UIHostingController(rootView: DetailsHost(state: state, model: model))
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+
+        await waitUntil { self.shownTitle(in: window) != nil }
+        XCTAssertEqual(shownTitle(in: window), first.title)
+        await waitUntil { window.rootViewController?.presentedViewController?.isBeingPresented == false }
+
+        model.nextTaskID = second.id
+        model.taskID = nil
+        await waitUntil { self.shownTitle(in: window) == second.title }
+        XCTAssertEqual(shownTitle(in: window), second.title)
+    }
+
+    /// The title field of the details on screen.
+    private func shownTitle(in window: UIWindow) -> String? {
+        func field(in view: UIView) -> String? {
+            if let text = (view as? UITextView)?.text ?? (view as? UITextField)?.text { return text }
+            return view.subviews.lazy.compactMap(field).first
+        }
+        return window.rootViewController?.presentedViewController.flatMap { field(in: $0.view) }
     }
 
     func testATaskCreatedOfflineGetsAReminderAtOnce() async throws {
@@ -210,5 +243,33 @@ final class IOSOfflineReminderTests: OfflineEditTestCase {
     func testTheRefreshIsDeclaredInInfoPlist() {
         let declared = Bundle.main.object(forInfoDictionaryKey: "BGTaskSchedulerPermittedIdentifiers") as? [String]
         XCTAssertEqual(declared, [BackgroundRefresh.identifier])
+    }
+}
+
+@MainActor
+@Observable
+private final class OpenDetails {
+    var taskID: String?
+    /// Opens as soon as the open one closes, as `MainView` does it.
+    var nextTaskID: String?
+}
+
+private struct DetailsHost: View {
+    let state: AppState
+    @Bindable var model: OpenDetails
+    let openTask = OpenTask()
+
+    var body: some View {
+        TaskListScreen(
+            state: state, pane: state.primaryPane, openTask: openTask,
+            selectedTaskID: $model.taskID, wantsNewTask: .constant(false)
+        )
+        .onChange(of: model.taskID) {
+            guard model.taskID == nil, let next = model.nextTaskID else { return }
+            model.nextTaskID = nil
+            state.selectListWithoutRefresh("list2", in: state.primaryPane)
+            model.taskID = next
+            Task { await state.refreshTasks(in: state.primaryPane) }
+        }
     }
 }
