@@ -287,12 +287,6 @@ final class TaskPopoverViewController: NSViewController {
             list.showsEditorBeside = lists.count == 1 && !isShowingWindowPanes
                 && popoverWidth >= TaskLayoutTier.wideMinimumWidth - slack
         }
-        // Panes report their own widths.
-        guard !isShowingWindowPanes, !lists.isEmpty else { return }
-        for list in lists {
-            let share = list.showsEditorBeside ? 1 - CGFloat(appState.windowEditorFraction) : 1 / CGFloat(lists.count)
-            list.notesPreviewLineLimit = Self.notesPreviewLines(forPopoverListWidth: popoverWidth * share)
-        }
     }
 
     private var listControllers: [TaskListAppKitViewController] {
@@ -556,6 +550,11 @@ final class TaskPopoverViewController: NSViewController {
             controller.paneMenuItems = { [weak self] in
                 guard let self else { return [] }
                 return [showPanesItem()]
+            }
+            controller.onListWidthChange = { [weak self, weak controller] width in
+                // Panes report their own widths.
+                guard let self, !isShowingWindowPanes else { return }
+                controller?.notesPreviewLineLimit = Self.notesPreviewLines(forPopoverListWidth: width)
             }
             controller.onPageSettled = { [weak self] in
                 guard let self else { return }
