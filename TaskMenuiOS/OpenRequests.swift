@@ -6,6 +6,8 @@ import Observation
 final class OpenRequests {
     struct Target: Equatable {
         let selection: Selection
+        /// Nil opens just the list.
+        var taskID: String?
     }
 
     var target: Target?
@@ -14,5 +16,11 @@ final class OpenRequests {
     func take() -> Target? {
         defer { target = nil }
         return target
+    }
+
+    /// A tapped reminder.
+    func open(identifier: String) {
+        guard let (listID, taskID) = DueDateNotificationService.target(ofIdentifier: identifier) else { return }
+        target = Target(selection: .list(listID), taskID: taskID)
     }
 }

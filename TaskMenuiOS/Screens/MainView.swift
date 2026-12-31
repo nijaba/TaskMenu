@@ -1,16 +1,22 @@
 import SwiftUI
 
 /// The lists and the tasks of one of them: side by side on iPad, one after the
-/// other on iPhone.
+/// other on iPhone. A task's details open over them.
 struct MainView: View {
     let state: AppState
     let openRequests: OpenRequests
     @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.scenePhase) private var scenePhase
     /// The highlighted list. Nil on iPhone while the lists screen shows.
     @State private var selection: Selection?
+    /// The task whose details are open.
+    @State private var selectedTaskID: String?
+    @State private var openTask = OpenTask()
     @State private var showsSettings: Bool
     /// `--list` of the testing mode, until the lists are there.
     @State private var requestedListID: String?
+    /// `--task`, until its list is there.
+    @State private var requestedTaskID: String?
     @State private var compactColumn = NavigationSplitViewColumn.sidebar
     /// `selection` when the app was last used, for the next launch.
     @AppStorage("lastShownList") private var lastShown: String?
@@ -22,6 +28,7 @@ struct MainView: View {
         self.openRequests = openRequests
         _showsSettings = State(initialValue: options.opensSettings)
         _requestedListID = State(initialValue: options.listID)
+        _requestedTaskID = State(initialValue: options.taskID)
     }
 
     private var pane: TaskListPane { state.primaryPane }
@@ -36,11 +43,22 @@ struct MainView: View {
             tasks
         }
         .sheet(isPresented: $showsSettings) { SettingsScreen(state: state) }
+        // What is typed in the open task is saved when the app leaves the
+        // foreground, when the task closes, and before Settings, where signing
+        // out counts what is not saved yet.
+        .onChange(of: scenePhase) { _, phase in if phase != .active { openTask.save(in: state) } }
+        .onChange(of: showsSettings) { _, isShown in if isShown { openTask.save(in: state) } }
+        .onChange(of: openTaskIDs) { _, ids in openTask.close(allBut: ids, in: state) }
+        .onDisappear { openTask.close(allBut: [], in: state) }
         .onChange(of: selection) { previous, selection in
             lastShown = selection?.stored
-            guard let selection else { return }
+            guard let selection else {
+                if isStack { selectedTaskID = nil }
+                return
+            }
             compactColumn = .detail
             if selection != state.selection(in: pane) {
+                selectedTaskID = nil
                 Task { await state.show(selection, in: pane) }
             } else if previous == nil {
                 // Coming back to the same list: a search typed there is over.
@@ -63,12 +81,17 @@ struct MainView: View {
             openTarget()
         }
         .onChange(of: openRequests.target) { openTarget() }
+        .onChange(of: selectedTaskID) { openTarget() }
+        .onChange(of: pane.tasks) {
+            followSelectedTask()
+            openRequestedTask()
+        }
     }
 
     @ViewBuilder
     private var tasks: some View {
         if state.selection(in: pane) != nil {
-            TaskListScreen(state: state, pane: pane)
+            TaskListScreen(state: state, pane: pane, openTask: openTask, selectedTaskID: $selectedTaskID)
         } else if !state.isOffline, state.isLoading || state.isShowingInitialTaskLoad {
             ProgressView()
         } else if state.taskLists.isEmpty, state.isOffline || state.errorMessage != nil {
@@ -96,16 +119,55 @@ struct MainView: View {
         guard let id = requestedListID, state.taskLists.contains(where: { $0.id == id }) else { return }
         requestedListID = nil
         selection = .list(id)
+        openRequestedTask()
     }
 
-    /// Waits for the lists, when the request launched the app. A list that is
-    /// gone by now opens nothing.
+    // MARK: - The open task
+
+    /// Its first ID, as `OpenTask` knows it.
+    private var openTaskIDs: Set<String> { Set([selectedTaskID].compactMap { $0.map(state.firstID(ofTask:)) }) }
+
+    /// The open task got its real ID from Google, or is gone.
+    private func followSelectedTask() {
+        guard let id = selectedTaskID, state.selection(in: pane) != nil else { return }
+        let currentID = state.openTask(id, in: pane)?.task.id
+        if currentID != id { selectedTaskID = currentID }
+    }
+
+    private func openRequestedTask() {
+        guard let id = requestedTaskID, requestedListID == nil, state.openTask(id, in: pane) != nil else { return }
+        requestedTaskID = nil
+        selectedTaskID = id
+    }
+
+    /// Waits for the lists, when the request launched the app, and for the
+    /// open task to close. A list that is gone by now opens nothing, a task
+    /// that is gone just its list.
     private func openTarget() {
-        guard !state.taskLists.isEmpty, let target = openRequests.take() else { return }
-        switch target.selection {
-        case .list(let id): guard state.taskLists.contains(where: { $0.id == id }) else { return }
+        guard openRequests.target != nil, !state.taskLists.isEmpty else { return }
+        guard selectedTaskID == nil else {
+            selectedTaskID = nil
+            return
         }
+        guard let target = openRequests.take() else { return }
+        openTask.save(in: state)
         showsSettings = false
+        // At once from the saved tasks. `AppState` goes first, so that
+        // following `selection` finds nothing to change.
+        switch target.selection {
+        case .list(let id):
+            guard state.taskLists.contains(where: { $0.id == id }) else { return }
+            pane.searchText = ""
+            state.selectListWithoutRefresh(id, in: pane)
+        }
         selection = target.selection
+        let taskID = { target.taskID.flatMap { state.openTask($0, in: pane)?.task.id } }
+        selectedTaskID = taskID()
+        let isTaskKnown = selectedTaskID != nil
+        Task {
+            await state.refreshTasks(in: pane)
+            // Not known until now, unless the user went elsewhere meanwhile.
+            if !isTaskKnown, selection == target.selection, selectedTaskID == nil { selectedTaskID = taskID() }
+        }
     }
 }
