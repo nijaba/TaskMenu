@@ -1,6 +1,6 @@
-From cb73ce8dd50e51cdcb8843a527f8f64cfcfca292 Mon Sep 17 00:00:00 2001
+From 519106a9d17753b344d97d2ee843db54be4c6220 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
-Date: Thu, 31 Dec 2026 09:41:10 +0000
+Date: Thu, 31 Dec 2026 22:49:48 +0000
 Subject: [PATCH] Pin the popover the global shortcut opens
 
 The next press unpins and closes it.
@@ -9,44 +9,59 @@ Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01WBAus1ogTsrzzTgXtyykxR
 ---
  CHANGELOG.md                                  |  2 +-
- TaskMenu/README.md                            |  2 +-
- TaskMenu/StatusBarController.swift            | 88 +++++++++++++++----
+ README.md                                     |  2 +-
+ TaskMenu/README.md                            |  3 +-
+ TaskMenu/StatusBarController.swift            | 86 ++++++++++++++++---
  TaskMenu/Views/SettingsPanes.swift            |  2 +-
  .../SettingsGlobalShortcutTests.swift         |  6 +-
  .../StatusBarControllerPopoverTests.swift     | 10 +++
- 6 files changed, 89 insertions(+), 21 deletions(-)
+ 7 files changed, 89 insertions(+), 22 deletions(-)
 
 diff --git a/CHANGELOG.md b/CHANGELOG.md
-index 6dcad7c..827dfd9 100644
+index 523620d..41cdc13 100644
 --- a/CHANGELOG.md
 +++ b/CHANGELOG.md
-@@ -8,7 +8,7 @@
+@@ -11,7 +11,7 @@
  - **Pin the popover open** — with the pin in its header on, the popover stays under its icon when you click in another app or open Settings or Support, until you turn the pin off. Clicking the icon still closes and opens it, and TaskMenu remembers the pin.
  - **Support TaskMenu** — a window for leaving a tip, in the "…" menu and in Settings › About. The Mac App Store version now has tips too, as three one-time In-App Purchases. The direct download and Homebrew versions open Buy Me a Coffee. Tips unlock nothing. After 50 completed tasks and two weeks, a card under the list mentions it once and never returns after you answer. The count stays on your Mac.
  - **Text size** — make the text of your task lists and the task editor bigger or smaller, from 80% to 150%, with ⌘+, ⌘− and ⌘0 or in Settings > Tasks. It is remembered, and the widget keeps its own size.
 -- **Global keyboard shortcut** — open and close TaskMenu from any app, with the cursor ready for a new task. Record the keys you want in Settings > General. There is no shortcut until you do.
 +- **Global keyboard shortcut** — open and pin TaskMenu from any app, with the cursor ready for a new task. Press it again to unpin and close. Record the keys you want in Settings > General. There is no shortcut until you do.
+ - **Select several tasks** — ⌘-click, ⇧-click or ⌘A in the list, then mark them all done, move them to another list or delete them, from the bar that shows at the bottom or with a right-click.
+ - **Space and Delete in the list** — with tasks selected, Space marks them done, or not done, and Delete deletes them after asking. The next task is then selected.
  - **Longer notes previews** — a wider list shows more of a task's notes under its title: up to two lines from 400 points, up to three from 560. At the usual size it stays one line.
- - **Open tasks per list** — the list picker shows how many open tasks each list has, subtasks included.
- 
+diff --git a/README.md b/README.md
+index 5aa1f26..dc180cc 100644
+--- a/README.md
++++ b/README.md
+@@ -54,7 +54,7 @@ TaskMenu keeps your Google Tasks a click away while you work. Open a compact pop
+ - Create, rename and delete task lists, and move tasks with their subtasks between lists
+ - Drag-and-drop task reordering and nesting, or Move commands from the right-click menu and keyboard (⌥⌘↑/↓, ⌘]/⌘[), plus sorting by scheduled date or last modified, in either direction
+ - Optional menu bar count of open tasks or tasks scheduled today, including overdue tasks
+-- Optional global keyboard shortcut to open and close TaskMenu from any app
++- Optional global keyboard shortcut to open, pin and close TaskMenu from any app
+ - Keyboard shortcuts: ⌘N to add a task, ⌘F to filter, Space to complete the selected tasks and Delete to delete them, ⌘+ / ⌘− / ⌘0 to change the text size, and ⌘, to open Settings
+ - Demo mode with sample lists, available before signing in
+ - Works offline: your saved lists and tasks open without a connection, and your edits wait in a queue until it returns
 diff --git a/TaskMenu/README.md b/TaskMenu/README.md
-index 706afc9..b631b3e 100644
+index 557765f..6e6f1b2 100644
 --- a/TaskMenu/README.md
 +++ b/TaskMenu/README.md
-@@ -5,7 +5,7 @@ This folder is the macOS application target. Launches install an `NSStatusItem`,
+@@ -5,8 +5,7 @@ This folder is the macOS application target. Launches install an `NSStatusItem`,
  ## Files
  
  - `TaskMenuApp.swift` - `@main`, app delegate wiring, UI mode selection, MetricKit startup, signed-in bootstrap, settings window ownership, cold-start "Get URL" Apple Event registration/buffering for widget deep links, and the running-app Darwin-notification listener that reconciles state after a widget completion.
 -- `StatusBarController.swift` - AppKit status item, popover presentation (including the idempotent `showPopover()` widget deep links present through), the global shortcut (`togglePopoverFromAnyApp()`, which gives the keyboard back to the app in front once the popover has closed), an empty stand-in window for the popover while the icon can't be seen (`PopoverPlacement`), right-click menu (Settings, Quit), outside-click closing, the header's pin (`PopoverPinning`: a pinned popover only closes for the icon or quitting, Settings and Support open beside it, and the TaskMenu window in use is drawn over it), menu-open refresh trigger, and the pending-task count title next to the icon (driven by `AppState.menuBarPendingCount` through the Observation glue; icon only when the count is 0, the setting is Off, or the app is signed out). `MenuBarCounterPresentation` is the pure title/imagePosition/length helper.
+-- `ReminderClickRouting.swift` - opens the task of a clicked due-date reminder: `ReminderClickDelegate` gets the click from UserNotifications, `ReminderClickRouter` loads the lists first when the click launched the app, then the popover opens the task (`TaskPopoverViewController.openTask(_:inList:)`).
 +- `StatusBarController.swift` - AppKit status item, popover presentation (including the idempotent `showPopover()` widget deep links present through), the global shortcut (`togglePopoverFromAnyApp()`, which pins the popover it opens, unpins the one it closes, and gives the keyboard back to the app in front once the popover has closed), an empty stand-in window for the popover while the icon can't be seen (`PopoverPlacement`), right-click menu (Settings, Quit), outside-click closing, the header's pin (`PopoverPinning`: a pinned popover only closes for the icon or quitting, Settings and Support open beside it, and the TaskMenu window in use is drawn over it), menu-open refresh trigger, and the pending-task count title next to the icon (driven by `AppState.menuBarPendingCount` through the Observation glue; icon only when the count is 0, the setting is Off, or the app is signed out). `MenuBarCounterPresentation` is the pure title/imagePosition/length helper.
  - `TaskWidgetDeepLinkRouting.swift` - pure widget deep-link routing: `TaskWidgetDeepLinkRouter` (the routing decision — activate, sign-in gate, bootstrap, select list, present popover — against the small `DeepLinkAppStateRouting`/`DeepLinkPopoverPresenting` protocols `AppState`/`StatusBarController` conform to) and `DeepLinkColdStartBuffer` (holds at most one pending link until the app is ready). No `NSAppleEventManager`, AppKit event plumbing, or live status item — unit-testable with fakes.
  - `TaskMenuMainMenu.swift` - `NSApplication.mainMenu` factory (application/File/Edit menus) and its install helper.
  - `Models/` - `@MainActor` app state and Google Tasks data models.
 diff --git a/TaskMenu/StatusBarController.swift b/TaskMenu/StatusBarController.swift
-index 8bea839..1b4ffa0 100644
+index 666a3fd..dbc8e16 100644
 --- a/TaskMenu/StatusBarController.swift
 +++ b/TaskMenu/StatusBarController.swift
-@@ -43,6 +43,12 @@ final class StatusBarController: NSObject {
+@@ -46,6 +46,12 @@ final class StatusBarController: NSObject {
      /// The app in front when the shortcut opened the popover. It gets the
      /// keyboard back once the popover has closed.
      private var appToReturnTo: NSRunningApplication?
@@ -59,15 +74,15 @@ index 8bea839..1b4ffa0 100644
      /// The popover is closing for a click in another app.
      private var closesForAnotherApp = false
      /// Holds the popover while the icon can't be seen: macOS closes a popover
-@@ -66,6 +72,7 @@ final class StatusBarController: NSObject {
+@@ -69,6 +75,7 @@ final class StatusBarController: NSObject {
          observeAppState()
          observeDayChanges()
-         observeKeyWindow()
+         observeWindowInUse()
 +        observeAppInFront()
      }
  
      private func configureStatusItem() {
-@@ -119,6 +126,22 @@ final class StatusBarController: NSObject {
+@@ -124,6 +131,22 @@ final class StatusBarController: NSObject {
          }
      }
  
@@ -87,10 +102,10 @@ index 8bea839..1b4ffa0 100644
 +        }
 +    }
 +
-     private func observeKeyWindow() {
-         keyWindowObservers = [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification].map { name in
-             NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-@@ -239,25 +262,51 @@ final class StatusBarController: NSObject {
+     /// Clicks count too: once the popover has been opened over another app,
+     /// AppKit has it and Settings both as key windows, and tells nobody when
+     /// Settings is clicked.
+@@ -260,25 +283,51 @@ final class StatusBarController: NSObject {
          togglePopover(from: button, closedByThisClick: closedByThisClick)
      }
  
@@ -150,7 +165,7 @@ index 8bea839..1b4ffa0 100644
          case .open: presentPopover(from: button)
          case .bringHere: bringPopoverHere(from: button)
          case .close:
-@@ -268,12 +317,6 @@ final class StatusBarController: NSObject {
+@@ -289,12 +338,6 @@ final class StatusBarController: NSObject {
          }
      }
  
@@ -163,7 +178,7 @@ index 8bea839..1b4ffa0 100644
      /// Another window of TaskMenu takes over from the popover.
      func forgetAppInFront() {
          appToReturnTo = nil
-@@ -333,6 +376,12 @@ final class StatusBarController: NSObject {
+@@ -354,6 +397,12 @@ final class StatusBarController: NSObject {
      private func presentPopover(from button: NSStatusBarButton) {
          isClosingForIconClick = false
          reopensWhenClosed = false
@@ -176,16 +191,7 @@ index 8bea839..1b4ffa0 100644
          let anchor = standInForHiddenIcon(button) ?? button
          taskViewController?.fitToScreen()
          popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .minY)
-@@ -496,7 +545,7 @@ final class StatusBarController: NSObject {
-     /// other, where the screen has room for both.
-     func moveOutFromUnderPinnedPopover(_ window: NSWindow) {
-         guard isPinned, popover.isShown, let content = popoverContentFrame,
--              let screen = window.screen, screen == statusItem.button?.window?.screen
-+              let screen = window.screen, screen == popover.contentViewController?.view.window?.screen
-         else { return }
-         window.setFrameOrigin(PopoverPinning.origin(of: window.frame, beside: content, in: screen.visibleFrame))
-     }
-@@ -559,6 +608,7 @@ extension StatusBarController: NSPopoverDelegate {
+@@ -606,6 +655,7 @@ extension StatusBarController: NSPopoverDelegate {
          let closedForAnotherApp = closesForAnotherApp
          closesForAnotherApp = false
          guard reopensWhenClosed else {
@@ -193,7 +199,7 @@ index 8bea839..1b4ffa0 100644
              if closedForAnotherApp {
                  returnToAppInFrontUnlessClickedAppTakesOver()
              } else {
-@@ -612,6 +662,14 @@ enum PopoverPresentationDecision {
+@@ -659,6 +709,14 @@ enum PopoverPresentationDecision {
  
      enum IconClick: Equatable {
          case open, close, bringHere, reopenOnceClosed, stayClosed
@@ -253,7 +259,7 @@ index 402c6a1..d5f7700 100644
      }
  
 diff --git a/TaskMenuTests/StatusBarControllerPopoverTests.swift b/TaskMenuTests/StatusBarControllerPopoverTests.swift
-index 69c6442..58f3d3a 100644
+index 0ba6bc5..02e7d9d 100644
 --- a/TaskMenuTests/StatusBarControllerPopoverTests.swift
 +++ b/TaskMenuTests/StatusBarControllerPopoverTests.swift
 @@ -94,6 +94,16 @@ final class StatusBarControllerPopoverTests: XCTestCase {
