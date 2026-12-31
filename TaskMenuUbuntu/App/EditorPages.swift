@@ -22,6 +22,8 @@ final class EditorPages {
     private var open: [Open] = []
     /// Gets the header of every new editor.
     var prepareHeader: @MainActor (HeaderBar) -> Void = { _ in }
+    /// The last one closed.
+    var onEmpty: @MainActor () -> Void = {}
     private var showsStartButtons = true
     private var showsEndButtons = true
 
@@ -66,6 +68,17 @@ final class EditorPages {
         prepare(scroll)
         let header = HeaderBar()
         prepareHeader(header)
+        let done = Button(label: "Done").cssClass(.suggestedAction)
+        done.tooltipText = "Save and close"
+        done.onClicked { [weak editor] in editor?.close() }
+        header.packEnd(done)
+        let trash = Button(iconName: "user-trash-symbolic").cssClass(.flat)
+        trash.tooltipText = "Delete Task"
+        trash.setAccessibleLabel("Delete Task")
+        trash.onClicked { [weak editor, weak trash] in
+            if let trash { editor?.askToDelete(over: trash) }
+        }
+        header.packEnd(trash)
         let page = NavigationPage(child: ToolbarView(content: scroll, topBar: header), title: isColumn ? "Task" : "Edit Task")
         page.canPop = !takesPlace
         open.append(Open(page: page, header: header, content: scroll, editor: editor, task: task, listID: listID))
@@ -101,6 +114,7 @@ final class EditorPages {
         // A subtask's editor over it goes too.
         while open.count > index + 1 { closeTop() }
         let last = open.removeLast()
+        defer { if open.isEmpty { onEmpty() } }
         guard widget.visiblePage?.widgetPointer == last.page.widgetPointer else { return }
         if isColumn, open.isEmpty { withoutSlide { _ = widget.pop() } } else { _ = widget.pop() }
     }

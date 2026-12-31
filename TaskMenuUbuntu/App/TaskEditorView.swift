@@ -1,7 +1,7 @@
 import Adwaita
 import Foundation
 
-/// The open task: title, notes, dates, list, subtasks and Delete.
+/// The open task: title, notes, dates, list and subtasks.
 /// Saves when it closes, like the iPhone app, so nothing typed is lost.
 @MainActor
 final class TaskEditorView {
@@ -78,6 +78,14 @@ final class TaskEditorView {
         editor.save(in: state)
     }
 
+    /// The trash button beside Done.
+    func askToDelete(over parent: Widget) {
+        let count = state.tasks(in: editor.listID).count { $0.parent == editor.original.id }
+        Task { @MainActor in
+            if await Questions.confirmDelete(title: self.title.text, subtaskCount: count, over: parent) { self.delete() }
+        }
+    }
+
     private func delete() {
         let (task, listID) = state.locateTask(editor.original.id, lastListID: editor.listID)
         isClosed = true
@@ -94,18 +102,9 @@ final class TaskEditorView {
             if isPage { close() } else { save() }
         }
 
-        let delete = Button(label: "Delete…").cssClass(.destructiveAction).halign(.start)
-        delete.onClicked { [weak self, weak delete] in
-            guard let self, let delete else { return }
-            Task { @MainActor in
-                if await Questions.confirmDelete(title: self.title.text, over: delete) { self.delete() }
-            }
-        }
-
         let box = Box(orientation: .vertical, spacing: 10).margins(12)
         box.appendAll([title.widget, notes.widget, details.widget])
         if let subtasks { box.append(subtasks.widget) }
-        box.append(delete)
         return box
     }
 
@@ -195,7 +194,17 @@ extension AppState {
 }
 
 extension Questions {
-    static func confirmDelete(title: String, over parent: Widget) async -> Bool {
-        await confirm("Delete “\(title)”?", detail: "Any subtasks go with it. This can't be undone.", button: "Delete", over: parent)
+    /// The Mac's words, which say how many subtasks go too.
+    static func confirmDelete(title: String, subtaskCount: Int, over parent: Widget) async -> Bool {
+        let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let subtasks = switch subtaskCount {
+        case 0: ""
+        case 1: "Its subtask will be deleted too. "
+        default: "Its \(subtaskCount) subtasks will be deleted too. "
+        }
+        return await confirm(
+            title.isEmpty ? "Delete this task?" : "Delete “\(title)”?",
+            detail: subtasks + "This can't be undone.", button: "Delete", over: parent
+        )
     }
 }

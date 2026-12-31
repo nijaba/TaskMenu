@@ -13,21 +13,21 @@ struct PaneRoom: Equatable {
     /// The first list of the window has what is about all of it.
     var isFirst = true
 
-    /// For a pane of this size. `isAlone`: the window shows no other list,
-    /// and its own rules for tiny sizes hold.
-    init(width: Int, height: Int, tier: TaskLayoutTier, isAlone: Bool, isWindowCramped: Bool) {
+    /// For a pane of this size. `isAlone`: the window shows nothing else, and
+    /// its own rules for tiny sizes hold. `isInPanes`: among split panes.
+    init(width: Int, height: Int, tier: TaskLayoutTier, isAlone: Bool, isInPanes: Bool, isWindowCramped: Bool) {
+        // As in the Mac's panel.
+        notesLines = switch width {
+        case ..<(isInPanes ? 320 : 400): 1
+        case ..<560: 2
+        default: 3
+        }
         if isAlone {
             isTiny = tier.isTiny
             isCramped = isWindowCramped
-            notesLines = tier.notesPreviewLines
             hasWindowButtons = !isCramped
         } else {
             isCramped = height < 230
-            notesLines = switch width {
-            case ..<320: 1
-            case ..<560: 2
-            default: 3
-            }
             hasWindowButtons = width >= 340
         }
         hasHeaderButtons = !isTiny && !isCramped && width >= 320

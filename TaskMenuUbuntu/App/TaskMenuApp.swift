@@ -54,7 +54,7 @@ private final class Session {
             window.present()
         } else {
             start()
-            if !options.isInBackground { window?.present() }
+            if options.opensPanel { panel?.present() } else if !options.isInBackground { window?.present() }
         }
     }
 

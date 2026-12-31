@@ -4,8 +4,8 @@ import CoreGraphics
 import Foundation
 #endif
 
-/// Layout of the resizable window, chosen from its content size. The
-/// popover is always `.compact`.
+/// Layout of the window and the panel under the icon, chosen from its content
+/// size. The Mac's panel has no use for the tiny one.
 enum TaskLayoutTier: Equatable, Sendable, CaseIterable {
     /// Under 480 pt wide or 200 pt tall: list name, count, one-line rows.
     case tiny
@@ -34,16 +34,6 @@ enum TaskLayoutTier: Equatable, Sendable, CaseIterable {
     }
 
     var isTiny: Bool { self == .tiny }
-
-    /// Most lines of notes a task row shows under its title.
-    var notesPreviewLines: Int {
-        switch self {
-        case .tiny: 0
-        case .compact: 1
-        case .wide: 2
-        case .twoLists: 3
-        }
-    }
 
     /// Whether `size` belongs to this tier, with its range widened by `slack`
     /// on every side.

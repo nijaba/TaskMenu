@@ -543,11 +543,20 @@ final class ListPaneView {
         guard let first = tasks.first else { return }
         Task {
             if tasks.count == 1 {
-                guard await Questions.confirmDelete(title: first.title, over: window.window) else { return }
+                let count = pane.tasks.count { $0.parent == first.id }
+                guard await Questions.confirmDelete(title: first.title, subtaskCount: count, over: window.window)
+                else { return }
                 withTask(first.id) { state, task, pane in await state.deleteTask(task, in: pane) }
             } else {
+                let ids = Set(tasks.map(\.id))
+                let count = pane.tasks.count { !ids.contains($0.id) && $0.parent.map(ids.contains) ?? false }
+                let subtasks = switch count {
+                case 0: ""
+                case 1: "Their subtask will be deleted too. "
+                default: "Their \(count) subtasks will be deleted too. "
+                }
                 guard await Questions.confirm(
-                    "Delete \(tasks.count) tasks?", detail: "Any subtasks go with them. This can't be undone.",
+                    "Delete \(tasks.count) tasks?", detail: subtasks + "This can't be undone.",
                     button: "Delete", over: window.window
                 ) else { return }
                 withTasks(tasks) { state, tasks, pane in _ = await state.deleteTasks(tasks, in: pane) }

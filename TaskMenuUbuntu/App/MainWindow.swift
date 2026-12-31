@@ -76,8 +76,8 @@ final class MainWindow {
         window = ApplicationWindow(
             application: application,
             title: "TaskMenu",
-            width: savedWidth > 0 ? savedWidth : isPanel ? 380 : options.size?.width ?? 500,
-            height: savedHeight > 0 ? savedHeight : isPanel ? 520 : options.size?.height ?? 620
+            width: savedWidth > 0 ? savedWidth : options.size?.width ?? (isPanel ? 380 : 500),
+            height: savedHeight > 0 ? savedHeight : options.size?.height ?? (isPanel ? 520 : 620)
         )
         // As on the Mac.
         window.setSizeRequest(width: 160, height: 120)
@@ -205,9 +205,9 @@ final class MainWindow {
         (["<Alt><Shift>Right"], "Go to the pane on the right", { $0.panes.focusPane(toward: .right) }),
         (["<Alt><Shift>Up"], "Go to the pane above", { $0.panes.focusPane(toward: .up) }),
         (["<Alt><Shift>Down"], "Go to the pane below", { $0.panes.focusPane(toward: .down) }),
-        (["<Control>plus", "<Control>equal", "<Control>KP_Add"], "Bigger text", { $0.changeTextSize { $0.increaseWindowTextSize() } }),
-        (["<Control>minus", "<Control>KP_Subtract"], "Smaller text", { $0.changeTextSize { $0.decreaseWindowTextSize() } }),
-        (["<Control>0", "<Control>KP_0"], "Default text size", { $0.changeTextSize { $0.resetWindowTextSize() } }),
+        (["<Control>plus", "<Control>equal", "<Control>KP_Add"], "Bigger text", { $0.state.increaseWindowTextSize() }),
+        (["<Control>minus", "<Control>KP_Subtract"], "Smaller text", { $0.state.decreaseWindowTextSize() }),
+        (["<Control>0", "<Control>KP_0"], "Default text size", { $0.state.resetWindowTextSize() }),
         (["<Control>comma"], "Settings", { $0.openSettings() }),
         (["<Control>question", "<Control>slash"], "Keyboard shortcuts", { $0.openShortcuts(over: $0.window) }),
         (["<Control>w"], "Close the window", { $0.close() }),
@@ -251,8 +251,9 @@ final class MainWindow {
 
     var hasEditorPane: Bool { panes.hasEditor }
 
-    /// Whether the panel is wide enough for a second list.
-    var hasRoomForTwoLists: Bool { tier == .wide || tier == .twoLists }
+    /// Whether the panel is wide enough for a second list, or for the open
+    /// task beside its only one.
+    var isWide: Bool { tier == .wide || tier == .twoLists }
 
     private func splitRight() {
         if isPanel { state.sideBySideListsEnabled.toggle() } else { panes.splitFocused(toward: .right) }
@@ -287,11 +288,6 @@ final class MainWindow {
     /// Wide enough already, it stays.
     static func twoListsWidth(from width: Int) -> Int { width >= 640 ? width : max(2 * width + 1, 600) }
 
-    /// Only the window has a size for its text, as on the Mac.
-    private func changeTextSize(_ change: (AppState) -> Void) {
-        if !isPanel { change(state) }
-    }
-
     // MARK: - Showing
 
     /// The window around the lists. Reads everything it shows from `state`,
@@ -306,8 +302,7 @@ final class MainWindow {
         if isPanel { fitTwoLists() }
         panes.layOut()
         showStatus()
-        let scale = isPanel ? WindowTextScale.defaultScale : state.windowTextScale
-        panes.setTextScale(Self.textScaleClass(WindowTextScale.snapped(scale)))
+        panes.setTextScale(Self.textScaleClass(WindowTextScale.snapped(state.windowTextScale)))
     }
 
     /// The steps of the text size, as style classes.
@@ -417,6 +412,7 @@ final class MainWindow {
     func addWindowItems(for list: ListPaneView, to menu: MenuPopover) {
         guard !isPanel else {
             menu.item("Open in Window") { [desktop] in desktop.open(nil) }
+            addTextSizeItem(to: menu)
             return
         }
         let canStay = onTop?.isPossible ?? false

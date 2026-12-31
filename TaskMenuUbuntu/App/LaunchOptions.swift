@@ -20,6 +20,8 @@ struct LaunchOptions: Equatable {
     /// `column` or `lists`, as in the Mac's testing window.
     var panes: String?
     var opensSettings = false
+    /// The panel under the icon instead of the window, also without the add-on.
+    var opensPanel = false
     /// Real notifications for the seeded lists.
     var hasReminders = false
     /// A newer version to offer.
@@ -52,6 +54,7 @@ struct LaunchOptions: Equatable {
             case "--two-lists": showsTwoLists = true
             case "--panes": panes = rest.popFirst()
             case "--settings": opensSettings = true
+            case "--panel": opensPanel = true
             case "--reminders": hasReminders = true
             case "--update": hasUpdate = true
             case "--background": isInBackground = true
