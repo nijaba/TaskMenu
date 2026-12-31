@@ -12,6 +12,9 @@ final class TaskListAppKitViewController: NSViewController {
     private let onRequestClose: () -> Void
     private let appStateObserver = TaskMenuAppStateObserver()
     private var dayChangeObserver: (any NSObjectProtocol)?
+    /// Tasks Google refused after their list or view left the screen.
+    private var refusedTasks: [AddFieldPlace: RefusedTask] = [:]
+    private var renderedAddFieldPlace: AddFieldPlace?
 
     private var showCompleted = false
     private var expandedCompletedSubtaskParentIDs: Set<String> = []
@@ -469,6 +472,7 @@ final class TaskListAppKitViewController: NSViewController {
             // A list picked for this one task in a view, then back to the
             // view's default.
             let targetListID = quickAddView.takeTargetListID()
+            let place = addFieldPlace
             let selection = addTargetSelection
             Task { [weak self] in
                 guard let self else { return }
@@ -481,7 +485,7 @@ final class TaskListAppKitViewController: NSViewController {
                     selectedTaskIDs: selection
                 )
                 guard let task else {
-                    quickAddView.restore(draft)
+                    putBack(RefusedTask(draft: draft, targetListID: targetListID), in: place)
                     return
                 }
                 contentView.flashTask(taskID: task.id)
@@ -1791,6 +1795,10 @@ final class TaskListAppKitViewController: NSViewController {
             quickAddView.titleForTarget = nil
             quickAddView.render(listTitle: listTitle)
         }
+        if renderedAddFieldPlace != addFieldPlace {
+            renderedAddFieldPlace = addFieldPlace
+            putBackRefusedTask()
+        }
         let note = appState.viewResolution(in: pane)?.note
         viewNoteLabel.stringValue = note ?? ""
         viewNoteLabel.isHidden = note == nil
@@ -1890,6 +1898,38 @@ final class TaskListAppKitViewController: NSViewController {
         Task { [appState, pane] in
             await appState.selectList(listID, in: pane)
         }
+    }
+
+    /// What the add field adds to: the list or saved view on screen.
+    private enum AddFieldPlace: Hashable {
+        case list(String?)
+        case view(UUID)
+    }
+
+    private struct RefusedTask {
+        let draft: TaskQuickAddDraft
+        let targetListID: String?
+    }
+
+    private var addFieldPlace: AddFieldPlace {
+        pane.selectedViewID.map(AddFieldPlace.view) ?? .list(pane.selectedListId)
+    }
+
+    /// Back in the add field only where the task was typed: under another
+    /// list, Return would add it there.
+    private func putBack(_ task: RefusedTask, in place: AddFieldPlace) {
+        if place == addFieldPlace {
+            quickAddView.restore(task.draft, targetListID: task.targetListID)
+        } else {
+            refusedTasks[place] = task
+        }
+    }
+
+    /// Called as a list or view comes on screen. The task waits for the next
+    /// time if something else is typed in the field.
+    private func putBackRefusedTask() {
+        guard quickAddView.isEmpty, let task = refusedTasks.removeValue(forKey: addFieldPlace) else { return }
+        quickAddView.restore(task.draft, targetListID: task.targetListID)
     }
 
     /// A date chosen for the next task can wait in the add field overnight.

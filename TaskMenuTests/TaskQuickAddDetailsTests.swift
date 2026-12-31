@@ -206,6 +206,28 @@ final class TaskQuickAddDetailsTests: XCTestCase {
         XCTAssertEqual(try titleField(in: quickAdd).stringValue, "Something new")
     }
 
+    func testUndoDoesNotReachIntoTheNotesOfAnAddedTask() throws {
+        let quickAdd = TaskQuickAddView()
+        let window = hosted(quickAdd)
+        try type("Pick up the parcel", in: quickAdd)
+        quickAdd.toggleNotes()
+        let notes = quickAdd.notesTextView
+        XCTAssertTrue(window.firstResponder === notes)
+        notes.insertText("Bring an ID", replacementRange: notes.selectedRange())
+        let undo = try XCTUnwrap(notes.undoManager)
+        XCTAssertTrue(undo.canUndo, "while typing, undo works")
+
+        try pressReturn(in: quickAdd)
+
+        XCTAssertFalse(undo.canUndo)
+        XCTAssertFalse(window.undoManager === undo, "other fields keep their own steps")
+        quickAdd.toggleNotes()
+        notes.insertText("By bank", replacementRange: notes.selectedRange())
+        XCTAssertTrue(undo.canUndo, "and works again for the next task")
+        undo.undo()
+        XCTAssertEqual(notes.string, "")
+    }
+
     func testTheTaskReachesTheListWithItsNotesAndDate() async throws {
         let state = await WindowTestSupport.makeSignedInState(userDefaults: isolated.defaults)
         let list = TaskListAppKitViewController(appState: state, pane: state.primaryPane, onOpenSettings: {}, onRequestClose: {})
@@ -289,5 +311,40 @@ final class TaskQuickAddDetailsTests: XCTestCase {
         header.openTaskCountOfList = { _ in 0 }
         header.menuNeedsUpdate(menu)
         XCTAssertTrue(menu.items.allSatisfy { $0.badge == nil }, "nothing open shows no number")
+    }
+}
+
+/// A new task Google refuses while another list is on screen.
+@MainActor
+final class TaskQuickAddRefusalTests: OfflineEditTestCase {
+    func testARefusedTaskWaitsForItsOwnList() async throws {
+        let state = makeState()
+        await state.loadTaskLists()
+        let list = TaskListAppKitViewController(appState: state, pane: state.primaryPane, onOpenSettings: {}, onRequestClose: {})
+        list.loadViewIfNeeded()
+        await WindowTestSupport.settle()
+        let quickAdd = try XCTUnwrap(WindowTestSupport.descendants(of: TaskQuickAddView.self, in: list.view).first)
+        let field = try XCTUnwrap(WindowTestSupport.descendants(of: TaskMenuTextField.self, in: quickAdd)
+            .first { $0.accessibilityLabel() == "Add a task" })
+        let tomorrow = DueDateChoice.tomorrow.date()
+        await api.failWrite(startingWith: "create list1", with: APIError.serverError(400, "Refused"))
+        await api.pause(beforeWrite: 1)
+        field.stringValue = "Pay rent"
+        field.onChange?("Pay rent")
+        quickAdd.setDueDate(tomorrow)
+
+        field.sendAction(field.action, to: field.target)
+        await waitUntil { [api] in await api!.isPaused }
+        list.showList("list2")
+        await WindowTestSupport.settle()
+        await api.resume()
+        await waitUntil { await MainActor.run { state.errorMessage != nil } }
+        await WindowTestSupport.settle()
+        XCTAssertTrue(quickAdd.isEmpty, "Return would add it to the other list")
+
+        list.showList("list1")
+        await waitUntil { await MainActor.run { !quickAdd.isEmpty } }
+        XCTAssertEqual(field.stringValue, "Pay rent")
+        XCTAssertEqual(quickAdd.dueDate, tomorrow)
     }
 }

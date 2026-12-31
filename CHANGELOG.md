@@ -7,7 +7,7 @@
 ## Unreleased
 
 ### Added
-- **Pin the Mac's menu bar panel open.** With the pin at the top on, the panel stays under its icon when you click in another app or open Settings, until you turn the pin off. Clicking the icon still closes and opens it, and TaskMenu remembers the pin.
+- **Pin the Mac's menu bar panel open.** With the pin at the top on, the panel stays under its icon when you click in another app or open Settings, until you turn the pin off. Clicking the icon still closes and opens it, or brings it over from another desktop, and TaskMenu remembers the pin.
 - **New iPhone and iPad screens (source builds only so far).** The home screen has four tiles with their counts, Today, Scheduled, All and Completed, above each account's lists, and a search in every list. They cover all accounts and need no setup. Tap New Task or a task's title and type right in the list: Return adds the next one, and buttons above the keyboard set the date, deadline, notes, indent and list. ⓘ or a swipe opens Details; swiping the other way makes a task a subtask or takes it out again. A line under the title appears only when you are offline, when something went wrong, or when a change needs your review, which shows both versions side by side. On iPad the tasks have the room beside the sidebar to themselves, and Details opens at the task. New subtasks go last. The phone and iPad no longer make, edit or delete saved views; those that come with your settings are listed under the four.
 - **Today in the iPhone and iPad widget.** A new widget shows Today, and Edit Widget offers Today, Scheduled and All above the lists. Rows show their date and, in a view, their list; the Lock Screen has the count with the name.
 - **Drag the Mac's menu bar panel to a bigger size** by its sides, its bottom or a bottom corner. It stays under its icon and remembers its size, with a width of its own for two lists side by side. From 560 points wide, an open task shows beside the list, with a line between them to drag. Reset in Settings › Tasks brings the usual size back.
@@ -70,6 +70,9 @@
 
 ### Fixed
 
+- **The Extra Large widget no longer shows an empty list.** With some lists of 16 to 22 tasks it had only its title and “+22 more”.
+- **A task Google refuses comes back in its own list.** If you had switched lists in the meantime, it appeared in the add field of the other list, and Return added it there. It now waits until you go back.
+- **Undo keeps working in the add field** after adding a task with notes.
 - **The date chosen while adding a task stays right overnight.** “Tomorrow” becomes “Today” the next day, and closing the menu bar panel also closes the calendar of the add field.
 - **The Mac widget no longer freezes after TaskMenu is replaced by another build.** macOS could keep the old widget running and refuse its updates, so a ticked task stayed. The old widget now quits by itself, once any tick is saved. This works from the build after this one on.
 - **A wide menu bar panel uses its width for the list** until you open a task, instead of keeping an empty “No task selected” column. Making the panel wider or narrower no longer closes the open task: it moves beside the list or over it, with what you typed and the cursor in place.
