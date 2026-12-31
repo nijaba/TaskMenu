@@ -80,6 +80,8 @@ final class AppStateBehaviorTests: XCTestCase {
 
     private func makeState(
         api: any TasksAPIProtocol,
+        taskCacheStore: any TaskCacheStoring = NoOpTaskCacheStore(),
+        networkMonitor: (any NetworkPathMonitoring)? = nil,
         menuBarCountRefreshInterval: Duration = .seconds(300)
     ) -> AppState {
         let authService = GoogleAuthService(keychain: keychain, session: MockURLProtocol.mockSession())
@@ -88,6 +90,8 @@ final class AppStateBehaviorTests: XCTestCase {
             api: api,
             userDefaults: userDefaults,
             dueDateNotificationService: dueDateNotificationService,
+            taskCacheStore: taskCacheStore,
+            networkMonitor: networkMonitor,
             menuBarCountRefreshInterval: menuBarCountRefreshInterval
         )
     }
@@ -2559,6 +2563,95 @@ final class AppStateBehaviorTests: XCTestCase {
         XCTAssertEqual(reminded, ["l1", "l2", "l3"])
         state.menuBarCounterMode = .off
         state.dueDateNotificationsEnabled = false
+    }
+
+    /// A launch on a saved copy from before l2's task was finished on a phone.
+    private func makeRestoredReminderState(api: DelayedTasksAPI) -> AppState {
+        let store = InMemoryTaskCacheStore()
+        store.snapshot = TaskCacheSnapshot(
+            accountEmail: nil,
+            savedAt: Date(),
+            taskLists: counterLists,
+            tasksByListID: [
+                "l1": [makeTask(id: "a1")],
+                "l2": [makeDueTask(id: "b-finished", dueInDays: 0)],
+                "l3": [makeTask(id: "c1")]
+            ]
+        )
+        let state = makeState(api: api, taskCacheStore: store)
+        state.remindsAboutEveryList = true
+        return state
+    }
+
+    private func syncedTaskIDs(ofListID listID: String) async -> [[String]] {
+        await dueDateNotificationService.syncCalls.filter { $0.list.id == listID }.map { $0.tasks.map(\.id) }
+    }
+
+    func testAListStillOnItsSavedCopyGivesNoRemindersUntilItIsFetched() async {
+        let state = makeRestoredReminderState(api: makeCounterAPI(delaysByListID: ["l2": .milliseconds(100)]))
+        defer { state.dueDateNotificationsEnabled = false }
+        XCTAssertEqual(state.cachedTasks(forListID: "l2")?.map(\.id), ["b-finished"], "restored")
+
+        await state.loadTaskLists()
+        await waitUntil { await self.remindedListIDs() == ["l1", "l2", "l3"] }
+
+        let synced = await syncedTaskIDs(ofListID: "l2")
+        XCTAssertEqual(synced, [["b1", "b2", "b-overdue"]], "only Google's copy")
+    }
+
+    func testAListThatCannotBeFetchedGivesNoRemindersFromItsSavedCopy() async {
+        let api = makeCounterAPI()
+        await api.setListTasksError(.serverError(500, "down"), for: "l2")
+        let state = makeRestoredReminderState(api: api)
+        defer { state.dueDateNotificationsEnabled = false }
+
+        await state.loadTaskLists()
+        await waitUntil { !state.isMenuBarCountSweepInFlight }
+        await state.refreshTasks()
+
+        let reminded = await remindedListIDs()
+        XCTAssertEqual(reminded, ["l1", "l3"])
+    }
+
+    func testAfterAReconnectionRemindersWaitForEachListsFetch() async {
+        let monitor = FakeNetworkMonitor()
+        let state = makeState(api: makeCounterAPI(), networkMonitor: monitor)
+        state.remindsAboutEveryList = true
+        defer { state.dueDateNotificationsEnabled = false }
+        await state.loadTaskLists()
+        await waitUntil { await self.remindedListIDs() == ["l1", "l2", "l3"] }
+        await waitUntil { !state.isMenuBarCountSweepInFlight }
+        let before = await syncedTaskIDs(ofListID: "l2").count
+        let shownBefore = await syncedTaskIDs(ofListID: "l1").count
+
+        monitor.send(false)
+        monitor.send(true)
+        await state.refreshTasks()
+
+        let shownAfter = await syncedTaskIDs(ofListID: "l1").count
+        XCTAssertGreaterThan(shownAfter, shownBefore, "the list on screen was fetched")
+        let after = await syncedTaskIDs(ofListID: "l2").count
+        XCTAssertEqual(after, before, "l2 may have changed meanwhile")
+    }
+
+    func testTurningTheCounterOffLetsTheFirstCheckFinishForReminders() async {
+        let api = makeCounterAPI(delaysByListID: ["l2": .milliseconds(100)])
+        let state = makeState(api: api)
+        state.remindsAboutEveryList = true
+        state.menuBarCounterMode = .openTasks
+        defer { state.dueDateNotificationsEnabled = false }
+        await state.loadTaskLists()
+        await waitUntil { await api.listTasksCallsByListID["l2"] == 1 }
+
+        state.menuBarCounterMode = .off
+        XCTAssertTrue(state.isMenuBarCountSweepInFlight)
+        XCTAssertTrue(state.isMenuBarCountRefreshLoopRunning)
+        await waitUntil { await self.remindedListIDs() == ["l1", "l2", "l3"] }
+
+        let reminded = await remindedListIDs()
+        XCTAssertEqual(reminded, ["l1", "l2", "l3"])
+        let calls = await api.listTasksCallsByListID
+        XCTAssertEqual(calls["l2"], 1, "the same check went on")
     }
 
     func testListsDeletedElsewhereLoseTheirReminders() async {

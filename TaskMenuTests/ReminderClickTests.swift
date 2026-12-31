@@ -188,4 +188,31 @@ final class ReminderClickTests: XCTestCase {
         XCTAssertNil(first.openEditor)
         XCTAssertEqual(state.primaryPane.selectedListId, firstListID)
     }
+
+    /// Asked in the second list, the question would cover the task that opens
+    /// in the first.
+    func testAnOpenDeleteQuestionGoesAway() async throws {
+        let state = await makeSignedInState()
+        let other = try await otherTask(in: state)
+        let firstListID = try XCTUnwrap(state.primaryPane.selectedListId)
+        let task = try XCTUnwrap(state.tasks.first { !$0.isCompleted })
+        state.sideBySideListsEnabled = true
+        await state.selectList(other.listID, in: state.secondaryPane)
+        let (content, first) = try await showPopoverContent(state)
+        let second = try XCTUnwrap(content.children.lazy.compactMap { $0 as? TaskListAppKitViewController }.last)
+        let item = try XCTUnwrap(second.listPickerMenu?.items.first {
+            $0.title == TaskListManagementPresentation.deleteMenuTitle
+        })
+        XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(item.action), to: item.target, from: item))
+        for _ in 0..<200 where state.alerts.current == nil {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertNotNil(state.alerts.current)
+
+        await content.openTask(task.id, inList: firstListID)
+        await settle()
+        XCTAssertNil(state.alerts.current)
+        XCTAssertEqual(first.openEditor?.taskID, task.id)
+        XCTAssertTrue(state.taskLists.contains { $0.id == other.listID }, "nothing is deleted")
+    }
 }
