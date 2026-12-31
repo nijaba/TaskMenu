@@ -37,11 +37,12 @@ struct TaskListWidgetProvider: AppIntentTimelineProvider {
         if let show = configuration.show, let source = TaskWidgetSource(identifier: show.id) {
             return (source, show.title)
         }
+        // A widget added before "Show" existed.
+        if let list = configuration.list { return (.list(list.id), list.title) }
         #if os(iOS)
         return (.view(.today), nil)
         #else
-        // A widget added before "Show" existed.
-        return configuration.list.map { (.list($0.id), $0.title) }
+        return nil
         #endif
     }
 

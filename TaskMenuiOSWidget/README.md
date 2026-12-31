@@ -12,7 +12,7 @@ The iPhone and iPad widget: Today, Scheduled, All or one list, on the Home Scree
 ## Notes
 
 - The app and the widget share the tasks through the App Group `group.<bundle ID>`, and the sign-in through the Keychain group. The widget is `<bundle ID>.Widget`. With no `DEVELOPMENT_TEAM` set, the widget can't read the sign-in, so it shows only what the app saved last.
-- A new widget shows Today; on the Mac, the list selected in TaskMenu.
+- A new widget shows Today; on the Mac, the list selected in TaskMenu. One added when the widget only had lists keeps its list: its `list` setting is filled in, which a new widget's never is.
 - In a view, the medium and large sizes have each task's list under its title, so they fit fewer rows than for a list.
 - A tap opens the list in the app (`OpenRequests`). A view's link only opens the app until the app has the views. Widget links reach `onOpenURL` without a registered URL scheme, so there is none.
 - iOS ends a widget that uses more than about 30 MB; the Simulator doesn't. `ViewThatFits` builds every layout it is given, so keep them few.

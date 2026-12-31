@@ -90,12 +90,15 @@ struct WidgetTestingAPI: TasksAPIProtocol {
 
 /// Holds only the accounts of the sample lists, which need no sign-in.
 struct WidgetTestingKeychain: KeychainServiceProtocol {
+    /// Those of `TestingWindowAccountProvider`, which the shared snapshot never has.
+    private static let emails = ["1": "testing-window@example.com", "2": "work@example.com", "3": "home@example.com"]
+
     let store: TaskWidgetSnapshotStore
 
     func read(key: String) throws -> Data? {
         var list = GoogleAccountList()
         for accountID in store.read().lists.compactMap(\.accountID) where !list.contains(accountID) {
-            list.accounts.append(GoogleAccount(id: accountID, email: nil))
+            list.accounts.append(GoogleAccount(id: accountID, email: Self.emails[accountID]))
         }
         guard key == GoogleAccountStore.accountsKey, !list.accounts.isEmpty else { return nil }
         return try JSONEncoder().encode(list)

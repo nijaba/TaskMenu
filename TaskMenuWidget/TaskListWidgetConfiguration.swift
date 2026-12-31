@@ -58,7 +58,13 @@ struct TaskListEntityQuery: EntityQuery {
     }
 
     func defaultResult() async -> TaskListEntity? {
+        #if os(iOS)
+        // Set only in widgets added before "Show" existed: a new one has none,
+        // and shows Today.
+        nil
+        #else
         TaskWidgetListCatalog.defaultEntry(in: store.read()).map(TaskListEntity.init)
+        #endif
     }
 }
 
@@ -122,9 +128,15 @@ struct TaskWidgetSourceEntityQuery: EntityQuery {
     }
 
     /// A new widget shows Today, on the Mac the list selected in TaskMenu.
+    /// One added before "Show" existed keeps its list.
     func defaultResult() async -> TaskWidgetSourceEntity? {
         #if os(iOS)
-        TaskWidgetSourceEntity(TaskWidgetSourceCatalogEntry(.today))
+        let entry = configuration.flatMap { older in
+            TaskWidgetSourceCatalog.entries(
+                for: [TaskWidgetSource.list(older.list.id).identifier], in: store.read(), accounts: accounts
+            ).first
+        }
+        return TaskWidgetSourceEntity(entry ?? TaskWidgetSourceCatalogEntry(.today))
         #else
         TaskWidgetSourceCatalog.defaultListEntry(
             in: store.read(), olderChoice: configuration?.list.id, accounts: accounts
