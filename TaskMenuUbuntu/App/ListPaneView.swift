@@ -291,7 +291,7 @@ final class ListPaneView {
         headerButtons.refresh.visible = room.hasHeaderButtons
         headerButtons.sort.visible = room.hasHeaderButtons
         // A window has its panes instead.
-        headerButtons.twoLists.visible = room.hasHeaderButtons && window.isPanel
+        headerButtons.twoLists.visible = room.hasHeaderButtons && window.isPanel && !state.popoverShowsPanes
         headerButtons.show(
             hasTwoLists: state.sideBySideListsEnabled,
             isLoading: state.isLoading || pane.isLoading,
@@ -366,9 +366,12 @@ final class ListPaneView {
         guard !selection.isEmpty else { return }
         window.selectionChanged(in: self)
         // The editor beside the list follows the arrow keys too.
-        if selection.count == 1, let id = selection.first, let (task, listID) = listAndTask(id) {
-            window.showBesideList(task, listID: listID)
-        }
+        showSelectedBesideList()
+    }
+
+    func showSelectedBesideList() {
+        guard selection.count == 1, let id = selection.first, let (task, listID) = listAndTask(id) else { return }
+        window.showBesideList(task, listID: listID)
     }
 
     /// False when nothing was selected.

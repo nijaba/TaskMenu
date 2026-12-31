@@ -3,10 +3,11 @@ import CAdwaita
 import Foundation
 
 /// The lists and the open task, in the window's panes: `AppState` has their
-/// layout and changes it by the same rules as on the Mac. A window too small
-/// for all of them shows the list used last. The panel under the icon has one
-/// list, or two if that is set and they fit. Where no pane is for the open
-/// task, it slides over its list.
+/// layout and changes it by the same rules as on the Mac. Those without room
+/// hide one at a time, and a tiny window shows the list used last. The panel
+/// under the icon has the same panes with Show Panes on, else one list, or two
+/// if that is set and they fit. Where no pane is for the open task, it slides
+/// over its list.
 @MainActor
 final class TaskPanes {
     /// A list with the editors over it, in its frame.
@@ -31,8 +32,11 @@ final class TaskPanes {
     /// The layout shown.
     private var shown = WindowPaneLayout(root: .leaf(WindowPaneLeaf(paneID: .primary, role: .list)))
     private var hasShown = false
-    /// All panes show, and not just the list used last.
-    private var showsAll = false
+    /// The panes show, as many as fit, and not the panel's own one or two
+    /// lists or the only list of a tiny window.
+    private var showsPanes = false
+    /// The panes there is no room for.
+    private var hidden: [TaskListPaneID] = []
     /// The panel's list used last.
     private var activePanelList = TaskListPaneID.primary
     /// The wide panel shows the open task beside its only list, as on the Mac.
@@ -62,8 +66,9 @@ final class TaskPanes {
     private var size: WindowPaneSize { WindowPaneSize(width: Double(widget.width), height: Double(widget.height)) }
 
     /// What there is room for.
-    private func fittingLayout() -> (layout: WindowPaneLayout, showsAll: Bool) {
-        if window.isPanel {
+    private func fittingLayout() -> (layout: WindowPaneLayout, showsPanes: Bool) {
+        if window.isPanel, !state.popoverShowsPanes {
+            hidden = []
             let one = WindowPaneNode.leaf(WindowPaneLeaf(paneID: .primary, role: .list))
             guard window.isWide, state.sideBySideListsEnabled || hasTaskBeside else { return (WindowPaneLayout(root: one), false) }
             if !state.sideBySideListsEnabled { return (.initial(editorFraction: state.windowEditorFraction), false) }
@@ -74,20 +79,20 @@ final class TaskPanes {
         }
         let layout = state.windowPaneLayout
         let active = state.activeWindowListPaneID
-        // Past its minimum by a little before it goes, so it does not flicker.
-        let slack = showsAll ? Double(TaskLayoutTier.hysteresis) : 0
-        if !window.tier.isTiny, layout.fits(WindowPaneSize(width: size.width + slack, height: size.height + slack)) {
-            return (layout, true)
+        guard !window.tier.isTiny else {
+            hidden = []
+            return (WindowPaneLayout(root: .leaf(WindowPaneLeaf(paneID: active, role: .list))), false)
         }
-        return (WindowPaneLayout(root: .leaf(WindowPaneLeaf(paneID: active, role: .list))), false)
+        hidden = layout.panesToHide(in: size, keeping: active, alreadyHidden: hidden)
+        return (layout.hiding(hidden), true)
     }
 
     /// Follows the size and the layout in `state`.
     func layOut() {
         // Over the only list, until there is room beside it.
         if window.isPanel { hasTaskBeside = column.hasEditor || (lists[.primary]?.pages.hasEditor ?? false) }
-        let (new, showsAll) = fittingLayout()
-        self.showsAll = showsAll
+        let (new, showsPanes) = fittingLayout()
+        self.showsPanes = showsPanes
         defer {
             showMarker()
             showRooms()
@@ -103,7 +108,7 @@ final class TaskPanes {
         let hadFocus = widget.containsFocus
         let editorHadFocus = [column.widget, lists[.primary]?.pages.widget].contains { $0?.containsFocus ?? false }
             && openPanelTask != nil
-        let beside = window.isPanel && new.editorLeaf == nil ? column.openTask : nil
+        let beside = window.isPanel && !showsPanes && new.editorLeaf == nil ? column.openTask : nil
         leave(old, for: new)
         shown = new
         hasShown = true
@@ -115,6 +120,7 @@ final class TaskPanes {
                 list.pages.close()
                 if let task = state.locateTask(task.id, lastListID: listID).task { showBesideList(task, listID: listID) }
             }
+            if !column.hasEditor { activeList.view.showSelectedBesideList() }
         }
         if let (task, listID) = beside, let task = state.locateTask(task.id, lastListID: listID).task {
             lists[.primary]?.pages.show(task, listID: listID)
@@ -135,7 +141,7 @@ final class TaskPanes {
     private func leave(_ old: WindowPaneLayout, for new: WindowPaneLayout) {
         if new.editorLeaf == nil { column.close() }
         let kept = Set(new.listLeaves.map(\.paneID))
-        let existing = Set((window.isPanel ? new : state.windowPaneLayout).listLeaves.map(\.paneID))
+        let existing = Set((window.isPanel && !showsPanes ? new : state.windowPaneLayout).listLeaves.map(\.paneID))
         for (id, list) in lists where !kept.contains(id) {
             list.pages.close()
             list.showing?.stop()
@@ -189,8 +195,8 @@ final class TaskPanes {
             let widget = PaneSplit(axis: split.axis, children: children, fractions: split.fractions, minimums: minimums)
             widget.onDragged = { [weak self] fractions in
                 guard let self else { return }
-                if showsAll {
-                    state.setWindowPaneFractions(fractions, atSplit: path)
+                if showsPanes {
+                    state.setWindowPaneFractions(fractions, atSplit: path, hiding: hidden)
                 } else if hasEditor, let share = fractions.last {
                     state.windowEditorFraction = share
                 }
@@ -227,11 +233,10 @@ final class TaskPanes {
 
     private func makeFrame(_ id: TaskListPaneID, content: Widget) -> PaneFrame {
         let frame = PaneFrame(paneID: id, content: content)
-        frame.canDrag = { [weak self] in self.map { $0.showsAll && $0.shown.leaves.count > 1 } ?? false }
+        frame.canDrag = { [weak self] in self.map { $0.showsPanes && $0.shown.leaves.count > 1 } ?? false }
         frame.onDock = { [weak self, weak frame] dropped, edge in
-            guard let self, let frame, showsAll else { return }
-            saveOpenTask()
-            state.dockWindowPane(dropped, beside: frame.paneID, toward: edge)
+            guard let self, let frame, showsPanes else { return }
+            changePanes { state.dockWindowPane(dropped, beside: frame.paneID, toward: edge) }
         }
         return frame
     }
@@ -239,7 +244,7 @@ final class TaskPanes {
     private var shownLists: [List] { shown.listLeaves.compactMap { lists[$0.paneID] } }
 
     private var activeID: TaskListPaneID {
-        let id = window.isPanel ? activePanelList : state.activeWindowListPaneID
+        let id = window.isPanel && !showsPanes ? activePanelList : state.activeWindowListPaneID
         return shown.leaf(id)?.role == .list ? id : shown.listLeaves[0].paneID
     }
 
@@ -255,7 +260,7 @@ final class TaskPanes {
     }
 
     private func activate(_ id: TaskListPaneID) {
-        if window.isPanel { activePanelList = id } else { state.activateWindowListPane(id) }
+        if window.isPanel, !showsPanes { activePanelList = id } else { state.activateWindowListPane(id) }
         showMarker()
     }
 
@@ -275,7 +280,7 @@ final class TaskPanes {
             guard frame.width > 0 else { continue }
             var room = PaneRoom(
                 width: frame.width, height: frame.height, tier: window.tier,
-                isAlone: isAlone, isInPanes: showsAll && shown.leaves.count > 1, isWindowCramped: window.isCramped
+                isAlone: isAlone, isInPanes: showsPanes && shown.leaves.count > 1, isWindowCramped: window.isCramped
             )
             room.isFirst = index == 0
             guard room != list.view.room else { continue }
@@ -299,12 +304,14 @@ final class TaskPanes {
         column.prepareHeader = { [weak self] in self?.prepareEditorHeader($0) }
         // The list gets the whole panel again.
         column.onEmpty = { [weak self] in
-            guard let self, window.isPanel else { return }
+            guard let self, window.isPanel, !showsPanes else { return }
             Task { if !self.column.hasEditor { self.layOut() } }
         }
         column.widget.addKeyboardShortcut("Escape") { [weak self] in
-            guard let self, window.isPanel, column.hasEditor else { return false }
+            guard let self, window.isPanel else { return false }
+            guard column.hasEditor else { return window.closePanel() }
             column.close()
+            if showsPanes { activeList.view.focusTasks() }
             return true
         }
         prepareEditorHeader(noTaskHeader)
@@ -316,7 +323,6 @@ final class TaskPanes {
         let title = Label("Task").cssClass(.heading)
         title.addCSSClass(PaneFrame.handleClass)
         header.titleWidget = title
-        guard showsAll || !window.isPanel else { return }
         let menu = Button(icon: .viewMore).cssClass(.flat)
         menu.tooltipText = "Pane"
         menu.setAccessibleLabel("Pane actions")
@@ -324,6 +330,7 @@ final class TaskPanes {
             guard let self, let menu, let id = shown.editorLeaf?.paneID else { return }
             let popover = MenuPopover()
             window.addTextSizeItem(to: popover)
+            window.addShowPanesItem(to: popover)
             addItems(for: id, to: popover)
             popover.open(from: menu)
         }
@@ -337,7 +344,7 @@ final class TaskPanes {
 
     /// Opens a task to edit it: beside the list, or else over it.
     func open(_ task: TaskItem, listID: String, in view: ListPaneView) {
-        if window.isPanel, window.isWide, !state.sideBySideListsEnabled, !hasEditor {
+        if window.isPanel, !showsPanes, window.isWide, !state.sideBySideListsEnabled, !hasEditor {
             // Opened first: the column stays only with a task in it.
             column.show(task, listID: listID)
             layOut()
@@ -387,49 +394,59 @@ final class TaskPanes {
         return activeID
     }
 
-    /// The end of a pane's menu. Nothing where only one list has room.
+    /// Runs a pane command.
+    private func changePanes(_ change: () -> Void) {
+        saveOpenTask()
+        guard window.isPanel else { return change() }
+        window.storePanelSize()
+        state.changePanelPanes(hidden: hidden, change)
+    }
+
+    /// The room a split may use.
+    private var room: WindowPaneSize { window.isPanel ? window.panelRoom : size }
+
+    /// The end of a pane's menu. Nothing without panes.
     func addItems(for view: ListPaneView, to menu: MenuPopover) {
-        guard showsAll, let id = lists.first(where: { $0.value.view === view })?.key else { return }
+        guard showsPanes, let id = lists.first(where: { $0.value.view === view })?.key else { return }
         addItems(for: id, to: menu)
     }
 
     private func addItems(for id: TaskListPaneID, to menu: MenuPopover) {
-        guard showsAll, let leaf = shown.leaf(id) else { return }
+        guard showsPanes, let leaf = shown.leaf(id) else { return }
         menu.separator()
         for direction in [WindowPaneDirection.right, .down] {
             menu.item(
-                "Split \(direction.title)", isEnabled: shown.canSplit(id, toward: direction, in: size),
+                "Split \(direction.title)", isEnabled: shown.canSplit(id, toward: direction, in: room),
                 keys: direction == .right ? "<Control>d" : "<Control><Shift>d"
             ) { [weak self] in self?.split(id, toward: direction) }
         }
-        let canMove = { [shown] in shown.neighbor(of: id, toward: $0) != nil }
-        menu.submenu("Move Pane", isEnabled: WindowPaneDirection.allCases.contains(where: canMove)) { submenu in
-            for direction in WindowPaneDirection.allCases {
-                submenu.item(direction.title, isEnabled: canMove(direction)) { [weak self] in
-                    self?.saveOpenTask()
-                    self?.state.moveWindowPane(id, toward: direction)
+        // With the pane seen there, not one hidden between them.
+        let neighbors = WindowPaneDirection.allCases.map { ($0, shown.neighbor(of: id, toward: $0)) }
+        menu.submenu("Move Pane", isEnabled: neighbors.contains { $0.1 != nil }) { submenu in
+            for (direction, neighbor) in neighbors {
+                submenu.item(direction.title, isEnabled: neighbor != nil) { [weak self] in
+                    guard let self, let neighbor else { return }
+                    changePanes { self.state.swapWindowPanes(id, with: neighbor) }
                 }
             }
         }
         let role: WindowPaneRole = leaf.role == .list ? .editor : .list
-        menu.item(role == .editor ? "Show as Editor" : "Show as List", isEnabled: shown.canSetRole(id, to: role)) { [weak self] in
-            self?.saveOpenTask()
-            self?.state.setWindowPaneRole(id, to: role)
+        menu.item(role == .editor ? "Show as Editor" : "Show as List", isEnabled: state.windowPaneLayout.canSetRole(id, to: role)) { [weak self] in
+            guard let self else { return }
+            changePanes { self.state.setWindowPaneRole(id, to: role) }
         }
         menu.separator()
-        menu.item("Close Pane", isEnabled: shown.canClose(id), keys: "<Control><Alt>w") { [weak self] in self?.close(id) }
+        menu.item("Close Pane", isEnabled: state.windowPaneLayout.canClose(id), keys: "<Control><Alt>w") { [weak self] in self?.close(id) }
     }
 
     private func split(_ id: TaskListPaneID, toward direction: WindowPaneDirection) {
-        guard showsAll, shown.canSplit(id, toward: direction, in: size) else { return }
-        saveOpenTask()
-        state.splitWindowPane(id, toward: direction)
+        guard showsPanes, shown.canSplit(id, toward: direction, in: room) else { return }
+        changePanes { state.splitWindowPane(id, toward: direction) }
     }
 
     private func close(_ id: TaskListPaneID) {
-        guard showsAll, shown.canClose(id) else { return }
-        saveOpenTask()
-        state.closeWindowPane(id)
+        guard showsPanes, state.windowPaneLayout.canClose(id) else { return }
+        changePanes { state.closeWindowPane(id) }
     }
 
     func splitFocused(toward direction: WindowPaneDirection) { split(focusedID, toward: direction) }

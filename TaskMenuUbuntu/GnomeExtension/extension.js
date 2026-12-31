@@ -26,7 +26,7 @@ const PATH = '/dev/nijaba/TaskMenu/Panel';
 //
 // Attach: show the icon, with a text beside it, for this panel window.
 // SetMenu: the menu of a right click, as ids and titles; no title for a line.
-// Place: put the panel under the icon again once it has its next size.
+// Resize: another size for the open panel, which stays under the icon.
 // KeepOnTop: also on every workspace, but not over another app in full screen.
 // Frost: blur what is behind a window, which draws itself see-through.
 // GrabShortcut: as GTK writes it, in place of the last one; empty for none.
@@ -37,7 +37,9 @@ const INTERFACE = `
   <method name="Attach"><arg name="window" type="o" direction="in"/><arg name="label" type="s" direction="in"/></method>
   <method name="Detach"/>
   <method name="SetMenu"><arg name="items" type="a(ss)" direction="in"/></method>
-  <method name="Place"/>
+  <method name="Resize">
+    <arg name="width" type="i" direction="in"/><arg name="height" type="i" direction="in"/>
+  </method>
   <method name="KeepOnTop"><arg name="window" type="o" direction="in"/><arg name="on" type="b" direction="in"/></method>
   <method name="Frost"><arg name="window" type="o" direction="in"/><arg name="on" type="b" direction="in"/></method>
   <method name="GrabShortcut">
@@ -108,11 +110,12 @@ export default class TaskMenuPanelExtension extends Extension {
         });
     }
 
-    PlaceAsync(_parameters, invocation) {
+    // The app itself cannot: GNOME keeps the size a window was dragged to.
+    ResizeAsync([width, height], invocation) {
         this._answer(invocation, () => {
             if (!this._panel)
                 throw new Error('No panel is open');
-            this._isPlacing = true;
+            this._place(this._panel, {width, height});
         });
     }
 
@@ -285,7 +288,10 @@ export default class TaskMenuPanelExtension extends Extension {
             this._frost(window);
             if (this._button && this._isApps(window, this._app.panel)) {
                 this._opened(window);
-                this._place(window);
+                this._place(window, window.get_frame_rect());
+                window.make_above();
+                window.hide_from_window_list?.(); // since GNOME 49
+                window.activate(global.get_current_time());
             } else {
                 this._keep(window);
             }
@@ -296,11 +302,10 @@ export default class TaskMenuPanelExtension extends Extension {
 
     // MARK: - The panel window
 
-    _place(window) {
+    _place(window, frame) {
         const [x, y] = this._button.get_transformed_position();
         const [width, height] = this._button.get_transformed_size();
         const area = Main.layoutManager.getWorkAreaForMonitor(Main.layoutManager.primaryIndex);
-        const frame = window.get_frame_rect();
         const panelWidth = Math.min(frame.width, area.width - 2 * GAP);
         const panelHeight = Math.min(frame.height, area.height - 2 * GAP);
         const left = Math.round(x + (width - panelWidth) / 2);
@@ -309,9 +314,6 @@ export default class TaskMenuPanelExtension extends Extension {
             Math.max(area.x + GAP, Math.min(left, area.x + area.width - panelWidth - GAP)),
             Math.max(area.y, Math.round(y + height)) + GAP,
             panelWidth, panelHeight);
-        window.make_above();
-        window.hide_from_window_list?.(); // since GNOME 49
-        window.activate(global.get_current_time());
     }
 
     // Until the panel closes: the app sees by the focus when another window is
@@ -327,13 +329,7 @@ export default class TaskMenuPanelExtension extends Extension {
                 if (last && window.has_focus() && global.get_window_actors().some(actor => actor.meta_window === last))
                     last.activate(global.get_current_time());
             },
-            'unmanaged', () => this._closed(),
-            'size-changed', () => {
-                if (!this._isPlacing)
-                    return;
-                this._isPlacing = false;
-                this._place(window);
-            }, this);
+            'unmanaged', () => this._closed(), this);
         global.stage.connectObject('captured-event', (_stage, event) => {
             const type = event.type();
             if ((type === Clutter.EventType.BUTTON_PRESS || type === Clutter.EventType.TOUCH_BEGIN) &&
@@ -346,7 +342,6 @@ export default class TaskMenuPanelExtension extends Extension {
     _closed() {
         this._panel?.disconnectObject(this);
         this._panel = null;
-        this._isPlacing = false;
         global.stage.disconnectObject(this);
     }
 

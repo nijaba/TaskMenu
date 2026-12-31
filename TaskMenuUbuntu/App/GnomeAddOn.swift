@@ -14,6 +14,7 @@ final class GnomeAddOn {
         case text(String)
         case path(String)
         case flag(Bool)
+        case number(Int)
         case pairs([(String, String)])
     }
 
@@ -117,6 +118,7 @@ final class GnomeAddOn {
             case let .text(text): g_variant_new_string(text)
             case let .path(path): g_variant_new_object_path(path)
             case let .flag(isOn): g_variant_new_boolean(isOn ? 1 : 0)
+            case let .number(number): g_variant_new_int32(gint32(number))
             case let .pairs(pairs): Self.array(pairs)
             }
         }

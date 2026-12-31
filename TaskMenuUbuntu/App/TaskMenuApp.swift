@@ -119,9 +119,8 @@ private final class Session {
         (panel.onTop, panel.shortcut) = (onTop, shortcut)
         // Kept while there is an add-on to talk to, like the windows.
         frosts = [window, panel].map { WindowFrost(desktop: desktop, addOn: addOn, window: $0.window) }
-        panel.placeAgain = { [weak panel] resize in
-            addOn?.call("Place") { answer in
-                resize()
+        panel.resizeUnderIcon = { [weak panel] width, height in
+            addOn?.call("Resize", .number(width), .number(height)) { answer in
                 // An earlier add-on puts it there only as it opens.
                 if answer == nil { panel?.reopen() }
             }

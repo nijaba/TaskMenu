@@ -12,10 +12,6 @@ final class MainWindow {
     private enum DefaultsKey {
         static let width = "ubuntuWindowWidth"
         static let height = "ubuntuWindowHeight"
-        static let panelWidth = "ubuntuPanelWidth"
-        static let panelHeight = "ubuntuPanelHeight"
-        /// The panel's before it got wider for two lists; 0 while it has one.
-        static let oneListWidth = "ubuntuPanelOneListWidth"
         static let showsCompleted = "ubuntuShowsCompleted"
     }
 
@@ -28,8 +24,8 @@ final class MainWindow {
     var shortcut: DesktopShortcut?
     /// Closes when something else is clicked, and is never the only window.
     let isPanel: Bool
-    /// Puts the panel under its icon again once it has the size `resize` gives.
-    var placeAgain: @MainActor (_ resize: @escaping @MainActor () -> Void) -> Void = { $0() }
+    /// Gives the open panel another size, still under its icon.
+    var resizeUnderIcon: @MainActor (_ width: Int, _ height: Int) -> Void = { _, _ in }
     private let userDefaults: UserDefaults
     private let quit: @MainActor () -> Void
     private let pages = Stack()
@@ -59,6 +55,12 @@ final class MainWindow {
     private var isClosing = false
     /// While the panel is dragged to another size.
     private var isDragged = false
+    /// The size given to the panel, and for what.
+    private var panelSize = CGSize.zero
+    private var panelMode = PanelMode.one
+    /// It has had that size, or the person has dragged it: another size it
+    /// has is theirs.
+    private var isPanelSettled = false
 
     init(
         application: Application, state: AppState, options: LaunchOptions, desktop: DesktopPresence,
@@ -71,13 +73,21 @@ final class MainWindow {
         self.quit = quit
         userDefaults = options.isTesting ? UserDefaults(suiteName: "TaskMenu.TestingWindow") ?? .standard : SavingUserDefaults.app
         showsCompleted = userDefaults.bool(forKey: DefaultsKey.showsCompleted)
-        let savedWidth = userDefaults.integer(forKey: isPanel ? DefaultsKey.panelWidth : DefaultsKey.width)
-        let savedHeight = userDefaults.integer(forKey: isPanel ? DefaultsKey.panelHeight : DefaultsKey.height)
+        if isPanel {
+            state.takeOverPanelSize(from: userDefaults)
+            if let size = options.size {
+                state.setPanelSize(CGSize(width: size.width, height: size.height), for: state.panelMode)
+            }
+            panelMode = state.panelMode
+            panelSize = state.panelSize(screen: CGSize(width: 4000, height: 4000))
+        }
+        let savedWidth = userDefaults.integer(forKey: DefaultsKey.width)
+        let savedHeight = userDefaults.integer(forKey: DefaultsKey.height)
         window = ApplicationWindow(
             application: application,
             title: "TaskMenu",
-            width: savedWidth > 0 ? savedWidth : options.size?.width ?? (isPanel ? 380 : 500),
-            height: savedHeight > 0 ? savedHeight : options.size?.height ?? (isPanel ? 520 : 620)
+            width: isPanel ? Int(panelSize.width) : savedWidth > 0 ? savedWidth : options.size?.width ?? 500,
+            height: isPanel ? Int(panelSize.height) : savedHeight > 0 ? savedHeight : options.size?.height ?? 620
         )
         // As on the Mac.
         window.setSizeRequest(width: 160, height: 120)
@@ -161,6 +171,8 @@ final class MainWindow {
                 try? await Task.sleep(for: .milliseconds(150))
             } while window.visible && !hasFocus
             isDragged = false
+            isPanelSettled = true
+            storePanelSize()
         }
     }
 
@@ -197,7 +209,7 @@ final class MainWindow {
         (["<Control>f"], "Search", { $0.panes.uncovered.toggleSearch() }),
         (["<Control>l"], "Choose a list or view", { $0.panes.uncovered.openPicker() }),
         (["<Control>r", "F5"], "Refresh", { $0.refresh() }),
-        (["<Control>d"], "Split right (in the panel: two lists)", { $0.splitRight() }),
+        (["<Control>d"], "Split right (in the panel without panes: two lists)", { $0.splitRight() }),
         (["<Control><Shift>d"], "Split down", { $0.panes.splitFocused(toward: .down) }),
         (["<Control><Alt>w"], "Close the pane", { $0.panes.closeFocused() }),
         (["F6"], "Go to the next pane", { $0.panes.focusNextPane() }),
@@ -237,6 +249,7 @@ final class MainWindow {
 
     private func resized(width: Int, height: Int) {
         let size = CGSize(width: width, height: height)
+        if size == panelSize { isPanelSettled = true }
         var tier = TaskLayoutTier.tier(for: size, previous: tier)
         // The panel shows dates and notes at any size, like the Mac's.
         if isPanel, tier.isTiny { tier = .compact }
@@ -256,37 +269,56 @@ final class MainWindow {
     var isWide: Bool { tier == .wide || tier == .twoLists }
 
     private func splitRight() {
-        if isPanel { state.sideBySideListsEnabled.toggle() } else { panes.splitFocused(toward: .right) }
-    }
-
-    /// The panel gets twice as wide for a second list, as on the Mac, and goes
-    /// back to its width before when that goes.
-    private func fitTwoLists() {
-        let oneListWidth = userDefaults.integer(forKey: DefaultsKey.oneListWidth)
-        guard state.sideBySideListsEnabled != (oneListWidth > 0) else { return }
-        let size = window.visible ? (window.width, window.height) : defaultSize
-        let width: Int
-        if state.sideBySideListsEnabled {
-            width = Self.twoListsWidth(from: size.0)
-            userDefaults.set(size.0, forKey: DefaultsKey.oneListWidth)
+        if isPanel, !state.popoverShowsPanes {
+            state.sideBySideListsEnabled.toggle()
         } else {
-            width = oneListWidth
-            userDefaults.set(0, forKey: DefaultsKey.oneListWidth)
+            panes.splitFocused(toward: .right)
         }
-        guard width != size.0 else { return }
-        guard window.visible else { return window.setDefaultSize(width: width, height: size.1) }
-        placeAgain { [weak self] in self?.window.setDefaultSize(width: width, height: size.1) }
     }
 
-    private var defaultSize: (Int, Int) {
-        let pointer = UnsafeMutableRawPointer(window.widgetPointer).assumingMemoryBound(to: CAdwaita.GtkWindow.self)
-        var (width, height): (CInt, CInt) = (0, 0)
-        gtk_window_get_default_size(pointer, &width, &height)
-        return (Int(width), Int(height))
+    /// Gives the panel the size for what it shows now.
+    private func fitPanel() {
+        // A reset in Settings gives it its usual size.
+        _ = state.hasCustomPopoverSize
+        let (mode, size) = (state.panelMode, state.panelSize(screen: screen))
+        guard mode != panelMode || size != panelSize else { return }
+        let isResized = size != panelSize
+        (panelMode, panelSize) = (mode, size)
+        guard isResized else { return }
+        isPanelSettled = false
+        // For the next time it opens too.
+        window.setDefaultSize(width: Int(size.width), height: Int(size.height))
+        if window.visible { resizeUnderIcon(Int(size.width), Int(size.height)) }
     }
 
-    /// Wide enough already, it stays.
-    static func twoListsWidth(from width: Int) -> Int { width >= 640 ? width : max(2 * width + 1, 600) }
+    /// Keeps the size the person dragged the panel to.
+    func storePanelSize() {
+        let size = CGSize(width: window.width, height: window.height)
+        guard isPanel, isPanelSettled, window.visible, !window.isMaximized, size != panelSize else { return }
+        panelSize = size
+        state.setPanelSize(size, for: panelMode)
+    }
+
+    /// The room for panes in the panel, which grows for them.
+    var panelRoom: WindowPaneSize {
+        WindowPaneSize(width: Double(screen.width), height: Double(screen.height) - TaskMenuMetrics.statusLineHeight)
+    }
+
+    /// The screen less the top bar and the gaps around the panel.
+    private var screen: CGSize {
+        guard let display = gdk_display_get_default() else { return CGSize(width: 1280, height: 720) }
+        let surface = gtk_native_get_surface(OpaquePointer(window.widgetPointer))
+        var monitor = surface.flatMap { gdk_display_get_monitor_at_surface(display, $0) }
+        if monitor == nil, let first = g_list_model_get_item(gdk_display_get_monitors(display), 0) {
+            monitor = OpaquePointer(first)
+            // The display keeps its own.
+            g_object_unref(first)
+        }
+        guard let monitor else { return CGSize(width: 1280, height: 720) }
+        var area = GdkRectangle()
+        gdk_monitor_get_geometry(monitor, &area)
+        return CGSize(width: Double(area.width) - 8, height: Double(area.height) - 48)
+    }
 
     // MARK: - Showing
 
@@ -299,7 +331,7 @@ final class MainWindow {
             return
         }
         pages.visibleChildName = "tasks"
-        if isPanel { fitTwoLists() }
+        if isPanel { fitPanel() }
         panes.layOut()
         showStatus()
         panes.setTextScale(Self.textScaleClass(WindowTextScale.snapped(state.windowTextScale)))
@@ -413,6 +445,8 @@ final class MainWindow {
         guard !isPanel else {
             menu.item("Open in Window") { [desktop] in desktop.open(nil) }
             addTextSizeItem(to: menu)
+            addShowPanesItem(to: menu)
+            panes.addItems(for: list, to: menu)
             return
         }
         let canStay = onTop?.isPossible ?? false
@@ -422,6 +456,17 @@ final class MainWindow {
         ) { [state] in state.windowKeepsOnTop.toggle() }
         addTextSizeItem(to: menu)
         panes.addItems(for: list, to: menu)
+    }
+
+    /// Between the panel's usual one or two lists and the panes.
+    func addShowPanesItem(to menu: MenuPopover) {
+        guard isPanel else { return }
+        menu.item("Show Panes", isChecked: state.popoverShowsPanes) { [weak self] in
+            guard let self else { return }
+            saveOpenTask()
+            storePanelSize()
+            state.popoverShowsPanes.toggle()
+        }
     }
 
     func addTextSizeItem(to menu: MenuPopover) {
@@ -531,9 +576,10 @@ final class MainWindow {
     }
 
     private func rememberSize() {
+        guard !isPanel else { return storePanelSize() }
         guard !window.isMaximized else { return }
-        userDefaults.set(window.width, forKey: isPanel ? DefaultsKey.panelWidth : DefaultsKey.width)
-        userDefaults.set(window.height, forKey: isPanel ? DefaultsKey.panelHeight : DefaultsKey.height)
+        userDefaults.set(window.width, forKey: DefaultsKey.width)
+        userDefaults.set(window.height, forKey: DefaultsKey.height)
     }
 }
 

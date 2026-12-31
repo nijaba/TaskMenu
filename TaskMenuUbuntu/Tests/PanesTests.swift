@@ -3,14 +3,6 @@ import XCTest
 
 /// Sharing the window among its panes. The layout itself is tested on the Mac.
 final class PanesTests: XCTestCase {
-    func testThePanelGetsTwiceAsWideForTwoLists() async {
-        await MainActor.run {
-            XCTAssertEqual(MainWindow.twoListsWidth(from: 380), 761)
-            XCTAssertEqual(MainWindow.twoListsWidth(from: 200), 600)
-            XCTAssertEqual(MainWindow.twoListsWidth(from: 700), 700)
-        }
-    }
-
     func testPanesShareTheLengthWithoutTheLinesBetween() {
         let lengths = PaneSplit.lengths(of: 1000 + PaneSplit.line, fractions: [0.25, 0.75], minimums: [100, 100])
         XCTAssertEqual(lengths, [250, 750])
@@ -46,15 +38,23 @@ final class PanesTests: XCTestCase {
         XCTAssertEqual(PaneFrame.edge(atX: 0.6, y: 0.95), .down)
     }
 
+    func testNotesGetMoreLinesInAWiderList() {
+        let lines = { (width: Int, isInPanes: Bool) in
+            PaneRoom(width: width, height: 500, tier: .compact, isAlone: !isInPanes, isInPanes: isInPanes, isWindowCramped: false).notesLines
+        }
+        XCTAssertEqual([380, 400, 560].map { lines($0, false) }, [1, 2, 3])
+        XCTAssertEqual([300, 380, 560].map { lines($0, true) }, [1, 2, 3])
+    }
+
     func testASmallPaneLeavesOutWhatHasNoRoom() {
-        let small = PaneRoom(width: 280, height: 500, tier: .wide, isAlone: false, isWindowCramped: false)
+        let small = PaneRoom(width: 280, height: 500, tier: .wide, isAlone: false, isInPanes: true, isWindowCramped: false)
         XCTAssertFalse(small.hasHeaderButtons)
         XCTAssertFalse(small.hasCount)
         XCTAssertFalse(small.hasWindowButtons)
         XCTAssertEqual(small.notesLines, 1)
-        let low = PaneRoom(width: 600, height: 200, tier: .wide, isAlone: false, isWindowCramped: false)
+        let low = PaneRoom(width: 600, height: 200, tier: .wide, isAlone: false, isInPanes: true, isWindowCramped: false)
         XCTAssertTrue(low.isCramped)
-        let tiny = PaneRoom(width: 170, height: 300, tier: .tiny, isAlone: true, isWindowCramped: true)
+        let tiny = PaneRoom(width: 170, height: 300, tier: .tiny, isAlone: true, isInPanes: false, isWindowCramped: true)
         XCTAssertTrue(tiny.isTiny)
         XCTAssertFalse(tiny.hasCount)
     }

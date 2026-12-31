@@ -731,7 +731,7 @@ final class AppState {
     /// with one list, two or panes; `resetPopoverSizes()` undoes them all.
     private(set) var hasCustomPopoverSize: Bool
 
-    #if os(macOS)
+    #if os(macOS) || os(Linux)
     /// The size the popover was dragged to: a width of its own for one list
     /// and for two side by side, and one height for both. nil at its usual
     /// size. The popover fits it to the screen.

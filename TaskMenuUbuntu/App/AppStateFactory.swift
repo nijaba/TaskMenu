@@ -124,6 +124,7 @@ enum AppStateFactory {
         }
         state.sideBySideListsEnabled = options.showsTwoLists
         state.windowPaneLayout = paneLayout(options)
+        state.popoverShowsPanes = options.panelShowsPanes
         if options.showsView { state.saveView(TestingWindowAccountProvider.seededView) }
         if options.syncsSettings {
             if options.hasViewClash { state.saveView(TestingWindowAccountProvider.clashingView) }
