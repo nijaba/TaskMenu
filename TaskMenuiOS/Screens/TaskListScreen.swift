@@ -479,6 +479,9 @@ struct TaskListScreen: View {
             } close: {
                 endEditing()
             }
+            // The list keeps the field of a closed row for the next one, and
+            // a field takes the keyboard only when it is new.
+            .id(edit.id)
             .alignmentGuide(.firstTextBaseline) { _ in baseline }
             if edit.showsNotes {
                 TextField("Notes", text: $editor.notes, axis: .vertical)
