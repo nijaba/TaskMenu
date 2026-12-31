@@ -2539,6 +2539,44 @@ final class AppStateBehaviorTests: XCTestCase {
         XCTAssertEqual(state.openTaskCount(ofListID: "l2"), 4)
     }
 
+    func testPickerCountsWaitForARunningMenuBarSweep() async {
+        let api = makeCounterAPI(delaysByListID: ["l2": .milliseconds(150)])
+        let state = makeState(api: api)
+        state.menuBarCounterMode = .openTasks
+        defer { state.menuBarCounterMode = .off }
+        await state.loadTaskLists()
+        XCTAssertTrue(state.isMenuBarCountSweepInFlight)
+
+        await state.refreshPickerCounts()
+
+        XCTAssertEqual(state.openTaskCount(ofListID: "l2"), 3)
+        XCTAssertEqual(state.openTaskCount(ofListID: "l3"), 1)
+        let calls = await api.listTasksCallsByListID
+        XCTAssertEqual(calls, ["l1": 1, "l2": 1, "l3": 1], "the sweep's answers are used")
+    }
+
+    func testAMenuBarSweepStartedDuringAPickerRefreshHasTheLastWord() async {
+        let api = makeCounterAPI(delaysByListID: ["l2": .milliseconds(150)])
+        let state = makeState(api: api)
+        await state.loadTaskLists()
+        let refresh = Task { await state.refreshPickerCounts() }
+        await waitUntil {
+            let calls = await api.listTasksCallsByListID
+            return calls["l2"] == 1
+        }
+
+        // Two tasks go on another device; the sweep would hear it at once.
+        await api.setTasks([makeTask(id: "b1")], for: "l2")
+        await api.setDelay(.zero, for: "l2")
+        state.menuBarCounterMode = .openTasks
+        defer { state.menuBarCounterMode = .off }
+        await refresh.value
+        await waitUntil { !state.isMenuBarCountSweepInFlight }
+
+        XCTAssertEqual(state.openTaskCount(ofListID: "l2"), 1)
+        XCTAssertEqual(state.menuBarPendingCount, 4)
+    }
+
     func testAFailedPickerCountIsSilentAndLeavesTheOthers() async {
         let api = makeCounterAPI()
         await api.setListTasksError(.unauthorized, for: "l2")

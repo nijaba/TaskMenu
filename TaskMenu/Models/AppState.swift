@@ -1614,7 +1614,10 @@ final class AppState {
         guard menuBarCountRefreshTask == nil else { return }
         menuBarCountSweepID += 1
         let sweepID = menuBarCountSweepID
+        let pickerRefresh = pickerCountRefreshTask
         menuBarCountRefreshTask = Task { [weak self] in
+            // Or the older of two answers for one list could land last.
+            await pickerRefresh?.value
             guard let self else { return }
             await self.refreshMenuBarCounts(includingSelectedList: includingSelectedList)
             // Off → On (or sign-out → sign-in) cancels this sweep and may start
@@ -1662,11 +1665,26 @@ final class AppState {
 
     /// The list picker opened: its counts need every list, and with the menu
     /// bar count off nothing else fetches those not on screen. Lists fetched
-    /// in the last few minutes are left alone.
+    /// in the last few minutes are left alone. A refresh or menu bar sweep
+    /// already running is waited for, and only what it left out is fetched.
     func refreshPickerCounts() async {
-        guard isSignedIn, !isRefreshingPickerCounts, menuBarCountRefreshTask == nil else { return }
-        isRefreshingPickerCounts = true
-        defer { isRefreshingPickerCounts = false }
+        guard isSignedIn else { return }
+        if let running = pickerCountRefreshTask {
+            await running.value
+            return
+        }
+        // Taken now: each of the two only ever waits for one started before it.
+        let sweep = menuBarCountRefreshTask
+        let refresh = Task {
+            await sweep?.value
+            await fetchPickerCounts()
+            pickerCountRefreshTask = nil
+        }
+        pickerCountRefreshTask = refresh
+        await refresh.value
+    }
+
+    private func fetchPickerCounts() async {
         let now = currentDate()
         let listIDs = taskLists.map(\.id).filter { listID in
             guard !PendingEditQueue.isTemporaryID(listID) else { return false }
@@ -1677,7 +1695,7 @@ final class AppState {
     }
 
     private static let pickerCountLifetime: TimeInterval = 5 * 60
-    @ObservationIgnored private var isRefreshingPickerCounts = false
+    @ObservationIgnored private var pickerCountRefreshTask: Task<Void, Never>?
 
     /// Fetches lists into `taskCacheByListID` for counting. Off the
     /// visible load path on purpose: never toggles `isLoading`, never sets
