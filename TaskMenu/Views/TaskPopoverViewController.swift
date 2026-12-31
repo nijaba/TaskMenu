@@ -304,11 +304,14 @@ final class TaskPopoverViewController: NSViewController {
         }
     }
 
-    /// A click in a list pane makes it the one the editor pane follows.
+    /// A click in a list pane makes it the one the editor pane follows, but
+    /// not a press on the popover's edge beside it, which resizes the popover.
     private func installPaneClickMonitor() {
         guard mouseDownMonitor == nil else { return }
         mouseDownMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
-            guard let self, event.window === self.view.window, alerts.current == nil else { return event }
+            guard let self, event.window === self.view.window, alerts.current == nil,
+                  !resizeHandles.contains(where: { $0.bounds.contains($0.convert(event.locationInWindow, from: nil)) })
+            else { return event }
             for (id, leafView) in self.paneLeafViews {
                 let point = leafView.convert(event.locationInWindow, from: nil)
                 if leafView.bounds.contains(point), self.appState.windowPaneLayout.leaf(id)?.role == .list {
@@ -679,13 +682,15 @@ final class TaskPopoverViewController: NSViewController {
     }
 
     /// The editor pane is back, or the list it followed is gone: it shows
-    /// what the list used last has open or selected.
+    /// what the list used last has open or selected, or else another one.
     private func handSelectionToEditorPane(isNew: Bool) {
         guard let editorPane = editorPaneController,
-              let list = listController(for: appState.activeWindowListPaneID),
+              let usedLast = listController(for: appState.activeWindowListPaneID),
               isNew || !listControllers.contains(where: { $0 === editorPane.source })
         else { return }
-        list.handSelectionToEditorPane()
+        // Typing in another list's add field leaves the task selected.
+        let lists = [usedLast] + listControllers
+        (lists.first { $0.openEditor != nil || !$0.selectedTaskIDs.isEmpty } ?? usedLast).handSelectionToEditorPane()
     }
 
     /// Notes preview lines for a list pane this wide: one line
