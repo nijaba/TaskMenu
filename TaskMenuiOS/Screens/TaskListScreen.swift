@@ -171,8 +171,9 @@ struct TaskListScreen: View {
             .onChange(of: picks.cursor) {
                 if let cursor = picks.cursor { withAnimation { proxy.scrollTo(state.firstID(ofTask: cursor)) } }
             }
-            // Its place can be far down the list, or change with its parent.
-            .onChange(of: edit.map { "\($0.isNew) \($0.parentID ?? "") \($0.listID)" }) {
+            // Its place can be far down the list, or change with its parent,
+            // and every task added moves it down, under the keyboard at last.
+            .onChange(of: edit.map { "\($0.isNew) \($0.parentID ?? "") \($0.listID) \($0.addedCount)" }) {
                 if edit?.isNew == true { withAnimation { proxy.scrollTo(TaskListRow.newTaskID, anchor: .center) } }
             }
             .onChange(of: selectedTaskID, initial: true) {
@@ -606,7 +607,7 @@ struct TaskListScreen: View {
         @Bindable var editor = edit.editor
         let baseline = RowTitleField.firstBaseline
         return VStack(alignment: .leading, spacing: 2) {
-            RowTitleField(title: $editor.title, placeholder: edit.isNew ? "New Task" : "Title") {
+            RowTitleField(title: Bindable(edit).title, placeholder: edit.isNew ? "New Task" : "Title") {
                 submit(edit)
             } close: {
                 endEditing()
