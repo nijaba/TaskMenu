@@ -85,7 +85,7 @@ enum TaskDetailDeadline {
 }
 
 /// The quick choices of the due date menu.
-enum DueDateChoice: CaseIterable {
+enum TaskQuickAddDateChoice: CaseIterable {
     case today, tomorrow, nextWeek
 
     var title: String {

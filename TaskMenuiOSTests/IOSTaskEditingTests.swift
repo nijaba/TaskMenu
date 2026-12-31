@@ -401,11 +401,11 @@ final class IOSTaskDropTests: XCTestCase {
 
 @MainActor
 final class IOSEditingHelperTests: XCTestCase {
-    func testDueDateChoices() throws {
+    func testTaskQuickAddDateChoices() throws {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = try XCTUnwrap(TimeZone(identifier: "America/New_York"))
         let evening = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 12, day: 31, hour: 23)))
-        let dates = DueDateChoice.allCases.map {
+        let dates = TaskQuickAddDateChoice.allCases.map {
             calendar.dateComponents([.year, .month, .day, .hour], from: $0.date(from: evening, calendar: calendar))
         }
         XCTAssertEqual(dates, [

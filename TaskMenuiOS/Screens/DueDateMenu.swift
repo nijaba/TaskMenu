@@ -12,7 +12,7 @@ struct DueDateMenu<Label: View>: View {
 
     var body: some View {
         Menu {
-            ForEach(DueDateChoice.allCases, id: \.self) { choice in
+            ForEach(TaskQuickAddDateChoice.allCases, id: \.self) { choice in
                 Button(choice.title) { date = choice.date() }
             }
             Button("Pick a Date…", systemImage: "calendar") { picksDate = true }
