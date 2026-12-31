@@ -193,6 +193,9 @@ final class TaskListAppKitViewController: NSViewController {
     var isRefreshButtonEnabled: Bool { headerView.isRefreshEnabled }
     var completionTogglesEnabled: [Bool] { contentView.completionTogglesEnabled }
     func canOpenTasks() -> Bool { contentView.canOpenTasks }
+    /// The header's pin: nil without one. For tests.
+    var isPinShownOn: Bool? { headerView.isPinned }
+    func pressPin() { headerView.pressPin() }
     /// Presses the header's Refresh button, as a click would.
     func pressRefreshButton() { headerView.pressRefresh() }
     /// The list picker's menu as it would pop up now.
@@ -384,6 +387,9 @@ final class TaskListAppKitViewController: NSViewController {
         }
         headerView.onToggleSideBySide = { [appState] in
             appState.sideBySideListsEnabled.toggle()
+        }
+        headerView.onTogglePin = { [appState] in
+            appState.isPopoverPinned.toggle()
         }
         #if DEBUG
         headerView.onToggleForceOffline = { [appState] in
@@ -1739,6 +1745,7 @@ final class TaskListAppKitViewController: NSViewController {
         // Lists only: a view's "…" menu has Edit View… and Delete View….
         let manageableListID = view == nil ? pane.selectedListId : nil
         headerView.isSideBySideEnabled = appState.sideBySideListsEnabled
+        headerView.isPinned = isInResizableWindow ? nil : appState.isPopoverPinned
         #if DEBUG
         headerView.isForcingOffline = appState.forcesOffline
         #endif
@@ -1921,6 +1928,7 @@ final class TaskListAppKitViewController: NSViewController {
             _ = appState.forcesOffline
             #endif
             _ = appState.windowKeepsOnTop
+            _ = appState.isPopoverPinned
             _ = appState.notesPreviewEnabled
             _ = appState.markdownNotesEnabled
         } onChange: { [weak self] in
