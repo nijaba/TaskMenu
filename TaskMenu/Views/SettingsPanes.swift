@@ -43,11 +43,7 @@ enum SettingsPane: String, CaseIterable, Sendable {
         case .account:
             AccountSettingsViewController(appState: context.appState)
         case .sync:
-            SyncSettingsViewController(
-                appState: context.appState,
-                pasteboard: context.pasteboard,
-                now: context.now
-            )
+            SyncSettingsViewController(appState: context.appState)
         case .about:
             AboutSettingsViewController(appState: context.appState)
         }
@@ -59,8 +55,6 @@ enum SettingsPane: String, CaseIterable, Sendable {
 struct SettingsPaneContext {
     let appState: AppState
     let launchAtLoginService: any LaunchAtLoginServicing
-    let pasteboard: NSPasteboard
-    let now: @MainActor () -> Date
 }
 
 /// Base for the panes: builds its rows once, then keeps them current. Every
@@ -644,47 +638,24 @@ private final class AccountSettingsViewController: SettingsPaneViewController {
 
 // MARK: - Sync
 
-/// Taking the settings to other devices: the settings sync, and copying them
-/// as text.
+/// Taking the settings to other devices.
 @MainActor
 private final class SyncSettingsViewController: SettingsPaneViewController {
-    private let pasteboard: NSPasteboard
-    private let now: @MainActor () -> Date
-    private let transferStatus = SettingsRowView.detailLabel("")
     private let syncStatus = NSStackView()
     /// The titles and colors `syncStatus` was last built from.
     private var shownSyncStatus: [String]?
 
-    init(appState: AppState, pasteboard: NSPasteboard, now: @escaping @MainActor () -> Date) {
-        self.pasteboard = pasteboard
-        self.now = now
-        super.init(appState: appState)
-    }
-
-    override func makeSections() -> [NSView] {
-        [syncSection(), transferSection()]
-    }
-
-    override func prepareForOpening() {
-        // The confirmation of an earlier copy or import is old news.
-        transferStatus.stringValue = Self.transferHelp
-    }
-
     /// A switch, the account that holds the list when there are several, how
     /// the sync is going, and deleting the list.
-    private func syncSection() -> NSView {
+    override func makeSections() -> [NSView] {
         let sync = appState.settingsSync
-        let toggle = switchRow(
-            "Sync settings between devices",
-            isOn: { sync.isOn },
-            onChange: { [appState] isOn in
-                if isOn, let account = appState.settingsSyncAccounts.first {
-                    sync.turnOn(accountID: account.id)
-                } else {
-                    sync.turnOff()
-                }
+        let toggle = SettingsSwitch(title: "Sync settings between devices", help: "") { [appState] isOn in
+            if isOn, let account = appState.settingsSyncAccounts.first {
+                sync.turnOn(accountID: account.id)
+            } else {
+                sync.turnOff()
             }
-        )
+        }
         let accountPopUp = SettingsPopUpButton(title: "Keep them in", help: "", options: []) { [appState] index in
             let accounts = appState.settingsSyncAccounts
             guard accounts.indices.contains(index) else { return }
@@ -694,13 +665,10 @@ private final class SyncSettingsViewController: SettingsPaneViewController {
         syncStatus.orientation = .vertical
         syncStatus.alignment = .leading
         syncStatus.spacing = 6
-        let section = SettingsSectionView(
-            title: "Settings Sync",
-            rows: [toggle, accountRow, SettingsCustomRowView(syncStatus)]
-        )
         onRefresh { [weak self, appState] in
             let accounts = appState.settingsSyncAccounts
-            section.isHidden = accounts.isEmpty && !sync.isOn
+            toggle.state = sync.isOn ? .on : .off
+            toggle.isEnabled = sync.isOn || !accounts.isEmpty
             let names = accounts.map(\.displayName)
             if accountPopUp.itemTitles != names {
                 accountPopUp.removeAllItems()
@@ -710,14 +678,20 @@ private final class SyncSettingsViewController: SettingsPaneViewController {
             accountRow.isHidden = !sync.isOn || accounts.count < 2
             self?.showSyncStatus()
         }
-        return section
+        return [SettingsSectionView(title: "Settings Sync", rows: [
+            SettingsRowView(title: "Sync settings between devices", control: toggle),
+            accountRow,
+            SettingsCustomRowView(syncStatus)
+        ])]
     }
 
     private func showSyncStatus() {
         let sync = appState.settingsSync
         let accounts = appState.settingsSyncAccounts
+        let needsSignIn = accounts.isEmpty && !sync.isOn
         let lines: [(text: String, color: NSColor)] = [
             (SettingsSyncPresentation.status(of: sync), NSColor.secondaryLabelColor),
+            (needsSignIn ? "Sign in with Google to turn this on." : nil, NSColor.secondaryLabelColor),
             (SettingsSyncPresentation.mistakes(of: sync), NSColor.systemRed),
             (SettingsSyncPresentation.clashes(of: sync), NSColor.systemRed)
         ].compactMap { text, color in text.map { ($0, color) } }
@@ -772,43 +746,6 @@ private final class SyncSettingsViewController: SettingsPaneViewController {
             guard response == .alertFirstButtonReturn else { return }
             Task { await appState.settingsSync.deleteList(accountID: accountID) }
         }
-    }
-
-    // MARK: Export and import
-
-    private static let transferHelp = "Copy settings as text, or paste them from another device."
-
-    /// "Export Settings" copies the settings to the clipboard as text;
-    /// "Import Settings…" opens the import sheet pre-filled from it.
-    private func transferSection() -> NSView {
-        let buttons = NSStackView(views: [
-            SettingsButton(title: "Export Settings") { [weak self] in self?.exportSettings() },
-            SettingsButton(title: "Import Settings…") { [weak self] in self?.showImportSettings() }
-        ])
-        buttons.spacing = 8
-        transferStatus.stringValue = Self.transferHelp
-        transferStatus.preferredMaxLayoutWidth = SettingsFormMetrics.groupWidth - 2 * SettingsFormMetrics.rowInset
-        let content = NSStackView(views: [buttons, transferStatus])
-        content.orientation = .vertical
-        content.alignment = .leading
-        content.spacing = 6
-        return SettingsSectionView(title: "Export and Import", rows: [SettingsCustomRowView(content)])
-    }
-
-    private func exportSettings() {
-        pasteboard.clearContents()
-        pasteboard.setString(appState.exportSettingsText(now: now()), forType: .string)
-        transferStatus.stringValue = "Settings copied to the clipboard"
-    }
-
-    private func showImportSettings() {
-        presentAsSheet(SettingsImportViewController(
-            appState: appState,
-            initialText: pasteboard.string(forType: .string) ?? "",
-            onApplied: { [weak self] count in
-                self?.transferStatus.stringValue = "Applied \(count) \(count == 1 ? "setting" : "settings")."
-            }
-        ))
     }
 }
 

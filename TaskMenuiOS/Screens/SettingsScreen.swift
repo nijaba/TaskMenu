@@ -9,8 +9,6 @@ struct SettingsScreen: View {
     @State private var confirmsSignOut = false
     @State private var notificationsAreOff = false
     @AppStorage(BackgroundRefresh.isOnKey) private var refreshesInBackground = true
-    @State private var importsSettings = false
-    @State private var transferStatus: String?
     @State private var accountOfListToDelete: String?
 
     var body: some View {
@@ -31,7 +29,6 @@ struct SettingsScreen: View {
                 if !state.isDemoMode {
                     refreshSection
                     if !state.settingsSyncAccounts.isEmpty || state.settingsSync.isOn { syncSection }
-                    transferSection
                 }
                 Section {
                     if !state.isDemoMode {
@@ -70,10 +67,7 @@ struct SettingsScreen: View {
             .compactTop()
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
-            .asksAboutSettingsSync(state, isBlocked: importsSettings)
-            .sheet(isPresented: $importsSettings) {
-                SettingsImportScreen(state: state) { transferStatus = $0 }
-            }
+            .asksAboutSettingsSync(state)
             .navigationDestination(for: String.self) { AccountScreen(state: state, accountID: $0) }
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("Done", systemImage: "checkmark") { dismiss() } }
@@ -132,27 +126,6 @@ struct SettingsScreen: View {
             Button("Delete", role: .destructive) { Task { await sync.deleteList(accountID: accountID) } }
         } message: { _ in
             Text(SettingsSyncPresentation.deleteExplanation)
-        }
-    }
-
-    private var transferSection: some View {
-        Section {
-            // Not a share sheet: it offers no Copy for text, and import pastes.
-            Button("Copy Settings") {
-                UIPasteboard.general.string = state.exportSettingsText()
-                transferStatus = "Settings copied. Paste them in TaskMenu on another device."
-            }
-            Button("Import Settings…") {
-                transferStatus = nil
-                importsSettings = true
-            }
-        } header: {
-            Text("Export and Import")
-        } footer: {
-            Text(transferStatus ?? """
-                Your saved views, account names and settings as text, to use on another device. \
-                Tasks and sign-ins are not included.
-                """)
         }
     }
 

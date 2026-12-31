@@ -45,7 +45,7 @@ struct SettingsSyncRecord: Codable, Equatable {
 @MainActor
 @Observable
 final class SettingsSync {
-    static let listTitle = SettingsTransfer.formatName
+    static let listTitle = SettingsText.listTitle
 
     enum Problem: Equatable {
         case waitingForConnection

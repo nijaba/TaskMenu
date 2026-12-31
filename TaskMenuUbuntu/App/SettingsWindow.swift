@@ -35,10 +35,8 @@ final class SettingsWindow {
     private let choose = Button(label: "Choose…").halign(.start)
     private let deletions = Box(orientation: .vertical, spacing: 6)
     private var deletionButtons: [Widget] = []
-    private lazy var syncSection = makeSyncSection()
     private let accounts: AccountsSection
     private let updates: UpdatesSection
-    private let transfer: SettingsTransferSection
     private let openShortcuts: @MainActor (Widget) -> Void
     private var observing: Observing?
     private var isShowing = false
@@ -53,13 +51,12 @@ final class SettingsWindow {
         self.openShortcuts = openShortcuts
         accounts = AccountsSection(state: state)
         updates = UpdatesSection(state: state)
-        transfer = SettingsTransferSection(state: state, desktop: desktop)
         window = ApplicationWindow(application: application, title: "TaskMenu Settings", width: Self.width, height: 640)
         window.setSizeRequest(width: 340, height: 300)
         add(.general, [makeGeneral(), updates.widget], icon: "preferences-system-symbolic")
         add(.tasks, makeTasks(), icon: "view-list-symbolic")
         add(.account, [accounts.widget], icon: "avatar-default-symbolic")
-        add(.sync, [syncSection, Self.section("Export and Import", [Self.group([transfer.widget])])], icon: "emblem-synchronizing-symbolic")
+        add(.sync, [makeSyncSection()], icon: "emblem-synchronizing-symbolic")
         add(.about, [UpdatesSection.makeAbout(state: state), makeKeys(), UpdatesSection.makeSupport()], icon: "help-about-symbolic")
         let tabs = ViewSwitcher()
         tabs.stack = pages
@@ -296,8 +293,8 @@ final class SettingsWindow {
     private func showSync() {
         let settingsSync = state.settingsSync
         let accounts = state.settingsSyncAccounts
-        syncSection.visible = settingsSync.isOn || !accounts.isEmpty
         sync.active = settingsSync.isOn
+        sync.sensitive = settingsSync.isOn || !accounts.isEmpty
         // Its row in the list goes with it.
         syncAccount.parent?.visible = settingsSync.isOn && accounts.count > 1
         syncAccountButton.label = accounts.first { $0.id == settingsSync.accountID }?.displayName ?? "Choose…"

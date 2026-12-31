@@ -97,7 +97,7 @@ enum SettingsSyncAccountOrder {
         for part in value.split(separator: ",") {
             let text = SettingsText.unquoted(String(part))
             if text.isEmpty { continue }
-            guard let id = SettingsTransfer.identifier(text) else { return nil }
+            guard let id = SettingsText.identifier(text) else { return nil }
             if !accountIDs.contains(id) { accountIDs.append(id) }
         }
         return accountIDs.isEmpty ? nil : accountIDs
@@ -155,7 +155,7 @@ extension SettingsText {
         var values = SettingsSyncValues()
         let keys = SettingsSyncPage.allDevicesKeys + (includingMacs ? SettingsSyncPage.macKeys : [])
         for field in fields where keys.contains(field.key) {
-            values["setting/\(field.key)"] = field.write(settings, SettingsNames())
+            values["setting/\(field.key)"] = field.write(settings)
         }
         for (id, look) in settings.accounts ?? [:] {
             values["account/\(id)/name"] = look.shortName ?? ""

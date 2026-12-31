@@ -68,8 +68,7 @@ and no password store. It also takes `--demo`, `--signed-out`, `--offline`,
   `ShortcutsDialog`, `AccountBadge`, `SignInPage`, `Questions`,
   `SignOutQuestion` and `MenuPopover` (with submenus) do what they say.
   `SettingsWindow` has the tabs, names and order of the Mac's Settings, with
-  `AccountsSection`, `SettingsTransferSection` (settings to and from the
-  clipboard) and `UpdatesSection` (version, updates, links). The "…" menus have
+  `AccountsSection` and `UpdatesSection` (version, updates, links). The "…" menus have
   the Mac's items in the Mac's order; keep them so.
   `StatusMarks` has the status line's icon and sync progress.
   `AppLinks` asks the desktop which app opens `claude://` and the like.
@@ -83,8 +82,7 @@ and no password store. It also takes `--demo`, `--signed-out`, `--offline`,
   `AppUpdates` (the check for a newer version), `InstalledConfig` (the values Info.plist holds on the Mac),
   `FileCoordinator` (a lock per file, in the runtime folder), `FoundationGaps`,
   `TaskWidgetChangeSignal`, `ReminderSchedule` (says when a reminder is due,
-  which on Apple's systems the system does), `UbuntuSettingsStore` (the settings
-  this app shares as text), `InstalledVersion`, `UbuntuUpdateChecker`, `LoginItem` and
+  which on Apple's systems the system does), `InstalledVersion`, `UbuntuUpdateChecker`, `LoginItem` and
   `SavingUserDefaults` (writes the settings, `~/.config/taskmenu.plist`).
 - `GnomeExtension/` - the add-on for GNOME, see below.
 - `Resources/` - the top bar's icon.

@@ -120,7 +120,7 @@ actor TestingWindowTasksAPI: TasksAPIProtocol {
         }
         tasksByListID = Self.seededTasksByListID(secondAccount: secondAccount, thirdAccount: thirdAccount)
         if syncedSettings {
-            lists.append(TaskList(id: Self.syncedSettingsListID, title: SettingsTransfer.formatName, selfLink: nil, updated: nil))
+            lists.append(TaskList(id: Self.syncedSettingsListID, title: SettingsText.listTitle, selfLink: nil, updated: nil))
             tasksByListID[Self.syncedSettingsListID] = Self.syncedSettings
         }
     }

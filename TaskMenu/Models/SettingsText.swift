@@ -1,12 +1,8 @@
 import Foundation
 
-// The settings as plain text, one `Name: value` per line, so they can be
-// read and changed by hand, also on a phone: no quotes, no indentation, and
-// capital letters and extra spaces don't matter.
-//
-//     TaskMenu settings
-//     Version: 1
-//     Exported: 2026-12-23T17:40:00Z
+// The synced settings as plain text, one `Name: value` per line, so they can
+// be read and changed by hand in Google Tasks, also on a phone: no quotes, no
+// indentation, and capital letters and extra spaces don't matter.
 //
 //     Keep on Top: on
 //     Text size: 115%
@@ -24,15 +20,94 @@ import Foundation
 // lines are the exception: together they are the view's lists, unless one of
 // them can't be read; then the view keeps the lists it has.
 //
-// The names and values are a file format, also shared with synced devices
-// that run older versions: "Due date" and "Due today" stay here although the
-// app now says "Scheduled".
+// The names and values are a file format, shared with devices that run other
+// versions: "Due date" and "Due today" stay here although the app now says
+// "Scheduled".
 
-private extension SavedViewSort {
-    var textName: String { self == .dueDate ? "Due date" : displayName }
+/// The settings that sync between devices. Nil is a setting this build
+/// doesn't have, or that a change leaves alone.
+struct AppSettings: Sendable, Equatable {
+    var menuBarCounter: MenuBarCounterMode?
+    var reduceTransparency: Bool?
+    /// Only in the direct download, the one build that updates itself.
+    var automaticUpdateChecks: Bool?
+    var windowKeepsOnTop: Bool?
+    var globalShortcut: GlobalShortcutSetting?
+    var notesPreviewEnabled: Bool?
+    var markdownNotesEnabled: Bool?
+    /// One of `WindowTextScale.steps`.
+    var windowTextScale: Double?
+
+    // Nil rather than empty.
+
+    /// Account colors, short names and icons, keyed by account ID.
+    var accounts: [String: AccountAppearance]?
+    var views: [SavedView]?
+
+    /// As written to the list: without lists Google hasn't given an ID yet,
+    /// and without the settings this platform doesn't have.
+    var forTransfer: AppSettings {
+        var settings = self
+        #if os(iOS)
+        // Their values here are only defaults, and would reset a Mac's.
+        settings.menuBarCounter = nil
+        settings.reduceTransparency = nil
+        settings.automaticUpdateChecks = nil
+        settings.windowKeepsOnTop = nil
+        settings.globalShortcut = nil
+        settings.windowTextScale = nil
+        #endif
+        settings.views = settings.views?.map(\.forTransfer)
+        if settings.views?.isEmpty == true { settings.views = nil }
+        if settings.accounts?.isEmpty == true { settings.accounts = nil }
+        return settings
+    }
 }
 
-private extension TaskSortOrder {
+extension SavedView {
+    /// Two copies of a view that show the same thing are equal in this form.
+    var forTransfer: SavedView {
+        var view = self
+        view.name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        view.searchText = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        view.members = members.compactMap { member in
+            var member = member
+            member.listIDs = member.includesAllLists ? [] : member.listIDs.filter { !PendingEditQueue.isTemporaryID($0) }
+            return member.includesAllLists || !member.listIDs.isEmpty ? member : nil
+        }
+        if let id = defaultListID, PendingEditQueue.isTemporaryID(id) { view.defaultListID = nil }
+        return view
+    }
+
+    /// With the lists of `current` that still wait for a Google ID, which the
+    /// synced one can't name.
+    func keepingListsWithoutID(of current: SavedView) -> SavedView {
+        var view = self
+        for member in current.members where !member.includesAllLists {
+            let waiting = member.listIDs.filter(PendingEditQueue.isTemporaryID)
+            guard !waiting.isEmpty else { continue }
+            if let index = view.members.firstIndex(where: { $0.accountID == member.accountID }) {
+                if !view.members[index].includesAllLists { view.members[index].listIDs += waiting }
+            } else {
+                view.members.append(
+                    SavedViewAccountMember(accountID: member.accountID, includesAllLists: false, listIDs: waiting)
+                )
+            }
+        }
+        if view.defaultListID == nil, let id = current.defaultListID, PendingEditQueue.isTemporaryID(id) {
+            view.defaultListID = id
+        }
+        return view
+    }
+}
+
+/// The window shortcut: one, or none when the user cleared it.
+enum GlobalShortcutSetting: Sendable, Equatable {
+    case none
+    case shortcut(GlobalShortcut)
+}
+
+private extension SavedViewSort {
     var textName: String { self == .dueDate ? "Due date" : displayName }
 }
 
@@ -40,43 +115,18 @@ private extension MenuBarCounterMode {
     var textName: String { self == .dueToday ? "Due today" : title }
 }
 
-/// Names shown beside the IDs in the text and in the import preview.
+/// Names shown beside the IDs in the text.
 struct SettingsNames: Sendable, Equatable {
     var listTitles: [String: String] = [:]
-    /// Short name or email, keyed by account ID.
-    var accountNames: [String: String] = [:]
     /// The account of each known list, for a line that leaves it out.
     var listAccounts: [String: String] = [:]
 }
 
 enum SettingsText {
-    // MARK: Writing
+    /// The name of the list that holds the settings.
+    static let listTitle = "TaskMenu settings"
 
-    static func export(_ settings: AppSettings, names: SettingsNames, now: Date) -> String {
-        let settings = settings.forTransfer
-        var blocks = [[
-            SettingsTransfer.formatName,
-            "Version: \(SettingsTransfer.currentVersion)",
-            "Exported: \(ISO8601DateFormatter().string(from: now))"
-        ]]
-        blocks.append(fields.compactMap { field in
-            field.write(settings, names).map { "\(field.name): \($0)" }
-        })
-        for (accountID, look) in (settings.accounts ?? [:]).sorted(by: { $0.key < $1.key }) {
-            blocks.append([
-                "Account: \(accountID)",
-                "Name: \(oneLine(look.shortName ?? ""))",
-                "Color: \(look.colorHex)",
-                "Icon: \(AccountIcon.resolved(look.iconName))"
-            ])
-        }
-        for view in settings.views ?? [] {
-            blocks.append(lines(of: view, names: names))
-        }
-        return blocks.filter { !$0.isEmpty }
-            .map { $0.map { $0.trimmingCharacters(in: .whitespaces) }.joined(separator: "\n") }
-            .joined(separator: "\n\n")
-    }
+    // MARK: Writing
 
     static func lines(of view: SavedView, names: SettingsNames) -> [String] {
         var lines = [
@@ -112,44 +162,13 @@ enum SettingsText {
 
     // MARK: Reading
 
-    /// Whether `text` starts like settings text; anything else is read as JSON.
-    static func looksLikeText(_ text: String) -> Bool {
-        let heading = text.split(whereSeparator: \.isNewline).first { !folded(String($0)).isEmpty }
-        // A quoted heading is a JSON string, not settings text.
-        return heading?.contains("\"") == false
-            && heading.map { folded(String($0)) } == folded(SettingsTransfer.formatName)
-    }
-
-    /// `current` supplies what an account's or view's block leaves out.
-    static func parse(
-        _ text: String,
-        current: AppSettings,
-        names: SettingsNames = SettingsNames()
-    ) throws -> SettingsImport {
-        var reader = Reader(current: current, names: names)
-        // Not `components(separatedBy: .newlines)`: that counts CRLF twice.
-        for (index, line) in text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).enumerated() {
-            reader.read(line.trimmingCharacters(in: .whitespaces), number: index + 1)
-        }
-        reader.finishBlock()
-        guard let version = reader.version else { throw SettingsTransferError.invalidVersion }
-        var skipped = reader.skipped
-        if version > SettingsTransfer.currentVersion {
-            skipped.insert(SettingsTransfer.newerVersionNote(version), at: 0)
-        }
-        return SettingsImport(version: version, app: reader.settings, skipped: skipped)
-    }
-
-    /// Reads one task of the synced settings list: the same lines without the
-    /// heading, counted from the first. Only settings whose key is in `keys`
+    /// Reads one task of the synced settings list: one setting per line,
+    /// counted from the first. Only settings whose key is in `keys`
     /// belong there. `viewID` is for a view written without its ID line.
     static func parsePage(
         _ text: String, keys: Set<String>, current: AppSettings, names: SettingsNames, viewID: UUID?
     ) -> (settings: AppSettings, skipped: [String]) {
-        var reader = Reader(current: current, names: names)
-        reader.hasHeader = true
-        reader.pageKeys = keys
-        reader.pageViewID = viewID
+        var reader = Reader(current: current, names: names, keys: keys, pageViewID: viewID)
         for (index, line) in text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).enumerated() {
             reader.read(line.trimmingCharacters(in: .whitespaces), number: index + 1)
         }
@@ -178,26 +197,21 @@ enum SettingsText {
 
         let current: AppSettings
         let names: SettingsNames
+        let keys: Set<String>
+        let pageViewID: UUID?
         var settings = AppSettings()
-        var version: Int?
         var skipped: [String] = []
-        var hasHeader = false
-        /// Set for a task of the synced settings list, which only holds these.
-        var pageKeys: Set<String>?
-        var pageViewID: UUID?
         private var block = Block.settings
 
-        init(current: AppSettings, names: SettingsNames) {
+        init(current: AppSettings, names: SettingsNames, keys: Set<String>, pageViewID: UUID?) {
             self.current = current
             self.names = names
+            self.keys = keys
+            self.pageViewID = pageViewID
         }
 
         mutating func read(_ line: String, number: Int) {
             guard !line.isEmpty else { return }
-            if !hasHeader {
-                hasHeader = true
-                return
-            }
             guard let colon = line.firstIndex(of: ":") else {
                 skipped.append("line \(number): \(quoted(line)) (needs \u{201C}name: value\u{201D})")
                 return
@@ -244,7 +258,6 @@ enum SettingsText {
             case .read: break
             case .invalid: refuse(name, value, number)
             case .unknown: skipped.append("line \(number): \(quoted(name)) (unknown setting)")
-            case .note(let note): skipped.append("line \(number): \(name) (\(note))")
             }
         }
 
@@ -253,29 +266,16 @@ enum SettingsText {
         }
 
         private mutating func readSetting(_ key: String, _ value: String) -> LineResult {
-            switch key {
-            case "version":
-                guard let number = Int(value), number >= 1 else { return .invalid }
-                version = number
-                return .read
-            case "exported":
-                return .read
-            default:
-                guard let field = SettingsText.fields.first(where: { folded($0.name) == key }) else {
-                    return .unknown
-                }
-                if let pageKeys {
-                    guard pageKeys.contains(field.key) else { return .unknown }
-                    // Another device uses it; nothing is wrong with the line.
-                    if SettingsTransfer.unavailableNote(field.key) != nil { return .read }
-                }
-                if let note = SettingsTransfer.unavailableNote(field.key) { return .note(note) }
-                return field.read(value, &settings) ? .read : .invalid
+            guard let field = SettingsText.fields.first(where: { folded($0.name) == key }), keys.contains(field.key) else {
+                return .unknown
             }
+            // Another device uses it; nothing is wrong with the line.
+            guard isAvailable(field.key) else { return .read }
+            return field.read(value, &settings) ? .read : .invalid
         }
 
         private mutating func startAccount(_ value: String, number: Int) {
-            guard let id = SettingsTransfer.identifier(value) else {
+            guard let id = identifier(value) else {
                 refuse("Account", value, number)
                 block = .refused
                 return
@@ -324,7 +324,7 @@ enum SettingsText {
             case "all lists of account":
                 let value = unquoted(value)
                 let isNone = folded(value) == "none"
-                guard isNone || SettingsTransfer.identifier(value) != nil else { return .invalid }
+                guard isNone || identifier(value) != nil else { return .invalid }
                 let accountID = isNone ? nil : value
                 if let index = view.members.firstIndex(where: { $0.accountID == accountID }) {
                     view.members[index].includesAllLists = true
@@ -390,16 +390,14 @@ enum SettingsText {
         case read
         case invalid
         case unknown
-        case note(String)
     }
 
     // MARK: Settings, one line each
 
     struct Field: Sendable {
-        /// The JSON key, for the notes about settings this build lacks.
         var key: String
         var name: String
-        var write: @Sendable (AppSettings, SettingsNames) -> String?
+        var write: @Sendable (AppSettings) -> String?
         /// False when the value can't be read.
         var read: @Sendable (String, inout AppSettings) -> Bool
     }
@@ -407,38 +405,41 @@ enum SettingsText {
     static let fields: [Field] = [
         flag("notesPreviewEnabled", "Show notes in the task list", { $0.notesPreviewEnabled }) { $0.notesPreviewEnabled = $1 },
         flag("markdownNotesEnabled", "Format notes as Markdown", { $0.markdownNotesEnabled }) { $0.markdownNotesEnabled = $1 },
-        flag("dueDateNotifications", "Due date notifications", { $0.dueDateNotifications }) { $0.dueDateNotifications = $1 },
-        choice("primarySortOrder", "Sort order", TaskSortOrder.allCases, { $0.textName }, { $0.primarySortOrder }) { $0.primarySortOrder = $1 },
-        flag("primarySortReversed", "Reverse order", { $0.primarySortReversed }) { $0.primarySortReversed = $1 },
-        list("primaryListId", "Selected list", { $0.primaryListId }) { $0.primaryListId = $1 },
         choice("menuBarCounter", "Show in menu bar", MenuBarCounterMode.allCases, { $0.textName }, { $0.menuBarCounter }) { $0.menuBarCounter = $1 },
         flag("reduceTransparency", "Reduce transparency", { $0.reduceTransparency }) { $0.reduceTransparency = $1 },
         flag("windowKeepsOnTop", "Keep on Top", { $0.windowKeepsOnTop }) { $0.windowKeepsOnTop = $1 },
-        percent("windowTextScale", "Text size", { $0.windowTextScale }, SettingsTransfer.textScale) { $0.windowTextScale = $1 },
+        percent("windowTextScale", "Text size", { $0.windowTextScale }, textScale) { $0.windowTextScale = $1 },
         Field(
             key: "globalShortcut",
             name: "Window shortcut",
-            write: { settings, _ in settings.globalShortcut.map(shortcutText) },
+            write: { settings in settings.globalShortcut.map(shortcutText) },
             read: { value, settings in
                 guard let shortcut = shortcut(from: value) else { return false }
                 settings.globalShortcut = shortcut
                 return true
             }
         ),
-        flag("automaticUpdateChecks", "Automatically check for updates", { $0.automaticUpdateChecks }) { $0.automaticUpdateChecks = $1 },
-        flag("sideBySideLists", "Show two lists side by side", { $0.sideBySideLists }) { $0.sideBySideLists = $1 },
-        percent("windowEditorFraction", "Editor width", { $0.windowEditorFraction }, SettingsTransfer.editorFraction) { $0.windowEditorFraction = $1 },
-        choice("secondarySortOrder", "Second list sort order", TaskSortOrder.allCases, { $0.textName }, { $0.secondarySortOrder }) { $0.secondarySortOrder = $1 },
-        flag("secondarySortReversed", "Second list reverse order", { $0.secondarySortReversed }) { $0.secondarySortReversed = $1 },
-        list("secondaryListId", "Second list selection", { $0.secondaryListId }) { $0.secondaryListId = $1 }
+        flag("automaticUpdateChecks", "Automatically check for updates", { $0.automaticUpdateChecks }) { $0.automaticUpdateChecks = $1 }
     ]
+
+    /// False for a setting that only other devices have.
+    private static func isAvailable(_ key: String) -> Bool {
+        #if os(iOS)
+        !SettingsSyncPage.macKeys.contains(key)
+        #elseif DIRECT_DOWNLOAD_BUILD
+        true
+        #else
+        // No updater, and no switch for it, outside the direct download.
+        key != "automaticUpdateChecks"
+        #endif
+    }
 
     private static func flag(
         _ key: String, _ name: String,
         _ get: @escaping @Sendable (AppSettings) -> Bool?,
         set: @escaping @Sendable (inout AppSettings, Bool) -> Void
     ) -> Field {
-        Field(key: key, name: name, write: { settings, _ in get(settings).map(onOff) }, read: { value, settings in
+        Field(key: key, name: name, write: { settings in get(settings).map(onOff) }, read: { value, settings in
             guard let isOn = boolean(value) else { return false }
             set(&settings, isOn)
             return true
@@ -451,7 +452,7 @@ enum SettingsText {
         _ get: @escaping @Sendable (AppSettings) -> Value?,
         set: @escaping @Sendable (inout AppSettings, Value) -> Void
     ) -> Field {
-        Field(key: key, name: name, write: { settings, _ in get(settings).map(title) }, read: { value, settings in
+        Field(key: key, name: name, write: { settings in get(settings).map(title) }, read: { value, settings in
             guard let match = values.first(where: { folded(title($0)) == folded(value) }) else { return false }
             set(&settings, match)
             return true
@@ -464,26 +465,12 @@ enum SettingsText {
         _ valid: @escaping @Sendable (Double) -> Double?,
         set: @escaping @Sendable (inout AppSettings, Double) -> Void
     ) -> Field {
-        Field(key: key, name: name, write: { settings, _ in
+        Field(key: key, name: name, write: { settings in
             get(settings).map { "\(Int(($0 * 100).rounded()))%" }
         }, read: { value, settings in
             let digits = unquoted(value).replacingOccurrences(of: "%", with: "").trimmingCharacters(in: .whitespaces)
             guard let number = Double(digits), let scale = valid(number / 100) else { return false }
             set(&settings, scale)
-            return true
-        })
-    }
-
-    private static func list(
-        _ key: String, _ name: String,
-        _ get: @escaping @Sendable (AppSettings) -> String?,
-        set: @escaping @Sendable (inout AppSettings, String) -> Void
-    ) -> Field {
-        Field(key: key, name: name, write: { settings, names in
-            get(settings).map { reference($0, accountID: nil, names: names) }
-        }, read: { value, settings in
-            guard let list = listReference(value) else { return false }
-            set(&settings, list.id)
             return true
         })
     }
@@ -518,6 +505,22 @@ enum SettingsText {
         "\u{201C}\(text.count > 40 ? String(text.prefix(40)) + "…" : text)\u{201D}"
     }
 
+    /// A Google list or account ID: a non-empty, reasonably short string without
+    /// whitespace or control characters.
+    static func identifier(_ value: Any) -> String? {
+        guard let string = value as? String,
+              !string.isEmpty,
+              string.count <= 256,
+              string.rangeOfCharacter(from: .whitespacesAndNewlines.union(.controlCharacters)) == nil
+        else { return nil }
+        return string
+    }
+
+    /// The nearest text size, for a value in their range.
+    static func textScale(_ value: Double) -> Double? {
+        (WindowTextScale.smallest...WindowTextScale.largest).contains(value) ? WindowTextScale.snapped(value) : nil
+    }
+
     /// Reads the IDs at the end of "Groceries (id abc, account 123)"; the
     /// title is only there to be read by people.
     private static func listReference(_ value: String) -> (id: String, accountID: String?)? {
@@ -526,10 +529,10 @@ enum SettingsText {
         else { return nil }
         let parts = value[open.upperBound...].dropLast().components(separatedBy: ",")
             .map { $0.trimmingCharacters(in: .whitespaces) }
-        guard parts.count <= 2, let id = SettingsTransfer.identifier(parts[0]) else { return nil }
+        guard parts.count <= 2, let id = identifier(parts[0]) else { return nil }
         guard parts.count == 2 else { return (id, nil) }
         guard parts[1].lowercased().hasPrefix("account "),
-              let accountID = SettingsTransfer.identifier(String(parts[1].dropFirst("account ".count)))
+              let accountID = identifier(String(parts[1].dropFirst("account ".count)))
         else { return nil }
         return (id, accountID)
     }
@@ -557,6 +560,14 @@ enum SettingsText {
             flags |= modifier.flag
             words.removeFirst()
         }
-        return SettingsTransfer.shortcut(keyCode: keyCode, flags: Int(flags), label: words.joined(separator: " "))
+        return shortcut(keyCode: keyCode, flags: Int(flags), label: words.joined(separator: " "))
+    }
+
+    static func shortcut(keyCode: Int, flags: Int, label: String) -> GlobalShortcutSetting? {
+        guard (0...0x7F).contains(keyCode), flags >= 0, !label.isEmpty, label.count <= 8,
+              label.rangeOfCharacter(from: .controlCharacters) == nil
+        else { return nil }
+        let shortcut = GlobalShortcut(keyCode: UInt16(keyCode), modifierFlagsRawValue: UInt(flags), keyLabel: label)
+        return shortcut.hasRequiredModifier ? .shortcut(shortcut) : nil
     }
 }

@@ -177,7 +177,6 @@ targets:
       - path: TaskMenu/Models/SettingsSyncModel.swift
       - path: TaskMenu/Models/SettingsSyncPresentation.swift
       - path: TaskMenu/Models/SettingsText.swift
-      - path: TaskMenu/Models/SettingsTransfer.swift
       - path: TaskMenu/Models/TaskItem.swift
       - path: TaskMenu/Models/TaskList.swift
       - path: TaskMenu/Models/TaskListDeletionSummary.swift
