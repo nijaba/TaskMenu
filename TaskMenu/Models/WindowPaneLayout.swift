@@ -185,6 +185,60 @@ struct WindowPaneLayout: Codable, Equatable, Sendable {
         return copy.fits(size)
     }
 
+    /// The layout without these panes, the others sharing their room. At
+    /// least one pane stays.
+    func hiding(_ hidden: [TaskListPaneID]) -> WindowPaneLayout {
+        guard !hidden.isEmpty, let shown = Self.hiding(hidden, in: root) else { return self }
+        return WindowPaneLayout(root: Self.normalized(shown))
+    }
+
+    private static func hiding(_ hidden: [TaskListPaneID], in node: WindowPaneNode) -> WindowPaneNode? {
+        switch node {
+        case let .leaf(leaf):
+            return hidden.contains(leaf.paneID) ? nil : node
+        case var .split(split):
+            let shown = zip(split.children, split.fractions).compactMap { child, fraction in
+                hiding(hidden, in: child).map { (node: $0, fraction: fraction) }
+            }
+            guard !shown.isEmpty else { return nil }
+            split.children = shown.map(\.node)
+            split.fractions = shown.map(\.fraction)
+            return .split(split)
+        }
+    }
+
+    /// The panes to hide so that the others fit in `size`: the editor first,
+    /// because a task can still open over its list, then lists from the last
+    /// one back, but never `active`. Panes that would not help are passed
+    /// over. Those in `alreadyHidden` stay hidden while something has to be,
+    /// so that using another list never swaps panes.
+    func panesToHide(
+        in size: WindowPaneSize,
+        keeping active: TaskListPaneID,
+        alreadyHidden: [TaskListPaneID] = []
+    ) -> [TaskListPaneID] {
+        let kept = leaf(active)?.role == .list ? active : listLeaves.first?.paneID
+        let candidates = ([editorLeaf].compactMap { $0 } + listLeaves.reversed()).map(\.paneID).filter { $0 != kept }
+        var hidden = alreadyHidden.filter(candidates.contains)
+        while !hiding(hidden).fits(size) {
+            let needed = hiding(hidden).minimumSize
+            let rest = candidates.filter { !hidden.contains($0) }
+            let helps = rest.first { id in
+                let less = hiding(hidden + [id]).minimumSize
+                return (needed.width > size.width && less.width < needed.width)
+                    || (needed.height > size.height && less.height < needed.height)
+            }
+            guard let next = helps ?? rest.first else { break }
+            hidden.append(next)
+        }
+        // Back in the opposite order, as far as there is room.
+        for id in hidden.reversed() {
+            let fewer = hidden.filter { $0 != id }
+            if hiding(fewer).fits(size) { hidden = fewer }
+        }
+        return hidden
+    }
+
     private static func minimumSize(of node: WindowPaneNode) -> WindowPaneSize {
         switch node {
         case let .leaf(leaf):
@@ -243,10 +297,14 @@ struct WindowPaneLayout: Codable, Equatable, Sendable {
     /// Sizes stay where they are; the two panes trade places.
     @discardableResult
     mutating func move(_ id: TaskListPaneID, toward direction: WindowPaneDirection) -> Bool {
-        guard let other = neighbor(of: id, toward: direction),
-              let leaf = leaf(id),
-              let otherLeaf = self.leaf(other)
-        else { return false }
+        guard let other = neighbor(of: id, toward: direction) else { return false }
+        return swap(id, with: other)
+    }
+
+    /// The two panes trade places; sizes stay where they are.
+    @discardableResult
+    mutating func swap(_ id: TaskListPaneID, with other: TaskListPaneID) -> Bool {
+        guard id != other, let leaf = leaf(id), let otherLeaf = self.leaf(other) else { return false }
         root = Self.mappingLeaves(root) { current in
             if current.paneID == id { return otherLeaf }
             if current.paneID == other { return leaf }
@@ -286,7 +344,45 @@ struct WindowPaneLayout: Codable, Equatable, Sendable {
         return true
     }
 
+    /// The same while `hidden` panes are out of sight, `path` being the
+    /// split's place without them: the shown panes divide the room they have
+    /// together, and the hidden ones keep their shares. False when a split
+    /// on screen has no counterpart here.
+    @discardableResult
+    mutating func setFractions(_ fractions: [Double], atSplit path: [Int], hiding hidden: [TaskListPaneID]) -> Bool {
+        guard !hidden.isEmpty else { return setFractions(fractions, atSplit: path) }
+        let total = fractions.reduce(0, +)
+        guard total > 0,
+              case let .split(shown) = Self.node(at: path, in: hiding(hidden).root),
+              shown.children.count == fractions.count,
+              let (fullPath, indices) = Self.splitSeparating(shown.children.map { Set($0.leaves.map(\.paneID)) }, in: root),
+              case let .split(split) = Self.node(at: fullPath, in: root)
+        else { return false }
+        let room = indices.reduce(0) { $0 + split.fractions[$1] }
+        var updated = split.fractions
+        for (index, fraction) in zip(indices, fractions) {
+            updated[index] = room * fraction / total
+        }
+        return setFractions(updated, atSplit: fullPath)
+    }
+
     // MARK: - Tree helpers
+
+    /// The split that has each group of panes in a child of its own: its path
+    /// and those children.
+    private static func splitSeparating(
+        _ groups: [Set<TaskListPaneID>],
+        in node: WindowPaneNode,
+        path: [Int] = []
+    ) -> (path: [Int], indices: [Int])? {
+        guard case let .split(split) = node else { return nil }
+        let childIDs = split.children.map { Set($0.leaves.map(\.paneID)) }
+        let indices = groups.compactMap { group in childIDs.firstIndex { group.isSubset(of: $0) } }
+        guard indices.count == groups.count, let first = indices.first else { return nil }
+        if Set(indices).count == groups.count { return (path, indices) }
+        guard Set(indices).count == 1 else { return nil }
+        return splitSeparating(groups, in: split.children[first], path: path + [first])
+    }
 
     private static func path(to id: TaskListPaneID, in node: WindowPaneNode) -> [Int]? {
         switch node {

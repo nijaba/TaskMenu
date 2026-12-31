@@ -888,6 +888,18 @@ final class TaskListAppKitViewController: NSViewController {
         return true
     }
 
+    /// The editor pane shows the task open over this list, which closes here,
+    /// or else what is selected.
+    func handSelectionToEditorPane() {
+        let openTaskID = openEditor?.taskID
+        Task { [weak self] in
+            // The editor saves first, so the pane shows the edited task.
+            guard let self, await leaveOpenEditor(), let editorPane else { return }
+            if let openTaskID { selectTasks(withIDs: [openTaskID]) }
+            editorPane.show(contentView.selectedTasks, from: self)
+        }
+    }
+
     // MARK: - Multi-Selection
 
     private func buildSelectionActionBar() {

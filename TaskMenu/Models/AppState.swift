@@ -755,7 +755,8 @@ final class AppState {
     }
 
     /// The size the popover was dragged to with panes: a height of its own
-    /// too, for stacked lists. The popover grows it to what the panes need.
+    /// too, for stacked lists. Panes that don't fit in it are hidden. Until it
+    /// is dragged, the popover has the size its panes need.
     var popoverPanesSize: CGSize? { storedPopoverSize(forKey: Constants.UserDefaults.popoverPanesSizeKey) }
 
     func setPopoverPanesSize(_ size: CGSize) {
