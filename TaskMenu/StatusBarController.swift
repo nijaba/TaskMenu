@@ -310,6 +310,8 @@ final class StatusBarController: NSObject {
         return window.convertToScreen(view.convert(view.bounds, to: nil))
     }
 
+    var isPopoverShown: Bool { popover.isShown }
+
     private func closePopover() {
         reopensWhenClosed = false
         isClosingPopover = true
@@ -335,6 +337,14 @@ final class StatusBarController: NSObject {
 }
 
 extension StatusBarController: DeepLinkPopoverPresenting {}
+
+extension StatusBarController: ReminderTaskPresenting {
+    func presentForReminder() { showPopover() }
+
+    func openTask(_ taskID: String, inList listID: String) async {
+        await taskViewController?.openTask(taskID, inList: listID)
+    }
+}
 
 extension StatusBarController: NSPopoverDelegate {
     /// A `.transient` popover also closes on its own, right after the press

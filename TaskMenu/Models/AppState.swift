@@ -636,8 +636,12 @@ final class AppState {
             guard menuBarCounterMode != oldValue else { return }
             if menuBarCounterMode == .off {
                 stopMenuBarCountRefresh()
+                // Reminders may still need the lists, less often.
+                if isSignedIn { startMenuBarCountRefreshLoopIfNeeded() }
             } else if oldValue == .off {
-                // Other lists have not been fetched while the counter was off.
+                // Other lists have not been fetched while the counter was
+                // off, or not as often.
+                stopMenuBarCountRefresh()
                 scheduleMenuBarCountRefresh()
             }
             // .openTasks <-> .dueToday needs no fetch; the count is recomputed from cache.
@@ -680,6 +684,13 @@ final class AppState {
                 dueDateNotificationsEnabled,
                 forKey: Constants.UserDefaults.dueDateNotificationsEnabledKey
             )
+            if remindsAboutEveryList, menuBarCounterMode == .off, dueDateNotificationsEnabled != oldValue {
+                if dueDateNotificationsEnabled {
+                    scheduleMenuBarCountRefresh()
+                } else {
+                    stopMenuBarCountRefresh()
+                }
+            }
             // Enqueue synchronously so rapid flips run in flip order; each
             // operation re-reads the preference when it executes, so the
             // final notification state always matches the last flip.
@@ -693,6 +704,17 @@ final class AppState {
             }
         }
     }
+    /// Reminders for every list, not only the ones on screen. The app turns
+    /// it on. The sweep behind the menu-bar count loads the lists, whether or
+    /// not the count shows.
+    @ObservationIgnored var remindsAboutEveryList = false
+
+    /// Whether the lists no pane shows are kept loaded too: for the menu-bar
+    /// count, for reminders, or for both.
+    private var loadsEveryList: Bool {
+        menuBarCounterMode != .off || (remindsAboutEveryList && dueDateNotificationsEnabled)
+    }
+
     let currentAppVersion: String
     /// Short git commit the running build was stamped with, or nil for builds
     /// made outside a git checkout.
@@ -862,7 +884,7 @@ final class AppState {
         let pane = pane ?? primaryPane
         guard view(withID: id) != nil else { return }
         selectViewWithoutRefresh(id, in: pane)
-        await refreshTasks(in: pane)
+        await refreshTasks(in: pane, skippingRecent: true)
     }
 
     /// The view with its lists' tasks as last loaded.
@@ -898,7 +920,32 @@ final class AppState {
         }
         if pane.viewListIDByTaskID != listIDByTaskID { pane.viewListIDByTaskID = listIDByTaskID }
         if pane.tasks != merged { pane.tasks = merged }
+        // The same tasks are under other headings the next day.
+        let today = Calendar.current.startOfDay(for: now)
+        if pane.viewDay != today { pane.viewDay = today }
     }
+
+    /// Draws a refresh once, not for each list that arrives: a view of many
+    /// tasks takes a while. A slow one shows what it has every second.
+    private func rebuildViewsSoon() {
+        guard viewRebuildTask == nil else { return }
+        viewRebuildTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(1))
+            guard !Task.isCancelled, let self else { return }
+            viewRebuildTask = nil
+            rebuildViews()
+        }
+    }
+
+    private func rebuildViewsNow() {
+        viewRebuildTask?.cancel()
+        viewRebuildTask = nil
+        rebuildViews()
+    }
+
+    @ObservationIgnored private var viewRebuildTask: Task<Void, Never>?
+    /// While a refresh of a view stores one of its lists.
+    @ObservationIgnored private var storesViewAnswer = false
 
     /// Top-level rows of `tasks`: by `pane`'s sort, or by its view's rules.
     private func sortedRoots(of tasks: [TaskItem], in pane: TaskListPane) -> [TaskItem] {
@@ -986,8 +1033,9 @@ final class AppState {
     }
 
     /// Refreshes every list `panes` show, at least one of them a view, a few
-    /// at a time. `rebuildViews()` shows each as it arrives.
-    private func loadViews(in panes: [TaskListPane]) async {
+    /// at a time. `skippingRecent` leaves out a view's lists that were
+    /// fetched in the last few minutes: each is a request.
+    private func loadViews(in panes: [TaskListPane], skippingRecent: Bool) async {
         // Same reason as `loadTaskLists()`: queued edits are sent first.
         if !isDemoMode, !pendingEdits.isEmpty {
             startPendingEditSync()
@@ -997,7 +1045,10 @@ final class AppState {
         for pane in panes {
             pane.taskLoadRequestID += 1
             pane.isLoading = true
-            listIDs += shownListIDs(in: pane).filter { !listIDs.contains($0) }
+            listIDs += shownListIDs(in: pane).filter { listID in
+                !listIDs.contains(listID)
+                    && !(skippingRecent && pane.selectedViewID != nil && wasFetchedRecently(listID))
+            }
         }
         isLoading = true
         let requests = panes.map { (pane: $0, id: $0.taskLoadRequestID) }
@@ -1009,28 +1060,39 @@ final class AppState {
         }
 
         var failures: [(listID: String, error: any Error)] = []
+        var fetchedAny = false
         for start in stride(from: 0, to: listIDs.count, by: Self.viewFetchesAtOnce) {
             let batch = listIDs[start..<min(start + Self.viewFetchesAtOnce, listIDs.count)]
             let fetches = batch.map { listID in
-                (listID: listID, error: Task { [weak self] in await self?.fetchIntoCache(listID) })
+                (listID: listID, result: Task { [weak self] in await self?.fetchIntoCache(listID) })
             }
             for fetch in fetches {
-                if let error = await fetch.error.value { failures.append((fetch.listID, error)) }
+                switch await fetch.result.value {
+                case .success: fetchedAny = true
+                case .failure(let error): failures.append((fetch.listID, error))
+                case nil: break
+                }
             }
         }
+        rebuildViewsNow()
         guard isSignedIn, requests.contains(where: { $0.pane.taskLoadRequestID == $0.id }) else { return }
-        await handleViewFailures(failures, fetchedAny: failures.count < listIDs.count)
+        await handleViewFailures(failures, fetchedAny: fetchedAny)
         guard isSignedIn else { return }
         await syncDueDateNotificationsIfNeeded()
     }
 
     private static let viewFetchesAtOnce = 4
 
-    /// Fetches one of a view's lists. Returns what went wrong, if anything.
-    private func fetchIntoCache(_ listID: String) async -> (any Error)? {
+    /// Fetches one of a view's lists. Nil when it wasn't asked for, or is no
+    /// longer needed.
+    private func fetchIntoCache(_ listID: String) async -> Result<Void, any Error>? {
         // Its account may have been removed since the refresh started.
         func isListed() -> Bool { taskLists.contains { $0.id == listID } }
         guard isSignedIn, isListed() else { return nil }
+        // Checked before each: Google's answer would not have a change made
+        // since the refresh started and still on its way there, and would
+        // undo it on screen.
+        guard pendingEdits.isEmpty, !hasUnconfirmedMove(in: listID), !hasUnansweredChange(in: listID) else { return nil }
         let generation = taskStateGeneration
         let requestStartedAt = Date()
         do {
@@ -1038,10 +1100,13 @@ final class AppState {
             // Dropped as in `loadTasks(for:into:)`.
             guard isSignedIn, generation == taskStateGeneration, isListed() else { return nil }
             for pane in visiblePanes where pane.selectedListId == listID { pane.tasks = fetched }
+            storesViewAnswer = true
             cacheFetchedTasks(fetched, for: listID, requestStartedAt: requestStartedAt)
-            return nil
+            storesViewAnswer = false
+            rebuildViewsSoon()
+            return .success(())
         } catch {
-            return isSignedIn && isListed() ? error : nil
+            return isSignedIn && isListed() ? .failure(error) : nil
         }
     }
 
@@ -1144,7 +1209,7 @@ final class AppState {
 
     /// In-memory cache of visible tasks keyed by task list.
     private var taskCacheByListID: [String: [TaskItem]] = [:] {
-        didSet { rebuildViews() }
+        didSet { if !storesViewAnswer { rebuildViews() } }
     }
     /// Lists whose locally known tasks are not the list: a cache entry seeded
     /// by `moveTask(_:toList:)` before the list was ever fetched (only the
@@ -1163,13 +1228,17 @@ final class AppState {
     private var notificationWorkTask: Task<Void, Never>?
     /// Pacing of the background count refresh loop; tests inject a short value.
     private let menuBarCountRefreshInterval: Duration
-    /// The 5-minute loop; nil while the counter is off or the app is signed out.
+    /// The periodic loop; nil while nothing needs the other lists
+    /// (`loadsEveryList`) or the app is signed out.
     private var menuBarCountRefreshLoop: Task<Void, Never>?
     /// The sweep currently fetching lists, so ticks and re-triggers never overlap.
     private var menuBarCountRefreshTask: Task<Void, Never>?
     /// Identifies the sweep that owns `menuBarCountRefreshTask`; a cancelled
     /// sweep that unwinds after its replacement started must not clear the slot.
     private var menuBarCountSweepID = 0
+    /// `keepShownTasksFresh` and the refresh it has running.
+    @ObservationIgnored private var shownRefreshLoop: Task<Void, Never>?
+    @ObservationIgnored private var shownRefreshTask: Task<Void, Never>?
 
     init(
         authService: GoogleAuthService = GoogleAuthService(),
@@ -2095,10 +2164,12 @@ final class AppState {
             // so stale lists cannot repopulate signed-out state.
             guard isSignedIn else { return }
             // A list created meanwhile is not on Google yet: keep it.
+            let previousLists = taskLists
             taskLists = lists + taskLists.filter { list in
                 isPending(listID: list.id) && !lists.contains { $0.id == list.id }
             }
             sortTaskListsByAccount()
+            removeReminders(ofListsGoneFrom: previousLists)
             // The lists are fresh; each restored list's tasks stay the saved
             // copy (`savedOnlyListIDs`) until they are fetched too.
             savedTasksDate = nil
@@ -2493,10 +2564,11 @@ final class AppState {
 
     /// Kicks off the account-wide fetch that keeps `menuBarPendingCount` covering
     /// every list, and makes sure the periodic loop is running. No-op when the
-    /// counter is Off or the app is signed out; a sweep already in flight is not
-    /// duplicated. Never awaited by the callers on the visible load path.
+    /// other lists are not needed (`loadsEveryList`) or the app is signed out; a
+    /// sweep already in flight is not duplicated. Never awaited by the callers on
+    /// the visible load path.
     private func scheduleMenuBarCountRefresh(includingSelectedList: Bool = false) {
-        guard menuBarCounterMode != .off, isSignedIn else { return }
+        guard loadsEveryList, isSignedIn else { return }
         startMenuBarCountRefreshLoopIfNeeded()
         guard menuBarCountRefreshTask == nil else { return }
         menuBarCountSweepID += 1
@@ -2506,6 +2578,8 @@ final class AppState {
         menuBarCountRefreshTask = Task { [weak self] in
             await pickerRefresh?.value
             guard let self else { return }
+            // Or the older of two answers for one list could land last.
+            await self.shownRefreshTask?.value
             await self.refreshMenuBarCounts(includingSelectedList: includingSelectedList)
             // Off → On (or sign-out → sign-in) cancels this sweep and may start
             // a new one before this task unwinds; only the current sweep may
@@ -2520,8 +2594,9 @@ final class AppState {
     var isMenuBarCountSweepInFlight: Bool { menuBarCountRefreshTask != nil }
 
     private func startMenuBarCountRefreshLoopIfNeeded() {
-        guard menuBarCountRefreshLoop == nil else { return }
-        let interval = menuBarCountRefreshInterval
+        guard loadsEveryList, menuBarCountRefreshLoop == nil else { return }
+        // Reminders alone can wait longer than a number on screen.
+        let interval = menuBarCounterMode == .off ? menuBarCountRefreshInterval * 3 : menuBarCountRefreshInterval
         menuBarCountRefreshLoop = Task { [weak self] in
             while !Task.isCancelled {
                 do {
@@ -2529,7 +2604,7 @@ final class AppState {
                 } catch {
                     return
                 }
-                guard let self, self.isSignedIn, self.menuBarCounterMode != .off else { return }
+                guard let self, self.isSignedIn, self.loadsEveryList else { return }
                 // Ticks refresh the selected list too, so a popover left closed
                 // for hours does not pin a stale contribution.
                 self.scheduleMenuBarCountRefresh(includingSelectedList: true)
@@ -2546,7 +2621,7 @@ final class AppState {
 
     private func refreshMenuBarCounts(includingSelectedList: Bool) async {
         await fetchQuietly(taskLists.map(\.id), includingSelectedList: includingSelectedList) {
-            menuBarCounterMode != .off
+            loadsEveryList
         }
     }
 
@@ -2573,20 +2648,25 @@ final class AppState {
     }
 
     private func fetchPickerCounts() async {
-        let now = currentDate()
-        let listIDs = taskLists.map(\.id).filter { listID in
-            guard !PendingEditQueue.isTemporaryID(listID) else { return false }
-            guard openTaskCount(ofListID: listID) != nil, let savedAt = taskSavedAtByListID[listID] else { return true }
-            return now.timeIntervalSince(savedAt) > Self.pickerCountLifetime
-        }
+        let listIDs = taskLists.map(\.id).filter { !PendingEditQueue.isTemporaryID($0) && !wasFetchedRecently($0) }
         await fetchQuietly(listIDs, includingSelectedList: false) { true }
     }
 
-    private static let pickerCountLifetime: TimeInterval = 5 * 60
+    /// Whether the picker's counts and the views can do without fetching a
+    /// list again.
+    private func wasFetchedRecently(_ listID: String) -> Bool {
+        guard openTaskCount(ofListID: listID) != nil, isUpToDate(listID),
+              let savedAt = taskSavedAtByListID[listID]
+        else { return false }
+        return currentDate().timeIntervalSince(savedAt) <= Self.recentFetchLifetime
+    }
+
+    private static let recentFetchLifetime: TimeInterval = 5 * 60
     @ObservationIgnored private var pickerCountRefreshTask: Task<Void, Never>?
 
-    /// Fetches lists into `taskCacheByListID` for counting. Off the
-    /// visible load path on purpose: never toggles `isLoading`, never sets
+    /// Fetches lists into `taskCacheByListID` for counting, and brings their
+    /// reminders up to date. Off the visible load path on purpose: never
+    /// toggles `isLoading`, never sets
     /// `errorMessage` (failures are skipped), never bumps a pane's
     /// `taskLoadRequestID`, and never calls `handleError` (a background 401
     /// must not sign the user out; the next foreground refresh surfaces it).
@@ -2597,10 +2677,13 @@ final class AppState {
     /// showing it when the request started with no newer foreground load
     /// since, and the generation is unchanged; then those panes' `tasks` and
     /// the cache entry are replaced. Fetches are sequential on purpose (small
-    /// N, no request burst), and stop once `isWanted` is false.
+    /// N, no request burst), and stop once `isWanted` is false. With
+    /// `skipsUnchanged`, a list that came back as it was is not drawn, saved
+    /// or handed to the widget again.
     private func fetchQuietly(
         _ listIDs: [String],
         includingSelectedList: Bool,
+        skipsUnchanged: Bool = false,
         while isWanted: @MainActor () -> Bool
     ) async {
         for listID in listIDs {
@@ -2635,7 +2718,7 @@ final class AppState {
                     requestIDsByPane.contains { $0.0 === pane && $0.1 == pane.taskLoadRequestID }
                 }
                 guard isCurrentForEveryPane else { continue }
-                for pane in nowShowingPanes {
+                for pane in nowShowingPanes where !skipsUnchanged || pane.tasks != fetched {
                     pane.tasks = fetched
                 }
             } else if wasShown {
@@ -2643,8 +2726,59 @@ final class AppState {
                 // list switch already loaded it through the foreground path.
                 continue
             }
+            // A list known only from the saved copy still has to be marked fresh.
+            if skipsUnchanged, taskCacheByListID[listID] == fetched,
+               !partiallyCachedListIDs.contains(listID), !staleListIDs.contains(listID),
+               !savedOnlyListIDs.contains(listID), !lastRequestFailedOffline {
+                taskSavedAtByListID[listID] = currentDate()
+                continue
+            }
             cacheFetchedTasks(fetched, for: listID, requestStartedAt: requestStartedAt)
+            if remindsAboutEveryList {
+                // Not awaited: the first one can wait for the answer to
+                // macOS's permission question, and the count should not.
+                enqueueNotificationWork { [weak self] in
+                    await self?.performDueDateNotificationSync(forListID: listID)
+                }
+            }
         }
+    }
+
+    // MARK: - Lists on screen
+
+    /// Every `interval` while `isOnScreen`, brings the lists on screen up to
+    /// date. The app starts it once, at launch.
+    func keepShownTasksFresh(every interval: Duration = .seconds(60), while isOnScreen: @escaping @MainActor () -> Bool) {
+        shownRefreshLoop?.cancel()
+        shownRefreshLoop = Task { [weak self] in
+            while !Task.isCancelled {
+                do {
+                    try await Task.sleep(for: interval)
+                } catch {
+                    return
+                }
+                guard let self else { return }
+                if isOnScreen() { await self.refreshShownQuietly() }
+            }
+        }
+    }
+
+    /// Fetches only the lists on screen, each once, as quietly as the count
+    /// sweep. Waits for the next time when a load or a sweep is running already.
+    func refreshShownQuietly() async {
+        guard isSignedIn, !isDemoMode, !isLoading, !isPathForcedDown,
+              shownRefreshTask == nil, menuBarCountRefreshTask == nil else { return }
+        var listIDs: [String] = []
+        for case let listID? in visiblePanes.map({ $0.selectedListId }) where !listIDs.contains(listID) {
+            listIDs.append(listID)
+        }
+        guard !listIDs.isEmpty else { return }
+        let task = Task {
+            await fetchQuietly(listIDs, includingSelectedList: true, skipsUnchanged: true) { true }
+        }
+        shownRefreshTask = task
+        await task.value
+        shownRefreshTask = nil
     }
 
     func refreshForMenuPresentation() async {
@@ -2663,18 +2797,19 @@ final class AppState {
             await loadTaskLists()
         } else {
             ensureSecondaryPaneSelection()
-            await refreshTasks()
+            await refreshTasks(skippingRecent: true)
         }
     }
 
     /// Explicit refresh: fetches both active and completed tasks fresh from
     /// the server for every visible pane, one request per distinct list
     /// (concurrently when the panes show different lists).
-    func refreshTasks() async {
+    /// `skippingRecent` is for views, which show many lists (`loadViews`).
+    func refreshTasks(skippingRecent: Bool = false) async {
         // A fetch would otherwise overwrite an order Google does not have yet.
         await flushPendingMoves()
         if visiblePanes.contains(where: { $0.selectedViewID != nil }) {
-            await loadViews(in: visiblePanes)
+            await loadViews(in: visiblePanes, skippingRecent: skippingRecent)
             return
         }
         var listIDs: [String] = []
@@ -2704,10 +2839,10 @@ final class AppState {
 
     /// Refreshes the list `pane` shows, applying the response to every visible
     /// pane showing that list as well.
-    func refreshTasks(in pane: TaskListPane) async {
+    func refreshTasks(in pane: TaskListPane, skippingRecent: Bool = false) async {
         await flushPendingMoves()
         if pane.selectedViewID != nil {
-            await loadViews(in: [pane])
+            await loadViews(in: [pane], skippingRecent: skippingRecent)
             return
         }
         guard let listId = pane.selectedListId else { return }
@@ -2778,17 +2913,26 @@ final class AppState {
     }
 
     @discardableResult
-    func addTask(title: String, in pane: TaskListPane? = nil) async -> TaskItem? {
+    func addTask(
+        title: String,
+        dueDate: Date? = nil,
+        in pane: TaskListPane? = nil
+    ) async -> TaskItem? {
         guard !isDisconnecting else { return nil }
         let pane = pane ?? primaryPane
         guard let listId = addTargetList(in: pane)?.id ?? pane.selectedListId else { return nil }
-        let due = fixedView(in: pane)?.newTaskDueDate(now: currentDate()).map { DateFormatting.formatGoogleTaskDueDate($0) }
+        // A chosen date wins over the one the view gives.
+        let due = (dueDate ?? fixedView(in: pane)?.newTaskDueDate(now: currentDate()))
+            .map { DateFormatting.formatGoogleTaskDueDate($0) }
         if shouldQueueEdit(to: listId) || shouldQueueCreate(in: listId) {
             return createTaskOffline(title: title, due: due, parentId: nil, in: listId)
         }
         let request = nextRequestOrder()
         let knownIDs = knownTaskIDs(in: listId)
-        let create = PendingEdit.Kind.createTask(listID: listId, task: Self.newTask(title: title, due: due, parentId: nil))
+        let create = PendingEdit.Kind.createTask(
+            listID: listId,
+            task: Self.newTask(title: title, due: due, parentId: nil)
+        )
         do {
             let task = try await sendDirectly(request, edits: [create], knownIDs: knownIDs) {
                 try await api.createTask(listId: listId, title: title, due: due)
@@ -2842,6 +2986,9 @@ final class AppState {
             tasks = tasksWithCreatedTask(task, in: tasks)
         }
         queueEdit(.createTask(listID: listId, task: task), failedRequest: failedRequest, knownIDs: knownIDs)
+        if due != nil {
+            enqueueNotificationWork { [weak self] in await self?.performDueDateNotificationSync() }
+        }
         return task
     }
 
@@ -2920,6 +3067,17 @@ final class AppState {
             handleUnsavedEdit(error, [create], request: request)
             return nil
         }
+    }
+
+    /// Completes or reopens `task`, or does nothing when it is that way
+    /// already, for example because Google refused the change being undone,
+    /// or was deleted while its row was still on screen.
+    func setTask(_ task: TaskItem, completed: Bool, in pane: TaskListPane? = nil) async {
+        let taskID = currentTaskID(task.id)
+        // Looked up in its list: a view may show it no longer.
+        let current = siblingTasks(ofTaskID: taskID, in: pane ?? primaryPane).first { $0.id == taskID }
+        guard let current, current.isCompleted != completed else { return }
+        await toggleTask(task, in: pane)
     }
 
     /// `knownListID` is the task's list where no pane shows it.
@@ -3059,17 +3217,30 @@ final class AppState {
     /// `opened` is the copy an editor started from: only what differs from it
     /// is the user's change. The task may have been refreshed since, and when
     /// the same field changed there too, the replay asks which one to keep.
+    /// `openedInListID` is the task's list when `pane` may show another one by
+    /// now. `keepsDeadlineRefusal` leaves the message saying why the deadline
+    /// of this same edit is missing.
     @discardableResult
     func updateTask(
         _ task: TaskItem,
         openedAs opened: TaskItem? = nil,
         changesDeadline: Bool = false,
-        in pane: TaskListPane? = nil
+        in pane: TaskListPane? = nil,
+        openedInListID: String? = nil,
+        keepsDeadlineRefusal: Bool = false
     ) async -> TaskSaveOutcome {
         guard !isDisconnecting else { return .failed }
         var task = withCurrentTaskIDs(task)
         let pane = pane ?? primaryPane
-        guard let listId = listID(ofTaskID: task.id, in: pane) else { return .failed }
+        let openedListID = openedInListID.map { adoptedListIDs[$0] ?? $0 }
+        // A view finds the task where it is now.
+        let viewedListID = pane.selectedViewID == nil ? nil : listID(ofTaskID: task.id, in: pane)
+        guard let listId = viewedListID ?? openedListID ?? pane.selectedListId else { return .failed }
+        // Gone with its account: the request would go to another one.
+        if openedListID != nil, !taskLists.contains(where: { $0.id == listId }) {
+            errorMessage = "Changes to “\(task.title)” weren’t saved: its list is no longer here."
+            return .failed
+        }
         // Taken now: by the time the request fails, the task on screen may
         // hold a newer change.
         let before = tasks(in: listId).first { $0.id == task.id } ?? task
@@ -3107,7 +3278,9 @@ final class AppState {
                 )
             }
             guard isSignedIn else { return .failed }
-            clearDeadlineRefusal(in: pane)
+            if !keepsDeadlineRefusal {
+                clearDeadlineRefusal(in: pane)
+            }
             commitSavedTask(result, to: listId)
             await syncDueDateNotificationsIfNeeded()
             return .saved
@@ -3268,8 +3441,6 @@ final class AppState {
             var edited = created
             edited.deadlineDate = deadline
             saveEdit(before: created, after: edited, listID: listID)
-        } else if due != nil {
-            Task { await syncDueDateNotificationsIfNeeded() }
         }
     }
 
@@ -3860,7 +4031,7 @@ final class AppState {
         await refreshTasks(in: pane)
     }
 
-    /// The list with its tasks as last loaded.
+    /// Shows `listId` at once, with its tasks as last loaded.
     func selectListWithoutRefresh(_ listId: String, in pane: TaskListPane) {
         setSelectedList(listId, in: pane)
         showCachedTasks(of: listId, in: pane)
@@ -3935,7 +4106,8 @@ final class AppState {
     }
 
     /// Guarded syncs against current state: one for `listID` when given,
-    /// otherwise one per distinct list the visible panes show. Only call from
+    /// otherwise one per loaded list, or per distinct list the visible panes
+    /// show without `remindsAboutEveryList`. Only call from
     /// the notification work chain so it cannot interleave with a sign-out's
     /// removeAll or a preference flip's removal. The service caps pending
     /// requests globally, so syncing two lists is safe.
@@ -3945,12 +4117,16 @@ final class AppState {
         var targetListIDs: [String] = []
         if let listID {
             targetListIDs = [listID]
+        } else if remindsAboutEveryList {
+            targetListIDs = taskLists.map(\.id).filter { listID in
+                taskCacheByListID[listID] != nil && (isUpToDate(listID) || isOnScreen(listID))
+            }
         } else {
             for pane in visiblePanes {
                 for id in shownListIDs(in: pane) where !targetListIDs.contains(id) {
                     // A view's list that was never fetched has no tasks to
-                    // go by, only reminders to lose.
-                    if pane.selectedViewID != nil, taskCacheByListID[id] == nil { continue }
+                    // go by, only reminders to lose. An old copy waits too.
+                    if pane.selectedViewID != nil, taskCacheByListID[id] == nil || !isUpToDate(id) { continue }
                     targetListIDs.append(id)
                 }
             }
@@ -3965,6 +4141,33 @@ final class AppState {
                   let list = taskLists.first(where: { $0.id == targetListID })
             else { continue }
             await dueDateNotificationService.syncNotifications(for: tasks(in: targetListID), in: list)
+        }
+    }
+
+    /// Whether a list's tasks came from Google, in this session and since the
+    /// connection last returned. An older copy may have tasks that were
+    /// finished elsewhere, so it gives no new reminders: the sweep syncs the
+    /// list once it is fetched.
+    private func isUpToDate(_ listID: String) -> Bool {
+        !savedOnlyListIDs.contains(listID) && !staleListIDs.contains(listID)
+    }
+
+    /// By itself: a list that only a view shows waits for its fetch too.
+    private func isOnScreen(_ listID: String) -> Bool {
+        visiblePanes.contains { $0.selectedListId == listID }
+    }
+
+    /// Lists deleted elsewhere are never synced again, so their reminders
+    /// would still come.
+    private func removeReminders(ofListsGoneFrom previousLists: [TaskList]) {
+        guard remindsAboutEveryList else { return }
+        let goneIDs = Set(previousLists.map(\.id)).subtracting(taskLists.map(\.id))
+        guard !goneIDs.isEmpty else { return }
+        let dueDateNotificationService = dueDateNotificationService
+        enqueueNotificationWork {
+            for listID in goneIDs {
+                await dueDateNotificationService.removeNotifications(forListID: listID)
+            }
         }
     }
 
@@ -4413,6 +4616,12 @@ final class AppState {
             return answer
         } catch {
             throw isAwaited() ? error : SessionEndedError()
+        }
+    }
+
+    private func hasUnansweredChange(in listID: String) -> Bool {
+        unansweredRequests.values.contains { request in
+            request.listIDs.contains(listID) || request.edits.contains { $0.listID == listID }
         }
     }
 

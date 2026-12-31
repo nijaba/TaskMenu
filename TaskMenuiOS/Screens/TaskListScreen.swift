@@ -36,6 +36,9 @@ struct TaskListScreen: View {
 
     private var fixedView: FixedView? { state.fixedView(in: pane) }
 
+    /// The headings change at midnight even if the tasks stay the same.
+    private var now: Date { pane.viewDay ?? state.now }
+
     /// A view says itself which tasks it has.
     private var showsCompleted: Bool { fixedView != nil || listsShowCompleted || expandsForRevealed }
 
@@ -116,7 +119,7 @@ struct TaskListScreen: View {
         let active = pane.isSearching ? rows.active : rows.active(folding: pane.collapsedTaskIDs)
         let parentIDs = pane.isSearching ? [] : rows.parentIDs
         let sections = TaskSection.make(
-            droppedRows ?? active, in: fixedView, now: state.now,
+            droppedRows ?? active, in: fixedView, now: now,
             listID: { state.listID(ofTaskID: $0, in: pane) },
             rowID: { state.firstID(ofTask: $0) },
             newRow: edit.flatMap { $0.isNew ? TaskSection.NewRow(listID: $0.listID, parentID: $0.parentID) : nil }
@@ -330,7 +333,7 @@ struct TaskListScreen: View {
         let title: String = if case .list(let id) = heading {
             state.taskLists.first { $0.id == id }.map(state.rowTag(for:)) ?? ""
         } else {
-            heading.title(now: state.now) ?? ""
+            heading.title(now: now) ?? ""
         }
         return Text(title)
             .font(.title3.bold())
