@@ -1,42 +1,428 @@
-From 21543ed1c252163e1a96d9c85adc5d7f41a4db18 Mon Sep 17 00:00:00 2001
+From 3dd3e7d72a751b127f9cd6b0c0e68c95ff540dd9 Mon Sep 17 00:00:00 2001
 From: nijaba <noreply@anthropic.com>
-Date: Thu, 31 Dec 2026 00:20:08 +0000
-Subject: [PATCH] WIP global shortcut
+Date: Thu, 31 Dec 2026 01:32:11 +0000
+Subject: [PATCH 1/2] Add tests for a global keyboard shortcut
 
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01WBAus1ogTsrzzTgXtyykxR
 ---
- CHANGELOG.md                                  |   5 +-
- README.md                                     |   1 +
- TaskMenu/Models/AppState.swift                |  69 +++++
- TaskMenu/Models/GlobalShortcut+AppKit.swift   |  66 +++++
- TaskMenu/Models/GlobalShortcut.swift          |  64 +++++
- TaskMenu/Models/README.md                     |   2 +
- TaskMenu/README.md                            |   2 +-
- TaskMenu/Services/GlobalHotKeyService.swift   |  75 ++++++
- .../Services/GlobalShortcutServices.swift     |  17 ++
- TaskMenu/Services/README.md                   |   1 +
- TaskMenu/Services/SystemShortcutService.swift |  54 ++++
- TaskMenu/StatusBarController.swift            |  42 ++-
- TaskMenu/TaskMenuApp.swift                    |  10 +
- TaskMenu/Utilities/Constants.swift            |   2 +
- TaskMenu/Views/README.md                      |   3 +-
- TaskMenu/Views/SettingsPanes.swift            |  30 ++-
- TaskMenu/Views/ShortcutRecorderButton.swift   | 114 ++++++++
  TaskMenuTests/GlobalShortcutTests.swift       |  90 +++++++
  TaskMenuTests/README.md                       |   1 +
  .../SettingsGlobalShortcutTests.swift         | 255 ++++++++++++++++++
+ 3 files changed, 346 insertions(+)
+ create mode 100644 TaskMenuTests/GlobalShortcutTests.swift
+ create mode 100644 TaskMenuTests/SettingsGlobalShortcutTests.swift
+
+diff --git a/TaskMenuTests/GlobalShortcutTests.swift b/TaskMenuTests/GlobalShortcutTests.swift
+new file mode 100644
+index 0000000..a8e8a0b
+--- /dev/null
++++ b/TaskMenuTests/GlobalShortcutTests.swift
+@@ -0,0 +1,90 @@
++import AppKit
++import Carbon.HIToolbox
++import XCTest
++@testable import TaskMenu
++
++/// The shortcut value, what a key press means while recording, macOS's own
++/// shortcuts and the real hot key registration.
++@MainActor
++final class GlobalShortcutTests: XCTestCase {
++    func testShownInTheOrderMenusUse() {
++        let all = GlobalShortcut(keyCode: UInt16(kVK_ANSI_K), modifiers: [.command, .shift, .control, .option], keyLabel: "K")
++        XCTAssertEqual(all.displayString, "⌃⌥⇧⌘K")
++    }
++
++    func testNeedsCommandOrControl() {
++        func has(_ modifiers: NSEvent.ModifierFlags) -> Bool {
++            GlobalShortcut(keyCode: 1, modifiers: modifiers, keyLabel: "S").hasRequiredModifier
++        }
++        XCTAssertTrue(has([.command]))
++        XCTAssertTrue(has([.control, .shift]))
++        XCTAssertFalse(has([.option]))
++        XCTAssertFalse(has([.option, .shift]))
++        XCTAssertFalse(has([]))
++    }
++
++    func testModifiersMatchAppKitAndCarbon() {
++        let pairs: [(NSEvent.ModifierFlags, Int)] = [
++            (.command, cmdKey), (.option, optionKey), (.control, controlKey), (.shift, shiftKey)
++        ]
++        for (flag, carbon) in pairs {
++            let shortcut = GlobalShortcut(keyCode: 1, modifiers: [flag, .capsLock, .function], keyLabel: "S")
++            XCTAssertEqual(shortcut.modifiers, flag, "Caps Lock and Fn are left out")
++            XCTAssertEqual(shortcut.carbonModifiers, UInt32(carbon))
++        }
++    }
++
++    func testEscapeCancelsAndDeleteClears() {
++        XCTAssertEqual(interpret(kVK_Escape, [], "\u{1b}"), .cancel)
++        XCTAssertEqual(interpret(kVK_Delete, [], "\u{7f}"), .clear)
++        XCTAssertEqual(interpret(kVK_ForwardDelete, [.function], "\u{f728}"), .clear)
++    }
++
++    func testRecordsAnyKeyWithCommandOrControl() {
++        XCTAssertEqual(interpret(kVK_ANSI_J, [.control, .option], "j"), record(kVK_ANSI_J, [.control, .option], "J"))
++        XCTAssertEqual(interpret(kVK_Space, [.command, .shift], " "), record(kVK_Space, [.command, .shift], "Space"))
++        XCTAssertEqual(interpret(kVK_LeftArrow, [.control, .function], "\u{f702}"), record(kVK_LeftArrow, [.control], "←"))
++        XCTAssertEqual(interpret(kVK_Escape, [.command], "\u{1b}"), record(kVK_Escape, [.command], "⎋"))
++    }
++
++    func testRejectsTypingAndKeysWithoutAName() {
++        XCTAssertEqual(interpret(kVK_ANSI_T, [], "t"), .reject)
++        XCTAssertEqual(interpret(kVK_ANSI_T, [.shift], "t"), .reject)
++        XCTAssertEqual(interpret(kVK_ANSI_T, [.option], "t"), .reject)
++        XCTAssertEqual(interpret(kVK_Help, [.command], "\u{f746}"), .reject)
++        XCTAssertEqual(interpret(kVK_ANSI_Grave, [.command], ""), .reject)
++    }
++
++    func testMacOSShortcutsAreReserved() {
++        let turnedOn = CarbonSystemShortcuts { [(keyCode: UInt16(kVK_ANSI_J), carbonModifiers: UInt32(controlKey))] }
++        XCTAssertTrue(turnedOn.isReservedBySystem(shortcut(kVK_ANSI_J, [.control], "J")))
++        XCTAssertFalse(turnedOn.isReservedBySystem(shortcut(kVK_ANSI_J, [.control, .shift], "J")))
++
++        let notListed = CarbonSystemShortcuts { [] }
++        XCTAssertTrue(notListed.isReservedBySystem(shortcut(kVK_Space, [.command], "Space")))
++        XCTAssertFalse(notListed.isReservedBySystem(shortcut(kVK_ANSI_T, [.command, .option, .shift], "T")))
++    }
++
++    /// The keys are too odd for anything else to hold.
++    func testTheSameKeysCanBeRegisteredAgain() {
++        let service = CarbonGlobalHotKeyService()
++        defer { service.unregister() }
++        let odd = shortcut(kVK_F19, [.control, .option, .shift, .command], "F19")
++        XCTAssertTrue(service.register(odd) {})
++        XCTAssertTrue(service.register(odd) {})
++        service.unregister()
++        XCTAssertTrue(service.register(odd) {})
++    }
++
++    private func shortcut(_ key: Int, _ modifiers: NSEvent.ModifierFlags, _ label: String) -> GlobalShortcut {
++        GlobalShortcut(keyCode: UInt16(key), modifiers: modifiers, keyLabel: label)
++    }
++
++    private func record(_ key: Int, _ modifiers: NSEvent.ModifierFlags, _ label: String) -> ShortcutRecorderInput {
++        .record(shortcut(key, modifiers, label))
++    }
++
++    private func interpret(_ key: Int, _ modifiers: NSEvent.ModifierFlags, _ character: String) -> ShortcutRecorderInput {
++        ShortcutRecorderInput.interpret(keyCode: UInt16(key), modifiers: modifiers, character: character)
++    }
++}
+diff --git a/TaskMenuTests/README.md b/TaskMenuTests/README.md
+index b342230..768c906 100644
+--- a/TaskMenuTests/README.md
++++ b/TaskMenuTests/README.md
+@@ -74,6 +74,7 @@ Unit tests cover model behavior, app state, services, pure view helpers, and app
+ - `StatusBarControllerPopoverTests.swift` - `PopoverPresentationDecision.shouldPresent`, the pure idempotency guard behind `StatusBarController.showPopover()` (the widget deep-link entry point): presents when not already shown, does nothing when already shown so a second call never toggles the popover closed. Also what an icon click does while the popover is open, closed or still closing (`iconClick`), and which click closed it (`clickClosedIt`). `StatusBarController` itself keeps its `NSStatusItem`/`NSPopover` private and is not constructed live in this suite; see the file's header comment.
+ - `TaskMenuMainMenuTests.swift` - main-menu structure and ordering, first-responder selectors and nil targets, key-equivalent resolution for every shortcut, autoenabling, responder-chain resolution of ⌘N/⌘F from a focused text field, and the unconditional launch install. Never performs a real `copy:` — that would clobber the developer's clipboard.
+ - `SettingsLaunchAtLoginTests.swift` - the pure launch-at-login status decision (`requiresApproval` notice) behind the Settings toggle, and (`SettingsLaunchAtLoginSwitchTests`) the switch reading and driving an injected `LaunchAtLoginServicing` recording fake instead of `SMAppService`.
++- `GlobalShortcutTests.swift` and `SettingsGlobalShortcutTests.swift` - the global shortcut: what can be recorded, macOS's own shortcuts, saving, removing and refusing, the Settings row, and the current shortcut staying off while recording. Only one test registers a real hot key, with keys nothing else uses.
+ - `SettingsVersionRowTests.swift` - the version in Settings › About, covering the `Version <version> (<commit>)` text and the `dev` fallback for unstamped builds.
+ - `MarkdownNotesTests.swift` - Markdown in notes (#42): line and inline parsing (fences, checklist box ranges, literal code spans, link scheme limits, UTF-16 ranges, addresses kept intact, random marker mixes), View-mode rendering (display-only checkboxes, bare links, app links only with an app), the list preview (progress placement, plain notes unchanged, the length limit), the editor's View / Edit switch (modes, raw text in Edit, unchanged editor with the setting off, the switch staying put inside 320 pt, the View notes height), and the setting's default.
+ - `TaskTextSizeTests.swift` - text size: the steps and their ends, saving, row and editor sizes, the Settings row, the shortcuts reaching the popover, and a change keeping the selected row, typed text and open fields.
+diff --git a/TaskMenuTests/SettingsGlobalShortcutTests.swift b/TaskMenuTests/SettingsGlobalShortcutTests.swift
+new file mode 100644
+index 0000000..402c6a1
+--- /dev/null
++++ b/TaskMenuTests/SettingsGlobalShortcutTests.swift
+@@ -0,0 +1,255 @@
++import AppKit
++import Carbon.HIToolbox
++import XCTest
++@testable import TaskMenu
++
++/// The shortcut from `AppState` to its row in Settings > General: recorded,
++/// saved, removed, refused, and out of the way while another is recorded.
++@MainActor
++final class SettingsGlobalShortcutTests: XCTestCase {
++    private var userDefaults: UserDefaults!
++    private var suiteName: String!
++    private var hotKeys: FakeGlobalHotKeys!
++    private var systemShortcuts: FakeSystemShortcuts!
++    private var appState: AppState!
++    private var controller: SettingsWindowController!
++    private var presses = 0
++
++    private let first = GlobalShortcut(keyCode: UInt16(kVK_ANSI_T), modifiers: [.command, .option, .shift], keyLabel: "T")
++    private let second = GlobalShortcut(keyCode: UInt16(kVK_ANSI_J), modifiers: [.control, .option], keyLabel: "J")
++
++    override func setUp() async throws {
++        suiteName = "dev.crazytan.TaskMenu.tests.shortcut.\(UUID().uuidString)"
++        userDefaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
++        hotKeys = FakeGlobalHotKeys()
++        systemShortcuts = FakeSystemShortcuts()
++        appState = makeState()
++        presses = 0
++        appState.activateGlobalShortcut { [weak self] in self?.presses += 1 }
++        controller = SettingsWindowController(appState: appState)
++    }
++
++    override func tearDown() async throws {
++        controller.window?.close()
++        controller = nil
++        appState = nil
++        hotKeys = nil
++        systemShortcuts = nil
++        userDefaults.removePersistentDomain(forName: suiteName)
++        userDefaults = nil
++        suiteName = nil
++    }
++
++    // MARK: - AppState
++
++    func testThereIsNoShortcutAtFirst() {
++        XCTAssertNil(appState.globalShortcut)
++        XCTAssertNil(hotKeys.registered)
++    }
++
++    func testARecordedShortcutWorksAtOnceAndAfterARelaunch() {
++        appState.setGlobalShortcut(first)
++        hotKeys.press()
++        XCTAssertEqual(presses, 1)
++
++        hotKeys.unregister()
++        let relaunched = makeState()
++        XCTAssertEqual(relaunched.globalShortcut, first)
++        XCTAssertNil(hotKeys.registered, "not before the menu bar app asks for it")
++        relaunched.activateGlobalShortcut { [weak self] in self?.presses += 1 }
++        hotKeys.press()
++        XCTAssertEqual(presses, 2)
++    }
++
++    func testARemovedShortcutStaysRemoved() {
++        appState.setGlobalShortcut(first)
++        appState.setGlobalShortcut(nil)
++        XCTAssertNil(hotKeys.registered)
++        XCTAssertNil(makeState().globalShortcut)
++    }
++
++    func testARefusedShortcutKeepsThePreviousOne() {
++        appState.setGlobalShortcut(first)
++
++        hotKeys.taken = [second]
++        appState.setGlobalShortcut(second)
++        XCTAssertEqual(appState.globalShortcutRefusal, .usedByAnotherApp)
++
++        systemShortcuts.reserved = [second]
++        appState.setGlobalShortcut(second)
++        XCTAssertEqual(appState.globalShortcutRefusal, .usedByMacOS)
++
++        XCTAssertEqual(appState.globalShortcut, first)
++        XCTAssertEqual(hotKeys.registered, first)
++        XCTAssertEqual(makeState().globalShortcut, first)
++
++        systemShortcuts.reserved = []
++        hotKeys.taken = []
++        appState.setGlobalShortcut(second)
++        XCTAssertNil(appState.globalShortcutRefusal)
++        XCTAssertEqual(hotKeys.registered, second)
++    }
++
++    /// Another app took it while TaskMenu wasn't running.
++    func testAShortcutRefusedAtLaunchIsKeptAndSaysWhy() {
++        appState.setGlobalShortcut(first)
++        hotKeys.unregister()
++        hotKeys.taken = [first]
++        let relaunched = makeState()
++        relaunched.activateGlobalShortcut {}
++        XCTAssertEqual(relaunched.globalShortcut, first)
++        XCTAssertEqual(relaunched.globalShortcutRefusal, .usedByAnotherApp)
++    }
++
++    // MARK: - Settings
++
++    func testTheRowRecordsAndRemoves() async throws {
++        let row = try row()
++        let recorder = try recorder()
++        XCTAssertEqual(recorder.title, "Record Shortcut")
++        XCTAssertEqual(row.detailText, "Opens and closes TaskMenu from any app.")
++
++        recorder.performClick(nil)
++        XCTAssertEqual(recorder.title, "Type Shortcut…")
++        XCTAssertEqual(row.detailText, "Press the new shortcut. Delete removes it, Escape cancels.")
++        XCTAssertTrue(recorder.performKeyEquivalent(with: try keyDown(kVK_ANSI_T, [.command, .option, .shift], "t")))
++        await settle()
++        XCTAssertEqual(appState.globalShortcut?.hasSameKeys(as: first), true)
++        XCTAssertFalse(recorder.isRecording)
++        XCTAssertTrue(recorder.title.hasPrefix("⌥⇧⌘"))
++        XCTAssertEqual(row.detailText, "Opens and closes TaskMenu from any app.")
++
++        recorder.performClick(nil)
++        recorder.keyDown(with: try keyDown(kVK_Delete, [], "\u{7f}"))
++        await settle()
++        XCTAssertNil(appState.globalShortcut)
++        XCTAssertEqual(recorder.title, "Record Shortcut")
++    }
++
++    func testARefusalShowsInRedUntilTheNextRecording() async throws {
++        appState.setGlobalShortcut(first)
++        systemShortcuts.reserved = [second]
++        let row = try row()
++        let recorder = try recorder()
++        recorder.performClick(nil)
++        recorder.apply(.record(second))
++        await settle()
++        XCTAssertEqual(row.detailText, "Used by macOS. Choose another shortcut.")
++        XCTAssertTrue(row.isDetailAnError)
++        XCTAssertEqual(recorder.title, "⌥⇧⌘T")
++
++        recorder.performClick(nil)
++        XCTAssertFalse(row.isDetailAnError)
++        recorder.apply(.cancel)
++        await settle()
++        XCTAssertEqual(row.detailText, "Opens and closes TaskMenu from any app.")
++        XCTAssertEqual(appState.globalShortcut, first)
++    }
++
++    func testKeysThatCannotBeAShortcutAreWaitedForAgain() throws {
++        let recorder = try recorder()
++        recorder.performClick(nil)
++        recorder.keyDown(with: try keyDown(kVK_ANSI_T, [], "t"))
++        XCTAssertTrue(recorder.isRecording)
++        XCTAssertNil(appState.globalShortcut)
++    }
++
++    /// Otherwise pressing the current keys would open the popover, and they
++    /// would never reach Settings.
++    func testTheCurrentShortcutIsOffWhileRecording() throws {
++        appState.setGlobalShortcut(first)
++        let recorder = try recorder()
++        recorder.performClick(nil)
++        XCTAssertNil(hotKeys.registered)
++        recorder.apply(.record(first))
++        XCTAssertEqual(hotKeys.registered, first)
++        XCTAssertNil(appState.globalShortcutRefusal)
++    }
++
++    func testLeavingSettingsEndsRecordingAndTurnsTheShortcutOnAgain() throws {
++        appState.setGlobalShortcut(first)
++        let window = try XCTUnwrap(controller.window)
++        let recorder = try recorder()
++
++        recorder.performClick(nil)
++        NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: window)
++        XCTAssertFalse(recorder.isRecording)
++        XCTAssertEqual(hotKeys.registered, first)
++
++        recorder.performClick(nil)
++        XCTAssertTrue(recorder.isRecording)
++        controller.select(.about)
++        XCTAssertFalse(recorder.isRecording)
++        XCTAssertEqual(hotKeys.registered, first)
++    }
++
++    // MARK: - Helpers
++
++    private func makeState() -> AppState {
++        AppState(
++            authService: GoogleAuthService(keychain: InMemoryKeychainService()),
++            api: DemoTasksAPI(),
++            userDefaults: userDefaults,
++            dueDateNotificationService: TestDueDateNotificationService(),
++            globalHotKeys: hotKeys,
++            systemShortcuts: systemShortcuts
++        )
++    }
++
++    private func row() throws -> SettingsRowView {
++        let content = try XCTUnwrap(controller.window?.contentViewController?.view)
++        return try XCTUnwrap(views(of: SettingsRowView.self, in: content).first { $0.title == "Keyboard shortcut" })
++    }
++
++    private func recorder() throws -> ShortcutRecorderButton {
++        try XCTUnwrap(views(of: ShortcutRecorderButton.self, in: row()).first)
++    }
++
++    private func views<T: NSView>(of type: T.Type, in view: NSView) -> [T] {
++        (view as? T).map { [$0] } ?? view.subviews.flatMap { views(of: type, in: $0) }
++    }
++
++    private func keyDown(_ key: Int, _ modifiers: NSEvent.ModifierFlags, _ characters: String) throws -> NSEvent {
++        try XCTUnwrap(NSEvent.keyEvent(
++            with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0,
++            windowNumber: controller.window?.windowNumber ?? 0, context: nil,
++            characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: UInt16(key)
++        ))
++    }
++
++    private func settle() async {
++        for _ in 0..<20 {
++            await Task.yield()
++            try? await Task.sleep(for: .milliseconds(5))
++        }
++    }
++}
++
++/// Holds a shortcut without touching the Mac's; `taken` are another app's.
++@MainActor
++private final class FakeGlobalHotKeys: GlobalHotKeyRegistering {
++    private(set) var registered: GlobalShortcut?
++    var taken: [GlobalShortcut] = []
++    private var onPress: (@MainActor () -> Void)?
++
++    func register(_ shortcut: GlobalShortcut, onPress: @escaping @MainActor () -> Void) -> Bool {
++        guard !taken.contains(shortcut) else { return false }
++        registered = shortcut
++        self.onPress = onPress
++        return true
++    }
++
++    func unregister() {
++        registered = nil
++        onPress = nil
++    }
++
++    func press() { onPress?() }
++}
++
++@MainActor
++private final class FakeSystemShortcuts: SystemShortcutChecking {
++    var reserved: [GlobalShortcut] = []
++
++    func isReservedBySystem(_ shortcut: GlobalShortcut) -> Bool { reserved.contains(shortcut) }
++}
+-- 
+2.43.0
+
+
+From 99eddd14e5574ee5a7c9c80b0eb442e42bd3d3ea Mon Sep 17 00:00:00 2001
+From: nijaba <noreply@anthropic.com>
+Date: Thu, 31 Dec 2026 01:32:11 +0000
+Subject: [PATCH 2/2] Open and close the popover from any app with a keyboard
+ shortcut (#67)
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01WBAus1ogTsrzzTgXtyykxR
+---
+ CHANGELOG.md                                  |   5 +-
+ README.md                                     |   1 +
+ TaskMenu/Models/AppState.swift                |  69 +++++++++++
+ TaskMenu/Models/GlobalShortcut+AppKit.swift   |  66 ++++++++++
+ TaskMenu/Models/GlobalShortcut.swift          |  64 ++++++++++
+ TaskMenu/Models/README.md                     |   3 +
+ TaskMenu/README.md                            |   2 +-
+ TaskMenu/Services/GlobalHotKeyService.swift   |  75 ++++++++++++
+ .../Services/GlobalShortcutServices.swift     |  17 +++
+ TaskMenu/Services/README.md                   |   1 +
+ TaskMenu/Services/SystemShortcutService.swift |  54 +++++++++
+ TaskMenu/StatusBarController.swift            |  42 ++++++-
+ TaskMenu/TaskMenuApp.swift                    |  10 ++
+ TaskMenu/Utilities/Constants.swift            |   2 +
+ TaskMenu/Views/README.md                      |   3 +-
+ TaskMenu/Views/SettingsPanes.swift            |  30 ++++-
+ TaskMenu/Views/ShortcutRecorderButton.swift   | 114 ++++++++++++++++++
  project.yml                                   |   4 +-
- 21 files changed, 897 insertions(+), 10 deletions(-)
+ 18 files changed, 552 insertions(+), 10 deletions(-)
  create mode 100644 TaskMenu/Models/GlobalShortcut+AppKit.swift
  create mode 100644 TaskMenu/Models/GlobalShortcut.swift
  create mode 100644 TaskMenu/Services/GlobalHotKeyService.swift
  create mode 100644 TaskMenu/Services/GlobalShortcutServices.swift
  create mode 100644 TaskMenu/Services/SystemShortcutService.swift
  create mode 100644 TaskMenu/Views/ShortcutRecorderButton.swift
- create mode 100644 TaskMenuTests/GlobalShortcutTests.swift
- create mode 100644 TaskMenuTests/SettingsGlobalShortcutTests.swift
 
 diff --git a/CHANGELOG.md b/CHANGELOG.md
-index 364941e..8e1397d 100644
+index 9202854..17f7dee 100644
 --- a/CHANGELOG.md
 +++ b/CHANGELOG.md
 @@ -1,9 +1,5 @@
@@ -55,13 +441,13 @@ index 364941e..8e1397d 100644
  - **Text size** — make the text of your task lists and the task editor bigger or smaller, from 80% to 150%, with ⌘+, ⌘− and ⌘0 or in Settings > Tasks. It is remembered, and the widget keeps its own size.
 +- **Global keyboard shortcut** — open and close TaskMenu from any app, with the cursor ready for a new task. Record the keys you want in Settings > General. There is no shortcut until you do.
  - **Longer notes previews** — a wider list shows more of a task's notes under its title: up to two lines from 400 points, up to three from 560. At the usual size it stays one line.
+ - **Open tasks per list** — the list picker shows how many open tasks each list has, subtasks included.
  
- ### Changed
 diff --git a/README.md b/README.md
-index 17f01e8..6425fad 100644
+index 5fbf726..a1f487f 100644
 --- a/README.md
 +++ b/README.md
-@@ -53,6 +53,7 @@ TaskMenu keeps your Google Tasks a click away while you work. Open a compact pop
+@@ -54,6 +54,7 @@ TaskMenu keeps your Google Tasks a click away while you work. Open a compact pop
  - Create, rename and delete task lists, and move tasks with their subtasks between lists
  - Drag-and-drop task reordering and nesting, or Move commands from the right-click menu and keyboard (⌥⌘↑/↓, ⌘]/⌘[), plus sorting by scheduled date or last modified, in either direction
  - Optional menu bar count of open tasks or tasks scheduled today, including overdue tasks
@@ -70,7 +456,7 @@ index 17f01e8..6425fad 100644
  - Demo mode with sample lists, available before signing in
  - Works offline: your saved lists and tasks open without a connection, and your edits wait in a queue until it returns
 diff --git a/TaskMenu/Models/AppState.swift b/TaskMenu/Models/AppState.swift
-index 5d5450d..6853b99 100644
+index 113b22f..9b0da8d 100644
 --- a/TaskMenu/Models/AppState.swift
 +++ b/TaskMenu/Models/AppState.swift
 @@ -634,6 +634,66 @@ final class AppState {
@@ -140,7 +526,7 @@ index 5d5450d..6853b99 100644
      /// Account-wide count for the current `menuBarCounterMode`: 0 when signed
      /// out or Off. Reads each visible pane's live `tasks` for the list it
      /// shows and `taskCacheByListID` for every other known list, so local
-@@ -877,6 +937,9 @@ final class AppState {
+@@ -884,6 +944,9 @@ final class AppState {
      @ObservationIgnored private var takenWidgetCompletions: [UUID: String] = [:]
      /// Reports network path changes; nil means "always online".
      private let networkMonitor: (any NetworkPathMonitoring)?
@@ -150,7 +536,7 @@ index 5d5450d..6853b99 100644
      /// The one-time thank-you card. Demo mode neither counts toward it nor
      /// shows it.
      private let supportCard: SupportCard
-@@ -920,6 +983,8 @@ final class AppState {
+@@ -927,6 +990,8 @@ final class AppState {
          pendingEditStore: any PendingEditStoring = NoOpPendingEditStore(),
          widgetPendingCompletions: any TaskWidgetPendingCompletionStoring = NoOpTaskWidgetPendingCompletionStore(),
          networkMonitor: (any NetworkPathMonitoring)? = nil,
@@ -159,7 +545,7 @@ index 5d5450d..6853b99 100644
          menuBarCountRefreshInterval: Duration = .seconds(5 * 60),
          currentAppVersion: String = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.0",
          currentBuildCommit: String? = Bundle.main.infoDictionary?["GITCommitHash"] as? String,
-@@ -943,6 +1008,8 @@ final class AppState {
+@@ -950,6 +1015,8 @@ final class AppState {
          self.pendingEditStore = pendingEditStore
          self.widgetPendingCompletions = widgetPendingCompletions
          self.networkMonitor = networkMonitor
@@ -168,7 +554,7 @@ index 5d5450d..6853b99 100644
          self.supportCard = SupportCard(userDefaults: userDefaults)
          self.menuBarCountRefreshInterval = menuBarCountRefreshInterval
          self.currentAppVersion = currentAppVersion
-@@ -964,6 +1031,8 @@ final class AppState {
+@@ -971,6 +1038,8 @@ final class AppState {
          }
          self.menuBarCounterMode = userDefaults.string(forKey: Constants.UserDefaults.menuBarCounterModeKey)
              .flatMap(MenuBarCounterMode.init(rawValue:)) ?? .off
@@ -320,7 +706,7 @@ index 0000000..90b451c
 +    }
 +}
 diff --git a/TaskMenu/Models/README.md b/TaskMenu/Models/README.md
-index 787b7c7..7345d0f 100644
+index 175a576..474b1bf 100644
 --- a/TaskMenu/Models/README.md
 +++ b/TaskMenu/Models/README.md
 @@ -12,6 +12,7 @@ Models hold the app's main state container and Google Tasks data shapes. Keep th
@@ -331,10 +717,11 @@ index 787b7c7..7345d0f 100644
  - `SupportCard.swift` - when the one-time thank-you card shows: 50 completed tasks and 14 days since the first popover opening, both counted from the first version with the card and kept only in `UserDefaults`. It appears only as the popover opens, and never again once answered or after a tip. `AppState` keeps demo mode out of it.
  - `TipJar.swift` - state of the App Store version's tips (prices, purchase, messages) over the `TipSelling` protocol. Not compiled under `DIRECT_DOWNLOAD_BUILD`.
  - `PendingEditQueue.swift` - the offline edit queue: `PendingEdit` (create list, create task, update with before/after, delete, move, and `complete`: a status-only completion from the widget for a task the app had not loaded), `PendingEditQueue` (FIFO with coalescing, `local-` temporary ids, `replaceTaskID`/`replaceListID` once Google assigns real ids, `rebase` after this device writes a task, `insert(_:at:)` for an edit whose direct request failed after newer edits were queued, `rebaseUpdates` so later updates keep only what they changed, `markSendAttempted` and the saved `sendAttempted` flag on an edit about to be sent, `knownIDs` (what Google already had when a create was first sent), `noteServerError` with its limit of 3 tries over an hour; `enqueue(_:id:sending:attempted:)` never merges into or drops the edit in flight or one already sent, keeps updates on either side of a move of the task, or of its parent to another list, apart, sends a delete that replaces queued moves to the list Google still has the task in, drops with a deleted parent the new subtasks that are under it by then (one moved out stays), keeps the app's own copy, not the widget's newer one, as the base of a delete that replaces a widget completion, and returns Google's copy when the changes cancel out), `PendingEditConflict` (changed elsewhere, deleted elsewhere, failed) with its Review wording, and `PendingEditSyncProgress`. Lives outside `AppState.swift`, depending only on `TaskItem`, so the `TaskMenuWidget` extension target can reuse the exact same Google-position ordering (see `TaskMenu/WidgetSupport/README.md` and its `TaskWidgetProjection`) without pulling in `AppState`.
-@@ -46,6 +47,7 @@ Models hold the app's main state container and Google Tasks data shapes. Keep th
- - `currentBuildCommit` and `currentAppVersionDisplay` are display-only; the latter renders `1.3.0 (a1b2c3d)`, or `(dev)` when the build carries no commit stamp.
+@@ -47,6 +48,8 @@ Models hold the app's main state container and Google Tasks data shapes. Keep th
  - `enterDemoMode()`/`exitDemoMode()` swap the injected `api` between the account-backed client and `DemoTasksAPI`, leaving `authService` untouched. `signOut()` and `disconnectGoogleAccount()` route to `exitDemoMode()` while demo mode is active, so neither discards real credentials. Guard any new account-facing work with `!isDemoMode`.
- - Menu-bar counter: `menuBarCounterMode` is persisted under `Constants.UserDefaults.menuBarCounterModeKey`. `menuBarPendingCount` sums every known list from `taskCacheByListID`, with each visible pane's list read from that pane's live `tasks`, so `commitTaskChange` keeps it current. `refreshMenuBarCounts(includingSelectedList:)` is the only path allowed to fetch lists no visible pane shows; it runs off the visible load path (no `isLoading`, no `errorMessage`, no pane `taskLoadRequestID` bump, no `handleError`, so a background 401 never signs the user out), captures `taskStateGeneration` per list and discards stale snapshots, fetches sequentially, and only replaces a shown list's pane `tasks` on a periodic tick when every pane showing it was already showing it when the request started and no newer foreground load exists. The loop (`menuBarCountRefreshInterval`, 5 minutes; injectable for tests) starts from `loadTaskLists` or from enabling the setting and stops from the Off setting and `clearSignedInState()`. Only one sweep runs at a time: the slot is owned by a sweep ID, so a sweep cancelled by Off/sign-out cannot free the slot of the replacement that started before it unwound (`isMenuBarCountRefreshLoopRunning` / `isMenuBarCountSweepInFlight` are test probes). Do not add error UI or notification syncing to that path, and never mark `taskCacheByListID` `@ObservationIgnored` (the status item observes it through `menuBarPendingCount`).
+ - Menu-bar counter: `menuBarCounterMode` is persisted under `Constants.UserDefaults.menuBarCounterModeKey`. `menuBarPendingCount` sums every known list from `taskCacheByListID`, with each visible pane's list read from that pane's live `tasks`, so `commitTaskChange` keeps it current. `fetchQuietly(_:includingSelectedList:while:)`, shared by `refreshMenuBarCounts(includingSelectedList:)` and `refreshPickerCounts()`, is the only path allowed to fetch lists no visible pane shows; it runs off the visible load path (no `isLoading`, no `errorMessage`, no pane `taskLoadRequestID` bump, no `handleError`, so a background 401 never signs the user out), captures `taskStateGeneration` per list and discards stale snapshots, fetches sequentially, and only replaces a shown list's pane `tasks` on a periodic tick when every pane showing it was already showing it when the request started and no newer foreground load exists. The loop (`menuBarCountRefreshInterval`, 5 minutes; injectable for tests) starts from `loadTaskLists` or from enabling the setting and stops from the Off setting and `clearSignedInState()`. Only one sweep runs at a time: the slot is owned by a sweep ID, so a sweep cancelled by Off/sign-out cannot free the slot of the replacement that started before it unwound (`isMenuBarCountRefreshLoopRunning` / `isMenuBarCountSweepInFlight` are test probes). Do not add error UI or notification syncing to that path, and never mark `taskCacheByListID` `@ObservationIgnored` (the status item observes it through `menuBarPendingCount`).
+ - List picker counts: `openTaskCount(ofListID:)` counts a list's open tasks, subtasks included, from `taskCacheByListID`; nil until the list was fetched. `refreshPickerCounts()` runs when the picker opens, whatever the menu-bar counter setting, and fetches the lists no pane shows that were not fetched in the last five minutes, of every account. It and the menu-bar sweep wait for each other rather than fetch at the same time, so an older answer never replaces a newer one.
++- Menu-bar counter: `menuBarCounterMode` is persisted under `Constants.UserDefaults.menuBarCounterModeKey`. `menuBarPendingCount` sums every known list from `taskCacheByListID`, with each visible pane's list read from that pane's live `tasks`, so `commitTaskChange` keeps it current. `refreshMenuBarCounts(includingSelectedList:)` is the only path allowed to fetch lists no visible pane shows; it runs off the visible load path (no `isLoading`, no `errorMessage`, no pane `taskLoadRequestID` bump, no `handleError`, so a background 401 never signs the user out), captures `taskStateGeneration` per list and discards stale snapshots, fetches sequentially, and only replaces a shown list's pane `tasks` on a periodic tick when every pane showing it was already showing it when the request started and no newer foreground load exists. The loop (`menuBarCountRefreshInterval`, 5 minutes; injectable for tests) starts from `loadTaskLists` or from enabling the setting and stops from the Off setting and `clearSignedInState()`. Only one sweep runs at a time: the slot is owned by a sweep ID, so a sweep cancelled by Off/sign-out cannot free the slot of the replacement that started before it unwound (`isMenuBarCountRefreshLoopRunning` / `isMenuBarCountSweepInFlight` are test probes). Do not add error UI or notification syncing to that path, and never mark `taskCacheByListID` `@ObservationIgnored` (the status item observes it through `menuBarPendingCount`).
 +- `globalShortcut` is persistent and nil until the user records one. `activateGlobalShortcut(onPress:)`, called once by the menu bar app, registers it. `setGlobalShortcut(_:)` keeps the previous one when macOS or another app has the keys, and says why in `globalShortcutRefusal`. `setGlobalShortcutPaused(_:)` turns it off while Settings records.
  - Route post-await mutation writes through `commitTaskChange(to:_:)`: it re-checks the captured list against the panes' current selections and writes to the matching live arrays and `taskCacheByListID` accordingly. Re-check `isSignedIn` after every await before touching state.
  - Widget publishing: `commitTaskChange(to:_:)` and `cacheFetchedTasks(_:for:requestStartedAt:)` each publish the affected list's tasks through `publishListToWidget(_:tasks:requestStartedAt:)`; `loadTaskLists()` (sign-in/bootstrap, an authoritative refresh, and the missing-list 404 recovery's re-fetch) and `createTaskList(title:in:)` publish the list catalog through `publishCatalogToWidget()`; `setSelectedList(_:in:)` publishes the primary pane's selection (never the secondary's) as `defaultListID` through `publishDefaultListIDToWidget(_:)`; and `clearSignedInState()` (sign-out, disconnect, demo exit) clears the shared snapshot unconditionally. Every publish site but the clear routes through a wrapper that skips demo mode, so sample data can never reach a production publisher; `requestStartedAt` is the network request's start time for a fetch (captured before the `await`) or "now" for a local commit, matching `TaskWidgetSnapshotStore.replaceList`'s stale-write contract.
@@ -665,7 +1052,7 @@ index 722c684..c3f6621 100644
          static let sideBySideListsEnabledKey = "sideBySideListsEnabled"
          /// The popover's size as dragged, width and height: with one list, and
 diff --git a/TaskMenu/Views/README.md b/TaskMenu/Views/README.md
-index a59e8dc..f976f14 100644
+index fe7d3f5..a884054 100644
 --- a/TaskMenu/Views/README.md
 +++ b/TaskMenu/Views/README.md
 @@ -21,11 +21,12 @@ Views render the AppKit menu-bar popover and settings UI. Keep business behavior
@@ -849,375 +1236,6 @@ index 0000000..d28412a
 +        // The label names the setting, so VoiceOver needs the keys as a value.
 +        setAccessibilityValue(title)
 +    }
-+}
-diff --git a/TaskMenuTests/GlobalShortcutTests.swift b/TaskMenuTests/GlobalShortcutTests.swift
-new file mode 100644
-index 0000000..a8e8a0b
---- /dev/null
-+++ b/TaskMenuTests/GlobalShortcutTests.swift
-@@ -0,0 +1,90 @@
-+import AppKit
-+import Carbon.HIToolbox
-+import XCTest
-+@testable import TaskMenu
-+
-+/// The shortcut value, what a key press means while recording, macOS's own
-+/// shortcuts and the real hot key registration.
-+@MainActor
-+final class GlobalShortcutTests: XCTestCase {
-+    func testShownInTheOrderMenusUse() {
-+        let all = GlobalShortcut(keyCode: UInt16(kVK_ANSI_K), modifiers: [.command, .shift, .control, .option], keyLabel: "K")
-+        XCTAssertEqual(all.displayString, "⌃⌥⇧⌘K")
-+    }
-+
-+    func testNeedsCommandOrControl() {
-+        func has(_ modifiers: NSEvent.ModifierFlags) -> Bool {
-+            GlobalShortcut(keyCode: 1, modifiers: modifiers, keyLabel: "S").hasRequiredModifier
-+        }
-+        XCTAssertTrue(has([.command]))
-+        XCTAssertTrue(has([.control, .shift]))
-+        XCTAssertFalse(has([.option]))
-+        XCTAssertFalse(has([.option, .shift]))
-+        XCTAssertFalse(has([]))
-+    }
-+
-+    func testModifiersMatchAppKitAndCarbon() {
-+        let pairs: [(NSEvent.ModifierFlags, Int)] = [
-+            (.command, cmdKey), (.option, optionKey), (.control, controlKey), (.shift, shiftKey)
-+        ]
-+        for (flag, carbon) in pairs {
-+            let shortcut = GlobalShortcut(keyCode: 1, modifiers: [flag, .capsLock, .function], keyLabel: "S")
-+            XCTAssertEqual(shortcut.modifiers, flag, "Caps Lock and Fn are left out")
-+            XCTAssertEqual(shortcut.carbonModifiers, UInt32(carbon))
-+        }
-+    }
-+
-+    func testEscapeCancelsAndDeleteClears() {
-+        XCTAssertEqual(interpret(kVK_Escape, [], "\u{1b}"), .cancel)
-+        XCTAssertEqual(interpret(kVK_Delete, [], "\u{7f}"), .clear)
-+        XCTAssertEqual(interpret(kVK_ForwardDelete, [.function], "\u{f728}"), .clear)
-+    }
-+
-+    func testRecordsAnyKeyWithCommandOrControl() {
-+        XCTAssertEqual(interpret(kVK_ANSI_J, [.control, .option], "j"), record(kVK_ANSI_J, [.control, .option], "J"))
-+        XCTAssertEqual(interpret(kVK_Space, [.command, .shift], " "), record(kVK_Space, [.command, .shift], "Space"))
-+        XCTAssertEqual(interpret(kVK_LeftArrow, [.control, .function], "\u{f702}"), record(kVK_LeftArrow, [.control], "←"))
-+        XCTAssertEqual(interpret(kVK_Escape, [.command], "\u{1b}"), record(kVK_Escape, [.command], "⎋"))
-+    }
-+
-+    func testRejectsTypingAndKeysWithoutAName() {
-+        XCTAssertEqual(interpret(kVK_ANSI_T, [], "t"), .reject)
-+        XCTAssertEqual(interpret(kVK_ANSI_T, [.shift], "t"), .reject)
-+        XCTAssertEqual(interpret(kVK_ANSI_T, [.option], "t"), .reject)
-+        XCTAssertEqual(interpret(kVK_Help, [.command], "\u{f746}"), .reject)
-+        XCTAssertEqual(interpret(kVK_ANSI_Grave, [.command], ""), .reject)
-+    }
-+
-+    func testMacOSShortcutsAreReserved() {
-+        let turnedOn = CarbonSystemShortcuts { [(keyCode: UInt16(kVK_ANSI_J), carbonModifiers: UInt32(controlKey))] }
-+        XCTAssertTrue(turnedOn.isReservedBySystem(shortcut(kVK_ANSI_J, [.control], "J")))
-+        XCTAssertFalse(turnedOn.isReservedBySystem(shortcut(kVK_ANSI_J, [.control, .shift], "J")))
-+
-+        let notListed = CarbonSystemShortcuts { [] }
-+        XCTAssertTrue(notListed.isReservedBySystem(shortcut(kVK_Space, [.command], "Space")))
-+        XCTAssertFalse(notListed.isReservedBySystem(shortcut(kVK_ANSI_T, [.command, .option, .shift], "T")))
-+    }
-+
-+    /// The keys are too odd for anything else to hold.
-+    func testTheSameKeysCanBeRegisteredAgain() {
-+        let service = CarbonGlobalHotKeyService()
-+        defer { service.unregister() }
-+        let odd = shortcut(kVK_F19, [.control, .option, .shift, .command], "F19")
-+        XCTAssertTrue(service.register(odd) {})
-+        XCTAssertTrue(service.register(odd) {})
-+        service.unregister()
-+        XCTAssertTrue(service.register(odd) {})
-+    }
-+
-+    private func shortcut(_ key: Int, _ modifiers: NSEvent.ModifierFlags, _ label: String) -> GlobalShortcut {
-+        GlobalShortcut(keyCode: UInt16(key), modifiers: modifiers, keyLabel: label)
-+    }
-+
-+    private func record(_ key: Int, _ modifiers: NSEvent.ModifierFlags, _ label: String) -> ShortcutRecorderInput {
-+        .record(shortcut(key, modifiers, label))
-+    }
-+
-+    private func interpret(_ key: Int, _ modifiers: NSEvent.ModifierFlags, _ character: String) -> ShortcutRecorderInput {
-+        ShortcutRecorderInput.interpret(keyCode: UInt16(key), modifiers: modifiers, character: character)
-+    }
-+}
-diff --git a/TaskMenuTests/README.md b/TaskMenuTests/README.md
-index ec26ac7..8adce49 100644
---- a/TaskMenuTests/README.md
-+++ b/TaskMenuTests/README.md
-@@ -74,6 +74,7 @@ Unit tests cover model behavior, app state, services, pure view helpers, and app
- - `StatusBarControllerPopoverTests.swift` - `PopoverPresentationDecision.shouldPresent`, the pure idempotency guard behind `StatusBarController.showPopover()` (the widget deep-link entry point): presents when not already shown, does nothing when already shown so a second call never toggles the popover closed. Also what an icon click does while the popover is open, closed or still closing (`iconClick`), and which click closed it (`clickClosedIt`). `StatusBarController` itself keeps its `NSStatusItem`/`NSPopover` private and is not constructed live in this suite; see the file's header comment.
- - `TaskMenuMainMenuTests.swift` - main-menu structure and ordering, first-responder selectors and nil targets, key-equivalent resolution for every shortcut, autoenabling, responder-chain resolution of ⌘N/⌘F from a focused text field, and the unconditional launch install. Never performs a real `copy:` — that would clobber the developer's clipboard.
- - `SettingsLaunchAtLoginTests.swift` - the pure launch-at-login status decision (`requiresApproval` notice) behind the Settings toggle, and (`SettingsLaunchAtLoginSwitchTests`) the switch reading and driving an injected `LaunchAtLoginServicing` recording fake instead of `SMAppService`.
-+- `GlobalShortcutTests.swift` and `SettingsGlobalShortcutTests.swift` - the global shortcut: what can be recorded, macOS's own shortcuts, saving, removing and refusing, the Settings row, and the current shortcut staying off while recording. Only one test registers a real hot key, with keys nothing else uses.
- - `SettingsVersionRowTests.swift` - the version in Settings › About, covering the `Version <version> (<commit>)` text and the `dev` fallback for unstamped builds.
- - `MarkdownNotesTests.swift` - Markdown in notes (#42): line and inline parsing (fences, checklist box ranges, literal code spans, link scheme limits, UTF-16 ranges, addresses kept intact, random marker mixes), View-mode rendering (display-only checkboxes, bare links, app links only with an app), the list preview (progress placement, plain notes unchanged, the length limit), the editor's View / Edit switch (modes, raw text in Edit, unchanged editor with the setting off, the switch staying put inside 320 pt, the View notes height), and the setting's default.
- - `TaskTextSizeTests.swift` - text size: the steps and their ends, saving, row and editor sizes, the Settings row, the shortcuts reaching the popover, and a change keeping the selected row, typed text and open fields.
-diff --git a/TaskMenuTests/SettingsGlobalShortcutTests.swift b/TaskMenuTests/SettingsGlobalShortcutTests.swift
-new file mode 100644
-index 0000000..402c6a1
---- /dev/null
-+++ b/TaskMenuTests/SettingsGlobalShortcutTests.swift
-@@ -0,0 +1,255 @@
-+import AppKit
-+import Carbon.HIToolbox
-+import XCTest
-+@testable import TaskMenu
-+
-+/// The shortcut from `AppState` to its row in Settings > General: recorded,
-+/// saved, removed, refused, and out of the way while another is recorded.
-+@MainActor
-+final class SettingsGlobalShortcutTests: XCTestCase {
-+    private var userDefaults: UserDefaults!
-+    private var suiteName: String!
-+    private var hotKeys: FakeGlobalHotKeys!
-+    private var systemShortcuts: FakeSystemShortcuts!
-+    private var appState: AppState!
-+    private var controller: SettingsWindowController!
-+    private var presses = 0
-+
-+    private let first = GlobalShortcut(keyCode: UInt16(kVK_ANSI_T), modifiers: [.command, .option, .shift], keyLabel: "T")
-+    private let second = GlobalShortcut(keyCode: UInt16(kVK_ANSI_J), modifiers: [.control, .option], keyLabel: "J")
-+
-+    override func setUp() async throws {
-+        suiteName = "dev.crazytan.TaskMenu.tests.shortcut.\(UUID().uuidString)"
-+        userDefaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-+        hotKeys = FakeGlobalHotKeys()
-+        systemShortcuts = FakeSystemShortcuts()
-+        appState = makeState()
-+        presses = 0
-+        appState.activateGlobalShortcut { [weak self] in self?.presses += 1 }
-+        controller = SettingsWindowController(appState: appState)
-+    }
-+
-+    override func tearDown() async throws {
-+        controller.window?.close()
-+        controller = nil
-+        appState = nil
-+        hotKeys = nil
-+        systemShortcuts = nil
-+        userDefaults.removePersistentDomain(forName: suiteName)
-+        userDefaults = nil
-+        suiteName = nil
-+    }
-+
-+    // MARK: - AppState
-+
-+    func testThereIsNoShortcutAtFirst() {
-+        XCTAssertNil(appState.globalShortcut)
-+        XCTAssertNil(hotKeys.registered)
-+    }
-+
-+    func testARecordedShortcutWorksAtOnceAndAfterARelaunch() {
-+        appState.setGlobalShortcut(first)
-+        hotKeys.press()
-+        XCTAssertEqual(presses, 1)
-+
-+        hotKeys.unregister()
-+        let relaunched = makeState()
-+        XCTAssertEqual(relaunched.globalShortcut, first)
-+        XCTAssertNil(hotKeys.registered, "not before the menu bar app asks for it")
-+        relaunched.activateGlobalShortcut { [weak self] in self?.presses += 1 }
-+        hotKeys.press()
-+        XCTAssertEqual(presses, 2)
-+    }
-+
-+    func testARemovedShortcutStaysRemoved() {
-+        appState.setGlobalShortcut(first)
-+        appState.setGlobalShortcut(nil)
-+        XCTAssertNil(hotKeys.registered)
-+        XCTAssertNil(makeState().globalShortcut)
-+    }
-+
-+    func testARefusedShortcutKeepsThePreviousOne() {
-+        appState.setGlobalShortcut(first)
-+
-+        hotKeys.taken = [second]
-+        appState.setGlobalShortcut(second)
-+        XCTAssertEqual(appState.globalShortcutRefusal, .usedByAnotherApp)
-+
-+        systemShortcuts.reserved = [second]
-+        appState.setGlobalShortcut(second)
-+        XCTAssertEqual(appState.globalShortcutRefusal, .usedByMacOS)
-+
-+        XCTAssertEqual(appState.globalShortcut, first)
-+        XCTAssertEqual(hotKeys.registered, first)
-+        XCTAssertEqual(makeState().globalShortcut, first)
-+
-+        systemShortcuts.reserved = []
-+        hotKeys.taken = []
-+        appState.setGlobalShortcut(second)
-+        XCTAssertNil(appState.globalShortcutRefusal)
-+        XCTAssertEqual(hotKeys.registered, second)
-+    }
-+
-+    /// Another app took it while TaskMenu wasn't running.
-+    func testAShortcutRefusedAtLaunchIsKeptAndSaysWhy() {
-+        appState.setGlobalShortcut(first)
-+        hotKeys.unregister()
-+        hotKeys.taken = [first]
-+        let relaunched = makeState()
-+        relaunched.activateGlobalShortcut {}
-+        XCTAssertEqual(relaunched.globalShortcut, first)
-+        XCTAssertEqual(relaunched.globalShortcutRefusal, .usedByAnotherApp)
-+    }
-+
-+    // MARK: - Settings
-+
-+    func testTheRowRecordsAndRemoves() async throws {
-+        let row = try row()
-+        let recorder = try recorder()
-+        XCTAssertEqual(recorder.title, "Record Shortcut")
-+        XCTAssertEqual(row.detailText, "Opens and closes TaskMenu from any app.")
-+
-+        recorder.performClick(nil)
-+        XCTAssertEqual(recorder.title, "Type Shortcut…")
-+        XCTAssertEqual(row.detailText, "Press the new shortcut. Delete removes it, Escape cancels.")
-+        XCTAssertTrue(recorder.performKeyEquivalent(with: try keyDown(kVK_ANSI_T, [.command, .option, .shift], "t")))
-+        await settle()
-+        XCTAssertEqual(appState.globalShortcut?.hasSameKeys(as: first), true)
-+        XCTAssertFalse(recorder.isRecording)
-+        XCTAssertTrue(recorder.title.hasPrefix("⌥⇧⌘"))
-+        XCTAssertEqual(row.detailText, "Opens and closes TaskMenu from any app.")
-+
-+        recorder.performClick(nil)
-+        recorder.keyDown(with: try keyDown(kVK_Delete, [], "\u{7f}"))
-+        await settle()
-+        XCTAssertNil(appState.globalShortcut)
-+        XCTAssertEqual(recorder.title, "Record Shortcut")
-+    }
-+
-+    func testARefusalShowsInRedUntilTheNextRecording() async throws {
-+        appState.setGlobalShortcut(first)
-+        systemShortcuts.reserved = [second]
-+        let row = try row()
-+        let recorder = try recorder()
-+        recorder.performClick(nil)
-+        recorder.apply(.record(second))
-+        await settle()
-+        XCTAssertEqual(row.detailText, "Used by macOS. Choose another shortcut.")
-+        XCTAssertTrue(row.isDetailAnError)
-+        XCTAssertEqual(recorder.title, "⌥⇧⌘T")
-+
-+        recorder.performClick(nil)
-+        XCTAssertFalse(row.isDetailAnError)
-+        recorder.apply(.cancel)
-+        await settle()
-+        XCTAssertEqual(row.detailText, "Opens and closes TaskMenu from any app.")
-+        XCTAssertEqual(appState.globalShortcut, first)
-+    }
-+
-+    func testKeysThatCannotBeAShortcutAreWaitedForAgain() throws {
-+        let recorder = try recorder()
-+        recorder.performClick(nil)
-+        recorder.keyDown(with: try keyDown(kVK_ANSI_T, [], "t"))
-+        XCTAssertTrue(recorder.isRecording)
-+        XCTAssertNil(appState.globalShortcut)
-+    }
-+
-+    /// Otherwise pressing the current keys would open the popover, and they
-+    /// would never reach Settings.
-+    func testTheCurrentShortcutIsOffWhileRecording() throws {
-+        appState.setGlobalShortcut(first)
-+        let recorder = try recorder()
-+        recorder.performClick(nil)
-+        XCTAssertNil(hotKeys.registered)
-+        recorder.apply(.record(first))
-+        XCTAssertEqual(hotKeys.registered, first)
-+        XCTAssertNil(appState.globalShortcutRefusal)
-+    }
-+
-+    func testLeavingSettingsEndsRecordingAndTurnsTheShortcutOnAgain() throws {
-+        appState.setGlobalShortcut(first)
-+        let window = try XCTUnwrap(controller.window)
-+        let recorder = try recorder()
-+
-+        recorder.performClick(nil)
-+        NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: window)
-+        XCTAssertFalse(recorder.isRecording)
-+        XCTAssertEqual(hotKeys.registered, first)
-+
-+        recorder.performClick(nil)
-+        XCTAssertTrue(recorder.isRecording)
-+        controller.select(.about)
-+        XCTAssertFalse(recorder.isRecording)
-+        XCTAssertEqual(hotKeys.registered, first)
-+    }
-+
-+    // MARK: - Helpers
-+
-+    private func makeState() -> AppState {
-+        AppState(
-+            authService: GoogleAuthService(keychain: InMemoryKeychainService()),
-+            api: DemoTasksAPI(),
-+            userDefaults: userDefaults,
-+            dueDateNotificationService: TestDueDateNotificationService(),
-+            globalHotKeys: hotKeys,
-+            systemShortcuts: systemShortcuts
-+        )
-+    }
-+
-+    private func row() throws -> SettingsRowView {
-+        let content = try XCTUnwrap(controller.window?.contentViewController?.view)
-+        return try XCTUnwrap(views(of: SettingsRowView.self, in: content).first { $0.title == "Keyboard shortcut" })
-+    }
-+
-+    private func recorder() throws -> ShortcutRecorderButton {
-+        try XCTUnwrap(views(of: ShortcutRecorderButton.self, in: row()).first)
-+    }
-+
-+    private func views<T: NSView>(of type: T.Type, in view: NSView) -> [T] {
-+        (view as? T).map { [$0] } ?? view.subviews.flatMap { views(of: type, in: $0) }
-+    }
-+
-+    private func keyDown(_ key: Int, _ modifiers: NSEvent.ModifierFlags, _ characters: String) throws -> NSEvent {
-+        try XCTUnwrap(NSEvent.keyEvent(
-+            with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0,
-+            windowNumber: controller.window?.windowNumber ?? 0, context: nil,
-+            characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: UInt16(key)
-+        ))
-+    }
-+
-+    private func settle() async {
-+        for _ in 0..<20 {
-+            await Task.yield()
-+            try? await Task.sleep(for: .milliseconds(5))
-+        }
-+    }
-+}
-+
-+/// Holds a shortcut without touching the Mac's; `taken` are another app's.
-+@MainActor
-+private final class FakeGlobalHotKeys: GlobalHotKeyRegistering {
-+    private(set) var registered: GlobalShortcut?
-+    var taken: [GlobalShortcut] = []
-+    private var onPress: (@MainActor () -> Void)?
-+
-+    func register(_ shortcut: GlobalShortcut, onPress: @escaping @MainActor () -> Void) -> Bool {
-+        guard !taken.contains(shortcut) else { return false }
-+        registered = shortcut
-+        self.onPress = onPress
-+        return true
-+    }
-+
-+    func unregister() {
-+        registered = nil
-+        onPress = nil
-+    }
-+
-+    func press() { onPress?() }
-+}
-+
-+@MainActor
-+private final class FakeSystemShortcuts: SystemShortcutChecking {
-+    var reserved: [GlobalShortcut] = []
-+
-+    func isReservedBySystem(_ shortcut: GlobalShortcut) -> Bool { reserved.contains(shortcut) }
 +}
 diff --git a/project.yml b/project.yml
 index f2447f0..b653fbe 100644
