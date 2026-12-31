@@ -2,22 +2,18 @@ import AppKit
 import XCTest
 @testable import TaskMenu
 
-/// The resizable window's text size: the fixed steps, ⌘+ ⌘− ⌘0 on
+/// The text size of the lists and editors: the fixed steps, ⌘+ ⌘− ⌘0 on
 /// `AppState` (persisted, stopping at each end), rows and the editor that
-/// grow with it, the "…" menu's Text Size items, and a popover that keeps
-/// the normal size.
+/// grow with it, and the "…" menu's Text Size items.
 @MainActor
 final class WindowTextSizeTests: XCTestCase {
     private var isolated: IsolatedDefaults!
-    private var controllers: [TaskWindowController] = []
 
     override func setUp() async throws {
         isolated = IsolatedDefaults()
     }
 
     override func tearDown() async throws {
-        controllers.forEach { $0.window?.orderOut(nil) }
-        controllers = []
         isolated.tearDown()
         isolated = nil
     }
@@ -95,48 +91,34 @@ final class WindowTextSizeTests: XCTestCase {
         XCTAssertEqual(TaskRowNotesPreviewLayout.rowHeight(previewLines: 1, scale: 2), 90)
     }
 
-    // MARK: - Window
+    // MARK: - Popover
 
-    func testTheWindowAppliesTheSizeAndFollowsChanges() async throws {
+    func testThePopoverAppliesTheSizeAndFollowsChanges() async throws {
         let state = await WindowTestSupport.makeSignedInState(userDefaults: isolated.defaults)
         state.increaseWindowTextSize()
-        let controller = makeController(state: state)
-        controller.show()
-        await WindowTestSupport.settle()
-        let content = try XCTUnwrap(controller.window?.contentViewController)
-        XCTAssertEqual(WindowTestSupport.listControllers(in: content).map(\.textScale), [1.15])
-
-        state.increaseWindowTextSize()
-        await WindowTestSupport.settle()
-        XCTAssertEqual(WindowTestSupport.listControllers(in: content).map(\.textScale), [1.3])
-    }
-
-    func testThePopoverKeepsTheNormalSize() async throws {
-        let state = await WindowTestSupport.makeSignedInState(userDefaults: isolated.defaults)
-        state.increaseWindowTextSize()
-        let popover = TaskPopoverViewController(appState: state, host: .popover, onRequestClose: {})
+        let popover = TaskPopoverViewController(appState: state, onRequestClose: {})
         popover.loadViewIfNeeded()
         await WindowTestSupport.settle()
-        XCTAssertEqual(WindowTestSupport.listControllers(in: popover).map(\.textScale), [1])
+        XCTAssertEqual(WindowTestSupport.listControllers(in: popover).map(\.textScale), [1.15])
 
         let bigger = NSMenuItem(title: "Bigger", action: #selector(TaskPopoverViewController.increaseTextSize(_:)), keyEquivalent: "+")
-        XCTAssertFalse(popover.validateMenuItem(bigger))
+        XCTAssertTrue(popover.validateMenuItem(bigger))
         popover.increaseTextSize(nil)
-        XCTAssertEqual(state.windowTextScale, 1.15)
+        await WindowTestSupport.settle()
+        XCTAssertEqual(state.windowTextScale, 1.3)
+        XCTAssertEqual(WindowTestSupport.listControllers(in: popover).map(\.textScale), [1.3])
     }
 
-    func testWindowMenuOffersTextSizeAfterKeepOnTop() async throws {
+    func testTheMenuOffersTextSize() async throws {
         let state = await WindowTestSupport.makeSignedInState(userDefaults: isolated.defaults)
-        let controller = makeController(state: state)
-        controller.show()
+        let popover = TaskPopoverViewController(appState: state, onRequestClose: {})
+        popover.loadViewIfNeeded()
         await WindowTestSupport.settle()
-        let header = try header(in: controller)
+        let header = try XCTUnwrap(WindowTestSupport.descendants(of: TaskListHeaderView.self, in: popover.view).first)
 
         let menu = header.overflowMenu()
-        let titles = menu.items.map(\.title)
-        let keepOnTop = try XCTUnwrap(titles.firstIndex(of: "Keep on Top"))
-        XCTAssertEqual(titles[keepOnTop + 1], "Text Size")
-        let submenu = try XCTUnwrap(menu.items[keepOnTop + 1].submenu)
+        XCTAssertEqual(menu.items.prefix(2).map(\.title), ["Text Size", "Show Panes"])
+        let submenu = try XCTUnwrap(menu.items.first?.submenu)
         XCTAssertEqual(
             submenu.items.map { $0.isSeparatorItem ? "-" : $0.title },
             ["Bigger", "Smaller", "Default Size", "-", "Now 100%"]
@@ -148,21 +130,6 @@ final class WindowTextSizeTests: XCTestCase {
     }
 
     // MARK: - Helpers
-
-    private func makeController(state: AppState) -> TaskWindowController {
-        let controller = TaskWindowController(
-            appState: state,
-            frameAutosaveName: nil,
-            contentSize: NSSize(width: 520, height: 480)
-        )
-        controllers.append(controller)
-        return controller
-    }
-
-    private func header(in controller: TaskWindowController) throws -> TaskListHeaderView {
-        let content = try XCTUnwrap(controller.window?.contentView)
-        return try XCTUnwrap(WindowTestSupport.descendants(of: TaskListHeaderView.self, in: content).first)
-    }
 
     private func makeHostedContentView() -> TaskListContentView {
         let content = TaskListContentView()

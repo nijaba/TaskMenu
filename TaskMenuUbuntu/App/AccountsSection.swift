@@ -19,7 +19,7 @@ final class AccountsSection {
     private var shown: Shown?
 
     private struct Shown: Equatable {
-        let accounts: [GoogleAccount], isDemo: Bool, isDisconnecting: Bool
+        let accounts: [AccountSummary], isDemo: Bool, isDisconnecting: Bool
     }
 
     init(state: AppState) { self.state = state }
@@ -70,7 +70,7 @@ final class AccountsSection {
     }
 
     /// The only account, or the demo.
-    private func onlyRow(_ title: String, _ account: GoogleAccount? = nil) -> ListBoxRow {
+    private func onlyRow(_ title: String, _ account: AccountSummary? = nil) -> ListBoxRow {
         let controls = Box(orientation: .horizontal, spacing: 8)
         if let account, account.needsSignIn { controls.append(signInButton(account)) }
         if state.isDemoMode {
@@ -83,14 +83,14 @@ final class AccountsSection {
         return SettingsWindow.listRow(SettingsWindow.row(title, controls))
     }
 
-    private func signInButton(_ account: GoogleAccount) -> Widget {
+    private func signInButton(_ account: AccountSummary) -> Widget {
         let again = Button(label: "Sign In Again").cssClass(.suggestedAction).valign(.center)
         again.onClicked { [state] in Task { await state.reauthenticateAccount(account.id) } }
         return again
     }
 
     /// One of several, with its icon, short name and place.
-    private func row(_ account: GoogleAccount) -> ListBoxRow {
+    private func row(_ account: AccountSummary) -> ListBoxRow {
         let line = Box(orientation: .horizontal, spacing: 8).margins(8)
         line.append(lookButton(account))
         let email = Label(account.email ?? account.displayName).halign(.start)
@@ -116,7 +116,7 @@ final class AccountsSection {
         return SettingsWindow.listRow(line)
     }
 
-    private func nameField(_ account: GoogleAccount) -> Widget {
+    private func nameField(_ account: AccountSummary) -> Widget {
         let field = Entry(placeholder: "Short name").halign(.start)
         field.maxLength = AccountShortName.maxLength
         gtk_editable_set_width_chars(field.opaquePointer, 14)
@@ -133,7 +133,7 @@ final class AccountsSection {
         return field
     }
 
-    private func lookButton(_ account: GoogleAccount) -> Widget {
+    private func lookButton(_ account: AccountSummary) -> Widget {
         let button = Button().cssClass(.flat).valign(.center)
         button.child = AccountBadge(iconName: account.iconName, colorHex: account.colorHex, size: 20).widget
         button.tooltipText = "Icon and color"
@@ -145,7 +145,7 @@ final class AccountsSection {
         return button
     }
 
-    private func openLook(_ account: GoogleAccount, from button: Widget) {
+    private func openLook(_ account: AccountSummary, from button: Widget) {
         let popover = Popover()
         popover.onClosed { [weak popover] in
             Task { @MainActor in popover?.unparent() }
@@ -197,7 +197,7 @@ final class AccountsSection {
         return swatch
     }
 
-    private func askForColor(of account: GoogleAccount) {
+    private func askForColor(of account: AccountSummary) {
         let chooser = ColorDialog()
         chooser.withAlpha = false
         Task {
@@ -209,7 +209,7 @@ final class AccountsSection {
         }
     }
 
-    private func openMenu(_ account: GoogleAccount, from button: Widget) {
+    private func openMenu(_ account: AccountSummary, from button: Widget) {
         let menu = MenuPopover()
         let accounts = state.accounts
         let index = accounts.firstIndex { $0.id == account.id } ?? 0
@@ -226,7 +226,7 @@ final class AccountsSection {
         menu.open(from: button)
     }
 
-    private func askToRemove(_ account: GoogleAccount) {
+    private func askToRemove(_ account: AccountSummary) {
         let warning = PendingEditPresentation.removeAccountWarning(
             unsyncedCount: state.unsyncedChangeCount(forAccountID: account.id)
         )

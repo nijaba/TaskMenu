@@ -13,14 +13,13 @@ Utilities are shared low-level helpers. Keep this folder dependency-light and av
 - `GOOGLE_CLIENT_ID` and `GOOGLE_REDIRECT_SCHEME` come from `Info.plist`, which gets values from `Config.xcconfig`.
 - `googleRedirectScheme` can derive the custom scheme from an iOS OAuth client ID ending in `.apps.googleusercontent.com`.
 - `googleAuthScopes` includes OpenID Connect email scope plus Google Tasks access so settings can show the signed-in Google account email.
-- `githubLatestReleaseURL` is the unauthenticated GitHub Releases endpoint used by the lightweight update checker. It is compiled out under `APP_STORE_BUILD`, so guard new references with `#if !APP_STORE_BUILD`.
 - Keep Keychain service/key names stable unless you are intentionally migrating stored credentials or signed-in account display metadata.
 - Add new UserDefaults keys under `Constants.UserDefaults` and cover default behavior in `AppStateTests` or the nearest behavior suite.
-- Update-check defaults use `automaticUpdateChecksEnabledKey`, `lastUpdateCheckDateKey`, and `lastAlertedUpdateVersionKey`; keep Settings and launch-alert behavior in sync with any changes.
 - Preference defaults also use `dueDateNotificationsEnabledKey` and the per-pane sort keys `taskSortOrderKey` (primary, named without a prefix because it predates panes) and `secondaryTaskSortOrderKey` (raw `TaskSortOrder` string, defaults to `myOrder`; unknown values fall back to it).
 - `menuBarCounterModeKey` stores `MenuBarCounterMode.rawValue` (`off` / `openTasks` / `dueToday`); unknown values fall back to Off.
 - `reduceTransparencyKey` stores the solid popover background preference (off by default).
 - `sideBySideListsEnabledKey` backs the two-pane popover preference (`AppState.sideBySideListsEnabled`, off by default); covered in `SideBySidePanesTests`.
+- `popoverSizeKey` and `sideBySidePopoverSizeKey` hold the size the user dragged the popover to, as `[width, height]`, for one and for two panes, with the same height in both; covered in `PopoverResizingTests`.
 - `primarySelectedListIdKey` and `secondarySelectedListIdKey` remember the list each pane showed. They are restored in `AppState.init` and validated by `reconcilePaneSelections()` once the account's lists load, so an id for a deleted list is dropped rather than shown.
 
 ## Date Formatting

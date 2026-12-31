@@ -3,7 +3,7 @@ import Carbon.HIToolbox
 import XCTest
 @testable import TaskMenu
 
-/// Settings › General › "Window shortcut": the recorder shows the current
+/// Settings › General › "Keyboard shortcut": the recorder shows the current
 /// shortcut, records, clears and cancels, and "Shortcut unavailable"
 /// appears when the system refuses a combination.
 @MainActor
@@ -41,7 +41,7 @@ final class SettingsGlobalShortcutRowTests: XCTestCase {
 
     private func recorder(in view: NSView) throws -> ShortcutRecorderButton {
         try XCTUnwrap(WindowTestSupport.descendants(of: ShortcutRecorderButton.self, in: view).first {
-            $0.accessibilityLabel() == "Window shortcut"
+            $0.accessibilityLabel() == "Keyboard shortcut"
         })
     }
 

@@ -23,6 +23,23 @@ enum Questions {
         return await dialog.choose(parent: parent)
     }
 
+    /// One of the Mac's questions, with its own buttons; nil when it was closed.
+    static func ask(_ alert: InAppAlert, over parent: Widget) async -> InAppAlert.Button? {
+        let cancelButton = alert.buttons.first { $0.role == .cancel }
+        let others = alert.buttons.filter { $0.role != .cancel }
+        let answer = await ask(
+            alert.title, detail: alert.message,
+            choices: others.enumerated().map { index, button in
+                Choice(
+                    id: String(index), title: button.title,
+                    appearance: button.role == .destructive ? .destructive : .default
+                )
+            },
+            cancelTitle: cancelButton?.title ?? "Cancel", over: parent
+        )
+        return Int(answer).map { others[$0] } ?? cancelButton
+    }
+
     static func confirm(_ title: String, detail: String, button: String, over parent: Widget) async -> Bool {
         let choice = Choice(id: "yes", title: button, appearance: .destructive)
         return await ask(title, detail: detail, choices: [choice], over: parent) == choice.id

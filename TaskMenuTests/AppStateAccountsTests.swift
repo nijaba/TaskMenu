@@ -94,9 +94,9 @@ final class AppStateAccountsTests: XCTestCase {
 
         XCTAssertEqual(state.accounts, [
             // Each account carries its default color and icon.
-            GoogleAccount(id: D.accountA, email: D.emailA, isDefault: false, needsSignIn: false,
+            AccountSummary(id: D.accountA, email: D.emailA, isDefault: false, needsSignIn: false,
                           colorHex: AccountPalette.colors[0], iconName: AccountIcon.defaultName),
-            GoogleAccount(id: D.accountB, email: D.emailB, isDefault: true, needsSignIn: false,
+            AccountSummary(id: D.accountB, email: D.emailB, isDefault: true, needsSignIn: false,
                           colorHex: AccountPalette.colors[1], iconName: AccountIcon.defaultName),
         ])
         XCTAssertTrue(state.hasMultipleAccounts)
@@ -344,6 +344,10 @@ final class AppStateAccountsTests: XCTestCase {
         state.moveAccount(D.accountB, to: 0)
         XCTAssertEqual(state.accounts.map(\.id), [D.accountB, D.accountA])
         XCTAssertEqual(provider.accountOrder, [D.accountB, D.accountA])
+
+        state.applyAccountOrder([D.accountC, D.accountA])
+        XCTAssertEqual(state.accountOrder, [D.accountA, D.accountB])
+        XCTAssertEqual(provider.accountOrder, [D.accountA, D.accountB])
 
         state.setDefaultAccount(D.accountB)
         XCTAssertEqual(provider.defaultAccountID, D.accountB)

@@ -42,11 +42,16 @@ struct SavedView: Codable, Sendable, Equatable, Identifiable {
     var defaultListID: String?
     /// Reverse order, as in a list's sort menu.
     var isSortReversed = false
+    /// Which tasks of its lists it shows.
+    var show = SavedViewFilter.all
+    /// Every list of every account, also of ones added later; `members` then
+    /// says nothing.
+    var includesEveryAccount = false
 }
 
 extension SavedView {
     private enum CodingKeys: String, CodingKey {
-        case id, name, members, searchText, showsCompleted, sort, defaultListID, isSortReversed
+        case id, name, members, searchText, showsCompleted, sort, defaultListID, isSortReversed, show, includesEveryAccount
     }
 
     /// Views saved before Reverse order load unreversed.
@@ -60,6 +65,24 @@ extension SavedView {
         sort = try container.decode(SavedViewSort.self, forKey: .sort)
         defaultListID = try container.decodeIfPresent(String.self, forKey: .defaultListID)
         isSortReversed = try container.decodeIfPresent(Bool.self, forKey: .isSortReversed) ?? false
+        show = try container.decodeIfPresent(SavedViewFilter.self, forKey: .show) ?? .all
+        includesEveryAccount = try container.decodeIfPresent(Bool.self, forKey: .includesEveryAccount) ?? false
+    }
+
+    /// The last two only where they say something, so that a view without
+    /// them is stored, compared and synced exactly as before they existed.
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(id, forKey: .id)
+        try container.encode(name, forKey: .name)
+        try container.encode(members, forKey: .members)
+        try container.encode(searchText, forKey: .searchText)
+        try container.encode(showsCompleted, forKey: .showsCompleted)
+        try container.encode(sort, forKey: .sort)
+        try container.encodeIfPresent(defaultListID, forKey: .defaultListID)
+        try container.encode(isSortReversed, forKey: .isSortReversed)
+        if show != .all { try container.encode(show, forKey: .show) }
+        if includesEveryAccount { try container.encode(true, forKey: .includesEveryAccount) }
     }
 }
 
@@ -91,6 +114,12 @@ extension SavedView {
     /// account; a chosen list that is gone counts as a missing list. Lists
     /// without an account belong to a member whose `accountID` is nil.
     func resolve(taskLists: [TaskList], knownAccountIDs: Set<String>) -> SavedViewResolution {
+        if includesEveryAccount {
+            return SavedViewResolution(
+                lists: taskLists, missingListCount: 0, missingAccountCount: 0,
+                spansAccounts: Set(taskLists.map(\.accountID)).count > 1
+            )
+        }
         var shownIDs: Set<String> = []
         var missingLists = 0
         var missingAccounts = 0
@@ -249,6 +278,14 @@ enum SavedViewPresentation {
     static func rowTag(listTitle: String, accountEmail: String?, spansAccounts: Bool) -> String {
         guard spansAccounts, let initial = accountEmail?.first else { return listTitle }
         return "\(listTitle) · \(String(initial).uppercased())"
+    }
+
+    /// In a view of every account: the list, and its account only when
+    /// another account has a list of the same name.
+    static func rowTag(for list: TaskList, among lists: [TaskList], accountName: String?) -> String {
+        let isShared = lists.contains { $0.title == list.title && $0.accountID != list.accountID }
+        guard isShared, let accountName else { return list.title }
+        return "\(list.title) · \(accountName)"
     }
 
     static func note(missingListCount: Int, missingAccountCount: Int) -> String? {

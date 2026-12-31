@@ -11,7 +11,9 @@ let sharedFiles = [
     "TaskMenu/Models/AppState+BulkActions.swift",
     "TaskMenu/Models/AppState+WindowPanes.swift",
     "TaskMenu/Models/AppState.swift",
+    "TaskMenu/Models/FixedView.swift",
     "TaskMenu/Models/GlobalShortcut.swift",
+    "TaskMenu/Models/GoogleAccountList.swift",
     "TaskMenu/Models/GoogleAccounts.swift",
     "TaskMenu/Models/MarkdownParsing.swift",
     "TaskMenu/Models/MenuBarCounter.swift",
@@ -33,11 +35,12 @@ let sharedFiles = [
     "TaskMenu/Models/WindowTextScale.swift",
     "TaskMenu/Services/AccessTokenProviding.swift",
     "TaskMenu/Services/AccountKeychainMigration.swift",
+    "TaskMenu/Services/AlertService.swift",
     "TaskMenu/Services/DemoTasksAPI.swift",
     "TaskMenu/Services/DueDateNotificationService.swift",
-    "TaskMenu/Services/GitHubUpdateChecker.swift",
     "TaskMenu/Services/GlobalShortcutServices.swift",
     "TaskMenu/Services/GoogleAccountKeychain.swift",
+    "TaskMenu/Services/GoogleAccountStore.swift",
     "TaskMenu/Services/GoogleAuthService.swift",
     "TaskMenu/Services/GoogleTasksAPI.swift",
     "TaskMenu/Services/GoogleTokenRefresher.swift",
@@ -58,7 +61,6 @@ let sharedFiles = [
     "TaskMenu/Views/MarkdownPreview.swift",
     "TaskMenu/Views/PendingEditPresentation.swift",
     "TaskMenu/Views/TaskDates.swift",
-    "TaskMenu/Views/TaskLayoutTier.swift",
     "TaskMenu/Views/TaskListManagementPresentation.swift",
     "TaskMenu/Views/TaskListPicker.swift",
     "TaskMenu/Views/TaskListSections.swift",
@@ -80,17 +82,26 @@ let sharedFiles = [
 ]
 
 /// The parts of the iPhone app that draw nothing.
-let iPhoneFiles = ["TaskMenuiOS/TaskDragging.swift", "TaskMenuiOS/TaskEditor.swift", "TaskMenuiOS/TaskRows.swift"]
+let iPhoneFiles = [
+    "TaskMenuiOS/TaskDragging.swift", "TaskMenuiOS/TaskEditor.swift", "TaskMenuiOS/TaskRows.swift",
+    "TaskMenuiOS/TaskSections.swift",
+]
 
 /// The Mac's tests that run on Ubuntu as they are. The others use Mac screens,
 /// or are synchronous tests of main actor classes, which XCTest crashes on here.
 let sharedTests = [
     "TaskMenuTests/AccountKeychainFixtures.swift",
+    "TaskMenuTests/AccountKeychainMigrationTests.swift",
+    "TaskMenuTests/AccountTestDoubles.swift",
     "TaskMenuTests/DateFormattingTests.swift",
+    "TaskMenuTests/GoogleAccountListUpgradeTests.swift",
+    "TaskMenuTests/GoogleAccountStoreTests.swift",
     "TaskMenuTests/GoogleAccountKeychainTests.swift",
     "TaskMenuTests/GoogleTasksAPITests.swift",
     "TaskMenuTests/InMemoryKeychainService.swift",
+    "TaskMenuTests/KeychainServiceItemTests.swift",
     "TaskMenuTests/KeychainServiceTests.swift",
+    "TaskMenuTests/MockURLProtocol.swift",
     "TaskMenuTests/PendingEditPresentationTests.swift",
     "TaskMenuTests/PendingEditQueueTests.swift",
     "TaskMenuTests/TaskCacheStoreTests.swift",

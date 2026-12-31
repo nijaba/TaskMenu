@@ -73,25 +73,66 @@ struct GoogleAccountKeychain: Sendable {
     // MARK: - Index
 
     /// `nil` when there is no index, or it cannot be read or decoded.
+    ///
+    /// `account_index` is the fork's own item, `accounts` the one upstream
+    /// keeps (`GoogleAccountStore`). Both are written. `account_index` is read
+    /// first: a TaskMenu from before `accounts` changes only that one.
     func readIndex() -> GoogleAccountIndex? {
-        guard let data = (try? keychain.read(key: Self.indexKey)) ?? nil else { return nil }
-        return try? JSONDecoder().decode(GoogleAccountIndex.self, from: data)
+        if let data = (try? keychain.read(key: Self.indexKey)) ?? nil {
+            return try? JSONDecoder().decode(GoogleAccountIndex.self, from: data)
+        }
+        guard let list = try? GoogleAccountStore(keychain: keychain).accountList(), !list.accounts.isEmpty else {
+            return nil
+        }
+        return GoogleAccountIndex(accountIDs: list.accounts.map(\.id), defaultAccountID: list.defaultAccountID)
     }
 
-    /// Saves the index and reads it back; an empty index deletes the item.
+    /// Saves the index and reads it back; an empty index deletes the items.
     func writeIndex(_ index: GoogleAccountIndex) throws {
         guard !index.accountIDs.isEmpty else {
+            try keychain.delete(key: GoogleAccountStore.accountsKey)
             try keychain.delete(key: Self.indexKey)
             return
         }
-        // Sorted keys: the same index always gives the same bytes.
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = .sortedKeys
-        let data = try encoder.encode(index)
-        try keychain.save(key: Self.indexKey, data: data)
+        try keychain.save(key: Self.indexKey, data: Self.encode(index))
         guard readIndex() == index else {
             throw KeychainError.unexpectedData
         }
+        // The index is what TaskMenu goes by, so a problem with `accounts`
+        // must not stop a sign-in or a removal; the next launch tries again.
+        try? writeAccountList(for: index)
+    }
+
+    /// Writes `accounts` when it doesn't say what the index says: at the first
+    /// launch of a version that has it, after an older version changed the
+    /// index, or when an account's email changed. No token is touched.
+    func updateAccountList() throws {
+        guard let index = readIndex(), !index.accountIDs.isEmpty else { return }
+        try writeAccountList(for: index)
+    }
+
+    /// No account is in the first slot: every one has its own items, the ones
+    /// `GoogleCredentialSlot.added` names.
+    private func writeAccountList(for index: GoogleAccountIndex) throws {
+        let store = GoogleAccountStore(keychain: keychain)
+        let list = GoogleAccountList(
+            accounts: index.accountIDs.map { GoogleAccount(id: $0, email: email(of: $0)) },
+            defaultAccountID: index.resolvedDefaultAccountID,
+            firstSlotAccountID: nil
+        )
+        // Throws when `accounts` can't be read: it may hold more than we know.
+        guard try store.accountList() != list else { return }
+        try keychain.save(key: GoogleAccountStore.accountsKey, data: Self.encode(list))
+        guard try store.accountList() == list else {
+            throw KeychainError.unexpectedData
+        }
+    }
+
+    /// Sorted keys: the same value always gives the same bytes.
+    private static func encode(_ value: some Encodable) throws -> Data {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        return try encoder.encode(value)
     }
 
     // MARK: - Locations
@@ -107,6 +148,16 @@ struct GoogleAccountKeychain: Sendable {
             return .account(accountID)
         }
         return .pending
+    }
+
+    /// Where one account's tokens are. Upstream's storage may have left it the
+    /// original items, until the app's next launch moves them.
+    func location(of accountID: String) -> GoogleCredentialLocation {
+        if hasRefreshToken(at: .pending),
+           (try? GoogleAccountStore(keychain: keychain).accountList())?.firstSlotAccountID == accountID {
+            return .pending
+        }
+        return .account(accountID)
     }
 
     func hasRefreshToken(at location: GoogleCredentialLocation) -> Bool {
@@ -157,13 +208,16 @@ struct GoogleAccountKeychain: Sendable {
     /// The email saved with one account's profile, if any.
     func email(of accountID: String) -> String? {
         let key = Self.key(SharedConstants.Keychain.accountProfileKey, for: .account(accountID))
-        guard let data = (try? keychain.read(key: key)) ?? nil,
-              let profile = try? JSONDecoder().decode(StoredProfile.self, from: data)
-        else {
-            return nil
-        }
-        let email = profile.email?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let savedEmail = ((try? keychain.read(key: key)) ?? nil)
+            .flatMap { try? JSONDecoder().decode(StoredProfile.self, from: $0) }?.email
+        // An account upstream's storage added has its email in `accounts` only.
+        let email = (savedEmail ?? listedEmail(of: accountID))?.trimmingCharacters(in: .whitespacesAndNewlines)
         return email?.isEmpty == false ? email : nil
+    }
+
+    private func listedEmail(of accountID: String) -> String? {
+        (try? GoogleAccountStore(keychain: keychain).accountList())?
+            .accounts.first { $0.id == accountID }?.email
     }
 
     /// The part of the app's `GoogleAccountProfile` the widget reads.

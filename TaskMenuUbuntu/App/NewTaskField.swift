@@ -212,7 +212,7 @@ final class NewTaskField {
 extension MenuPopover {
     /// The lists, under their accounts when there are several.
     func lists(
-        _ lists: [TaskList], accounts: [GoogleAccount], checkedID: String? = nil,
+        _ lists: [TaskList], accounts: [AccountSummary], checkedID: String? = nil,
         action: @escaping @MainActor (TaskList) -> Void
     ) {
         for entry in TaskListPicker.entries(taskLists: lists, accounts: accounts) {

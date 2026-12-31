@@ -11,6 +11,9 @@
 </p>
 
 <p align="center">
+  <a href="https://apps.apple.com/app/taskmenu/id6763780237">
+    <img alt="Get TaskMenu on the Mac App Store" src="https://img.shields.io/badge/Mac-App%20Store-0D96F6?style=for-the-badge&amp;logo=appstore&amp;logoColor=white" />
+  </a>
   <a href="https://github.com/crazytan/TaskMenu/releases/latest">
     <img alt="Download TaskMenu directly for Mac" src="https://img.shields.io/badge/Mac-Direct%20Download-24292F?style=for-the-badge&amp;logo=apple&amp;logoColor=white" />
   </a>
@@ -44,8 +47,8 @@ TaskMenu keeps your Google Tasks a click away while you work. Open a compact pop
 - Optional launch at login
 - Native Settings window with update checks, support links, and account controls
 - Two lists side by side, each with its own picker, filter, quick add, sort order, and editor
-- Optional resizable window that floats on every Space, shrinks to a tiny glanceable list, and toggles with a global shortcut (⌥⇧⌘T by default)
-- In the window: the task editor beside the list when wide, two lists side by side when wider, and multi-select with bulk Mark Done, Move and Delete
+- A panel you can drag bigger, pin open, split into panes, and open and pin from any app with a global shortcut (⌥⇧⌘T by default)
+- The task editor beside the list when wide, two lists side by side, and multi-select with bulk Mark Done, Move and Delete
 - Create task lists and move tasks with their subtasks between lists
 - Drag-and-drop task reordering and nesting, or Move commands from the right-click menu and keyboard (⌥⌘↑/↓, ⌘]/⌘[), plus sorting by scheduled date or last modified, in either direction
 - Optional menu bar count of open tasks or tasks scheduled today, including overdue tasks
@@ -54,7 +57,7 @@ TaskMenu keeps your Google Tasks a click away while you work. Open a compact pop
 - Demo mode with sample lists, available before signing in
 - Opens with your saved lists and tasks when offline, and refreshes from Google when the connection returns
 - Keeps working offline: edits wait in a queue, each marked as waiting to sync, and reach Google in order when the connection returns, with conflicting changes from other devices held for you to review
-- Configurable desktop widget for viewing and completing tasks, with live refresh and offline cached content (unreleased; available in source builds)
+- Configurable desktop widget for viewing and completing tasks, with live refresh and offline cached content
 
 ## Installation
 
@@ -69,13 +72,15 @@ brew install --cask crazytan/tap/taskmenu
 
 Or download the signed and notarized DMG from the [latest GitHub release](https://github.com/crazytan/TaskMenu/releases/latest).
 
+TaskMenu is also on the [Mac App Store](https://apps.apple.com/app/taskmenu/id6763780237). New versions reach GitHub and Homebrew first, so the App Store version can be older and miss some of the features above.
+
 After opening TaskMenu, sign in with Google or choose **Explore the Demo** to try it without an account.
 
 ## Privacy
 
 TaskMenu connects directly to Google for OAuth 2.0 sign-in with PKCE and task sync. Sign-in tokens are stored in the macOS Keychain. There is no TaskMenu account or TaskMenu-operated server storing your tasks, and no third-party analytics SDK.
 
-Reminders for scheduled tasks are local macOS notifications. Apple's MetricKit diagnostics are saved locally and are not uploaded. Direct-download builds also contact GitHub for release update checks; App Store builds leave out that update path. The optional settings sync keeps your saved views, account names and settings in a list named "TaskMenu settings" in your own Google Tasks. That list is only made when you say so; a new device uses one that is already there. TaskMenu keeps a copy of your task lists and tasks in its Caches folder so it can open offline; signing out deletes it. Edits made offline are kept in TaskMenu's Application Support folder until they reach Google; signing out deletes them, while an expired session keeps them for the same account's next sign-in. Source builds with the desktop widget keep a minimized task snapshot locally in the shared App Group so the widget can display cached content. A task completed in the widget with no connection also waits there, with its title, until Google has it; signing out deletes it.
+Reminders for scheduled tasks are local macOS notifications. Apple's MetricKit diagnostics are saved locally and are not uploaded. Direct-download builds also contact GitHub for release update checks; App Store builds leave out that update path. The optional settings sync keeps your saved views, account names and order, and settings in a list named "TaskMenu settings" in your own Google Tasks. That list is only made when you say so; a new device uses one that is already there. TaskMenu keeps a copy of your task lists and tasks in its Caches folder so it can open offline; signing out deletes it. Edits made offline are kept in TaskMenu's Application Support folder until they reach Google; signing out deletes them, while an expired session keeps them for the same account's next sign-in. For the desktop widget, TaskMenu also keeps a smaller copy of your tasks in a folder it shares with the widget on your Mac. A task completed in the widget with no connection also waits there, with its title, until Google has it; signing out deletes it.
 
 Read the [privacy policy](https://taskmenu.crazytan.dev/privacy).
 
@@ -116,7 +121,7 @@ Requires **Xcode 26.4 or later**, **XcodeGen**, and a Google Cloud project with 
 - Swift 6
 - AppKit
 - XcodeGen-generated Xcode project
-- Apple frameworks only, with zero third-party dependencies
+- Apple frameworks only, except [Sparkle](https://sparkle-project.org) for updates in the direct download (`project-direct.yml`)
 - Strict concurrency enabled
 - Builds are stamped with the current git commit by `scripts/stamp_build_metadata.sh` (a scheme build pre-action), and Settings shows it next to the version
 
@@ -184,6 +189,7 @@ See the [`tasks.list` reference](https://developers.google.com/workspace/tasks/r
 
 - Website: [taskmenu.crazytan.dev](https://taskmenu.crazytan.dev/)
 - Direct Mac download: [latest GitHub release](https://github.com/crazytan/TaskMenu/releases/latest)
+- Mac App Store: [TaskMenu](https://apps.apple.com/app/taskmenu/id6763780237)
 - Help: [TaskMenu Support](https://taskmenu.crazytan.dev/support)
 - Bugs and feature requests: [GitHub Issues](https://github.com/crazytan/TaskMenu/issues)
 

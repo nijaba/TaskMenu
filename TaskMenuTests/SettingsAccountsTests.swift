@@ -69,6 +69,7 @@ final class SettingsAccountsTests: XCTestCase {
         defer { controller.window?.close() }
         let content = try XCTUnwrap(controller.window?.contentViewController)
         content.loadViewIfNeeded()
+        controller.select(.account)
 
         await state.addAccount()
         for _ in 0..<20 { await Task.yield() }

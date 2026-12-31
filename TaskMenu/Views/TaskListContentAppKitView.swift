@@ -13,25 +13,12 @@ enum TaskListRowLayout {
     static let completedSubtasksGroupRowHeight: CGFloat = 26
     static let subtaskComposerRowHeight: CGFloat = 32
     static let taskRowHeight: CGFloat = 34
-    /// Tiny tier of the resizable window.
-    static let tinyTaskRowHeight: CGFloat = 24
-    static let dueDotSize: CGFloat = 7
 }
 
 @MainActor
 final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate {
-    /// Tiny tier: shorter rows with a due-date dot instead of the date text.
-    /// Rebuilds the rows, which the next render's animated diff would reuse.
-    var isTiny = false {
-        didSet {
-            guard isTiny != oldValue, hasRenderedOnce else { return }
-            outlineView.reloadData()
-            restoreExpansionState()
-        }
-    }
-
-    /// The resizable window's text size: fonts, row heights and the
-    /// completion circles grow with it. 1 in the popover. Rebuilds the rows.
+    /// The text size: fonts, row heights and the
+    /// completion circles grow with it. Rebuilds the rows.
     var textScale: CGFloat = 1 {
         didSet {
             guard textScale != oldValue, hasRenderedOnce else { return }
@@ -41,6 +28,15 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
     }
 
     var onOpenTask: ((TaskItem) -> Void)?
+
+    /// For tests: whether clicking a row opens its editor.
+    var canOpenTasks: Bool { onOpenTask != nil }
+    /// For tests: each visible row's completion circle, enabled or not.
+    var completionTogglesEnabled: [Bool] {
+        (0..<outlineView.numberOfRows).compactMap { row in
+            (outlineView.view(atColumn: 0, row: row, makeIfNecessary: true) as? TaskOutlineTaskCellView)?.isToggleEnabled
+        }
+    }
 
     var onToggleTask: ((TaskItem) -> Void)?
     var onDeleteTask: ((TaskItem) -> Void)?
@@ -71,7 +67,7 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
     /// Return on the selected task; `onOpenTask` when nil.
     var onActivateTask: ((TaskItem) -> Void)?
 
-    /// ⌘-click, ⇧-click and ⌘A; on in the resizable window only.
+    /// ⌘-click, ⇧-click and ⌘A.
     var allowsMultipleSelection: Bool {
         get { outlineView.allowsMultipleSelection }
         set { outlineView.allowsMultipleSelection = newValue }
@@ -99,10 +95,10 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
     private var isRestoringSelection = false
     private var lastReportedSelectionIDs: [String] = []
 
-    /// Opens a link clicked in a task title. Tests replace it to record URLs.
-    var onOpenLink: (URL) -> Void = { url in
-        NSWorkspace.shared.open(url)
-    }
+    /// Opens a link clicked in a task title (or chosen from a row's VoiceOver
+    /// actions), asking first for an app link, and finds the app links in
+    /// titles. Tests inject one that records instead of opening.
+    var linkOpener: TaskLinkOpener = .system()
 
     private static let taskDragType = NSPasteboard.PasteboardType("dev.crazytan.TaskMenu.task-drag")
 
@@ -139,9 +135,12 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
     /// The pane's tasks at render time, so the row menu can tell which Move
     /// commands apply without reaching back into `AppState`.
     private var moveCommandTasks: [TaskItem] = []
-    /// Set by a Move command: the row that should stay selected, and be
-    /// scrolled into view, once the list re-renders in its new order.
+    /// Set by a Move command: the row that should stay selected once the list
+    /// re-renders in its new order.
     private var taskIDToKeepSelected: String?
+    /// Where `taskIDToKeepSelected` was before the move, until the render that
+    /// shows it elsewhere has scrolled it into view.
+    private var placementBeforeMove: TaskMoveDestination?
     /// True inside `render`, whose row changes move the selection by themselves.
     private var isRenderingRows = false
     private var pendingFlashTaskIDs: Set<String> = []
@@ -165,8 +164,7 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
     private var heldRender: (() -> Void)?
     /// What the last render showed; only the same view is held back.
     private var lastHoldKey = ""
-    /// Most preview lines under a task title at this size: 1 in the popover,
-    /// and per window tier in the resizable window (0 in tiny).
+    /// Most preview lines under a task title at this size.
     var notesPreviewLineLimit = 1
     /// `notesPreviewLineLimit` while the setting is on, 0 when it is off.
     private var notesPreviewMaxLines = 1
@@ -433,17 +431,25 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
         return shown
     }
 
-    /// After a Move command, re-selects the moved row at its new place.
+    /// After a Move command, re-selects the moved row at its new place, and
+    /// scrolls to it in the one render that shows the move. Later renders
+    /// (a refresh, a completed task) leave the scroll position alone.
     private func reselectMovedTask() {
-        guard let taskID = taskIDToKeepSelected,
-              let node = nodeByTaskID[taskID]
-        else { return }
+        guard let taskID = taskIDToKeepSelected else { return }
+        var showsMove = false
+        if let placementBeforeMove, taskCurrentPlacement(of: taskID, in: moveCommandTasks) != placementBeforeMove {
+            self.placementBeforeMove = nil
+            showsMove = true
+        }
+        guard let node = nodeByTaskID[taskID] else { return }
         let row = outlineView.row(forItem: node)
         guard row >= 0 else { return }
         if outlineView.selectedRow != row {
             outlineView.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
         }
-        outlineView.scrollRowToVisible(row)
+        if showsMove {
+            outlineView.scrollRowToVisible(row)
+        }
     }
 
     /// Row animations look wrong when the whole list swaps with the empty
@@ -650,13 +656,10 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
             self?.handleSelectionCommand(command) ?? false
         }
         outlineView.onOpenLink = { [weak self] url in
-            self?.onOpenLink(url)
-        }
-        outlineView.onOpenLink = { [weak self] url in
-            self?.onOpenLink(url)
+            self?.linkOpener.open(url)
         }
         outlineView.onMoveCommand = { [weak self] command in
-            self?.performMoveCommand(command) ?? false
+            self?.performMoveCommand(command)
         }
         outlineView.registerForDraggedTypes([Self.taskDragType])
         outlineView.setDraggingSourceOperationMask(.move, forLocal: true)
@@ -813,12 +816,13 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
 
     private func requestMove(_ task: TaskItem, _ command: TaskMoveCommand) {
         taskIDToKeepSelected = task.id
+        placementBeforeMove = taskCurrentPlacement(of: task.id, in: moveCommandTasks)
         onMoveTaskCommand?(task, command)
     }
 
-    /// Applies a Move command's shortcut to the selected row. Returns false
-    /// (so the key goes on as usual) when no open task row is selected or
-    /// the command cannot apply to it.
+    /// Applies a Move command's shortcut to the selected row. Returns false,
+    /// having done nothing, when no open task row is selected or the command
+    /// cannot apply to it.
     @discardableResult
     func performMoveCommand(_ command: TaskMoveCommand) -> Bool {
         guard isMoveCommandAllowed,
@@ -876,7 +880,11 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
         // The completed section is auto-expanded while searching.
         let isExpanded = showCompleted || isSearching
         let completedGroup = builder.node(
-            kind: .completedGroup(count: completedTasks.count, isExpanded: isExpanded),
+            kind: .completedGroup(
+                count: completedTasks.count,
+                isExpanded: isExpanded,
+                followsOpenTasks: !activeNodes.isEmpty
+            ),
             parentKey: nil
         )
         completedGroupNode = completedGroup
@@ -1131,7 +1139,6 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
         case .subtaskComposer:
             return scaled(TaskListRowLayout.subtaskComposerRowHeight)
         case .task(let entry):
-            if isTiny { return scaled(TaskListRowLayout.tinyTaskRowHeight) }
             return TaskRowNotesPreviewLayout.rowHeight(
                 previewLines: notesPreviewLines(for: entry),
                 scale: textScale
@@ -1155,12 +1162,12 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
         if !isRenderingRows, let taskID = taskIDToKeepSelected,
            (outlineView.item(atRow: outlineView.selectedRow) as? TaskOutlineNode)?.task?.id != taskID {
             taskIDToKeepSelected = nil
+            placementBeforeMove = nil
         }
         reportSelectionIfChanged()
     }
 
-    /// Space, Delete and Escape on a multi-selectable list (the window);
-    /// true when handled. The popover keeps its single-selection keys.
+    /// Space, Delete and Escape on a multi-selectable list; true when handled.
     private func handleSelectionCommand(_ command: TaskListKeyboardCommands.Command) -> Bool {
         guard outlineView.allowsMultipleSelection else { return false }
         let tasks = selectedTasks
@@ -1178,7 +1185,8 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
             onDeleteSelection(tasks)
             return true
         case .clearSelection:
-            guard !tasks.isEmpty else { return false }
+            // With one or none, Escape closes the popover.
+            guard tasks.count > 1 else { return false }
             outlineView.deselectAll(nil)
             return true
         }
@@ -1429,8 +1437,14 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
         guard let node = item as? TaskOutlineNode else { return nil }
 
         switch node.kind {
-        case .completedGroup(let count, let isExpanded):
-            let row = CompletedGroupCellView(count: count, isExpanded: isExpanded, textScale: textScale)
+        case .completedGroup(let count, let isExpanded, let followsOpenTasks):
+            let row = CompletedGroupCellView(
+                count: count,
+                isExpanded: isExpanded,
+                showsSeparator: followsOpenTasks,
+                centerYOffset: followsOpenTasks ? 3 : 0,
+                textScale: textScale
+            )
             row.onToggle = { [weak self] in
                 self?.onToggleCompletedSection?()
             }
@@ -1467,10 +1481,10 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
                 isFlashing: entry.section == .active && flashingTaskIDs.contains(entry.task.id),
                 hasChildren: !node.children.isEmpty,
                 isCollapsed: collapsedTaskIDs.contains(entry.task.id),
-                isTiny: isTiny,
-                notesPreviewLines: isTiny ? 0 : notesPreviewLines(for: entry),
+                notesPreviewLines: notesPreviewLines(for: entry),
                 textScale: textScale,
-                formatsMarkdown: formatsMarkdownPreviews
+                formatsMarkdown: formatsMarkdownPreviews,
+                appLinkResolver: linkOpener.appResolver
             )
             row.onToggle = { [weak self] in
                 self?.clickCompletion(of: entry.task)
@@ -1480,7 +1494,7 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
                 self.onToggleCollapsed?(entry.task.id)
             }
             row.onOpenLink = { [weak self] url in
-                self?.onOpenLink(url)
+                self?.linkOpener.open(url)
             }
             return row
         }
@@ -1515,7 +1529,9 @@ private final class NodeBuilder {
 @MainActor
 private final class TaskOutlineNode: NSObject {
     enum Kind {
-        case completedGroup(count: Int, isExpanded: Bool)
+        /// `followsOpenTasks` is false when the group is the list's first row,
+        /// which then draws no separator: the line above the list is right there.
+        case completedGroup(count: Int, isExpanded: Bool, followsOpenTasks: Bool)
         case completedSubtasksGroup(parentID: String, count: Int, isExpanded: Bool, indentLevel: Int)
         case subtaskComposer(parentID: String, indentLevel: Int)
         case task(TaskListTaskEntry)
@@ -1557,8 +1573,8 @@ private final class TaskOutlineNode: NSObject {
     /// reload when it changes between renders.
     var signature: String {
         switch kind {
-        case .completedGroup(let count, let isExpanded):
-            return "group|\(count)|\(isExpanded)"
+        case .completedGroup(let count, let isExpanded, let followsOpenTasks):
+            return "group|\(count)|\(isExpanded)|\(followsOpenTasks)"
         case .completedSubtasksGroup(let parentID, let count, let isExpanded, let indentLevel):
             return "subgroup|\(parentID)|\(count)|\(isExpanded)|\(indentLevel)"
         case .subtaskComposer(let parentID, let indentLevel):
@@ -1802,31 +1818,55 @@ private final class TaskOutlineTaskCellView: NSTableCellView {
 
     private let entry: TaskListTaskEntry
     private weak var checkButton: NSButton?
+    var isToggleEnabled: Bool { checkButton?.isEnabled ?? false }
     private let isFlashing: Bool
     private let hasChildren: Bool
     private let isCollapsed: Bool
-    private let isTiny: Bool
     private let notesPreviewLines: Int
     private let textScale: CGFloat
     private let formatsMarkdown: Bool
+    private let appLinkResolver: TaskAppLinkResolver
+    /// What keeps a color of its own, with that color: on the blue of a
+    /// selected row it takes the selected text's instead.
+    private var coloredParts: [(color: NSColor, apply: (NSColor) -> Void)] = []
+    /// Text with links, whose color AppKit leaves alone on a selected row.
+    private var linkedLabels: [(label: NSTextField, text: NSAttributedString)] = []
+
+    override var backgroundStyle: NSView.BackgroundStyle {
+        didSet {
+            guard backgroundStyle != oldValue else { return }
+            let isOnSelection = backgroundStyle == .emphasized
+            for part in coloredParts {
+                part.apply(isOnSelection ? .alternateSelectedControlTextColor : part.color)
+            }
+            for (label, text) in linkedLabels {
+                label.attributedStringValue = isOnSelection ? TaskLinkText.onSelection(text) : text
+            }
+        }
+    }
+
+    private func setColor(_ color: NSColor, _ apply: @escaping (NSColor) -> Void) {
+        apply(color)
+        coloredParts.append((color, apply))
+    }
 
     init(
         entry: TaskListTaskEntry,
         isFlashing: Bool,
         hasChildren: Bool,
         isCollapsed: Bool,
-        isTiny: Bool = false,
         notesPreviewLines: Int = 0,
         textScale: CGFloat = 1,
-        formatsMarkdown: Bool = false
+        formatsMarkdown: Bool = false,
+        appLinkResolver: TaskAppLinkResolver = .system
     ) {
+        self.appLinkResolver = appLinkResolver
         self.textScale = textScale
         self.formatsMarkdown = formatsMarkdown
         self.entry = entry
         self.isFlashing = isFlashing
         self.hasChildren = hasChildren
         self.isCollapsed = isCollapsed
-        self.isTiny = isTiny
         self.notesPreviewLines = notesPreviewLines
         super.init(frame: .zero)
         setup()
@@ -1849,10 +1889,10 @@ private final class TaskOutlineTaskCellView: NSTableCellView {
         stack.spacing = 9
         addSubview(stack)
         let insets = NSEdgeInsets(
-            top: (isTiny ? 2 : 5) * textScale,
+            top: 5 * textScale,
             left: TaskListRowLayout.leadingInset + CGFloat(entry.indentLevel) * TaskMenuMetrics.taskIndentWidth,
-            bottom: (isTiny ? 2 : 5) * textScale,
-            right: isTiny ? 8 : TaskListRowLayout.taskTrailingInset
+            bottom: 5 * textScale,
+            right: TaskListRowLayout.taskTrailingInset
         )
         let preview = notesPreviewLines > 0 ? notesPreviewText() : nil
         if preview == nil {
@@ -1877,7 +1917,7 @@ private final class TaskOutlineTaskCellView: NSTableCellView {
 
         let checkButton = TaskMenuActionButton(
             symbolName: entry.task.isCompleted ? "checkmark.circle.fill" : "circle",
-            pointSize: (isTiny ? 14 : (entry.indentLevel > 0 ? 16 : 18)) * textScale,
+            pointSize: (entry.indentLevel > 0 ? 16 : 18) * textScale,
             weight: .regular,
             accessibilityDescription: entry.task.isCompleted
                 ? "Mark \(entry.task.title) incomplete"
@@ -1885,7 +1925,9 @@ private final class TaskOutlineTaskCellView: NSTableCellView {
         ) { [weak self] in
             self?.onToggle?()
         }
-        checkButton.contentTintColor = entry.task.isCompleted ? .controlAccentColor : .secondaryLabelColor
+        setColor(entry.task.isCompleted ? .controlAccentColor : .secondaryLabelColor) { [weak checkButton] in
+            checkButton?.contentTintColor = $0
+        }
         self.checkButton = checkButton
         checkButton.refusesFirstResponder = true
         checkButton.usesPointingHandCursor = true
@@ -1907,7 +1949,7 @@ private final class TaskOutlineTaskCellView: NSTableCellView {
         }
         stack.addArrangedSubview(checkButton)
 
-        let titleFont = NSFont.systemFont(ofSize: (isTiny ? 12 : (entry.indentLevel > 0 ? 12.5 : 13)) * textScale)
+        let titleFont = NSFont.systemFont(ofSize: (entry.indentLevel > 0 ? 12.5 : 13) * textScale)
         let titleColor: NSColor = entry.task.isCompleted ? .tertiaryLabelColor : .labelColor
         let title = TaskTitleLinkLabel(wrappingLabelWithString: entry.task.title)
         title.font = titleFont
@@ -1919,7 +1961,8 @@ private final class TaskOutlineTaskCellView: NSTableCellView {
             entry.task.title,
             font: titleFont,
             color: titleColor,
-            isCompleted: entry.task.isCompleted
+            isCompleted: entry.task.isCompleted,
+            appResolver: appLinkResolver
         )
         title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         // Truncated titles stay recoverable on hover.
@@ -1927,8 +1970,9 @@ private final class TaskOutlineTaskCellView: NSTableCellView {
         stack.addArrangedSubview(title)
         // Links in the title open on click (see `TaskListOutlineView`); for
         // VoiceOver each one is also a custom action on the row.
-        let links = taskTextLinks(in: entry.task.title)
+        let links = taskTextLinks(in: entry.task.title, appResolver: appLinkResolver)
         if !links.isEmpty {
+            linkedLabels.append((title, title.attributedStringValue))
             setAccessibilityCustomActions(links.map { link in
                 NSAccessibilityCustomAction(name: "Open \(link.url.absoluteString)") { [weak self] in
                     self?.onOpenLink?(link.url)
@@ -1952,7 +1996,7 @@ private final class TaskOutlineTaskCellView: NSTableCellView {
         }
 
         if let dates = TaskRowDateLabel(task: entry.task) {
-            stack.addArrangedSubview(isTiny ? tinyDateView(dates) : dateView(dates))
+            stack.addArrangedSubview(dateView(dates))
         }
 
         if entry.isPending {
@@ -1960,7 +2004,7 @@ private final class TaskOutlineTaskCellView: NSTableCellView {
             let marker = NSImageView(
                 image: TaskMenuAppKit.symbol(PendingEditPresentation.pendingMarkerSymbol, pointSize: 11) ?? NSImage()
             )
-            marker.contentTintColor = .tertiaryLabelColor
+            setColor(.secondaryLabelColor) { [weak marker] in marker?.contentTintColor = $0 }
             marker.setAccessibilityLabel(PendingEditPresentation.pendingMarkerLabel)
             marker.toolTip = PendingEditPresentation.pendingMarkerLabel
             marker.setContentCompressionResistancePriority(.required, for: .horizontal)
@@ -1972,56 +2016,12 @@ private final class TaskOutlineTaskCellView: NSTableCellView {
         }
     }
 
-    /// The tiny tier's stand-in for the date text: a dot in the due date's
-    /// color, a flag in the deadline's, or both. The tooltip has the dates.
-    private func tinyDateView(_ dates: TaskRowDateLabel) -> NSView {
-        let description = dates.fullDescription ?? dates.text
-        let spoken = dates.fullDescription?.replacingOccurrences(of: "\n", with: ", ") ?? "Scheduled \(dates.text)"
-        var views: [NSView] = []
-        if let flagTone = dates.flagTone {
-            let flag = makeDeadlineFlag(tone: flagTone, pointSize: 8)
-            flag.toolTip = description
-            views.append(flag)
-        }
-        if !dates.showsDeadline {
-            let dot = makeDueDot(color: color(for: dates.tone))
-            dot.toolTip = description
-            views.append(dot)
-        }
-        // One of them speaks for both dates.
-        let speaker = views.last
-        speaker?.setAccessibilityElement(true)
-        speaker?.setAccessibilityRole(.image)
-        speaker?.setAccessibilityLabel(spoken)
-        if views.count == 1 { return views[0] }
-        let stack = NSStackView(views: views)
-        stack.orientation = .horizontal
-        stack.alignment = .centerY
-        stack.spacing = 3
-        stack.setHuggingPriority(.required, for: .horizontal)
-        return stack
-    }
-
-    private func makeDueDot(color: NSColor) -> NSView {
-        let dot = NSView()
-        dot.identifier = NSUserInterfaceItemIdentifier("dueDateDot")
-        dot.translatesAutoresizingMaskIntoConstraints = false
-        dot.wantsLayer = true
-        dot.layer?.cornerRadius = TaskListRowLayout.dueDotSize / 2
-        dot.layer?.backgroundColor = color.cgColor
-        NSLayoutConstraint.activate([
-            dot.widthAnchor.constraint(equalToConstant: TaskListRowLayout.dueDotSize),
-            dot.heightAnchor.constraint(equalToConstant: TaskListRowLayout.dueDotSize)
-        ])
-        return dot
-    }
-
     private func makeDeadlineFlag(tone: TaskRowDateLabel.Tone, pointSize: CGFloat) -> NSImageView {
         let flag = NSImageView()
         flag.identifier = NSUserInterfaceItemIdentifier("deadlineFlag")
         flag.image = NSImage(systemSymbolName: "flag.fill", accessibilityDescription: nil)?
             .withSymbolConfiguration(.init(pointSize: pointSize, weight: .regular))
-        flag.contentTintColor = color(for: tone)
+        setColor(color(for: tone)) { [weak flag] in flag?.contentTintColor = $0 }
         flag.setAccessibilityElement(false)
         flag.setContentCompressionResistancePriority(.required, for: .horizontal)
         return flag
@@ -2061,6 +2061,7 @@ private final class TaskOutlineTaskCellView: NSTableCellView {
         paragraph.lineBreakMode = notesPreviewLines > 1 ? .byWordWrapping : .byTruncatingTail
         styled.addAttribute(.paragraphStyle, value: paragraph, range: NSRange(location: 0, length: styled.length))
         label.attributedStringValue = styled
+        linkedLabels.append((label, styled))
         label.cell?.truncatesLastVisibleLine = true
         label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         label.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
@@ -2116,6 +2117,10 @@ private final class TaskOutlineTaskCellView: NSTableCellView {
             font: .systemFont(ofSize: 11 * textScale),
             color: color(for: dates.tone)
         )
+        label.identifier = NSUserInterfaceItemIdentifier("rowDate")
+        setColor(color(for: dates.tone)) { [weak label] in label?.textColor = $0 }
+        // A long title is cut off before the date is.
+        label.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
         guard let flagTone = dates.flagTone else { return label }
 
         // The label speaks for both dates.
@@ -2130,7 +2135,6 @@ private final class TaskOutlineTaskCellView: NSTableCellView {
         stack.orientation = .horizontal
         stack.alignment = .centerY
         stack.spacing = 3
-        // A long title is cut off before the date is.
         stack.setHuggingPriority(.required, for: .horizontal)
         return stack
     }
@@ -2267,8 +2271,8 @@ final class TaskListOutlineView: NSOutlineView {
     var onActivateSelectedRow: (() -> Void)?
     /// Selection keys; returns true when the list handled the key.
     var onSelectionCommand: ((TaskListKeyboardCommands.Command) -> Bool)?
-    /// A Move shortcut was pressed; returns whether it was used.
-    var onMoveCommand: ((TaskMoveCommand) -> Bool)?
+    /// A Move shortcut was pressed. The key is used up whatever this does.
+    var onMoveCommand: ((TaskMoveCommand) -> Void)?
 
     var onOpenLink: ((URL) -> Void)?
     /// Test seam: where the link-press tracking loop reads its next mouse
@@ -2397,13 +2401,18 @@ final class TaskListOutlineView: NSOutlineView {
         return super.performKeyEquivalent(with: event)
     }
 
+    /// Whether `event` is a Move shortcut. It is then used up even when the
+    /// command does nothing (last row, another sort, no selection): passed on,
+    /// `NSOutlineView` reads ⌥⌘↓ as a plain arrow key and selects another
+    /// row, which the next press would move.
     private func handleMoveShortcut(_ event: NSEvent) -> Bool {
         guard let command = TaskMoveCommand(
             keyCode: event.keyCode,
             characters: event.charactersIgnoringModifiers ?? "",
             modifierFlags: event.modifierFlags
         ) else { return false }
-        return onMoveCommand?(command) ?? false
+        onMoveCommand?(command)
+        return true
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {
@@ -2416,6 +2425,17 @@ final class TaskListOutlineView: NSOutlineView {
     override func frameOfCell(atColumn column: Int, row: Int) -> NSRect {
         let frame = super.frameOfCell(atColumn: column, row: row)
         return NSRect(x: 0, y: frame.origin.y, width: bounds.width, height: frame.height)
+    }
+
+    /// The cells may have been placed before the outline got its new width, and
+    /// would keep the old one: in a narrower list, their dates would be cut off.
+    override func setFrameSize(_ newSize: NSSize) {
+        let oldWidth = frame.width
+        super.setFrameSize(newSize)
+        guard frame.width != oldWidth else { return }
+        enumerateAvailableRowViews { rowView, _ in
+            (rowView.view(atColumn: 0) as? NSView)?.frame.size.width = self.bounds.width
+        }
     }
 
     /// Rows draw their own disclosure chevron, so the built-in outline cell is

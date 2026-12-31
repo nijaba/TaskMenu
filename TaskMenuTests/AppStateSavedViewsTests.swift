@@ -468,6 +468,15 @@ final class AppStateSavedViewsTests: XCTestCase {
         XCTAssertFalse(state.isOffline)
     }
 
+    /// Whichever account answers last, a view that misses one is offline.
+    func testAViewMissingOneAccountStaysOfflineWhenTheOtherAnswersLast() async {
+        let state = await showing(inboxAndWork())
+        await apiA.setOffline(true)
+        await apiB.delayTasks(by: .milliseconds(100))
+        await state.refreshTasks()
+        XCTAssertTrue(state.isOffline)
+    }
+
     /// "Updated" on iPhone and iPad: the timed refresh brings a view's tasks
     /// up to date, so it dates them too, but only if all its lists answered.
     func testTheTimedRefreshDatesAView() async throws {

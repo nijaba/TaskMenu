@@ -15,10 +15,12 @@ struct TaskListWidgetEntry: TimelineEntry {
     /// `TaskListWidgetProvider.placeholder(in:)`: fictional sample content,
     /// faithful to `family`, with no I/O.
     static func placeholder(family: WidgetFamily) -> TaskListWidgetEntry {
-        TaskListWidgetEntry(
-            date: Date(),
-            family: family,
-            content: .placeholderSample(rowBudget: TaskListWidgetProvider.rowBudget(for: family))
-        )
+        let rowBudget = TaskListWidgetProvider.rowBudget(for: family)
+        #if os(iOS)
+        let content = TaskWidgetEntryContent.todaySample(rowBudget: rowBudget)
+        #else
+        let content = TaskWidgetEntryContent.placeholderSample(rowBudget: rowBudget)
+        #endif
+        return TaskListWidgetEntry(date: Date(), family: family, content: content)
     }
 }

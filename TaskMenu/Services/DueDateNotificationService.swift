@@ -511,10 +511,11 @@ struct DueDateNotificationService: DueDateNotificationServicing, Sendable {
         return prefixes
     }
 
-    /// "Scheduled today" or "Scheduled in <list>", followed by the account in
+    /// "Scheduled today", or "Scheduled today in <list>" when set ahead of time
+    /// (it still shows on the scheduled day itself), followed by the account in
     /// parentheses when one is named (two or more accounts).
     static func body(listTitle: String, firesToday: Bool, accountName: String?) -> String {
-        let base = firesToday ? "Scheduled today" : "Scheduled in \(listTitle)"
+        let base = firesToday ? "Scheduled today" : "Scheduled today in \(listTitle)"
         guard let accountName, !accountName.isEmpty else { return base }
         return "\(base) (\(accountName))"
     }

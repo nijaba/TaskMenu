@@ -37,8 +37,8 @@ actor WidgetGoogleAccessTokenProvider: AccessTokenProviding {
         // The chosen account, else the default one (or a sign-in the app has
         // not moved under its account yet), resolved on every call: the app
         // may have migrated or switched accounts since the last one.
-        let location = accountID.map(GoogleCredentialLocation.account)
-            ?? GoogleAccountKeychain(keychain: keychain).activeLocation()
+        let accounts = GoogleAccountKeychain(keychain: keychain)
+        let location = accountID.map(accounts.location(of:)) ?? accounts.activeLocation()
         if let cached = cachedAccessTokenIfValid(at: location) {
             return cached
         }

@@ -165,7 +165,7 @@ final class SettingsWindow {
         follow(notes) { $0.state.notesPreviewEnabled = $1 }
         follow(markdown) { $0.state.markdownNotesEnabled = $1 }
         follow(twoLists) { $0.state.sideBySideListsEnabled = $1 }
-        follow(updateChecks) { $0.state.automaticUpdateChecksEnabled = $1 }
+        follow(updateChecks) { _, isOn in SoftwareUpdateService.shared.automaticallyChecksForUpdates = isOn }
         let remindersNote = Self.note(
             "At 9 AM on the day, " + (ReminderTimer.isPossible ? "even when TaskMenu is closed." : "while TaskMenu is running.")
         )
@@ -213,7 +213,7 @@ final class SettingsWindow {
         notes.active = state.notesPreviewEnabled
         markdown.active = state.markdownNotesEnabled
         twoLists.active = state.sideBySideListsEnabled
-        updateChecks.active = state.automaticUpdateChecksEnabled
+        updateChecks.active = SoftwareUpdateService.shared.automaticallyChecksForUpdates
         shortcutButton.show(state.globalShortcut)
         shortcutButton.button.sensitive = hasAddOn
         shortcutButton.button.tooltipText = "Click to choose other keys, or press Backspace for none"

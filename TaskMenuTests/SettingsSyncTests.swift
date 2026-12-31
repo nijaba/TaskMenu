@@ -220,6 +220,15 @@ private final class Device: SettingsSyncHost {
 
     func deleteView(_ id: UUID) { settings.views?.removeAll { $0.id == id } }
 
+    var accountOrder: [String] = []
+
+    func applyAccountOrder(_ accountIDs: [String]) {
+        accountOrder = accountIDs.filter(accountOrder.contains) + accountOrder.filter { !accountIDs.contains($0) }
+    }
+
+    /// As the app adds one.
+    func addAccount(_ id: String) { accountOrder = sync.order(of: accountOrder + [id], adding: id) }
+
     func save(_ view: SavedView) {
         var views = settings.views ?? []
         if let index = views.firstIndex(where: { $0.id == view.id }) { views[index] = view } else { views.append(view) }
@@ -362,6 +371,120 @@ final class SettingsSyncTests: XCTestCase {
         XCTAssertEqual(mac.settings.accounts?["100"], expected)
         XCTAssertEqual(other.settings.accounts?["100"], expected)
         await assertQuiet()
+    }
+
+    // MARK: The order of the accounts
+
+    func testTheAccountsHaveOneOrderOnEveryDevice() async {
+        mac.accountOrder = ["300", "200", "100"]
+        other.accountOrder = ["100", "200", "300"]
+        await bothOn()
+        XCTAssertEqual(mac.accountOrder, ["300", "200", "100"])
+        XCTAssertEqual(other.accountOrder, ["300", "200", "100"])
+        let notes = await cloud.notes("Accounts")
+        XCTAssertEqual(notes, "Account order: 300, 200, 100")
+        await assertQuiet()
+
+        other.accountOrder = ["200", "300", "100"]
+        XCTAssertTrue(other.sync.hasChangesToSave)
+        await other.sync.sync()
+        await mac.sync.sync()
+        XCTAssertEqual(mac.accountOrder, ["200", "300", "100"])
+        await assertQuiet()
+    }
+
+    /// Devices of an older version synced looks, but no order.
+    func testTheFirstDeviceWithAnOrderAddsItAboveTheAccounts() async {
+        mac.settings.accounts = ["100": AccountAppearance(colorHex: "#0A84FF", shortName: "Work")]
+        await bothOn()
+        mac.accountOrder = ["200", "100"]
+        other.accountOrder = ["100", "200"]
+        await mac.sync.sync()
+        await other.sync.sync()
+        let notes = await cloud.notes("Accounts")
+        XCTAssertTrue(notes?.hasPrefix("Account order: 200, 100\n\nAccount: 100\n") == true, notes ?? "")
+        XCTAssertEqual(other.accountOrder, ["200", "100"])
+        XCTAssertEqual(other.settings.accounts?["100"]?.shortName, "Work")
+        XCTAssertEqual(mac.sync.mistakes, [])
+        await assertQuiet()
+    }
+
+    func testADeviceWithFewerAccountsKeepsTheOthersInPlace() async {
+        mac.accountOrder = ["100", "200", "300"]
+        other.accountOrder = ["300", "100"]
+        await bothOn()
+        XCTAssertEqual(other.accountOrder, ["100", "300"])
+        await assertQuiet()
+
+        other.accountOrder = ["300", "100"]
+        await other.sync.sync()
+        await mac.sync.sync()
+        XCTAssertEqual(mac.accountOrder, ["300", "200", "100"])
+
+        // Removed here, it keeps its place there.
+        other.accountOrder = ["100"]
+        await other.sync.sync()
+        await mac.sync.sync()
+        XCTAssertEqual(mac.accountOrder, ["300", "200", "100"])
+        await assertQuiet()
+    }
+
+    func testAnAccountAddedOnAnotherDeviceTakesItsPlace() async {
+        mac.accountOrder = ["300", "200", "100"]
+        other.accountOrder = ["100"]
+        await bothOn()
+        other.addAccount("200")
+        XCTAssertEqual(other.accountOrder, ["200", "100"])
+        other.addAccount("300")
+        XCTAssertEqual(other.accountOrder, ["300", "200", "100"])
+        await assertQuiet()
+        // One no device had yet goes last.
+        other.addAccount("400")
+        await other.sync.sync()
+        await mac.sync.sync()
+        let notes = await cloud.notes("Accounts")
+        XCTAssertEqual(notes, "Account order: 300, 200, 100, 400")
+        XCTAssertEqual(mac.accountOrder, ["300", "200", "100"])
+        await assertQuiet()
+    }
+
+    func testAnAccountAddedHereDoesNotUndoAMoveElsewhere() async {
+        mac.accountOrder = ["100", "200"]
+        other.accountOrder = ["100", "200"]
+        await bothOn()
+        mac.accountOrder = ["200", "100"]
+        await mac.sync.sync()
+        other.addAccount("300")
+        await other.sync.sync()
+        XCTAssertEqual(other.accountOrder, ["200", "100", "300"])
+        await mac.sync.sync()
+        XCTAssertEqual(mac.accountOrder, ["200", "100"])
+        await assertQuiet()
+    }
+
+    func testAnOrderWrittenByHand() async {
+        mac.accountOrder = ["100", "200"]
+        other.accountOrder = ["100", "200"]
+        await bothOn()
+        await cloud.replace("100, 200", with: "200,100, 200", in: "Accounts")
+        await mac.sync.sync()
+        XCTAssertEqual(mac.accountOrder, ["200", "100"])
+        XCTAssertEqual(mac.sync.mistakes, [])
+
+        await cloud.edit("Accounts") { $0.notes = "Account order: my work one" }
+        await mac.sync.sync()
+        XCTAssertEqual(mac.accountOrder, ["200", "100"])
+        XCTAssertEqual(mac.sync.mistakes.count, 1)
+        let notes = await cloud.notes("Accounts")
+        XCTAssertEqual(notes, "Account order: my work one")
+    }
+
+    func testOneAccountHasNoOrder() async {
+        mac.accountOrder = ["100"]
+        await mac.turnOn()
+        let notes = await cloud.notes("Accounts")
+        XCTAssertNil(notes)
+        XCTAssertFalse(mac.sync.hasChangesToSave)
     }
 
     func testAnAccountRemovedHereKeepsItsLookEverywhere() async {

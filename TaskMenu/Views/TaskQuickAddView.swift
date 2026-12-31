@@ -46,6 +46,9 @@ final class TaskQuickAddView: NSView, NSTextViewDelegate {
     private let dateChip = TaskQuickAddDateChip()
     private let notesScrollView = NSScrollView()
     let notesTextView = MarkdownNotesTextView(frame: .zero)
+    /// Its own, so that emptying the notes can empty it too without touching
+    /// the undo steps of the window's other fields.
+    private let notesUndoManager = UndoManager()
     private(set) var dueDate: Date?
     private(set) var calendarOverlay: TaskCalendarOverlay?
     private var isNarrow = false
@@ -81,11 +84,11 @@ final class TaskQuickAddView: NSView, NSTextViewDelegate {
         updatePlaceholder()
     }
 
-    private var accounts: [GoogleAccount] = []
+    private var accounts: [AccountSummary] = []
 
     /// `accounts` groups the list menu under account headers when the lists
     /// span two or more of them.
-    func render(listTitle: String, targetLists: [TaskList] = [], accounts: [GoogleAccount] = []) {
+    func render(listTitle: String, targetLists: [TaskList] = [], accounts: [AccountSummary] = []) {
         defaultTitle = listTitle
         self.targetLists = targetLists
         self.accounts = accounts
@@ -142,11 +145,14 @@ final class TaskQuickAddView: NSView, NSTextViewDelegate {
             guard let self else { return }
             // Already typing here: focusing again would select the title.
             guard self.field.currentEditor() == nil else { return }
-            self.window?.makeFirstResponder(self.field)
-            // The cursor after what is typed, so the next key does not
-            // replace it.
-            self.field.currentEditor()?.selectedRange = NSRange(location: (self.field.stringValue as NSString).length, length: 0)
+            self.focusFieldNow()
         }
+    }
+
+    private func focusFieldNow() {
+        window?.makeFirstResponder(field)
+        // The cursor after what is typed, so the next key does not replace it.
+        field.currentEditor()?.selectedRange = NSRange(location: (field.stringValue as NSString).length, length: 0)
     }
 
     // MARK: Date and notes
@@ -180,8 +186,13 @@ final class TaskQuickAddView: NSView, NSTextViewDelegate {
 
     func setDueDate(_ date: Date?) {
         dueDate = date
-        dateChip.title = date.map { DateFormatting.relativeString(from: $0) } ?? ""
+        refreshDateTitle()
         updateDetails()
+    }
+
+    /// Also called when the day changes: "Tomorrow" is then "Today".
+    func refreshDateTitle() {
+        dateChip.title = dueDate.map { DateFormatting.relativeString(from: $0) } ?? ""
     }
 
     private func popUpDateMenu(from anchor: NSView) {
@@ -198,13 +209,26 @@ final class TaskQuickAddView: NSView, NSTextViewDelegate {
         ) { [weak self] date in
             self?.setDueDate(Calendar.current.startOfDay(for: date))
         } onClose: { [weak self] in
-            self?.calendarOverlay = nil
-            self?.focusField()
+            guard let self, calendarOverlay != nil else { return }
+            calendarOverlay = nil
+            focusField()
         }
     }
 
     func closeCalendar() {
         calendarOverlay?.close()
+    }
+
+    /// For when the window or panel closes. The field takes the focus before the
+    /// calendar goes: after a calendar removed with the focus, reopening would
+    /// leave no field to type in.
+    func dismissCalendar() {
+        let overlay = calendarOverlay
+        calendarOverlay = nil
+        if overlay != nil {
+            focusFieldNow()
+        }
+        overlay?.close()
     }
 
     func toggleNotes() {
@@ -218,18 +242,33 @@ final class TaskQuickAddView: NSView, NSTextViewDelegate {
     }
 
     /// Puts back a task Google did not take, unless the next one is started.
-    func restore(_ draft: TaskQuickAddDraft) {
+    /// `targetListID` is the list picked for it, if one was.
+    func restore(_ draft: TaskQuickAddDraft, targetListID: String? = nil) {
         guard isEmpty else { return }
         field.stringValue = draft.title
-        notesTextView.string = draft.notes ?? ""
-        notesScrollView.isHidden = draft.notes == nil
+        setNotes(draft.notes)
+        if let targetListID, targetLists.contains(where: { $0.id == targetListID }) {
+            self.targetListID = targetListID
+            updatePlaceholder()
+        }
         setDueDate(draft.dueDate)
+    }
+
+    /// Undo steps are tied to the text they were made in, so they go with it:
+    /// ⌘Z would apply them to a text that is no longer there.
+    private func setNotes(_ notes: String?) {
+        notesTextView.string = notes ?? ""
+        notesScrollView.isHidden = notes == nil
+        notesUndoManager.removeAllActions()
+    }
+
+    func undoManager(for view: NSTextView) -> UndoManager? {
+        notesUndoManager
     }
 
     private func clear() {
         field.stringValue = ""
-        notesTextView.string = ""
-        notesScrollView.isHidden = true
+        setNotes(nil)
         setDueDate(nil)
     }
 
@@ -343,7 +382,7 @@ final class TaskQuickAddView: NSView, NSTextViewDelegate {
     private func applyBackgroundColors() {
         effectiveAppearance.performAsCurrentDrawingAppearance {
             layer?.backgroundColor = NSColor.windowBackgroundColor.withAlphaComponent(0.28).cgColor
-            container.layer?.borderColor = NSColor.separatorColor.withAlphaComponent(0.7).cgColor
+            container.layer?.borderColor = NSColor.separatorColor.cgColor
             container.layer?.backgroundColor = NSColor.textBackgroundColor.withAlphaComponent(0.62).cgColor
         }
     }

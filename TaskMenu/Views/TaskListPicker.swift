@@ -23,7 +23,7 @@ enum TaskListPicker {
     /// "New View…" comes first.
     static func entries(
         taskLists: [TaskList],
-        accounts: [GoogleAccount],
+        accounts: [AccountSummary],
         savedViews: [SavedView]? = nil
     ) -> [TaskListPickerEntry] {
         // Saved views come first, as their own group.
@@ -34,7 +34,7 @@ enum TaskListPicker {
         return entries + listEntries(taskLists: taskLists, accounts: accounts)
     }
 
-    private static func listEntries(taskLists: [TaskList], accounts: [GoogleAccount]) -> [TaskListPickerEntry] {
+    private static func listEntries(taskLists: [TaskList], accounts: [AccountSummary]) -> [TaskListPickerEntry] {
         guard accounts.count > 1 else {
             var entries = taskLists.map { TaskListPickerEntry.list(id: $0.id, title: $0.title) }
             if !entries.isEmpty { entries.append(.separator) }
@@ -44,7 +44,7 @@ enum TaskListPicker {
 
         var entries: [TaskListPickerEntry] = []
         for account in accounts {
-            let lists = taskLists.filter { ($0.accountID ?? GoogleAccount.pendingID) == account.id }
+            let lists = taskLists.filter { ($0.accountID ?? AccountSummary.pendingID) == account.id }
             guard !lists.isEmpty else { continue }
             // A short name replaces the email, which moves to the tooltip.
             entries.append(.header(
@@ -62,7 +62,7 @@ enum TaskListPicker {
         return entries
     }
 
-    static func displayName(of account: GoogleAccount) -> String {
+    static func displayName(of account: AccountSummary) -> String {
         account.displayName
     }
 }

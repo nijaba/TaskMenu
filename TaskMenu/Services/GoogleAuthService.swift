@@ -50,22 +50,6 @@ enum GoogleAuthError: LocalizedError, Sendable {
     }
 }
 
-struct GoogleAccountProfile: Codable, Equatable, Sendable {
-    var email: String?
-    /// Google's stable account ID (OpenID `sub`). Profiles saved before
-    /// multiple accounts have none.
-    var sub: String? = nil
-
-    var displayEmail: String? {
-        return trimmedNonEmpty(email)
-    }
-
-    private func trimmedNonEmpty(_ value: String?) -> String? {
-        let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed?.isEmpty == false ? trimmed : nil
-    }
-}
-
 enum OAuthCallbackParser {
     static func authorizationCode(
         from callbackURL: URL,
@@ -380,7 +364,11 @@ final class GoogleAuthService: Sendable {
         if includingPendingSignIn {
             try? accounts.clear(.pending)
         }
-        try? legacyKeychain?.deleteAll()
+        // By name, not `deleteAll()`: in unsigned builds this is the location
+        // the other accounts are in too.
+        if let legacyKeychain {
+            try? GoogleAccountStore(keychain: legacyKeychain).clearCredentials(in: .first)
+        }
         credentialLocation = .pending
         nextAccountIDLookup = nil
     }
@@ -438,7 +426,7 @@ final class GoogleAuthService: Sendable {
         defer { isLookingUpAccountID = false }
         do {
             let fetched = try await fetchAccountProfile(accessToken: accessToken)
-            guard credentialLocation == .pending, isSignedIn else { return }
+            guard credentialLocation == .pending, isSignedIn, self.accessToken == accessToken else { return }
             accountProfile = fetched
             saveAccountProfile()
             finishAccountMigration()
@@ -465,7 +453,10 @@ final class GoogleAuthService: Sendable {
     func refreshAccountProfile() async {
         do {
             let token = try await currentAccessToken()
-            accountProfile = try await fetchAccountProfile(accessToken: token)
+            let profile = try await fetchAccountProfile(accessToken: token)
+            // Signed out meanwhile: saving it would put the account back.
+            guard accessToken == token else { return }
+            accountProfile = profile
             saveAccountProfile()
             finishAccountMigration()
         } catch {
@@ -520,6 +511,9 @@ final class GoogleAuthService: Sendable {
     private func refreshAccessToken(refreshToken: String) async throws {
         do {
             let result = try await tokenRefresher.refresh(refreshToken: refreshToken)
+            // Signed out meanwhile, perhaps with a new sign-in since: this
+            // answer is about the old one. Callers use what is there now.
+            guard self.refreshToken == refreshToken else { return }
             accessToken = result.accessToken
             // Google omits the refresh token on most refreshes; keep the
             // existing one stored in that case.
@@ -527,6 +521,7 @@ final class GoogleAuthService: Sendable {
             tokenExpiration = result.expiration
             saveTokens()
         } catch GoogleTokenRefresherError.definitiveRejection {
+            guard self.refreshToken == refreshToken else { return }
             expireCredentials()
             throw APIError.unauthorized
         } catch GoogleTokenRefresherError.transient(let apiError) {
@@ -671,7 +666,9 @@ final class GoogleAuthService: Sendable {
     private func loadAccountProfile() {
         do {
             guard let data = try keychain.read(key: credentialKey(Constants.Keychain.accountProfileKey)) else {
-                accountProfile = nil
+                accountProfile = accountID.flatMap { id in
+                    accounts.email(of: id).map { GoogleAccountProfile(email: $0, sub: id) }
+                }
                 return
             }
             accountProfile = try JSONDecoder().decode(GoogleAccountProfile.self, from: data)

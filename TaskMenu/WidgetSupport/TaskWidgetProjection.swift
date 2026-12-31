@@ -48,6 +48,18 @@ struct TaskWidgetProjectedRow: Sendable, Equatable, Identifiable {
     /// The task's own list and account, in a view, which has several.
     var listID: String? = nil
     var accountID: String? = nil
+    /// That list's name, with the account's when two accounts have a list
+    /// of this name.
+    var listName: String? = nil
+}
+
+extension TaskWidgetProjectedRow {
+    /// Its day in as few letters as say it: "Yesterday", "Dec 19", and the
+    /// year only when it is another one.
+    func shortDateText(now: Date = Date(), calendar: Calendar = .current, locale: Locale = .current) -> String? {
+        task.due.flatMap { DateFormatting.parseGoogleTaskDueDate($0, calendar: calendar) }
+            .map { DateFormatting.shortString(from: $0, relativeTo: now, calendar: calendar, locale: locale) }
+    }
 }
 
 /// The rows selected for one widget rendering, plus how many additional
@@ -72,9 +84,13 @@ enum TaskWidgetColumns {
     /// How many of `rows` go in the first column: the break that keeps the
     /// taller column shortest, the first column being the longer one when it
     /// can. `hasFooter` is whether "+N more" follows the second column.
-    static func firstColumnCount(of rows: [TaskWidgetProjectedRow], hasFooter: Bool) -> Int {
+    /// `isTall` says which rows have a second line.
+    static func firstColumnCount(
+        of rows: [TaskWidgetProjectedRow], hasFooter: Bool,
+        isTall: (TaskWidgetProjectedRow) -> Bool = { $0.dueTreatment != .undated }
+    ) -> Int {
         guard rows.count > 1 else { return rows.count }
-        let heights = rows.map { $0.dueTreatment == .undated ? undatedRowHeight : datedRowHeight }
+        let heights = rows.map { isTall($0) ? datedRowHeight : undatedRowHeight }
         let total = heights.reduce(0, +) + (hasFooter ? footerHeight : 0)
         var first = 0
         var best = (count: rows.count, cost: Int.max)
@@ -101,10 +117,14 @@ struct TaskWidgetArrangement: Hashable, Sendable {
 /// estimated here (every row is one line in a fixed font size), and the view
 /// only measures the layouts around the estimate.
 enum TaskWidgetArrangements {
-    /// How many layouts with rows the view measures.
+    /// How many layouts with rows the view measures, where memory is limited.
     static let maxMeasured = 3
     /// How much too tall a layout may look and still be measured.
     static let tolerance: Double = 16
+    /// How much shorter than the widget a layout must look to surely fit.
+    /// The iOS rows are never taller than estimated, the Mac's can be.
+    private static let safeMarginOnIOS: Double = 5
+    private static let safeMarginOnMac: Double = 10
 
     // Measured with `TaskListWidgetView`'s fonts on iOS 27 and macOS 27: the
     // header is 19 to 24 (its icon varies), a dated row 32.5 or 33, an undated
@@ -118,19 +138,25 @@ enum TaskWidgetArrangements {
     /// From the most rows to none; the last one, without rows, always fits.
     /// Two columns only when `allowsTwoColumns`, and only once the rows do
     /// not fit in one. `remainderCount` is what the row budget left out.
+    /// Of the layouts with rows one always fits, or the widget would be empty:
+    /// each step loses one row, but in two columns it takes two to get shorter.
+    /// When `isMemoryLimited`, that one takes the third one's place.
     static func candidates(
         rows: [TaskWidgetProjectedRow], remainderCount: Int, showsLastUpdated: Bool,
-        allowsTwoColumns: Bool, rowSpacing: Double, height: Double
+        allowsTwoColumns: Bool, rowSpacing: Double, height: Double, showsRemainder: Bool = true,
+        isMemoryLimited: Bool = true,
+        isTall: (TaskWidgetProjectedRow) -> Bool = { $0.dueTreatment != .undated }
     ) -> [TaskWidgetArrangement] {
         func rowsHeight(_ rows: ArraySlice<TaskWidgetProjectedRow>) -> Double {
-            rows.reduce(0) { $0 + ($1.dueTreatment == .undated ? undatedRowHeight : datedRowHeight) }
+            rows.reduce(0) { $0 + (isTall($1) ? datedRowHeight : undatedRowHeight) }
                 + rowSpacing * Double(max(rows.count - 1, 0))
         }
         func footerHeight(visibleCount: Int) -> Double {
-            let lines = (showsLastUpdated ? 1 : 0) + (remainderCount + rows.count - visibleCount > 0 ? 1 : 0)
+            let lines = (showsLastUpdated ? 1 : 0) 
+                + (showsRemainder && remainderCount + rows.count - visibleCount > 0 ? 1 : 0)
             return lines == 0 ? 0 : headerSpacing + footerLineHeight * Double(lines)
         }
-        func mayFit(_ arrangement: TaskWidgetArrangement) -> Bool {
+        func estimatedHeight(_ arrangement: TaskWidgetArrangement) -> Double {
             let visible = rows.prefix(arrangement.visibleCount)
             let footer = footerHeight(visibleCount: arrangement.visibleCount)
             let content = if let first = arrangement.firstColumnCount {
@@ -138,22 +164,30 @@ enum TaskWidgetArrangements {
             } else {
                 rowsHeight(visible) + footer
             }
-            return headerHeight + headerSpacing + content <= height + tolerance
+            return headerHeight + headerSpacing + content
         }
 
         var all = [TaskWidgetArrangement(visibleCount: rows.count)]
         if allowsTwoColumns, rows.count > 1 {
             all += (2...rows.count).reversed().map { count in
                 TaskWidgetArrangement(visibleCount: count, firstColumnCount: TaskWidgetColumns.firstColumnCount(
-                    of: Array(rows.prefix(count)), hasFooter: remainderCount > 0 || count < rows.count
+                    of: Array(rows.prefix(count)), hasFooter: remainderCount > 0 || count < rows.count,
+                    isTall: isTall
                 ))
             }
             all.append(TaskWidgetArrangement(visibleCount: 1))
         } else {
             all += stride(from: rows.count - 1, to: 0, by: -1).map { TaskWidgetArrangement(visibleCount: $0) }
         }
-        return all.filter { $0.visibleCount > 0 && mayFit($0) }.prefix(maxMeasured)
-            + [TaskWidgetArrangement(visibleCount: 0)]
+        let possible = all.filter { $0.visibleCount > 0 && estimatedHeight($0) <= height + tolerance }
+        var measured = Array(possible.prefix(maxMeasured))
+        let margin = isMemoryLimited ? safeMarginOnIOS : safeMarginOnMac
+        if let safe = possible.firstIndex(where: { estimatedHeight($0) <= height - margin }), safe >= maxMeasured {
+            measured = isMemoryLimited
+                ? possible.prefix(maxMeasured - 1) + [possible[safe]]
+                : Array(possible.prefix(safe + 1))
+        }
+        return measured + [TaskWidgetArrangement(visibleCount: 0)]
     }
 }
 
@@ -237,22 +271,32 @@ enum TaskWidgetProjection {
 
     /// A saved view's rows: roots ordered by `SavedViewSorting` (the app's
     /// own view sort), each followed by its subtasks in Google's order.
+    /// A `show` such as Today keeps the tasks it includes and makes subtasks
+    /// rows of their own, as in the app.
     /// `total` counts every row, those past `rowBudget` included.
     static func projectView(
         tasks: [TaskWidgetTaskSnapshot],
+        show: SavedViewFilter = .all,
         sort: SavedViewSort,
         reversed: Bool,
         listIDByTaskID: [String: String],
         lists: [TaskList],
         look: (String) -> TaskWidgetAccountLook?,
+        accountNames: [String: String] = [:],
         rowBudget: Int,
         now: Date = Date(),
         calendar: Calendar = .current
     ) -> (list: TaskWidgetProjectedList, total: Int) {
-        let openTasks = tasks.filter { $0.status == .needsAction }
+        let openTasks = tasks.filter {
+            $0.status == .needsAction && show.includes(
+                isCompleted: false,
+                dueDate: $0.due.flatMap { DateFormatting.parseGoogleTaskDueDate($0, calendar: calendar) },
+                now: now, calendar: calendar
+            )
+        }
         let openIDs = Set(openTasks.map(\.id))
         func isRoot(_ task: TaskWidgetTaskSnapshot) -> Bool {
-            guard let parent = task.parent else { return true }
+            guard !show.isFlat, let parent = task.parent else { return true }
             return !openIDs.contains(parent)
         }
         let roots = orderPreservingTaskItemSort(openTasks.filter(isRoot)) {
@@ -263,6 +307,9 @@ enum TaskWidgetProjection {
             if let parent = task.parent { subtasksByParent[parent, default: []].append(task) }
         }
         var rows: [TaskWidgetProjectedRow] = []
+        let listNames = Dictionary(lists.map { list in
+            (list.id, SavedViewPresentation.rowTag(for: list, among: lists, accountName: list.accountID.flatMap { accountNames[$0] }))
+        }, uniquingKeysWith: { first, _ in first })
         let accountIDByListID = Dictionary(lists.map { ($0.id, $0.accountID) }, uniquingKeysWith: { first, _ in first })
         func row(_ task: TaskWidgetTaskSnapshot, isSubtask: Bool) -> TaskWidgetProjectedRow {
             let listID = listIDByTaskID[task.id]
@@ -272,7 +319,8 @@ enum TaskWidgetProjection {
                 dueTreatment: dueTreatment(for: task.due, now: now, calendar: calendar),
                 accountLook: look(task.id),
                 listID: listID,
-                accountID: listID.flatMap { accountIDByListID[$0] ?? nil }
+                accountID: listID.flatMap { accountIDByListID[$0] ?? nil },
+                listName: listID.flatMap { listNames[$0] }
             )
         }
         for root in roots {

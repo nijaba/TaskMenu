@@ -165,8 +165,9 @@ func tasksMovingTaskTree(
 enum TaskSaveOutcome: Sendable, Equatable {
     case saved
     case failed
-    /// Google rejected the save that set a deadline, as it does on repeating
-    /// tasks. The editor stays open so the other edits aren't lost.
+    /// Google rejected the save that set a deadline: as it does on repeating
+    /// tasks, or over another field. `errorMessage` says which. The editor
+    /// stays open so the edits aren't lost.
     case deadlineRefused
 }
 
@@ -176,6 +177,8 @@ final class AppState {
     var isSignedIn = false
     var isLoading = false
     var errorMessage: String?
+    /// Questions the popover asks over its content, one at a time.
+    let alerts = AlertService()
     var googleAccountProfile: GoogleAccountProfile?
     /// Whether the app is running on sample data instead of a Google account.
     /// `authService` is untouched in demo mode, so `isSignedIn` is true here
@@ -197,6 +200,23 @@ final class AppState {
     /// load lands and after signing out. The iOS app's "Updated" line.
     private(set) var tasksUpdatedDate: Date?
 
+    /// Restored lists whose tasks have not been fetched from Google since the
+    /// launch restored them. Their tasks may be days old, so a change to them
+    /// is never sent straight to Google, even after `loadTaskLists()` has
+    /// fetched the lists themselves: a change sent from the saved copy (a
+    /// toggle PATCHes the whole task) would overwrite newer edits made
+    /// elsewhere. It goes through the offline edit queue instead, whose
+    /// replay checks Google's copy first (`shouldQueueEdit(to:)`). Renaming
+    /// and deleting such a list wait for its fetch (`canManageTaskList(_:)`).
+    private(set) var savedOnlyListIDs: Set<String> = []
+    /// When each list's tasks were last fetched from Google, saved with them
+    /// so a list that isn't fetched again keeps its own time.
+    private var taskSavedAtByListID: [String: Date] = [:]
+    /// The message `updateTask(_:changesDeadline:in:)` last put in
+    /// `errorMessage` for a refused deadline, and the pane whose editor it is
+    /// about; see `clearDeadlineRefusal(in:)`.
+    private var shownDeadlineRefusal: (message: String, pane: TaskListPane)?
+
     // MARK: Offline edit queue
 
     /// Edits made while Google could not be reached, oldest first. Applied on
@@ -211,12 +231,17 @@ final class AppState {
             }
         }
     }
-    /// Edits kept from an expired session that may belong to another account
-    /// than the one signed in now (`claimKeptEdits()`). Neither sent nor
+    /// Saved edits, of an expired session or the last launch, that may belong
+    /// to another account than the one signed in now (`claimKeptEdits()`). Neither sent nor
     /// counted, but saved with this account's own.
     @ObservationIgnored private var keptEdits: [PendingEditSnapshot] = []
     /// This session's queue is in the single file, which has no account ID.
     @ObservationIgnored private var wroteSingleQueueFile = false
+    /// Unsent edits of another account than the one signing in or signed in
+    /// now. The popover asks what to do with them; until then they stay.
+    private(set) var otherAccountEdits: OtherAccountEdits?
+    /// The account whose sign-in waits for that answer. Not signed in yet.
+    @ObservationIgnored private var heldSignIn: GoogleAccountProfile?
     /// Progress of the replay in flight; nil while none runs.
     private(set) var pendingEditSyncProgress: PendingEditSyncProgress?
     /// Whether the app currently treats Google as unreachable: the network
@@ -275,6 +300,10 @@ final class AppState {
 
     var pendingEditCount: Int { pendingEdits.count }
 
+    /// How many tasks and lists have changes waiting. A new task can wait as
+    /// several edits, but is one change to whoever added it.
+    var pendingItemCount: Int { Set(pendingEdits.edits.map { $0.taskID ?? $0.id.uuidString }).count }
+
     /// What "Sync and Sign Out" (or "Sync and Disconnect") is waiting to do
     /// once the queue has reached Google. Nil when no sign-out is pending.
     enum PendingSignOut: Equatable, Sendable {
@@ -288,10 +317,11 @@ final class AppState {
     /// edited meanwhile: the change could no longer be sent.
     private(set) var isDisconnecting = false
 
-    /// Queued edits, and moves already on screen that Google has not
-    /// confirmed: what "Sync and Sign Out" sends first.
+    /// Queued edits, and moves and direct requests that Google has not
+    /// confirmed: what "Sync and Sign Out" sends or waits for first.
     var unsentChangeCount: Int {
         pendingEdits.count + queuedMoves.count + (pendingMoveBurst == nil ? 0 : 1)
+            + unansweredRequests.values.reduce(0) { $0 + max(1, $1.edits.count) }
     }
 
     /// Unsent changes plus unresolved conflicts: what a sign-out would lose.
@@ -316,21 +346,29 @@ final class AppState {
     var requiresSignOutConfirmation: Bool { !isDemoMode && unsyncedChangeCount > 0 }
 
     /// The one status line under the list (offline, waiting, syncing,
-    /// conflicts, just synced); nil when there is nothing to say. `compact`
-    /// gives the Tiny window's short wording.
-    func statusLine(compact: Bool = false) -> PendingEditPresentation.StatusLine? {
+    /// conflicts, just synced); nil when there is nothing to say.
+    func statusLine() -> PendingEditPresentation.StatusLine? {
         guard isSignedIn, !isDemoMode else { return nil }
         return PendingEditPresentation.statusLine(
             isOffline: isOffline,
-            savedAt: savedTasksDate,
+            savedAt: shownSavedTasksDate,
             now: currentDate(),
             queuedCount: pendingEdits.count,
             progress: pendingEditSyncProgress,
             conflictCount: pendingEditConflicts.count,
             isSigningOut: pendingSignOut != nil,
-            justSynced: showsSyncedConfirmation,
-            compact: compact
+            justSynced: showsSyncedConfirmation
         )
+    }
+
+    /// When the tasks on screen were saved, while they are a saved copy: the
+    /// lists are, or they were fetched but this list's tasks not. A list not
+    /// fetched since an earlier launch is older than the rest, so its own
+    /// time comes first.
+    private var shownSavedTasksDate: Date? {
+        let listID = primaryPane.selectedViewID == nil ? primaryPane.selectedListId : nil
+        guard savedTasksDate != nil || listID.map({ savedOnlyListIDs.contains($0) }) == true else { return nil }
+        return listID.flatMap { taskSavedAtByListID[$0] } ?? savedTasksDate
     }
 
     /// How long "All changes synced" stays after the queue empties.
@@ -357,12 +395,23 @@ final class AppState {
         isSignedIn && !isDemoMode && (isOffline || !pendingEdits.isEmpty || pendingEditSyncTask != nil)
     }
 
-    /// Whether a change to `taskIDs` goes to the queue: as `shouldQueueEdits`,
-    /// and also while an earlier request for one of them has no answer yet:
-    /// overlapping requests could reach Google out of order, or the older one
-    /// fail after the newer one.
-    private func shouldQueueEdit(changing taskIDs: [String]) -> Bool {
+    /// Whether an edit to `listID` goes to the queue: as `shouldQueueEdits`,
+    /// or the list still shows its saved copy (`savedOnlyListIDs`), so the
+    /// replay checks Google's copy before anything is written over it.
+    private func shouldQueueEdit(to listID: String) -> Bool {
         shouldQueueEdits
+            || (isSignedIn && !isDemoMode && (savedOnlyListIDs.contains(listID) || staleListIDs.contains(listID)))
+    }
+
+    /// Lists not fetched since the connection came back: like a saved copy,
+    /// another device may have changed them meanwhile.
+    @ObservationIgnored private var staleListIDs: Set<String> = []
+
+    /// As `shouldQueueEdit(to:)`, and also while an earlier request for one
+    /// of `taskIDs` has no answer yet: overlapping requests could reach
+    /// Google out of order, or the older one fail after the newer one.
+    private func shouldQueueEdit(to listID: String, changing taskIDs: [String]) -> Bool {
+        shouldQueueEdit(to: listID)
             || (isSignedIn && !isDemoMode && unansweredRequests.values.contains { !$0.taskIDs.isDisjoint(with: taskIDs) })
     }
 
@@ -393,13 +442,13 @@ final class AppState {
     /// cache when shown again.
     let secondaryPane = TaskListPane(id: .secondary)
 
-    /// The resizable window's extra list panes, made on first use and
+    /// The extra list panes of a popover with panes, made on first use and
     /// restored from defaults like the two above.
     @ObservationIgnored private var windowOnlyPanes: [TaskListPaneID: TaskListPane] = [:]
 
     /// Panes that show tasks somewhere: the popover's (the primary alone, or
     /// both while the side-by-side layout is on) and every list pane of the
-    /// resizable window's layout. Loads, refreshes and commits reach these.
+    /// pane layout. Loads, refreshes and commits reach these.
     var visiblePanes: [TaskListPane] {
         var panes = sideBySideListsEnabled ? [primaryPane, secondaryPane] : [primaryPane]
         for pane in windowListPanes where !panes.contains(where: { $0 === pane }) {
@@ -413,7 +462,7 @@ final class AppState {
         [primaryPane, secondaryPane] + windowOnlyPanes.keys.sorted { $0.rawValue < $1.rawValue }.compactMap { windowOnlyPanes[$0] }
     }
 
-    /// The list pane with this id: the primary, the secondary, or a window
+    /// The list pane with this id: the primary, the secondary, or an extra
     /// pane (made, and restored from defaults, the first time it is asked for).
     func listPane(for id: TaskListPaneID) -> TaskListPane {
         if id == .primary { return primaryPane }
@@ -427,12 +476,12 @@ final class AppState {
         return pane
     }
 
-    /// The window layout's list panes, in layout order.
+    /// The pane layout's list panes, in layout order.
     var windowListPanes: [TaskListPane] {
         windowPaneLayout.listLeaves.map { listPane(for: $0.paneID) }
     }
 
-    /// The resizable window's panes: splits, roles and shares. Persisted.
+    /// The popover's panes while `popoverShowsPanes`: splits, roles and shares. Persisted.
     /// Change it through the `AppState+WindowPanes` methods, which keep its
     /// rules and give new list panes a list.
     var windowPaneLayout: WindowPaneLayout {
@@ -508,17 +557,17 @@ final class AppState {
         }
     }
 
-    /// Uses a solid popover surface for easier reading over other windows.
-    /// Whether the resizable window floats above other apps' windows.
-    /// Persisted; on by default.
+    /// Keep on Top of the separate window TaskMenu had. Nothing reads it any
+    /// more; it is kept so that settings shared with an older version, or
+    /// exported from one, keep their line.
     var windowKeepsOnTop: Bool {
         didSet {
             userDefaults.set(windowKeepsOnTop, forKey: Constants.UserDefaults.windowKeepsOnTopKey)
         }
     }
 
-    /// Share of the window's width the editor beside the list takes in the
-    /// wide tier, set by dragging the divider. Persisted; half by default.
+    /// Share of the popover's width the editor beside the list takes in a
+    /// wide one, set by dragging the divider. Persisted; half by default.
     /// The view clamps it so neither side gets too narrow.
     var windowEditorFraction: Double {
         didSet {
@@ -526,9 +575,8 @@ final class AppState {
         }
     }
 
-    /// Text size of the resizable window's task rows and editor, as a scale
-    /// of the normal size (one of `WindowTextScale.steps`). Persisted; the
-    /// popover always uses the normal size.
+    /// Text size of the task rows and editors, as a scale of the normal size
+    /// (one of `WindowTextScale.steps`). Persisted.
     var windowTextScale: Double {
         didSet {
             userDefaults.set(windowTextScale, forKey: Constants.UserDefaults.windowTextScaleKey)
@@ -557,7 +605,7 @@ final class AppState {
         windowTextScale = WindowTextScale.defaultScale
     }
 
-    /// The global show/hide-window shortcut; nil when the user cleared it.
+    /// The global shortcut that opens and closes the popover; nil when the user cleared it.
     /// Persisted; ⌥⇧⌘T until the user picks another.
     private(set) var globalShortcut: GlobalShortcut?
     /// Why the last change (or the launch registration) was refused, shown
@@ -617,6 +665,15 @@ final class AppState {
         GlobalShortcut.load(from: userDefaults)
     }
 
+    /// The pin in the popover's header: a pinned popover stays open under its
+    /// icon when something else is clicked. Persisted; off by default.
+    var isPopoverPinned: Bool {
+        didSet {
+            userDefaults.set(isPopoverPinned, forKey: Constants.UserDefaults.popoverPinnedKey)
+        }
+    }
+
+    /// Uses a solid popover surface for easier reading over other windows.
     var reduceTransparency: Bool {
         didSet {
             userDefaults.set(reduceTransparency, forKey: Constants.UserDefaults.reduceTransparencyKey)
@@ -662,6 +719,87 @@ final class AppState {
         }
     }
 
+    /// The popover shows panes (`windowPaneLayout`) instead of
+    /// one list or two. Persisted; off until the user picks Show Panes.
+    var popoverShowsPanes: Bool {
+        didSet {
+            userDefaults.set(popoverShowsPanes, forKey: Constants.UserDefaults.popoverShowsPanesKey)
+        }
+    }
+
+    /// Whether the popover was dragged to another size than its usual one,
+    /// with one list, two or panes; `resetPopoverSizes()` undoes them all.
+    private(set) var hasCustomPopoverSize: Bool
+
+    #if os(macOS)
+    /// The size the popover was dragged to: a width of its own for one list
+    /// and for two side by side, and one height for both. nil at its usual
+    /// size. The popover fits it to the screen.
+    func popoverSize(sideBySide: Bool) -> CGSize? {
+        if let size = storedPopoverSize(sideBySide: sideBySide) { return size }
+        guard let height = storedPopoverSize(sideBySide: !sideBySide)?.height else { return nil }
+        let usual = TaskMenuMetrics.minimumPopoverSize(sideBySide: sideBySide)
+        return height == usual.height ? nil : CGSize(width: usual.width, height: height)
+    }
+
+    /// The other layout takes the height and keeps its width.
+    func setPopoverSize(_ size: CGSize, sideBySide: Bool) {
+        let otherWidth = storedPopoverSize(sideBySide: !sideBySide)?.width
+            ?? TaskMenuMetrics.minimumPopoverSize(sideBySide: !sideBySide).width
+        storePopoverSize(size, sideBySide: sideBySide)
+        storePopoverSize(CGSize(width: otherWidth, height: size.height), sideBySide: !sideBySide)
+        updateHasCustomPopoverSize()
+    }
+
+    /// The size the popover was dragged to with panes: a height of its own
+    /// too, for stacked lists. Panes that don't fit in it are hidden. Until it
+    /// is dragged, the popover has the size its panes need.
+    var popoverPanesSize: CGSize? { storedPopoverSize(forKey: Constants.UserDefaults.popoverPanesSizeKey) }
+
+    func setPopoverPanesSize(_ size: CGSize) {
+        userDefaults.set([Double(size.width), Double(size.height)], forKey: Constants.UserDefaults.popoverPanesSizeKey)
+        updateHasCustomPopoverSize()
+    }
+
+    private func updateHasCustomPopoverSize() {
+        hasCustomPopoverSize = popoverPanesSize != nil
+            || [false, true].contains { storedPopoverSize(sideBySide: $0) != nil }
+    }
+
+    func resetPopoverSizes() {
+        for sideBySide in [false, true] {
+            userDefaults.removeObject(forKey: Self.popoverSizeKey(sideBySide: sideBySide))
+        }
+        userDefaults.removeObject(forKey: Constants.UserDefaults.popoverPanesSizeKey)
+        hasCustomPopoverSize = false
+    }
+
+    private func storedPopoverSize(sideBySide: Bool) -> CGSize? {
+        storedPopoverSize(forKey: Self.popoverSizeKey(sideBySide: sideBySide))
+    }
+
+    private func storedPopoverSize(forKey key: String) -> CGSize? {
+        guard let sides = userDefaults.array(forKey: key) as? [Double],
+              sides.count == 2, sides.allSatisfy({ $0.isFinite && $0 > 0 })
+        else { return nil }
+        return CGSize(width: sides[0], height: sides[1])
+    }
+
+    /// The usual size is stored as nothing.
+    private func storePopoverSize(_ size: CGSize, sideBySide: Bool) {
+        let key = Self.popoverSizeKey(sideBySide: sideBySide)
+        if size == TaskMenuMetrics.minimumPopoverSize(sideBySide: sideBySide) {
+            userDefaults.removeObject(forKey: key)
+        } else {
+            userDefaults.set([Double(size.width), Double(size.height)], forKey: key)
+        }
+    }
+    #endif
+
+    private static func popoverSizeKey(sideBySide: Bool) -> String {
+        sideBySide ? Constants.UserDefaults.sideBySidePopoverSizeKey : Constants.UserDefaults.popoverSizeKey
+    }
+
     // MARK: Saved combined views
 
     /// Saved views, in the order they were made. Settings only: the tasks
@@ -669,9 +807,44 @@ final class AppState {
     /// task's own list and account.
     private(set) var savedViews: [SavedView] = []
 
+    /// A fixed view or a saved one.
+    func view(withID id: UUID) -> SavedView? {
+        FixedView(id: id)?.view ?? savedViews.first { $0.id == id }
+    }
+
+    /// The fixed view `pane` shows, if it shows one.
+    func fixedView(in pane: TaskListPane) -> FixedView? {
+        pane.selectedViewID.flatMap(FixedView.init(id:))
+    }
+
+    /// The list picked for tasks added in a fixed view, see `newTaskList`.
+    private(set) var newTaskListID: String?
+
+    /// Where a task added in a fixed view goes: the picked list, else the
+    /// default account's default list.
+    var newTaskList: TaskList? {
+        taskLists.first { $0.id == newTaskListID }
+            ?? taskLists.first { $0.accountID == defaultAccountID }
+            ?? taskLists.first
+    }
+
+    /// Nil goes back to the default account's default list.
+    func setNewTaskList(_ listID: String?) {
+        newTaskListID = listID
+        // An ID from before Google has the list is not kept: it changes.
+        guard !isDemoMode, listID.map(PendingEditQueue.isTemporaryID) != true else { return }
+        userDefaults.set(listID, forKey: Constants.UserDefaults.newTaskListIDKey)
+    }
+
+    /// The day changed: Today and the overdue tasks are others now.
+    func updateViewsForNewDay() {
+        for pane in visiblePanes where pane.selectedViewID != nil { rebuildView(in: pane) }
+    }
+
     /// Adds `view`, or replaces the saved view with its ID, and saves. Panes
     /// showing it update at once.
     func saveView(_ view: SavedView) {
+        guard FixedView(id: view.id) == nil else { return }
         var view = view
         // One of its lists may have reached Google while it was edited.
         view.replaceListIDs(syncedListIDs)
@@ -714,7 +887,7 @@ final class AppState {
     /// once, then a fresh fetch of each of its lists.
     func selectView(_ id: UUID, in pane: TaskListPane? = nil) async {
         let pane = pane ?? primaryPane
-        guard savedViews.contains(where: { $0.id == id }) else { return }
+        guard view(withID: id) != nil else { return }
         selectViewWithoutRefresh(id, in: pane)
         await refreshTasks(in: pane)
     }
@@ -722,7 +895,7 @@ final class AppState {
     /// The view with its lists' tasks as last loaded.
     func selectViewWithoutRefresh(_ id: UUID, in pane: TaskListPane? = nil) {
         let pane = pane ?? primaryPane
-        guard let view = savedViews.first(where: { $0.id == id }) else { return }
+        guard let view = view(withID: id) else { return }
         setSelectedView(id, in: pane)
         pane.searchText = view.searchText
         rebuildView(in: pane)
@@ -730,7 +903,7 @@ final class AppState {
 
     func savedView(in pane: TaskListPane) -> SavedView? {
         guard let id = pane.selectedViewID else { return nil }
-        return savedViews.first { $0.id == id }
+        return view(withID: id)
     }
 
     /// What `pane`'s view shows now. Nothing counts as gone before any list
@@ -751,6 +924,7 @@ final class AppState {
     /// The list tasks added in `pane`'s view go to.
     func viewDefaultList(in pane: TaskListPane) -> TaskList? {
         guard let view = savedView(in: pane), let resolution = viewResolution(in: pane) else { return nil }
+        if view.includesEveryAccount, view.defaultListID == nil { return newTaskList }
         return view.defaultList(in: resolution)
     }
 
@@ -821,10 +995,11 @@ final class AppState {
     func openTaskCount(of view: SavedView) -> Int? {
         let lists = view.resolve(taskLists: taskLists, knownAccountIDs: []).lists
         let query = view.searchText.trimmingCharacters(in: .whitespaces).isEmpty ? "" : view.searchText.lowercased()
+        let now = currentDate()
         var count = 0
         for list in lists {
             guard let tasks = taskCacheByListID[list.id] else { return nil }
-            count += tasks.filter { !$0.isCompleted && (query.isEmpty || taskMatchesQuery($0, query: query)) }.count
+            count += tasks.filter { !$0.isCompleted && view.show.includes($0, now: now) && (query.isEmpty || taskMatchesQuery($0, query: query)) }.count
         }
         return count
     }
@@ -836,6 +1011,12 @@ final class AppState {
               let listID = pane.viewListIDByTaskID[task.id],
               let list = taskLists.first(where: { $0.id == listID })
         else { return nil }
+        if savedView(in: pane)?.includesEveryAccount == true {
+            return SavedViewPresentation.rowTag(
+                for: list, among: resolution.lists,
+                accountName: list.accountID.flatMap(accountDisplayName(forAccountID:))
+            )
+        }
         return SavedViewPresentation.rowTag(
             listTitle: list.title,
             accountName: list.accountID.flatMap { accountAppearances[$0]?.shortName },
@@ -845,9 +1026,11 @@ final class AppState {
     }
 
     /// The account of `task`'s row in a view that mixes accounts; its icon
-    /// goes before the checkbox. Nil in a list or a one-account view.
-    func rowAccount(for task: TaskItem, in pane: TaskListPane) -> GoogleAccount? {
-        guard let resolution = viewResolution(in: pane), resolution.spansAccounts,
+    /// goes before the checkbox. Nil in a list, a one-account view or a fixed
+    /// view, whose rows name the account only where that is needed.
+    func rowAccount(for task: TaskItem, in pane: TaskListPane) -> AccountSummary? {
+        guard fixedView(in: pane) == nil,
+              let resolution = viewResolution(in: pane), resolution.spansAccounts,
               let listID = pane.viewListIDByTaskID[task.id],
               let accountID = taskLists.first(where: { $0.id == listID })?.accountID
         else { return nil }
@@ -881,7 +1064,7 @@ final class AppState {
     }
 
     private func updateView(in pane: TaskListPane, _ change: (inout SavedView) -> Void) {
-        guard var view = savedView(in: pane) else { return }
+        guard fixedView(in: pane) == nil, var view = savedView(in: pane) else { return }
         change(&view)
         if let index = savedViews.firstIndex(where: { $0.id == view.id }) {
             savedViews[index] = view
@@ -895,10 +1078,12 @@ final class AppState {
     /// Fills a view pane from the caches of the lists it shows.
     private func rebuildView(in pane: TaskListPane) {
         guard let view = savedView(in: pane), let resolution = viewResolution(in: pane) else { return }
+        let now = currentDate()
         var merged: [TaskItem] = []
         var listIDByTaskID: [String: String] = [:]
         for list in resolution.lists {
-            for task in taskCacheByListID[list.id] ?? [] where view.showsCompleted || !task.isCompleted {
+            for task in taskCacheByListID[list.id] ?? []
+            where (view.showsCompleted || !task.isCompleted) && view.show.includes(task, now: now) {
                 merged.append(task)
                 listIDByTaskID[task.id] = list.id
             }
@@ -960,10 +1145,13 @@ final class AppState {
     private func fetchIntoCache(_ listId: String) async -> Bool {
         let generation = taskStateGeneration
         let requestStartedAt = Date()
+        let session = self.session(forListID: listId)
         do {
             let fetched = try await api(forListID: listId).listTasks(listId: listId)
             guard isSignedIn, generation == taskStateGeneration else { return false }
-            cacheFetchedTasks(fetched, for: listId, requestStartedAt: requestStartedAt)
+            // One of a view's lists, perhaps while another account can't be
+            // reached: `loadView` says whether the app is online.
+            cacheFetchedTasks(fetched, for: listId, requestStartedAt: requestStartedAt, marksOnline: false)
             for pane in visiblePanes where pane.selectedListId == listId {
                 pane.tasks = fetched
             }
@@ -978,7 +1166,7 @@ final class AppState {
                 isRecoveringFromMissingList = false
                 return false
             }
-            handleError(error, listID: listId)
+            handleError(error, listID: listId, session: session)
             return false
         }
     }
@@ -1166,34 +1354,13 @@ final class AppState {
     private var loadsEveryList: Bool {
         menuBarCounterMode != .off || (remindsAboutEveryList && dueDateNotificationsEnabled)
     }
-    var automaticUpdateChecksEnabled: Bool {
-        didSet {
-            userDefaults.set(
-                automaticUpdateChecksEnabled,
-                forKey: Constants.UserDefaults.automaticUpdateChecksEnabledKey
-            )
-        }
-    }
-    var lastUpdateCheckDate: Date? {
-        didSet {
-            if let lastUpdateCheckDate {
-                userDefaults.set(lastUpdateCheckDate, forKey: Constants.UserDefaults.lastUpdateCheckDateKey)
-            } else {
-                userDefaults.removeObject(forKey: Constants.UserDefaults.lastUpdateCheckDateKey)
-            }
-        }
-    }
-    var latestAvailableUpdate: AppUpdateRelease?
-    var isCheckingForUpdates = false
-    var updateCheckErrorMessage: String?
     let currentAppVersion: String
     /// Short git commit the running build was stamped with, or nil for builds
     /// made outside a git checkout.
     let currentBuildCommit: String?
 
     /// Version plus build commit, e.g. `1.3.0 (a1b2c3d)`. Unstamped builds
-    /// show `dev` in place of the commit. Update checks compare
-    /// `currentAppVersion`, not this string.
+    /// show `dev` in place of the commit.
     var currentAppVersionDisplay: String {
         "\(currentAppVersion) (\(currentBuildCommit ?? "dev"))"
     }
@@ -1218,7 +1385,11 @@ final class AppState {
 
     /// Root-level tasks of `pane` in the user's chosen sort order.
     func rootTasks(in pane: TaskListPane) -> [TaskItem] {
-        sortedRoots(pane.tasks.filter { $0.parent == nil }, in: pane)
+        sortedRoots(roots(of: pane.tasks, in: pane), in: pane)
+    }
+
+    private func roots(of tasks: [TaskItem], in pane: TaskListPane) -> [TaskItem] {
+        (savedView(in: pane)?.show ?? .all).roots(of: tasks)
     }
 
     /// `pane`'s sort, or its view's.
@@ -1294,7 +1465,7 @@ final class AppState {
     }
 
     func searchFilteredRootTasks(in pane: TaskListPane) -> [TaskItem] {
-        sortedRoots(searchFilteredTasks(in: pane).filter { $0.parent == nil }, in: pane)
+        sortedRoots(roots(of: searchFilteredTasks(in: pane), in: pane), in: pane)
     }
 
     /// Subtasks of a given task from the search-filtered set, in Google order.
@@ -1306,7 +1477,7 @@ final class AppState {
         tasksSortedByGooglePosition(searchFilteredTasks(in: pane).filter { $0.parent == taskID })
     }
 
-    private func taskMatchesQuery(_ task: TaskItem, query: String) -> Bool {
+    func taskMatchesQuery(_ task: TaskItem, query: String) -> Bool {
         if task.title.lowercased().contains(query) { return true }
         if let notes = task.notes, notes.lowercased().contains(query) { return true }
         return false
@@ -1349,7 +1520,6 @@ final class AppState {
     private var api: any TasksAPIProtocol
     private let userDefaults: UserDefaults
     private let dueDateNotificationService: any DueDateNotificationServicing
-    private let updateChecker: any UpdateChecking
     let globalHotKeys: any GlobalHotKeyRegistering
     let systemShortcuts: any SystemShortcutChecking
     /// Keeps the shared widget snapshot current. Every call site that
@@ -1382,8 +1552,6 @@ final class AppState {
     @ObservationIgnored private var takenWidgetCompletions: [UUID: TaskWidgetPendingCompletion] = [:]
     /// Reports network path changes; nil means "always online".
     private let networkMonitor: (any NetworkPathMonitoring)?
-    /// Read by the app delegate's automatic-check loop to pace re-checks.
-    let updateCheckInterval: TimeInterval = 24 * 60 * 60
 
     /// In-memory cache of visible tasks keyed by task list.
     private var taskCacheByListID: [String: [TaskItem]] = [:]
@@ -1417,22 +1585,11 @@ final class AppState {
     /// sweep that unwinds after its replacement started must not clear the slot.
     private var menuBarCountSweepID = 0
 
-    /// Mac App Store builds do not compile `GitHubUpdateChecker`, so they fall
-    /// back to a checker that always reports "no update".
-    private static func defaultUpdateChecker() -> any UpdateChecking {
-        #if APP_STORE_BUILD
-        DisabledUpdateChecker()
-        #else
-        GitHubUpdateChecker()
-        #endif
-    }
-
     init(
         authService: GoogleAuthService = GoogleAuthService(),
         api: (any TasksAPIProtocol)? = nil,
         userDefaults: UserDefaults = .standard,
         dueDateNotificationService: any DueDateNotificationServicing = DueDateNotificationService(),
-        updateChecker: any UpdateChecking = defaultUpdateChecker(),
         widgetSnapshotPublisher: any TaskWidgetSnapshotPublishing = TaskWidgetSnapshotPublisher(),
         taskCacheStore: any TaskCacheStoring = NoOpTaskCacheStore(),
         taskCacheSaveDelay: Duration = .seconds(1),
@@ -1458,7 +1615,6 @@ final class AppState {
         self.api = liveAPI
         self.userDefaults = userDefaults
         self.dueDateNotificationService = dueDateNotificationService
-        self.updateChecker = updateChecker
         self.widgetSnapshotPublisher = widgetSnapshotPublisher
         self.taskCacheStore = taskCacheStore
         self.taskCacheSaveDelay = taskCacheSaveDelay
@@ -1473,12 +1629,6 @@ final class AppState {
         self.dueDateNotificationsEnabled = userDefaults.object(
             forKey: Constants.UserDefaults.dueDateNotificationsEnabledKey
         ) as? Bool ?? true
-        self.automaticUpdateChecksEnabled = userDefaults.object(
-            forKey: Constants.UserDefaults.automaticUpdateChecksEnabledKey
-        ) as? Bool ?? true
-        self.lastUpdateCheckDate = userDefaults.object(
-            forKey: Constants.UserDefaults.lastUpdateCheckDateKey
-        ) as? Date
         // An unknown stored value falls back to the default rather than crashing.
         // Assigned to the panes directly: `setSortOrder` would write straight
         // back to defaults while restoring them.
@@ -1491,12 +1641,17 @@ final class AppState {
             // A view opens with its own filter.
             pane.searchText = savedViews.first { $0.id == pane.selectedViewID }?.searchText ?? ""
         }
+        self.newTaskListID = userDefaults.string(forKey: Constants.UserDefaults.newTaskListIDKey)
         self.menuBarCounterMode = userDefaults.string(forKey: Constants.UserDefaults.menuBarCounterModeKey)
             .flatMap(MenuBarCounterMode.init(rawValue:)) ?? .off
         self.sideBySideListsEnabled = userDefaults.object(
             forKey: Constants.UserDefaults.sideBySideListsEnabledKey
         ) as? Bool ?? false
+        let popoverSizeKeys = [false, true].map { Self.popoverSizeKey(sideBySide: $0) } + [Constants.UserDefaults.popoverPanesSizeKey]
+        self.hasCustomPopoverSize = popoverSizeKeys.contains { userDefaults.object(forKey: $0) != nil }
+        self.popoverShowsPanes = userDefaults.bool(forKey: Constants.UserDefaults.popoverShowsPanesKey)
         self.reduceTransparency = userDefaults.bool(forKey: Constants.UserDefaults.reduceTransparencyKey)
+        self.isPopoverPinned = userDefaults.bool(forKey: Constants.UserDefaults.popoverPinnedKey)
         self.windowKeepsOnTop = userDefaults.object(
             forKey: Constants.UserDefaults.windowKeepsOnTopKey
         ) as? Bool ?? true
@@ -1515,7 +1670,7 @@ final class AppState {
                 ?? WindowTextScale.defaultScale
         )
         self.globalShortcut = Self.loadGlobalShortcut(from: userDefaults)
-                self.accountProvider = accountProvider
+        self.accountProvider = accountProvider
         self.defaultAccountID = accountProvider?.defaultAccountID
         // Before the sessions: setting them assigns colors to new accounts.
         self.accountAppearances = AccountAppearanceStore.load(from: userDefaults)
@@ -1541,6 +1696,13 @@ final class AppState {
             restoreSavedTasks()
             restorePendingEdits()
             importWidgetCompletions()
+        } else {
+            // The widget can sign the app out by deleting the shared
+            // credentials after Google rejects them; the signed-out
+            // accounts' saved tasks must not stay on disk.
+            // The edits still waiting do, as after any sign-out the user did
+            // not ask for: `completeSignIn` gives them back to their account.
+            taskCacheStore.clearAll()
         }
         networkMonitor?.start { [weak self] isSatisfied in
             self?.networkPathChanged(isSatisfied: isSatisfied)
@@ -1584,7 +1746,7 @@ final class AppState {
     private var signInGeneration = 0
 
     func signIn() {
-        guard signInTask == nil, !isDemoMode, !isDisconnecting else { return }
+        guard signInTask == nil, heldSignIn == nil, !isDemoMode, !isDisconnecting else { return }
 
         errorMessage = nil
         isLoading = true
@@ -1617,7 +1779,7 @@ final class AppState {
     /// renders. Takes over from a sign-in still in flight: an abandoned web
     /// authentication never resumes, so waiting for it would wait forever.
     func enterDemoMode() {
-        guard !isDemoMode, !isSignedIn else { return }
+        guard !isDemoMode, !isSignedIn, heldSignIn == nil else { return }
 
         signInGeneration += 1
         signInTask?.cancel()
@@ -1684,9 +1846,8 @@ final class AppState {
         // Revoking the access is what ended the session: that sign-out
         // finishes on its own.
         guard !isDisconnecting else { return }
-        enqueuePendingMoveBurst()
-        queueUnsentMovesOffline()
         // Each account's queue, written while its account is still known.
+        queueEverythingUnsent()
         savePendingEdits()
         for session in accountSessions where session.auth !== authService {
             session.auth?.signOut()
@@ -1694,6 +1855,34 @@ final class AppState {
         authService.signOut(includingPendingSignIn: true)
         resetAccountSessions()
         clearSignedInState(unsyncedEdits: .saved)
+    }
+
+    /// Moves what Google has not confirmed into the saved queue: the moves
+    /// not sent yet, and the requests without an answer.
+    private func queueEverythingUnsent() {
+        enqueuePendingMoveBurst()
+        queueUnsentMovesOffline()
+        // Google may have these, or not: their retry finds out.
+        for (order, request) in unansweredRequests.sorted(by: { $0.key < $1.key }) {
+            queueForNextSignIn(
+                request.edits,
+                accountID: request.accountID,
+                request: order,
+                attempted: true,
+                knownIDs: request.knownIDs
+            )
+        }
+    }
+
+    /// The app is about to quit: saves the edits still on their way to
+    /// Google, and the tasks as shown, which are normally saved a moment
+    /// after a change.
+    func prepareForTermination() {
+        guard isSignedIn, !isDemoMode, !isDisconnecting else { return }
+        queueEverythingUnsent()
+        guard taskCacheSaveTask != nil else { return }
+        taskCacheSaveTask?.cancel()
+        saveTaskCacheNow()
     }
 
     func disconnectGoogleAccount() async {
@@ -1728,7 +1917,9 @@ final class AppState {
         guard isSignedIn, !isDemoMode, googleAccountProfile == nil else { return }
         let generation = sessionGeneration
         await authService.refreshAccountProfile()
-        guard generation == sessionGeneration, isSignedIn else { return }
+        // If Google refused the sign-in, the profile is gone from the service.
+        // Keep the email: the sign-out that follows saves unsent edits under it.
+        guard generation == sessionGeneration, isSignedIn, authService.isSignedIn else { return }
         googleAccountProfile = authService.accountProfile
         publishAccountKeyToWidget()
         let hasClaimedEdits = claimKeptEdits()
@@ -1739,13 +1930,13 @@ final class AppState {
 
     /// Every account in the user's order; empty when signed out or in demo
     /// mode.
-    var accounts: [GoogleAccount] {
+    var accounts: [AccountSummary] {
         guard isSignedIn, !isDemoMode else { return [] }
         let defaultID = defaultAccountID ?? accountSessions.first?.accountID
         return accountSessions.map { session in
-            let id = session.accountID ?? GoogleAccount.pendingID
+            let id = session.accountID ?? AccountSummary.pendingID
             let appearance = accountAppearances[id]
-            return GoogleAccount(
+            return AccountSummary(
                 id: id,
                 email: session.email,
                 isDefault: id == defaultID,
@@ -1795,6 +1986,7 @@ final class AppState {
                 }
             } else {
                 accountSessions.append(session)
+                applyAccountOrder(settingsSync.order(of: accountOrder, adding: accountID))
                 // Changes kept when this account was signed out before, and
                 // an old single queue naming it.
                 moveSingleQueueFileToItsAccount()
@@ -1915,7 +2107,7 @@ final class AppState {
 
     /// The account a pane's list belongs to, when there are two or more;
     /// its header then shows the account.
-    func paneAccount(_ pane: TaskListPane) -> GoogleAccount? {
+    func paneAccount(_ pane: TaskListPane) -> AccountSummary? {
         guard isMultiAccount else { return nil }
         let accountID: String?
         if pane.selectedViewID != nil {
@@ -1955,9 +2147,17 @@ final class AppState {
 
     func moveAccount(_ accountID: String, to index: Int) {
         guard let from = accountSessions.firstIndex(where: { $0.accountID == accountID }) else { return }
-        let session = accountSessions.remove(at: from)
-        accountSessions.insert(session, at: min(max(index, 0), accountSessions.count))
-        accountProvider?.saveOrder(accountSessions.compactMap(\.accountID))
+        var sessions = accountSessions
+        let session = sessions.remove(at: from)
+        sessions.insert(session, at: min(max(index, 0), sessions.count))
+        reorderAccounts(sessions)
+    }
+
+    /// Saved first: changing `accountSessions` reloads the widgets, which
+    /// read the saved order.
+    private func reorderAccounts(_ sessions: [GoogleAccountSession]) {
+        accountProvider?.saveOrder(sessions.compactMap(\.accountID))
+        accountSessions = sessions
         sortTaskListsByAccount()
     }
 
@@ -2001,6 +2201,23 @@ final class AppState {
         return accountSessions.first { $0.accountID == accountID }
     }
 
+    /// Whether `session`'s account was removed since a request of it began.
+    /// The answer is then nobody's: the lists and edits went with the account.
+    private func wasRemoved(_ session: GoogleAccountSession?) -> Bool {
+        guard let session else { return false }
+        return !accountSessions.contains { $0 === session }
+    }
+
+    /// The accounts of lists that left with a removed account or an expired
+    /// sign-in. A screen still open on one may save what was typed there.
+    @ObservationIgnored private var accountIDByDroppedListID: [String: String] = [:]
+
+    /// Whether `listID` belonged to an account that was removed.
+    private func wasRemoved(listID: String) -> Bool {
+        guard session(forListID: listID) == nil, let accountID = accountIDByDroppedListID[listID] else { return false }
+        return !accountSessions.contains { $0.accountID == accountID }
+    }
+
     /// The Tasks client for `listID`'s account. Demo mode, one account, and
     /// lists without an account use the client the app started with.
     private func api(forListID listID: String) -> any TasksAPIProtocol {
@@ -2024,6 +2241,9 @@ final class AppState {
     private func dropLists(_ listIDs: [String]) {
         guard !listIDs.isEmpty else { return }
         let dropped = Set(listIDs)
+        for list in taskLists where dropped.contains(list.id) {
+            accountIDByDroppedListID[list.id] = list.accountID
+        }
         taskLists.removeAll { dropped.contains($0.id) }
         for listID in listIDs {
             taskCacheByListID[listID] = nil
@@ -2102,7 +2322,7 @@ final class AppState {
         taskLists = lists.filter { $0.accountID.map(present.contains) ?? true }
         sortTaskListsByAccount()
         removeReminders(ofListsGoneFrom: previousLists)
-        for (session, error) in expired {
+        for (session, error) in expired where !wasRemoved(session) {
             expireAccount(session, error: error)
         }
         guard isSignedIn else { return }
@@ -2112,6 +2332,9 @@ final class AppState {
             // Every working account answered: Google's copy replaces the
             // saved one.
             savedTasksDate = nil
+            // Each restored list's tasks stay the saved copy until they are
+            // fetched too.
+            savedOnlyListIDs.formIntersection(taskLists.map(\.id))
             lastRequestFailedOffline = false
         }
         reconcilePaneSelections()
@@ -2120,22 +2343,6 @@ final class AppState {
         await refreshTasks()
         scheduleMenuBarCountRefresh()
     }
-
-    func checkForUpdatesManually() async {
-        _ = await performUpdateCheck()
-    }
-
-    func checkForUpdatesIfNeeded() async -> AppUpdateRelease? {
-        guard automaticUpdateChecksEnabled, isAutomaticUpdateCheckDue else { return nil }
-        let release = await performUpdateCheck()
-        guard let release, release.version != lastAlertedUpdateVersion else { return nil }
-        return release
-    }
-
-    func markUpdateAlertShown(for release: AppUpdateRelease) {
-        userDefaults.set(release.version, forKey: Constants.UserDefaults.lastAlertedUpdateVersionKey)
-    }
-
     /// What a sign-out does with the edits Google has not received.
     private enum UnsyncedEditsOnSignOut {
         /// With them go these widget completions.
@@ -2169,6 +2376,9 @@ final class AppState {
         taskStateGeneration += 1
         savedTasksDate = nil
         tasksUpdatedDate = nil
+        savedOnlyListIDs = []
+        staleListIDs = []
+        taskSavedAtByListID = [:]
         // A pending save would write the signed-out account's tasks back.
         taskCacheSaveTask?.cancel()
         taskCacheSaveTask = nil
@@ -2177,6 +2387,7 @@ final class AppState {
         // flight sees the new generation and stops after its current request.
         sessionGeneration += 1
         pendingEditInFlightID = nil
+        idsCreatedHere = []
         unansweredRequests = [:]
         resumeUnansweredRequestWaiters()
         failedRequestOrders = [:]
@@ -2184,6 +2395,7 @@ final class AppState {
         pendingEdits = PendingEditQueue()
         syncedTaskIDs = [:]
         syncedListIDs = [:]
+        accountIDByDroppedListID = [:]
         pendingEditConflicts = []
         pendingEditSyncProgress = nil
         pendingSignOut = nil
@@ -2196,6 +2408,8 @@ final class AppState {
         }
         keptEdits = []
         wroteSingleQueueFile = false
+        otherAccountEdits = nil
+        heldSignIn = nil
         takenWidgetCompletions = [:]
         // Unconditional: sign-out, disconnect, and demo exit all funnel
         // through this method, and `isDemoMode` is always false by the time
@@ -2203,6 +2417,8 @@ final class AppState {
         // so this never has a chance to publish sample data — it only ever
         // wipes real (or already-empty) shared state.
         widgetSnapshotPublisher.clear()
+        newTaskListID = nil
+        userDefaults.removeObject(forKey: Constants.UserDefaults.newTaskListIDKey)
         // Enqueue on the notification chain so the removal deterministically
         // runs after any sync already in flight; post-sign-out continuations
         // re-check `isSignedIn` before enqueueing new syncs.
@@ -2264,6 +2480,9 @@ final class AppState {
             sortTaskListsByAccount()
             removeReminders(ofListsGoneFrom: previousLists)
             savedTasksDate = nil
+            // Each restored list's tasks stay the saved copy until they are
+            // fetched too.
+            savedOnlyListIDs.formIntersection(taskLists.map(\.id))
             lastRequestFailedOffline = false
             reconcilePaneSelections()
             publishCatalogToWidget()
@@ -2419,6 +2638,11 @@ final class AppState {
         let pane = pane ?? primaryPane
         let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedTitle.isEmpty, isSignedIn, acceptsListTitle(trimmedTitle) else { return nil }
+        // Settings may have removed it while the title was typed.
+        if let accountID, !isDemoMode, !accountSessions.contains(where: { $0.accountID == accountID }) {
+            errorMessage = Self.listAccountGoneMessage
+            return nil
+        }
         // The account asked for, else the one the pane shows, else the first.
         let targetSession: GoogleAccountSession? = isDemoMode ? nil
             : accountID.flatMap { id in accountSessions.first { $0.accountID == id } }
@@ -2428,14 +2652,20 @@ final class AppState {
             return createTaskListOffline(title: trimmedTitle, in: pane, accountID: targetSession?.accountID)
         }
         let request = nextRequestOrder()
+        // Saved lists may miss some that Google has.
+        let knownIDs = savedTasksDate == nil ? self.knownIDs(taskLists.map(\.id)) : nil
         do {
-            var list = try await sendDirectly(request) {
-                try await (targetSession?.api ?? api).createTaskList(title: trimmedTitle)
-            }
+            var list = try await sendDirectly(
+                request,
+                edits: [.createList(listID: PendingEditQueue.makeTemporaryID(), title: trimmedTitle)],
+                accountID: targetSession?.accountID,
+                knownIDs: knownIDs
+            ) { try await (targetSession?.api ?? api).createTaskList(title: trimmedTitle) }
             // Sign-out (or leaving the demo) during the request cleared the
             // lists; do not repopulate signed-out state.
             guard isSignedIn else { return nil }
             list.accountID = targetSession?.accountID
+            noteCreatedHere(list.id)
             taskLists.removeAll { $0.id == list.id }
             taskLists.append(list)
             publishCatalogToWidget()
@@ -2447,17 +2677,37 @@ final class AppState {
             await selectList(list.id, in: pane)
             return list
         } catch {
-            guard isSignedIn else { return nil }
+            guard isSignedIn, !(error is SessionEndedError) else { return nil }
             if canQueue(after: error) {
                 markRequestFailedOffline()
+                // The reply was lost, but a fetch has shown the list since.
+                if let knownIDs, let arrived = taskLists.first(where: {
+                    $0.title == trimmedTitle && $0.accountID == targetSession?.accountID
+                        && !self.knownIDs(knownIDs).contains($0.id)
+                }) {
+                    noteCreatedHere(arrived.id)
+                    await selectList(arrived.id, in: pane)
+                    return arrived
+                }
                 return createTaskListOffline(
-                    title: trimmedTitle, in: pane, accountID: targetSession?.accountID, failedRequest: request
+                    title: trimmedTitle,
+                    in: pane,
+                    accountID: targetSession?.accountID,
+                    failedRequest: request,
+                    knownIDs: knownIDs
                 )
             }
-            handleError(error, session: targetSession)
+            handleUnsavedEdit(
+                error,
+                [.createList(listID: PendingEditQueue.makeTemporaryID(), title: trimmedTitle)],
+                request: request,
+                session: targetSession
+            )
             return nil
         }
     }
+
+    static let listAccountGoneMessage = "List not created: its account is signed out."
 
     /// A list with the settings list's name would be hidden.
     private func acceptsListTitle(_ title: String) -> Bool {
@@ -2468,18 +2718,25 @@ final class AppState {
 
     /// Adds a list with a temporary id, selects it in `pane`, and queues its
     /// creation. Tasks added to it are queued against the temporary id.
+    /// `failedRequest` is the order of the direct request that failed first.
     private func createTaskListOffline(
         title: String,
         in pane: TaskListPane,
         accountID: String?,
-        failedRequest: Int? = nil
+        failedRequest: Int? = nil,
+        knownIDs: [String]? = nil
     ) -> TaskList {
         var list = TaskList(id: PendingEditQueue.makeTemporaryID(), title: title, selfLink: nil, updated: nil)
         list.accountID = accountID
         taskLists.append(list)
         sortTaskListsByAccount()
         taskCacheByListID[list.id] = []
-        queueEdit(.createList(listID: list.id, title: title), failedRequest: failedRequest)
+        queueEdit(
+            .createList(listID: list.id, title: title),
+            accountID: accountID,
+            failedRequest: failedRequest,
+            knownIDs: knownIDs
+        )
         ensureSecondaryPaneSelection()
         setSelectedList(list.id, in: pane)
         pane.tasks = []
@@ -2506,10 +2763,12 @@ final class AppState {
 
     /// Whether `listID` can be renamed or deleted: only while Google is
     /// reachable (the offline queue does not carry list renames or deletes),
+    /// not while its tasks are still the saved copy (`savedOnlyListIDs`),
     /// and not a list created offline that Google has not created yet. Edits
     /// waiting for the list itself are sent first (`sendEdits(using:)`).
     func canManageTaskList(_ listID: String) -> Bool {
-        isDemoMode || (!isOffline && !isPending(listID: listID) && !PendingEditQueue.isTemporaryID(listID))
+        isDemoMode || (!isOffline && !savedOnlyListIDs.contains(listID)
+            && !isPending(listID: listID) && !PendingEditQueue.isTemporaryID(listID))
     }
 
     /// Whether `listID` can be deleted from the app right now: a known list
@@ -2541,6 +2800,7 @@ final class AppState {
               current.title != trimmedTitle,
               acceptsListTitle(trimmedTitle)
         else { return false }
+        let session = self.session(forListID: listID)
         do {
             let renamed = try await api(forListID: listID).renameTaskList(listId: listID, title: trimmedTitle)
             // Sign-out during the request cleared the lists; a delete that
@@ -2553,7 +2813,7 @@ final class AppState {
             return true
         } catch {
             guard isSignedIn else { return false }
-            handleError(error)
+            handleError(error, session: session)
             return false
         }
     }
@@ -2565,6 +2825,7 @@ final class AppState {
     /// first, so the count is what Google will delete.
     func deletionSummary(forList listID: String) async -> TaskListDeletionSummary? {
         guard canDeleteTaskList(listID), await sendEdits(using: listID) else { return nil }
+        let session = self.session(forListID: listID)
         do {
             let tasks = try await api(forListID: listID).listTasks(listId: listID, showCompleted: true, showHidden: true)
             guard isSignedIn, let list = taskLists.first(where: { $0.id == listID }) else { return nil }
@@ -2576,7 +2837,7 @@ final class AppState {
             )
         } catch {
             guard isSignedIn else { return nil }
-            handleError(error)
+            handleError(error, session: session)
             return nil
         }
     }
@@ -2618,11 +2879,12 @@ final class AppState {
         guard canDeleteTaskList(listID), await sendEdits(using: listID) else { return false }
         taskListIDsBeingDeleted.insert(listID)
         defer { taskListIDsBeingDeleted.remove(listID) }
+        let session = self.session(forListID: listID)
         do {
             try await api(forListID: listID).deleteTaskList(listId: listID)
         } catch {
             guard isSignedIn else { return false }
-            handleError(error)
+            handleError(error, session: session)
             return false
         }
         guard isSignedIn, let index = taskLists.firstIndex(where: { $0.id == listID }) else { return false }
@@ -2633,6 +2895,8 @@ final class AppState {
         taskLists.remove(at: index)
         taskCacheByListID[listID] = nil
         partiallyCachedListIDs.remove(listID)
+        taskSavedAtByListID[listID] = nil
+        savedOnlyListIDs.remove(listID)
         let nextListID = taskLists.isEmpty ? nil : taskLists[min(index, taskLists.count - 1)].id
 
         var listsToLoad: [(listID: String, pane: TaskListPane)] = []
@@ -2796,6 +3060,7 @@ final class AppState {
                 continue
             }
             if skipsUnchanged, taskCacheByListID[listID] == fetched, !partiallyCachedListIDs.contains(listID) {
+                noteFetched(listID)
                 storedListIDs.insert(listID)
                 continue
             }
@@ -2899,7 +3164,7 @@ final class AppState {
     func refreshTasks() async {
         // Beside the tasks, which don't wait for it.
         settingsSync.syncSoon()
-        // A fetch would otherwise overwrite the unsent order with Google's.
+        // A fetch would otherwise overwrite an order Google does not have yet.
         await flushPendingMoves()
         for pane in visiblePanes where pane.selectedViewID != nil {
             await loadView(in: pane)
@@ -3029,29 +3294,45 @@ final class AppState {
             target = addTarget(in: pane, selectedTaskIDs: selectedTaskIDs, pickedListID: overrideListID)?.id
         }
         guard let listId = target else { return nil }
-        if shouldQueueEdits {
+        if shouldQueueEdit(to: listId) || shouldQueueCreate(in: listId) {
             return createTaskOffline(title: title, notes: notes, due: due, parentId: nil, in: listId)
         }
         let request = nextRequestOrder()
+        let knownIDs = knownTaskIDs(in: listId)
+        let create = PendingEdit.Kind.createTask(listID: listId, task: Self.newTask(title: title, notes: notes, due: due, parentId: nil))
         do {
-            let task = try await sendDirectly(request) {
+            let task = try await sendDirectly(request, edits: [create], knownIDs: knownIDs) {
                 try await api(forListID: listId).createTask(listId: listId, title: title, notes: notes, due: due)
             }
             guard isSignedIn else { return nil }
+            noteCreatedHere(task.id)
             commitTaskChange(to: listId) { tasks in
+                // A fetch may have shown it before the reply came.
+                tasks.removeAll { $0.id == task.id }
                 tasks.insert(task, at: 0)
             }
             await syncDueDateNotificationsIfNeeded()
             return task
         } catch {
-            guard isSignedIn else { return nil }
+            guard isSignedIn, !(error is SessionEndedError) else { return nil }
             if canQueue(after: error) {
                 markRequestFailedOffline()
+                if let arrived = taskShownWithoutReply(
+                    title: title, notes: notes, due: due, parentId: nil, in: listId, knownIDs: knownIDs
+                ) {
+                    return arrived
+                }
                 return createTaskOffline(
-                    title: title, notes: notes, due: due, parentId: nil, in: listId, failedRequest: request
+                    title: title,
+                    notes: notes,
+                    due: due,
+                    parentId: nil,
+                    in: listId,
+                    failedRequest: request,
+                    knownIDs: knownIDs
                 )
             }
-            handleError(error, listID: listId)
+            handleUnsavedEdit(error, [create], request: request, listID: listId)
             return nil
         }
     }
@@ -3065,9 +3346,28 @@ final class AppState {
         due: String? = nil,
         parentId: String?,
         in listId: String,
-        failedRequest: Int? = nil
+        failedRequest: Int? = nil,
+        knownIDs: [String]? = nil
     ) -> TaskItem {
-        let task = TaskItem(
+        let task = Self.newTask(title: title, notes: notes, due: due, parentId: parentId)
+        commitTaskChange(to: listId) { tasks in
+            tasks = tasksWithCreatedTask(task, in: tasks)
+        }
+        queueEdit(.createTask(listID: listId, task: task), failedRequest: failedRequest, knownIDs: knownIDs)
+        if due != nil {
+            enqueueNotificationWork { [weak self] in await self?.performDueDateNotificationSync() }
+        }
+        return task
+    }
+
+    /// A task Google does not have yet, with a temporary id.
+    private static func newTask(
+        title: String,
+        notes: String? = nil,
+        due: String? = nil,
+        parentId: String?
+    ) -> TaskItem {
+        TaskItem(
             id: PendingEditQueue.makeTemporaryID(),
             title: title,
             notes: notes,
@@ -3078,14 +3378,6 @@ final class AppState {
             position: nil,
             updated: nil
         )
-        commitTaskChange(to: listId) { tasks in
-            tasks = tasksWithCreatedTask(task, in: tasks)
-        }
-        queueEdit(.createTask(listID: listId, task: task), failedRequest: failedRequest)
-        if due != nil {
-            enqueueNotificationWork { [weak self] in await self?.performDueDateNotificationSync() }
-        }
-        return task
     }
 
     /// Creates a subtask under `parentId`. The Tasks API inserts a task that
@@ -3103,16 +3395,20 @@ final class AppState {
         let parentId = currentTaskID(parentId)
         let pane = pane ?? primaryPane
         guard let listId = listID(ofTaskID: parentId, in: pane) else { return nil }
-        if shouldQueueEdit(changing: [parentId]) {
+        if shouldQueueEdit(to: listId, changing: [parentId]) || shouldQueueCreate(in: listId) {
             return createTaskOffline(title: title, parentId: parentId, in: listId)
         }
         let request = nextRequestOrder()
+        let knownIDs = knownTaskIDs(in: listId)
+        let create = PendingEdit.Kind.createTask(listID: listId, task: Self.newTask(title: title, parentId: parentId))
         do {
-            let task = try await sendDirectly(request) {
+            let task = try await sendDirectly(request, edits: [create], knownIDs: knownIDs) {
                 try await api(forListID: listId).createTask(listId: listId, title: title, parentId: parentId)
             }
             guard isSignedIn else { return nil }
+            noteCreatedHere(task.id)
             commitTaskChange(to: listId) { tasks in
+                tasks.removeAll { $0.id == task.id }
                 // File it under the parent that was asked for; the reorder
                 // reads the parent off the task.
                 var subtask = task
@@ -3122,21 +3418,31 @@ final class AppState {
             await syncDueDateNotificationsIfNeeded()
             return task
         } catch {
-            guard isSignedIn else { return nil }
+            guard isSignedIn, !(error is SessionEndedError) else { return nil }
             if canQueue(after: error) {
                 markRequestFailedOffline()
-                return createTaskOffline(title: title, parentId: parentId, in: listId, failedRequest: request)
+                if let arrived = taskShownWithoutReply(title: title, parentId: parentId, in: listId, knownIDs: knownIDs) {
+                    return arrived
+                }
+                return createTaskOffline(
+                    title: title,
+                    parentId: parentId,
+                    in: listId,
+                    failedRequest: request,
+                    knownIDs: knownIDs
+                )
             }
-            handleError(error, listID: listId)
+            handleUnsavedEdit(error, [create], request: request, listID: listId)
             return nil
         }
     }
 
-    func toggleTask(_ task: TaskItem, in pane: TaskListPane? = nil) async {
+    /// `knownListID` is the task's list where no pane shows it.
+    func toggleTask(_ task: TaskItem, in pane: TaskListPane? = nil, listID knownListID: String? = nil) async {
         guard !isDisconnecting else { return }
         let task = withCurrentTaskIDs(task)
         let pane = pane ?? primaryPane
-        guard let listId = listID(ofTaskID: task.id, in: pane) else { return }
+        guard let listId = knownListID ?? listID(ofTaskID: task.id, in: pane) else { return }
         // Hand over a pending Move burst first: its place is counted among
         // the open tasks, which this changes.
         enqueuePendingMoveBurst()
@@ -3170,7 +3476,7 @@ final class AppState {
             }
         }
 
-        if shouldQueueEdit(changing: [original.id] + cascadedChildren.map(\.id)) {
+        if shouldQueueEdit(to: listId, changing: [original.id] + cascadedChildren.map(\.id)) {
             queueEdit(.update(listID: listId, before: original, after: updated))
             for (child, completedChild) in zip(cascadedChildren, completedChildren) {
                 queueEdit(.update(listID: listId, before: child, after: completedChild))
@@ -3180,16 +3486,28 @@ final class AppState {
         }
 
         let request = nextRequestOrder()
+        let childEdits = zip(cascadedChildren, completedChildren).map { child, completedChild in
+            PendingEdit.Kind.update(listID: listId, before: child, after: completedChild)
+        }
+        let edits = [PendingEdit.Kind.update(listID: listId, before: original, after: updated)] + childEdits
         do {
             // The subtasks count as unanswered too: theirs are sent next.
-            let result = try await sendDirectly(request, changing: [original.id] + cascadedChildren.map(\.id)) {
+            let result = try await sendDirectly(
+                request,
+                changing: [original.id] + cascadedChildren.map(\.id),
+                edits: edits
+            ) {
                 try await api(forListID: listId).updateTask(listId: listId, taskId: original.id, task: updated)
             }
             guard isSignedIn else { return }
             // Update with server response
             commitSavedTask(result, to: listId)
         } catch {
-            guard isSignedIn else { return }
+            guard isSignedIn, !(error is SessionEndedError) else { return }
+            if Self.endsSession(error) {
+                handleUnsavedEdit(error, edits, request: request, listID: listId)
+                return
+            }
             if canQueue(after: error) {
                 // Keep the optimistic completions; Google gets them later.
                 markRequestFailedOffline()
@@ -3217,61 +3535,95 @@ final class AppState {
             for task in [original] + cascadedChildren {
                 rebaseQueuedUpdates(onto: task, in: listId)
             }
-            handleError(error, listID: listId)
+            handleUnsavedEdit(error, edits, request: request, listID: listId)
             return
         }
 
         for (index, completedChild) in completedChildren.enumerated() {
             do {
-                let result = try await sendDirectly(request, changing: completedChildren[index...].map(\.id)) {
+                let result = try await sendDirectly(
+                    request,
+                    changing: completedChildren[index...].map(\.id),
+                    edits: Array(childEdits[index...])
+                ) {
                     try await api(forListID: listId).updateTask(listId: listId, taskId: completedChild.id, task: completedChild)
                 }
                 guard isSignedIn else { return }
                 commitSavedTask(result, to: listId)
             } catch {
-                guard isSignedIn else { return }
+                guard isSignedIn, !(error is SessionEndedError) else { return }
                 if canQueue(after: error), let child = cascadedChildren.first(where: { $0.id == completedChild.id }) {
                     markRequestFailedOffline()
                     queueEdit(.update(listID: listId, before: child, after: completedChild), failedRequest: request)
                     continue
                 }
                 // Leave the optimistic completion in place; the next refresh reconciles
-                handleError(error, listID: listId)
+                handleUnsavedEdit(error, Array(childEdits[index...]), request: request, listID: listId)
+                // The rest are queued, or can't be sent any more.
+                guard isSignedIn, !Self.endsSession(error) else { return }
             }
         }
         await syncDueDateNotificationsIfNeeded()
     }
 
-    /// The likely reason for a 400 on a change that sets a deadline.
-    private static let deadlineRefusedMessage = "Repeating tasks can't have a deadline."
-
     /// Saves an edited task. Pass `changesDeadline` when the edit sets, moves
     /// or clears the deadline; otherwise it is left as Google has it.
+    /// `opened` is the copy an editor started from: only what differs from it
+    /// is the user's change. The task may have been refreshed since, and when
+    /// the same field changed there too, the replay asks which one to keep.
+    /// `keepsDeadlineRefusal` leaves the message saying why the deadline of
+    /// this same edit is missing.
     @discardableResult
     func updateTask(
         _ task: TaskItem,
+        openedAs opened: TaskItem? = nil,
         changesDeadline: Bool = false,
         in pane: TaskListPane? = nil,
-        openedInListID: String? = nil
+        openedInListID: String? = nil,
+        keepsDeadlineRefusal: Bool = false
     ) async -> TaskSaveOutcome {
         guard !isDisconnecting else { return .failed }
-        let task = withCurrentTaskIDs(task)
+        var task = withCurrentTaskIDs(task)
         let pane = pane ?? primaryPane
         // The pane may show another list by now.
         let openedListID = openedInListID.map { syncedListIDs[$0] ?? $0 }.flatMap { listID in
             taskCacheByListID[listID]?.contains { $0.id == task.id } == true ? listID : nil
         }
         guard let listId = openedListID ?? listID(ofTaskID: task.id, in: pane) else { return .failed }
-        if shouldQueueEdit(changing: [task.id]) {
-            await updateTaskOffline(task, changesDeadline: changesDeadline, in: listId)
-            return .saved
-        }
         // Taken now: by the time the request fails, the task on screen may
         // hold a newer change.
         let before = tasks(in: listId).first { $0.id == task.id } ?? task
+        if !changesDeadline {
+            // `task` may be an editor's older copy.
+            task.deadline = (opened ?? before).deadline
+        }
+        if let opened = opened.map(withCurrentTaskIDs) {
+            let edited = task
+            task = before.applyingChanges(from: opened, to: edited)
+            // Differs where both changed the same field. With edits of the
+            // task still queued, the other change was made here.
+            let changedThere = edited.applyingChanges(from: opened, to: before)
+            if !PendingEditQueue.hasSameFields(task, changedThere),
+               !pendingEdits.edits.contains(where: { $0.taskID == task.id }) {
+                await askAboutUpdate(from: opened, to: edited, showing: task, in: listId)
+                return .saved
+            }
+        }
+        if shouldQueueEdit(to: listId, changing: [task.id]) {
+            await updateTaskOffline(task, in: listId)
+            return .saved
+        }
         let request = nextRequestOrder()
+        let edits: [PendingEdit.Kind] = PendingEditQueue.hasSameFields(before, task)
+            ? []
+            : [.update(listID: listId, before: before, after: task)]
         do {
-            let result = try await sendDirectly(request, changing: [task.id]) {
+            let result = try await sendDirectly(
+                request,
+                changing: [task.id],
+                edits: edits,
+                accountID: session(forListID: listId)?.accountID
+            ) { [task] in
                 try await api(forListID: listId).updateTask(
                     listId: listId,
                     taskId: task.id,
@@ -3280,18 +3632,18 @@ final class AppState {
                 )
             }
             guard isSignedIn else { return .failed }
+            if !keepsDeadlineRefusal {
+                clearDeadlineRefusal(in: pane)
+            }
             commitSavedTask(result, to: listId)
             await syncDueDateNotificationsIfNeeded()
             return .saved
         } catch {
-            guard isSignedIn else { return .failed }
+            guard isSignedIn, !(error is SessionEndedError) else { return .failed }
             if canQueue(after: error) {
                 markRequestFailedOffline()
-                var after = task
-                // The queue tells a changed deadline from the two copies.
-                if !changesDeadline { after.deadline = before.deadline }
-                if !PendingEditQueue.hasSameFields(before, after) {
-                    queueEdit(.update(listID: listId, before: before, after: after), failedRequest: request)
+                if let edit = edits.first {
+                    queueEdit(edit, failedRequest: request)
                     showQueuedUpdates(of: task.id)
                 }
                 await syncDueDateNotificationsIfNeeded()
@@ -3299,22 +3651,57 @@ final class AppState {
             }
             // The API doesn't say which tasks repeat, so a deadline on one is
             // only found out here. Short, so the popover's strip shows it whole.
-            if changesDeadline, task.deadline != nil, case APIError.serverError(400, _) = error {
-                errorMessage = Self.deadlineRefusedMessage
+            if changesDeadline, task.deadline != nil, case APIError.serverError(400, let body) = error {
+                let message = Self.deadlineRefusalMessage(body)
+                // Nothing was saved: a sign-out waiting for it stops.
+                pendingSignOut = nil
+                errorMessage = message
+                shownDeadlineRefusal = (message, pane)
                 return .deadlineRefused
             }
-            handleError(error, listID: listId)
+            handleUnsavedEdit(error, edits, request: request, listID: listId)
             return .failed
         }
     }
 
+    private static func deadlineRefusalMessage(_ body: String?) -> String {
+        GoogleErrorText.isAboutRepeatingTask(body)
+            ? "Repeating tasks can't have a deadline."
+            : "Couldn't save: \(GoogleErrorText.message(in: body) ?? "Server error 400")"
+    }
+
+    /// Takes a refused deadline's message down once it no longer applies: a
+    /// later save in `pane` went through, or another editor opens or this one
+    /// closes there. An error that replaced it stays until dismissed.
+    func clearDeadlineRefusal(in pane: TaskListPane) {
+        guard let refusal = shownDeadlineRefusal, refusal.pane === pane else { return }
+        if errorMessage == refusal.message {
+            errorMessage = nil
+        }
+        shownDeadlineRefusal = nil
+    }
+
+    /// Queues an edit made on a copy older than the one on screen, of a field
+    /// that changed since: against that older copy, so the replay finds the
+    /// other device's change and asks instead of writing over it.
+    private func askAboutUpdate(
+        from opened: TaskItem,
+        to edited: TaskItem,
+        showing task: TaskItem,
+        in listId: String
+    ) async {
+        commitTaskChange(to: listId) { tasks in
+            if let index = tasks.firstIndex(where: { $0.id == task.id }) {
+                tasks[index] = tasks[index].withFields(of: task)
+            }
+        }
+        queueEdit(.update(listID: listId, before: opened, after: edited))
+        await syncDueDateNotificationsIfNeeded()
+    }
+
     /// Shows an edit at once and queues it against the copy Google last sent.
-    /// The queue tells a changed deadline from `before` and `after`, so one
-    /// the edit did not touch must be the same in both.
-    private func updateTaskOffline(_ task: TaskItem, changesDeadline: Bool, in listId: String) async {
+    private func updateTaskOffline(_ task: TaskItem, in listId: String) async {
         let before = tasks(in: listId).first { $0.id == task.id } ?? task
-        var task = task
-        if !changesDeadline { task.deadline = before.deadline }
         commitTaskChange(to: listId) { tasks in
             if let index = tasks.firstIndex(where: { $0.id == task.id }) {
                 // Only the fields: `task` may be an editor's older copy.
@@ -3332,7 +3719,7 @@ final class AppState {
     /// made on.
     func saveEdit(before: TaskItem, after: TaskItem, listID: String) {
         guard !isDisconnecting else { return }
-        guard isSignedIn, !PendingEditQueue.hasSameFields(before, after) else { return }
+        guard isSignedIn, !wasRemoved(listID: listID), !PendingEditQueue.hasSameFields(before, after) else { return }
         guard !isDemoMode else {
             Task { await updateTask(after) }
             return
@@ -3346,15 +3733,77 @@ final class AppState {
         Task { await syncDueDateNotificationsIfNeeded() }
     }
 
-    /// Adds a subtask the way `saveEdit` saves an edit.
-    func saveNewSubtask(title: String, parentID: String, listID: String) {
-        guard !isDisconnecting else { return }
-        guard isSignedIn else { return }
+    /// Adds a task typed in a list the way `saveEdit` saves an edit. Google
+    /// puts a new task first; `isLast` moves it after its open siblings.
+    /// `added` gets the task, which has a temporary ID unless in demo mode.
+    func saveNewTask(
+        title: String,
+        notes: String? = nil,
+        due: Date? = nil,
+        deadline: Date? = nil,
+        parentID: String? = nil,
+        listID: String,
+        isLast: Bool = false,
+        added: (@MainActor (TaskItem) -> Void)? = nil
+    ) {
+        guard isSignedIn, !isDisconnecting else { return }
+        let listID = syncedListIDs[listID] ?? listID
+        guard !wasRemoved(listID: listID) else { return }
+        let parentID = parentID.map(currentTaskID)
         guard !isDemoMode else {
-            Task { await addSubtask(title: title, parentId: parentID) }
+            Task {
+                await addDemoTask(
+                    title: title, notes: notes, due: due, deadline: deadline,
+                    parentID: parentID, listID: listID, added: added
+                )
+            }
             return
         }
-        _ = createTaskOffline(title: title, parentId: parentID, in: listID)
+        let siblings = tasksSortedByGooglePosition(tasks(in: listID).filter { $0.parent == parentID && !$0.isCompleted })
+        let task = createTaskOffline(
+            title: title,
+            notes: notes,
+            due: due.map { DateFormatting.formatGoogleTaskDueDate($0) },
+            parentId: parentID,
+            in: listID
+        )
+        if isLast, let last = siblings.last, let reordered = tasksReorderedAfterMove(
+            tasks(in: listID), movedTaskID: task.id, newParentID: parentID, previousTaskID: last.id
+        ) {
+            commitTaskChange(to: listID) { $0 = reordered }
+            queueEdit(.move(
+                listID: listID, task: task, parentID: parentID, previousID: last.id, destinationListID: nil
+            ))
+        }
+        // Google takes a deadline only on a task it has.
+        if deadline != nil, let created = tasks(in: listID).first(where: { $0.id == task.id }) {
+            var edited = created
+            edited.deadlineDate = deadline
+            saveEdit(before: created, after: edited, listID: listID)
+        }
+        if let created = tasks(in: listID).first(where: { $0.id == task.id }) { added?(created) }
+    }
+
+    /// Demo mode has no queue, so there a new task is ready a moment later.
+    private func addDemoTask(
+        title: String, notes: String?, due: Date?, deadline: Date?, parentID: String?, listID: String,
+        added: (@MainActor (TaskItem) -> Void)?
+    ) async {
+        let task = if let parentID {
+            await addSubtask(title: title, parentId: parentID)
+        } else {
+            await addTask(
+                title: title, notes: notes, due: due.map { DateFormatting.formatGoogleTaskDueDate($0) }, toList: listID
+            )
+        }
+        guard var task else { return }
+        if deadline != nil || (parentID != nil && (notes != nil || due != nil)) {
+            task.notes = notes
+            task.dueDate = due
+            task.deadlineDate = deadline
+            await updateTask(task, changesDeadline: deadline != nil)
+        }
+        added?(task)
     }
 
     func deleteTask(_ task: TaskItem, in pane: TaskListPane? = nil) async {
@@ -3362,24 +3811,27 @@ final class AppState {
         let task = withCurrentTaskIDs(task)
         let pane = pane ?? primaryPane
         guard let listId = listID(ofTaskID: task.id, in: pane) else { return }
-        if shouldQueueEdit(changing: [task.id]) {
+        if shouldQueueEdit(to: listId, changing: [task.id]) {
             await deleteTaskOffline(task, in: listId)
             return
         }
+        let request = nextRequestOrder()
+        let known = tasks(in: listId).first { $0.id == task.id } ?? task
+        let edits = [PendingEdit.Kind.delete(listID: listId, task: known)]
         do {
-            try await sendDirectly(nextRequestOrder(), changing: [task.id]) {
+            try await sendDirectly(request, changing: [task.id], edits: edits) {
                 try await api(forListID: listId).deleteTask(listId: listId, taskId: task.id)
             }
             guard isSignedIn else { return }
             await removeDeletedTask(task.id, from: listId)
         } catch {
-            guard isSignedIn else { return }
+            guard isSignedIn, !(error is SessionEndedError) else { return }
             if canQueue(after: error) {
                 markRequestFailedOffline()
                 await deleteTaskOffline(task, in: listId, attempted: true)
                 return
             }
-            handleError(error, listID: listId)
+            handleUnsavedEdit(error, edits, request: request, listID: listId)
         }
     }
 
@@ -3387,9 +3839,30 @@ final class AppState {
     /// Google last sent. A delete always goes last: it replaces the queued
     /// changes of the task. `attempted` says a direct request for it failed.
     private func deleteTaskOffline(_ task: TaskItem, in listId: String, attempted: Bool = false) async {
-        let known = tasks(in: listId).first { $0.id == task.id } ?? task
-        queueEdit(.delete(listID: listId, task: known), attempted: attempted)
+        let shown = tasks(in: listId)
+        let known = shown.first { $0.id == task.id } ?? task
+        // Nothing is sent for a task Google never got, so the subtasks Google
+        // has that were put under it need their own delete.
+        let deleted = pendingEdits.isUnsentCreate(of: task.id, sending: pendingEditInFlightID)
+            ? knownTasks(topmostBeneath: task.id, in: shown) + [known]
+            : [known]
+        for task in deleted {
+            let beneath = Set(taskIDsIncludingDescendants(of: task.id, in: shown)).subtracting([task.id])
+            queueEdit(
+                .delete(listID: listId, task: task),
+                attempted: attempted,
+                knownSubtasks: shown.filter { beneath.contains($0.id) }
+            )
+        }
         await removeDeletedTask(task.id, from: listId)
+    }
+
+    /// The tasks Google has that are beneath `taskID`, created offline,
+    /// without those beneath another one of them.
+    private func knownTasks(topmostBeneath taskID: String, in tasks: [TaskItem]) -> [TaskItem] {
+        tasks.filter { $0.parent == taskID }.flatMap { child in
+            PendingEditQueue.isTemporaryID(child.id) ? knownTasks(topmostBeneath: child.id, in: tasks) : [child]
+        }
     }
 
     /// Drops a deleted task and its subtasks from the list and their reminders.
@@ -3413,7 +3886,8 @@ final class AppState {
 
     /// Moves a task under `newParentID` (top level when nil), directly after
     /// sibling `previousTaskID` (first among siblings when nil). Applies the
-    /// reorder optimistically and rolls back if the API move fails. Ignored
+    /// reorder optimistically, sends it after any earlier moves
+    /// (`enqueueMove(_:)`), and rolls back if the API move fails. Ignored
     /// unless `canReorderTasks`: under any other sort the visible order is not
     /// the position order the drop indices describe.
     func moveTask(
@@ -3520,7 +3994,8 @@ final class AppState {
     /// primary when nil). The list changes at once; Google gets one
     /// `tasks.move` per burst, `moveCommandSyncDelay` after the last press on
     /// the same task, with where the task ended up. A press on another task,
-    /// a drag, or a refresh sends the pending burst first. Ignored unless
+    /// a drag, a completion, or a refresh ends the burst early. Never waits for a request:
+    /// moves are sent in order behind the screen (`enqueueMove(_:)`). Ignored unless
     /// `canReorderTasks(in:)` and the command applies
     /// (`taskMoveDestination(for:taskID:in:rootsReversed:)`).
     func moveTask(_ task: TaskItem, by command: TaskMoveCommand, in pane: TaskListPane? = nil) async {
@@ -3608,7 +4083,7 @@ final class AppState {
     private func enqueueMove(_ move: TaskMove) {
         // Offline, or edits already wait: the move joins the offline queue
         // behind them, so Google gets everything in the order it was made.
-        if shouldQueueEdits {
+        if shouldQueueEdit(to: move.listID) {
             if let kind = pendingMoveEdit(for: move) {
                 queueEdit(kind)
             }
@@ -3630,6 +4105,7 @@ final class AppState {
     private func sendQueuedMoves() async {
         while let move = queuedMoves.first {
             var failure: (any Error)?
+            let session = self.session(forListID: move.listID)
             // Deleted or moved to another list while it waited: nothing to send.
             if tasks(in: move.listID).contains(where: { $0.id == move.taskID }) {
                 do {
@@ -3650,6 +4126,7 @@ final class AppState {
                 // Signing out emptied the queue; what is in it now, if
                 // anything, belongs to a newer session and its own sender.
                 guard queuedMoves.first === move else { return }
+                if wasRemoved(session) { failure = nil }
                 if let failure, canQueue(after: failure) {
                     // Google could not be reached: keep this move and the
                     // ones behind it for the replay instead of undoing them.
@@ -3663,6 +4140,10 @@ final class AppState {
                     let generation = sessionGeneration
                     handleError(failure, listID: move.listID)
                     guard generation == sessionGeneration, isSignedIn else { return }
+                    // The access is being revoked, which signs out on its own:
+                    // these can't be sent any more, and whoever waits for them
+                    // must not wait forever.
+                    if queuedMoves.first === move { queuedMoves = [] }
                     break
                 }
             }
@@ -3727,13 +4208,14 @@ final class AppState {
     }
 
     /// The offline-queue form of a move already shown on screen; nil when
-    /// the task is gone. The snapshot is the task as Google last sent it, for
-    /// the replay's conflict check.
+    /// the task is gone. The snapshot is the task as Google last sent it,
+    /// still under the parent it had before the move, for the replay's
+    /// conflict check.
     private func pendingMoveEdit(for move: TaskMove) -> PendingEdit.Kind? {
         guard let task = tasks(in: move.listID).first(where: { $0.id == move.taskID }) else { return nil }
         return .move(
             listID: move.listID,
-            task: task,
+            task: task.with(parent: .some(move.original.parentID)),
             parentID: move.destination.parentID,
             previousID: move.destination.previousTaskID,
             destinationListID: nil
@@ -3820,7 +4302,7 @@ final class AppState {
             previousID: nil,
             destinationListID: destinationListID
         )
-        if shouldQueueEdit(changing: movedIDs) {
+        if shouldQueueEdit(to: sourceListID, changing: movedIDs) || shouldQueueEdit(to: destinationListID) {
             queueEdit(queuedMove)
             await moveReminders(ofTaskIDs: movedIDs, from: sourceListID, to: destinationListID)
             return
@@ -3833,7 +4315,8 @@ final class AppState {
             let moved = try await sendDirectly(
                 request,
                 changing: movedIDs,
-                movingBetween: [sourceListID, destinationListID]
+                movingBetween: [sourceListID, destinationListID],
+                edits: [queuedMove]
             ) {
                 try await api(forListID: sourceListID).moveTask(
                     listId: sourceListID,
@@ -3847,7 +4330,11 @@ final class AppState {
             adoptStamp(ofMoved: moved, in: destinationListID)
             await moveReminders(ofTaskIDs: movedIDs, from: sourceListID, to: destinationListID)
         } catch {
-            guard isSignedIn else { return }
+            guard isSignedIn, !(error is SessionEndedError) else { return }
+            if Self.endsSession(error) {
+                handleUnsavedEdit(error, [queuedMove], request: request, listID: sourceListID)
+                return
+            }
             if canQueue(after: error) {
                 markRequestFailedOffline()
                 queueEdit(queuedMove, failedRequest: request)
@@ -3863,7 +4350,7 @@ final class AppState {
                 tasks.removeAll { movedIDSet.contains($0.id) }
                 tasks.insert(contentsOf: movedTasks, at: min(originalIndex, tasks.endIndex))
             }
-            handleError(error, listID: sourceListID)
+            handleUnsavedEdit(error, [queuedMove], request: request, listID: sourceListID)
         }
     }
 
@@ -3898,46 +4385,10 @@ final class AppState {
         showCachedTasks(of: listId, in: pane)
     }
 
-    private var isAutomaticUpdateCheckDue: Bool {
-        guard let lastUpdateCheckDate else { return true }
-        return Date().timeIntervalSince(lastUpdateCheckDate) >= updateCheckInterval
-    }
-
-    private var lastAlertedUpdateVersion: String? {
-        userDefaults.string(forKey: Constants.UserDefaults.lastAlertedUpdateVersionKey)
-    }
-
-    private func performUpdateCheck() async -> AppUpdateRelease? {
-        guard !isCheckingForUpdates else { return latestAvailableUpdate }
-
-        isCheckingForUpdates = true
-        defer { isCheckingForUpdates = false }
-
-        do {
-            let release = try await updateChecker.latestUpdate(currentVersion: currentAppVersion)
-            lastUpdateCheckDate = Date()
-            latestAvailableUpdate = release
-            updateCheckErrorMessage = nil
-            return release
-        } catch {
-            lastUpdateCheckDate = Date()
-            updateCheckErrorMessage = messageForUpdateCheckError(error)
-            return nil
-        }
-    }
-
-    private func messageForUpdateCheckError(_ error: Error) -> String {
-        if let localizedError = error as? LocalizedError,
-           let description = localizedError.errorDescription {
-            return description
-        }
-
-        return error.localizedDescription
-    }
-
     /// `listID` or `session` says which account a request went to: with two
     /// or more accounts, an expired sign-in only takes that account out.
     private func handleError(_ error: Error, listID: String? = nil, session: GoogleAccountSession? = nil) {
+        if wasRemoved(session) { return }
         if isMultiAccount, isAuthorizationError(error),
            let session = session ?? listID.flatMap(session(forListID:)) {
             expireAccount(session, error: error)
@@ -4172,12 +4623,27 @@ final class AppState {
     /// had never been fetched. `requestStartedAt` is the wall-clock time the
     /// network request that produced `fetchedTasks` began — see
     /// `publishListToWidget(_:tasks:requestStartedAt:)`.
-    private func cacheFetchedTasks(_ fetchedTasks: [TaskItem], for listId: String, requestStartedAt: Date) {
+    private func cacheFetchedTasks(
+        _ fetchedTasks: [TaskItem],
+        for listId: String,
+        requestStartedAt: Date,
+        marksOnline: Bool = true
+    ) {
         taskCacheByListID[listId] = fetchedTasks
         partiallyCachedListIDs.remove(listId)
         rebuildViews(showing: listId)
+        noteFetched(listId, marksOnline: marksOnline)
         publishListToWidget(listId, tasks: fetchedTasks, requestStartedAt: requestStartedAt)
         scheduleTaskCacheSave()
+    }
+
+    /// `listID` is Google's copy now, no longer only the saved one, and Google
+    /// answered: later edits are sent instead of queued.
+    private func noteFetched(_ listID: String, marksOnline: Bool = true) {
+        staleListIDs.remove(listID)
+        savedOnlyListIDs.remove(listID)
+        taskSavedAtByListID[listID] = currentDate()
+        if marksOnline { lastRequestFailedOffline = false }
     }
 
     private func applyLoadedTasks(_ loadedTasks: [TaskItem], for token: TaskLoadToken) {
@@ -4201,6 +4667,7 @@ final class AppState {
         var tasksByListID: [String: [TaskItem]] = [:]
         var oldestSave: Date?
         var partialListIDs: Set<String> = []
+        var savedAtByListID: [String: Date] = [:]
         // Every working account's own file, in the accounts' order.
         for session in accountSessions where !session.needsSignIn {
             guard let snapshot = taskCacheStore.load(accountID: session.accountID) else { continue }
@@ -4221,6 +4688,7 @@ final class AppState {
             partialListIDs.formUnion((snapshot.partialListIDs ?? []).intersection(knownListIDs))
             lists += accountLists
             tasksByListID.merge(snapshot.tasksByListID.filter { knownListIDs.contains($0.key) }) { current, _ in current }
+            for listID in knownListIDs { savedAtByListID[listID] = snapshot.savedAt(forList: listID) }
             oldestSave = min(oldestSave ?? snapshot.savedAt, snapshot.savedAt)
         }
         guard let oldestSave else { return }
@@ -4228,6 +4696,8 @@ final class AppState {
         taskCacheByListID = tasksByListID
         // The oldest account's save time: no account is shown as newer than it is.
         savedTasksDate = oldestSave
+        savedOnlyListIDs = Set(lists.map(\.id))
+        taskSavedAtByListID = savedAtByListID.filter { tasksByListID[$0.key] != nil }
         // Only the tasks moved into them are known: no reminder sync.
         partiallyCachedListIDs.formUnion(partialListIDs)
         reconcilePaneSelections()
@@ -4262,7 +4732,10 @@ final class AppState {
     private func saveTaskCacheNow() {
         taskCacheSaveTask = nil
         guard isSignedIn, !isDemoMode, !taskLists.isEmpty else { return }
-        let savedAt = currentDate()
+        // Saving queued edits onto the saved copy shown offline does not make
+        // it any newer: it keeps the time Google last answered.
+        let now = currentDate()
+        let savedAt = savedTasksDate ?? now
         for session in accountSessions {
             let lists = taskLists.filter { list($0, belongsTo: session) }
             guard !lists.isEmpty else { continue }
@@ -4280,6 +4753,7 @@ final class AppState {
                 savedAt: savedAt,
                 taskLists: lists,
                 tasksByListID: fullyFetched.merging(movedInto) { fetched, _ in fetched },
+                savedAtByListID: Dictionary(uniqueKeysWithValues: fullyFetched.keys.map { ($0, taskSavedAtByListID[$0] ?? now) }),
                 partialListIDs: movedInto.isEmpty ? nil : Set(movedInto.keys)
             ), accountID: session.accountID)
         }
@@ -4305,7 +4779,9 @@ final class AppState {
                 list.accountID = accountID
                 return list
             },
-            tasksByListID: snapshot.tasksByListID
+            tasksByListID: snapshot.tasksByListID,
+            savedAtByListID: snapshot.savedAtByListID,
+            partialListIDs: snapshot.partialListIDs
         ), accountID: accountID)
     }
 
@@ -4323,28 +4799,101 @@ final class AppState {
     /// `failedRequest` is the order of the direct request for this edit that
     /// failed: direct requests only start while the queue is empty, so
     /// everything queued by then is newer, and the edit goes ahead of it.
-    /// `attempted` says Google may have the edit already.
-    private func queueEdit(_ kind: PendingEdit.Kind, failedRequest: Int? = nil, attempted: Bool? = nil) {
-        let accountID = offlineSession(forListID: PendingEdit(kind: kind).listID)?.accountID
+    /// `attempted` says Google may have the edit already, and `knownIDs`, for
+    /// a create, what Google had before that request (`PendingEdit.knownIDs`).
+    /// `accountID` names the account of a list to create that is not shown.
+    private func queueEdit(
+        _ kind: PendingEdit.Kind,
+        accountID: String? = nil,
+        failedRequest: Int? = nil,
+        attempted: Bool? = nil,
+        knownIDs: [String]? = nil,
+        knownSubtasks: [TaskItem]? = nil,
+        startsSync: Bool = true
+    ) {
+        let accountID = accountID ?? offlineSession(forListID: PendingEdit(kind: kind).listID)?.accountID
         let attempted = attempted ?? (failedRequest != nil)
         if let failedRequest {
-            let edit = PendingEdit(kind: kind, accountID: accountID, sendAttempted: attempted)
+            let edit = PendingEdit(
+                kind: kind,
+                accountID: accountID,
+                sendAttempted: attempted,
+                knownIDs: knownIDs.map(self.knownIDs)
+            )
             let index = pendingEdits.edits.prefix { (failedRequestOrders[$0.id] ?? .max) <= failedRequest }.count
             failedRequestOrders[edit.id] = failedRequest
             pendingEdits.insert(edit, at: index)
         } else {
-            enqueueAfterOthers(kind, accountID: accountID, attempted: attempted)
+            enqueueAfterOthers(kind, accountID: accountID, attempted: attempted, knownSubtasks: knownSubtasks)
         }
         savePendingEdits()
-        if isNetworkPathSatisfied, !lastRequestFailedOffline {
+        // The edit is already on screen; save it with the tasks so an
+        // offline relaunch shows it too. The queue is not re-applied at
+        // launch, so it is never applied twice.
+        scheduleTaskCacheSave()
+        if startsSync, isNetworkPathSatisfied, !lastRequestFailedOffline {
             startPendingEditSync()
+        }
+        finishSignOutIfNothingWaits()
+    }
+
+    /// Queues edits whose direct request can't be repeated in this session,
+    /// just before it ends: they are saved and sent once the same account
+    /// signs in again. `attempted` says Google may have the first of them.
+    private func queueForNextSignIn(
+        _ edits: [PendingEdit.Kind],
+        accountID: String? = nil,
+        request: Int,
+        attempted: Bool,
+        knownIDs: [String]? = nil
+    ) {
+        guard isSignedIn, !isDemoMode, !isDisconnecting else { return }
+        for (index, kind) in edits.enumerated() {
+            let isAttempted = attempted && index == 0
+            queueEdit(
+                kind,
+                accountID: accountID,
+                failedRequest: request,
+                attempted: isAttempted,
+                knownIDs: isAttempted ? knownIDs : nil,
+                startsSync: false
+            )
         }
     }
 
+    /// Google refused a direct request. When that ends the session, `edits`
+    /// (what the request, and those that were to follow it, change) wait for
+    /// the next sign-in; otherwise they are given up, and a sign-out waiting
+    /// for them is called off, since it would hide the error.
+    /// `listID` or `session` says whose request it was, as for `handleError`.
+    private func handleUnsavedEdit(
+        _ error: Error,
+        _ edits: [PendingEdit.Kind],
+        request: Int,
+        listID: String? = nil,
+        session: GoogleAccountSession? = nil
+    ) {
+        if Self.endsSession(error) {
+            queueForNextSignIn(edits, accountID: session?.accountID, request: request, attempted: false)
+        } else {
+            pendingSignOut = nil
+        }
+        handleError(error, listID: listID, session: session)
+    }
+
     /// Adds an edit, already on screen, behind those in the queue.
-    private func enqueueAfterOthers(_ kind: PendingEdit.Kind, accountID: String?, attempted: Bool = false) {
+    private func enqueueAfterOthers(
+        _ kind: PendingEdit.Kind,
+        accountID: String?,
+        attempted: Bool = false,
+        knownSubtasks: [TaskItem]? = nil
+    ) {
         let unchanged = pendingEdits.enqueue(
-            kind, accountID: accountID, sending: pendingEditInFlightID, attempted: attempted
+            kind,
+            accountID: accountID,
+            sending: pendingEditInFlightID,
+            attempted: attempted,
+            knownSubtasks: knownSubtasks
         )
         guard let unchanged, case let .update(listID, _, _) = kind else { return }
         // The changes cancelled out. The time this Mac stamped the task with
@@ -4357,18 +4906,77 @@ final class AppState {
         }
     }
 
+    // MARK: What Google had before a create
+
+    /// Ids Google gave the tasks and lists this device created in this
+    /// session: never the result of another create whose reply was lost.
+    @ObservationIgnored private var idsCreatedHere: Set<String> = []
+
+    private func noteCreatedHere(_ id: String) {
+        idsCreatedHere.insert(id)
+        pendingEdits.addKnownID(id)
+    }
+
+    /// `ids` plus those this device created since (`PendingEdit.knownIDs`).
+    private func knownIDs(_ ids: [String]) -> [String] {
+        Array(Set(ids).union(idsCreatedHere))
+    }
+
+    /// The tasks Google has in `listID`; nil when the list was never fetched.
+    private func knownTaskIDs(in listID: String) -> [String]? {
+        guard taskCacheByListID[listID] != nil, !partiallyCachedListIDs.contains(listID) else { return nil }
+        return knownIDs(tasks(in: listID).map(\.id))
+    }
+
+    /// Whether a new task has to wait for the list's first fetch, which the
+    /// replay does before sending it: only then can a lost reply be told from
+    /// an older task with the same title.
+    private func shouldQueueCreate(in listID: String) -> Bool {
+        isSignedIn && !isDemoMode && partiallyCachedListIDs.contains(listID)
+    }
+
+    /// The task a create without a reply made, when a fetch has shown it
+    /// since: that one is it, and nothing is left to send.
+    private func taskShownWithoutReply(
+        title: String,
+        notes: String? = nil,
+        due: String? = nil,
+        parentId: String?,
+        in listID: String,
+        knownIDs: [String]?
+    ) -> TaskItem? {
+        guard let knownIDs else { return nil }
+        let known = Set(self.knownIDs(knownIDs))
+        guard let arrived = tasks(in: listID).first(where: { task in
+            !known.contains(task.id) && !PendingEditQueue.isTemporaryID(task.id)
+                && task.title == title && task.parent == parentId
+                && (task.notes ?? "") == (notes ?? "") && task.due?.prefix(10) == due?.prefix(10)
+        }) else { return nil }
+        noteCreatedHere(arrived.id)
+        return arrived
+    }
+
     // MARK: Requests sent directly
 
     /// What a request sent straight to Google changes: tasks, and the lists
-    /// a task moves between.
+    /// a task moves between. `edits` are the same as queued edits, with those
+    /// that follow it, for when the session ends before the answer.
     private struct UnansweredRequest {
         let taskIDs: Set<String>
         let listIDs: Set<String>
+        let edits: [PendingEdit.Kind]
+        /// Of a list to create, which no list on screen tells.
+        let accountID: String?
+        let knownIDs: [String]?
     }
+
+    /// The answer to a direct request came after its session ended: whatever
+    /// it says, it must not touch the state of the next one.
+    private struct SessionEndedError: Error {}
 
     /// Each request sent straight to Google that has no answer yet, by the
     /// order they were made in. Later changes to the same tasks are queued
-    /// (`shouldQueueEdit(changing:)`), and the replay waits for the
+    /// (`shouldQueueEdit(to:changing:)`), and the replay waits for the
     /// answers.
     @ObservationIgnored private var unansweredRequests: [Int: UnansweredRequest] = [:]
     @ObservationIgnored private var unansweredRequestWaiters: [CheckedContinuation<Void, Never>] = []
@@ -4387,14 +4995,32 @@ final class AppState {
         _ order: Int,
         changing taskIDs: [String] = [],
         movingBetween listIDs: [String] = [],
+        edits: [PendingEdit.Kind],
+        accountID: String? = nil,
+        knownIDs: [String]? = nil,
         _ request: @MainActor () async throws -> Answer
     ) async throws -> Answer {
-        unansweredRequests[order] = UnansweredRequest(taskIDs: Set(taskIDs), listIDs: Set(listIDs))
+        let generation = sessionGeneration
+        let session = accountID.flatMap { id in accountSessions.first { $0.accountID == id } }
+            ?? edits.first.flatMap { self.session(forListID: PendingEdit(kind: $0).listID) }
+        unansweredRequests[order] = UnansweredRequest(
+            taskIDs: Set(taskIDs),
+            listIDs: Set(listIDs),
+            edits: edits,
+            accountID: accountID,
+            knownIDs: knownIDs
+        )
         defer {
             unansweredRequests[order] = nil
             if unansweredRequests.isEmpty { resumeUnansweredRequestWaiters() }
         }
-        return try await request()
+        do {
+            let answer = try await request()
+            guard generation == sessionGeneration, !wasRemoved(session) else { throw SessionEndedError() }
+            return answer
+        } catch {
+            throw generation == sessionGeneration && !wasRemoved(session) ? error : SessionEndedError()
+        }
     }
 
     private func waitForUnansweredRequests() async {
@@ -4414,10 +5040,18 @@ final class AppState {
     /// stay on screen. False when there are none.
     @discardableResult
     private func rebaseQueuedUpdates(onto task: TaskItem, in listID: String) -> Bool {
-        guard pendingEdits.edits.contains(where: { $0.updatesTask(task.id) }) else { return false }
+        guard pendingEdits.edits.contains(where: { $0.updatesTask(task.id) }) else {
+            if pendingEdits.edits.contains(where: { $0.taskID == task.id }) {
+                // A delete or move queued meanwhile was made on this copy.
+                pendingEdits.rebase(taskID: task.id, updated: task.updated)
+                savePendingEdits()
+            }
+            return false
+        }
         pendingEdits.rebaseUpdates(of: task.id, onto: task)
         pendingEdits.rebase(taskID: task.id, updated: task.updated)
         savePendingEdits()
+        defer { finishSignOutIfNothingWaits() }
         let shown = pendingEdits.lastUpdate(of: task.id) ?? task
         commitTaskChange(to: listID) { tasks in
             if let index = tasks.firstIndex(where: { $0.id == task.id }) {
@@ -4450,12 +5084,18 @@ final class AppState {
 
     private func networkPathChanged(isSatisfied: Bool) {
         isSystemPathSatisfied = isSatisfied
+        let wasSatisfied = isNetworkPathSatisfied
         isNetworkPathSatisfied = isSatisfied && !isPathForcedDown
         guard isNetworkPathSatisfied else { return }
+        if !wasSatisfied { staleListIDs.formUnion(taskCacheByListID.keys) }
         // A new path is worth a try even if the last request failed.
         lastRequestFailedOffline = false
         startPendingEditSync()
         settingsSync.syncSoon()
+        if isSignedIn, !keptEdits.isEmpty, pendingEdits.isEmpty {
+            // Edits whose account is not confirmed yet: the lists tell.
+            Task { [weak self] in await self?.loadTaskLists() }
+        }
     }
 
     /// Saves each account's edits and conflicts to its own file (named by
@@ -4510,11 +5150,15 @@ final class AppState {
 
     /// Reloads every account's queue and conflicts saved by the previous
     /// launch. The saved task cache already shows those edits, so nothing is
-    /// re-applied. A queue saved for another account is deleted unread.
+    /// re-applied.
     private func restorePendingEdits() {
         guard !isDemoMode else { return }
         moveSingleQueueFileToItsAccount()
-        for session in accountSessions {
+        // The one without an ID last: claiming its edits saves every queue.
+        for session in accountSessions where session.accountID != nil {
+            restorePendingEdits(of: session)
+        }
+        for session in accountSessions where session.accountID == nil {
             restorePendingEdits(of: session)
         }
     }
@@ -4523,14 +5167,14 @@ final class AppState {
     private func restorePendingEdits(of session: GoogleAccountSession) {
         guard let snapshot = pendingEditStore.load(accountID: session.accountID) else { return }
         // A file named by an account ID is that account's, whatever its
-        // email now; only the single file is checked by email.
+        // email now; only the single file is checked (`claimKeptEdits()`).
         if session.accountID == nil {
-            if hasSameEmail(as: snapshot) == false {
-                pendingEditStore.clear(accountID: nil)
-                return
-            }
-            keptEdits = snapshot.kept ?? []
+            var own = snapshot
+            own.kept = nil
+            keptEdits = (snapshot.kept ?? []) + [own].filter { !$0.isEmpty }
             wroteSingleQueueFile = true
+            claimKeptEdits()
+            return
         }
         pendingEdits = PendingEditQueue(
             edits: pendingEdits.edits + snapshot.queue.edits.map { tagged($0, for: session) }
@@ -4608,7 +5252,9 @@ final class AppState {
     /// The account a list belongs to; with one account, that account.
     private func offlineSession(forListID listID: String) -> GoogleAccountSession? {
         guard !isDemoMode else { return nil }
-        return session(forListID: listID) ?? accountSessions.first
+        return session(forListID: listID)
+            ?? accountIDByDroppedListID[listID].flatMap { id in accountSessions.first { $0.accountID == id } }
+            ?? accountSessions.first
     }
 
     /// The account named by an offline file saved before accounts: the
@@ -4661,6 +5307,7 @@ final class AppState {
     @discardableResult
     func importWidgetCompletions() -> Bool {
         guard isSignedIn, !isDemoMode, !isDisconnecting else { return false }
+        defer { noteOtherAccountEdits() }
         // Those in `keptEdits` come back with them, once their account is known.
         let keptIDs = Set(keptEdits.flatMap { $0.widgetCompletionIDs ?? [] })
         let waiting = widgetPendingCompletions.read().filter {
@@ -4668,17 +5315,11 @@ final class AppState {
         }
         guard !waiting.isEmpty else { return false }
         let modifiedAt = currentDate()
-        var foreign: Set<UUID> = []
         var completedIDs: [String: [String]] = [:]
         for completion in waiting {
-            let accountID: String?
-            switch owner(of: completion) {
-            case .session(let session): accountID = session.accountID
-            case .unknown: continue
-            case .otherAccount:
-                foreign.insert(completion.id)
-                continue
-            }
+            // Another account's wait, as its edits do.
+            guard case .session(let session) = owner(of: completion) else { continue }
+            let accountID = session.accountID
             let listID = syncedListIDs[completion.listID] ?? completion.listID
             let taskID = currentTaskID(completion.task.id)
             // Settled at once by the save below when nothing gets queued.
@@ -4686,7 +5327,13 @@ final class AppState {
             let shown = visiblePanes.first(where: { $0.selectedListId == listID })?.tasks
                 ?? taskCacheByListID[listID]
             if let original = shown?.first(where: { $0.id == taskID }) {
-                guard !original.isCompleted else { continue }
+                // Already completed here, unless the widget saw it open in a
+                // newer version: reopened elsewhere since.
+                if original.isCompleted {
+                    guard !awaitsCompletion(taskID),
+                          let seenAt = completion.task.updated, let shownAt = original.updated, seenAt > shownAt
+                    else { continue }
+                }
                 queueWidgetCompletion(completion.task, of: original, in: listID, accountID: accountID, at: modifiedAt)
             } else if PendingEditQueue.isTemporaryID(taskID) || PendingEditQueue.isTemporaryID(listID) {
                 // Created offline and gone since: nothing to complete.
@@ -4699,7 +5346,6 @@ final class AppState {
             completedIDs[listID, default: []].append(taskID)
         }
         savePendingEdits()
-        widgetPendingCompletions.remove(ids: foreign)
         guard !completedIDs.isEmpty else { return false }
         scheduleTaskCacheSave()
         updateReminders(afterCompleting: completedIDs)
@@ -4719,7 +5365,7 @@ final class AppState {
         var isAnotherVersion = false
         var newest = original
         if let seenAt = seen.updated, let shownAt = original.updated, seenAt != shownAt,
-           !pendingEdits.edits.contains(where: { $0.taskID == original.id }) {
+           original.isCompleted || !pendingEdits.edits.contains(where: { $0.taskID == original.id }) {
             isAnotherVersion = true
             // Both are Google's stamps, in one format that sorts by time.
             if seenAt > shownAt { newest = seen.taskItem(id: original.id) }
@@ -4743,7 +5389,8 @@ final class AppState {
         case session(GoogleAccountSession)
         /// Made for an account that is not signed in here; it waits for it.
         case unknown
-        /// Made under another email than that of the one sign-in here.
+        /// Made under another email than that of the one sign-in here. It
+        /// waits for its account, or for the user to delete it.
         case otherAccount
     }
 
@@ -4778,8 +5425,8 @@ final class AppState {
     private func widgetCompletionIDsOfSignOut() -> Set<UUID> {
         let waiting = widgetPendingCompletions.read().filter { completion in
             if completion.accountID != nil { return true }
-            if case .unknown = owner(of: completion) { return false }
-            return true
+            if case .session = owner(of: completion) { return true }
+            return false
         }
         return Set(waiting.map(\.id)).union(takenWidgetCompletions.keys)
     }
@@ -4881,8 +5528,12 @@ final class AppState {
         }
         pendingSignOut = kind
         let generation = sessionGeneration
-        await flushPendingMoves()
-        guard generation == sessionGeneration, pendingSignOut != nil else { return }
+        // Requests in flight first: one that fails now joins the queue.
+        repeat {
+            await flushPendingMoves()
+            await waitForUnansweredRequests()
+            guard generation == sessionGeneration, pendingSignOut != nil else { return }
+        } while moveSender != nil || !unansweredRequests.isEmpty
         // Edits of an account that must sign in again cannot be sent now.
         guard hasReplayableEdits else {
             await finishPendingSignOut()
@@ -4898,7 +5549,7 @@ final class AppState {
         pendingSignOut = nil
     }
 
-    /// Called by the replay once the queue is empty: signs out as asked, or
+    /// Called once nothing is left to send: signs out as asked, or
     /// stops when conflicts still need a decision.
     private func finishPendingSignOut() async {
         guard let kind = pendingSignOut else { return }
@@ -4918,6 +5569,17 @@ final class AppState {
         await performSignOut(kind)
     }
 
+    /// Finishes a waiting sign-out when the last change it waited for went
+    /// without a sync, such as a completion taken back: no replay comes to do
+    /// it, and it must not catch the user at some later sync.
+    private func finishSignOutIfNothingWaits() {
+        guard pendingSignOut != nil, pendingEditSyncTask == nil, unsentChangeCount == 0 else { return }
+        Task { [weak self] in
+            guard let self, self.pendingEditSyncTask == nil, self.unsentChangeCount == 0 else { return }
+            await self.finishPendingSignOut()
+        }
+    }
+
     // Each fits the one-line strip at the popover's normal width.
     static let signOutStoppedByConflictsMessage = "Not signed out: review conflicts first."
     static let signOutStoppedByErrorMessage = "Not signed out: Google can’t save changes now."
@@ -4934,26 +5596,105 @@ final class AppState {
     /// Marks the session signed in after a successful sign-in and loads it.
     /// A queue on disk at that moment was kept by a sign-out the user did not
     /// ask for (their own deletes it). It is sent only for the account that
-    /// made it.
+    /// made it. For another account the sign-in waits, with nothing changed,
+    /// until the user answers `otherAccountEdits`.
     func completeSignIn(profile: GoogleAccountProfile?) async {
-        isSignedIn = true
-        googleAccountProfile = profile
-        if !isDemoMode {
-            moveSingleQueueFileToItsAccount()
-            for session in accountSessions where session.accountID != nil {
-                restorePendingEdits(of: session)
-            }
-            if accountSessions.contains(where: { $0.accountID == nil }),
-               let saved = pendingEditStore.load(accountID: nil) {
-                var own = saved
-                own.kept = nil
-                keptEdits = (saved.kept ?? []) + [own].filter { !$0.isEmpty }
-                wroteSingleQueueFile = true
-                claimKeptEdits()
+        // Only for a sign-in whose account ID is not known: the others keep
+        // their edits in a file of their own, which waits for them.
+        if !isSignedIn, let profile, accountSessions.contains(where: { $0.accountID == nil }) {
+            let saved = pendingEditStore.load(accountID: nil)
+            if let edits = unsentEdits(ofOthersThan: profile.email, in: (saved?.kept ?? []) + [saved].compactMap { $0 }) {
+                heldSignIn = profile
+                otherAccountEdits = edits
+                return
             }
         }
+        isSignedIn = true
+        googleAccountProfile = profile
+        restorePendingEdits()
         importWidgetCompletions()
         await loadTaskLists()
+    }
+
+    /// The unsent edits in `snapshots` and the widget's file that were made by
+    /// another account than `email`; nil when there are none, or when that
+    /// can't be told.
+    private func unsentEdits(ofOthersThan email: String?, in snapshots: [PendingEditSnapshot]) -> OtherAccountEdits? {
+        guard let email, let key = TaskWidgetAccountKey.make(email: email) else { return nil }
+        let others = snapshots.filter { saved in
+            !saved.isEmpty && saved.accountEmail.map { $0.caseInsensitiveCompare(email) != .orderedSame } == true
+        }
+        // One already taken into a queue counts there.
+        let taken = Set(others.flatMap { $0.widgetCompletionIDs ?? [] })
+        let taps = widgetPendingCompletions.read().filter { tap in
+            tap.accountKey.map { $0 != key } == true && !taken.contains(tap.id)
+        }
+        let count = others.reduce(taps.count) { $0 + $1.queue.count + $1.conflicts.count }
+        guard count > 0 else { return nil }
+        // The widget's file names its account only by a hash.
+        let owners = Dictionary(
+            others.compactMap(\.accountEmail).map { (TaskWidgetAccountKey.make(email: $0), $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        let ownerKeys = Set(owners.keys).union(taps.map(\.accountKey))
+        return OtherAccountEdits(
+            count: count,
+            ownerEmail: ownerKeys.count == 1 ? owners.values.first : nil,
+            currentEmail: email
+        )
+    }
+
+    /// Asks about another account's edits once the account signed in is known.
+    private func noteOtherAccountEdits() {
+        let edits = accountSessions.contains { $0.accountID == nil }
+            ? unsentEdits(ofOthersThan: googleAccountProfile?.email, in: keptEdits)
+            : nil
+        if edits != otherAccountEdits { otherAccountEdits = edits }
+    }
+
+    /// The answer about `otherAccountEdits`: deletes them and finishes the
+    /// sign-in, or signs out and keeps them for their account. The returned
+    /// task is the load after a sign-in that waited.
+    @discardableResult
+    func resolveOtherAccountEdits(deleting: Bool) -> Task<Void, Never>? {
+        guard otherAccountEdits != nil, !isDemoMode, !isDisconnecting else { return nil }
+        let held = heldSignIn
+        heldSignIn = nil
+        guard deleting else {
+            if held == nil {
+                // Signed in already: its own unsent edits are kept as well.
+                forceSignOut()
+            } else {
+                otherAccountEdits = nil
+                authService.signOut(includingPendingSignIn: true)
+                resetAccountSessions()
+            }
+            return nil
+        }
+        if let held {
+            isSignedIn = true
+            googleAccountProfile = held
+            restorePendingEdits()
+        }
+        deleteOtherAccountsEdits()
+        otherAccountEdits = nil
+        guard held != nil else { return nil }
+        importWidgetCompletions()
+        return Task { await loadTaskLists() }
+    }
+
+    private func deleteOtherAccountsEdits() {
+        let others = keptEdits.filter { hasSameEmail(as: $0) == false }
+        keptEdits.removeAll { hasSameEmail(as: $0) == false }
+        if !others.isEmpty {
+            // Also what could not be read of the other account's.
+            pendingEditStore.clear(accountID: nil)
+        }
+        savePendingEdits()
+        let taps = widgetPendingCompletions.read().filter {
+            if case .otherAccount = owner(of: $0) { true } else { false }
+        }.map(\.id)
+        widgetPendingCompletions.remove(ids: Set(others.flatMap { $0.widgetCompletionIDs ?? [] } + taps))
     }
 
     /// Whether `saved` was made by the account signed in now, going by the
@@ -4964,9 +5705,10 @@ final class AppState {
     }
 
     /// Puts the `keptEdits` made by the account signed in now ahead of its
-    /// own queue, and deletes those of another account. Where an email is
-    /// unknown (the profile request failed), a list the edits use tells: its
-    /// id belongs to one account. Without an answer they stay as they are.
+    /// own queue. Where an email is unknown (the profile request failed), a
+    /// list the edits use tells: its id belongs to one account. Without an
+    /// answer they stay as they are, and so do another account's, which only
+    /// the user can delete (`otherAccountEdits`).
     /// Returns whether there is something new to send.
     @discardableResult
     private func claimKeptEdits() -> Bool {
@@ -4977,16 +5719,12 @@ final class AppState {
         for kept in keptEdits {
             let usedListIDs = (kept.queue.edits + kept.conflicts.map(\.edit)).map(\.listID)
             if let isSame = hasSameEmail(as: kept) {
-                if isSame { claimed.append(kept) }
+                if isSame { claimed.append(kept) } else { undecided.append(kept) }
             } else if usedListIDs.contains(where: { listIDs.contains($0) }) {
                 claimed.append(kept)
             } else {
                 undecided.append(kept)
             }
-        }
-        if claimed.count + undecided.count < keptEdits.count {
-            // Also what could not be read of the other account's.
-            pendingEditStore.clear(accountID: nil)
         }
         keptEdits = undecided
         takeBackWidgetCompletions(claimed.flatMap { $0.widgetCompletionIDs ?? [] })
@@ -5049,6 +5787,8 @@ final class AppState {
             if isFinished || generation != self.sessionGeneration, !self.isOffline {
                 self.startPendingEditSync()
             }
+            // The queue emptied while a replay was stopping.
+            self.finishSignOutIfNothingWaits()
         }
     }
 
@@ -5121,6 +5861,8 @@ final class AppState {
             let outcome = await replay(edit, checkingConflicts: true)
             pendingEditInFlightID = nil
             guard generation == sessionGeneration else { return false }
+            // Its account was removed meanwhile, and the edit with it.
+            guard isWaiting(edit) else { continue }
             switch outcome {
             case .sent:
                 pendingEdits.remove(id: edit.id)
@@ -5128,8 +5870,10 @@ final class AppState {
             case .continued:
                 break
             case let .conflict(reason, serverTask):
+                // The queue's copy: part of the edit may have been saved.
+                let left = pendingEdits.edits.first { $0.id == edit.id } ?? edit
                 pendingEdits.remove(id: edit.id)
-                pendingEditConflicts.append(PendingEditConflict(edit: edit, serverTask: serverTask, reason: reason))
+                pendingEditConflicts.append(PendingEditConflict(edit: left, serverTask: serverTask, reason: reason))
                 completed += 1
             case .offline:
                 markRequestFailedOffline()
@@ -5187,11 +5931,18 @@ final class AppState {
     /// Shown while a temporary error at Google holds the queue up.
     static let syncDelayedMessage = "Google can’t save changes now. Will retry."
 
+    /// Whether `edit` still waits to be sent, in the queue or for review: it
+    /// leaves both when its account is removed, during any fetch of a replay.
+    private func isWaiting(_ edit: PendingEdit) -> Bool {
+        pendingEdits.edits.contains { $0.id == edit.id } || pendingEditConflicts.contains { $0.id == edit.id }
+    }
+
     /// Sends one queued edit. With `checkingConflicts`, an edit to a task
     /// that changed or vanished on Google since it was queued is not sent.
     private func replay(_ edit: PendingEdit, checkingConflicts: Bool) async -> ReplayOutcome {
         // The edit's own account, never the one the panes happen to show.
         let api = session(for: edit)?.api ?? self.api(forListID: edit.listID)
+        let generation = sessionGeneration
         // An id still temporary here means the create it depends on failed.
         if edit.dependsOnTemporaryID {
             return .conflict(.failed(message: "It depends on a change that could not be saved."), serverTask: nil)
@@ -5205,6 +5956,14 @@ final class AppState {
                 return outcome(for: error, edit: edit)
             }
             if let serverTask = serverTasks.first(where: { $0.id == base.id }) {
+                if case .move = edit.kind, serverTask.parent != base.parent,
+                   !Self.hasApplied(edit, serverTask: serverTask, in: serverTasks) {
+                    // Google does not restamp a task that is nested.
+                    return .conflict(.changedElsewhere, serverTask: serverTask)
+                }
+                if case .delete = edit.kind, hasUnseenSubtasks(edit, in: serverTasks) {
+                    return .conflict(.changedElsewhere, serverTask: serverTask)
+                }
                 if let baseUpdated = base.updated, let serverUpdated = serverTask.updated, serverUpdated != baseUpdated {
                     // Google may have applied this very edit before its
                     // reply was lost: then it is done, not a conflict.
@@ -5220,7 +5979,6 @@ final class AppState {
                     }
                 }
             } else {
-                if case .delete = edit.kind { return .sent }
                 if case let .move(listID, _, _, _, destinationListID?) = edit.kind {
                     // Already in the destination: the move reached Google.
                     do {
@@ -5234,36 +5992,72 @@ final class AppState {
                         return outcome(for: error, edit: edit)
                     }
                 }
+                do {
+                    if let found = try await findInAnotherList(base.id, than: edit.listID, api: api) {
+                        return await replay(edit, ofTaskMovedTo: found.listID, serverTask: found.task, base: base, api: api)
+                    }
+                } catch {
+                    return outcome(for: error, edit: edit)
+                }
+                if case .delete = edit.kind { return .sent }
                 return .conflict(.deletedElsewhere, serverTask: nil)
             }
         }
 
         if edit.sendAttempted != true {
+            // What Google has before a create, so that the retry after a lost
+            // reply cannot take an older task or list for the new one.
+            var knownIDs: [String]?
+            do {
+                switch edit.kind {
+                case .createList:
+                    knownIDs = self.knownIDs(try await api.listTaskLists().map(\.id))
+                case let .createTask(listID, _):
+                    knownIDs = self.knownIDs(try await replayServerCopy(of: listID, api: api).map(\.id))
+                default:
+                    break
+                }
+            } catch {
+                return outcome(for: error, edit: edit)
+            }
+            guard generation == sessionGeneration else { return .stopped }
             // Saved before sending: if no reply comes, even after a relaunch,
             // the retry knows that Google may have the edit.
-            pendingEdits.markSendAttempted(id: edit.id)
+            pendingEdits.markSendAttempted(id: edit.id, knownIDs: knownIDs)
             savePendingEdits()
         }
+        // The other accounts' edits can still be sent.
+        guard isWaiting(edit) else { return .continued }
         do {
             switch edit.kind {
             case let .createList(temporaryID, title):
+                var existing: TaskList?
+                if edit.sendAttempted == true {
+                    // Sent before without a reply: Google may have it.
+                    existing = try await api.listTaskLists().first { list in
+                        list.title == title && !isKnownList(list.id, to: edit)
+                    }
+                    guard isWaiting(edit) else { return .continued }
+                }
                 let list: TaskList
-                if edit.sendAttempted == true,
-                   let existing = try await api.listTaskLists().first(where: { list in
-                       list.title == title && !taskLists.contains { $0.id == list.id }
-                   }) {
-                    // Sent before without a reply: Google created it then.
+                if let existing {
                     list = existing
                 } else {
                     list = try await api.createTaskList(title: title)
                 }
                 guard isSignedIn else { return .stopped }
+                guard isWaiting(edit) else { return .continued }
                 adoptCreatedList(temporaryID: temporaryID, list: list)
                 return .sent
 
             case let .createTask(listID, task):
+                var existing: TaskItem?
+                if edit.sendAttempted == true {
+                    existing = try await taskCreatedWithoutReply(task, in: listID, knownIDs: edit.knownIDs, api: api)
+                    guard isWaiting(edit) else { return .continued }
+                }
                 let created: TaskItem
-                if edit.sendAttempted == true, let existing = try await taskCreatedWithoutReply(task, in: listID, api: api) {
+                if let existing {
                     created = existing
                 } else {
                     created = try await api.createTask(
@@ -5275,28 +6069,48 @@ final class AppState {
                     )
                 }
                 guard isSignedIn else { return .stopped }
+                guard isWaiting(edit) else { return .continued }
                 adoptCreatedTask(temporaryID: task.id, created: created, in: listID)
                 replayWrittenTaskIDs.insert(created.id)
-                // Google creates tasks open and without a deadline; either one
+                // Google creates tasks open and without a deadline; what was
                 // set offline is still owed, as an update queued in the
-                // create's place.
-                if task.isCompleted != created.isCompleted || task.deadline?.date != created.deadline?.date {
-                    var after = created
-                    after.isCompleted = task.isCompleted
-                    after.deadline = task.deadline
-                    let completion = PendingEdit.Kind.update(listID: listID, before: created, after: after)
-                    pendingEdits.replace(id: edit.id, with: completion)
+                // create's place. One completed there since stays completed.
+                var after = created
+                if task.isCompleted { after.isCompleted = true }
+                if created.deadlineDate == nil { after.deadline = task.deadline }
+                if !PendingEditQueue.hasSameFields(created, after) {
+                    pendingEdits.replace(id: edit.id, with: .update(listID: listID, before: created, after: after))
                     return .continued
                 }
                 return .sent
 
-            case let .update(listID, _, after):
-                let result = try await api.updateTask(
+            case let .update(listID, before, after):
+                var sent = after
+                if !checkingConflicts, let latest = try await api.listTasks(
                     listId: listID,
-                    taskId: after.id,
-                    task: after,
-                    changesDeadline: edit.changesDeadline
-                )
+                    showCompleted: true,
+                    showHidden: true
+                ).first(where: { $0.id == after.id }) {
+                    // An update sends every field: keeping mine must not put
+                    // back those only the other device changed.
+                    sent = latest.applyingChanges(from: before, to: after)
+                    guard generation == sessionGeneration else { return .stopped }
+                }
+                guard isWaiting(edit) else { return .continued }
+                let changesDeadline = PendingEditQueue.changesDeadline(from: before, to: after)
+                let result: TaskItem
+                do {
+                    result = try await api.updateTask(
+                        listId: listID,
+                        taskId: after.id,
+                        task: sent,
+                        changesDeadline: changesDeadline
+                    )
+                } catch APIError.serverError(400, let body) where changesDeadline && after.deadline != nil {
+                    guard generation == sessionGeneration else { return .stopped }
+                    guard isWaiting(edit) else { return .continued }
+                    return await saveWithoutRefusedDeadline(edit, sent: sent, body: body, api: api)
+                }
                 guard isSignedIn else { return .stopped }
                 recordWrite(result)
                 return .sent
@@ -5336,14 +6150,120 @@ final class AppState {
                 return .sent
             }
         } catch {
+            if Self.endsSession(error), edit.sendAttempted != true {
+                // Refused, so Google does not have it. Before the sign-out
+                // that follows saves the queue.
+                pendingEdits.unmarkSendAttempted(id: edit.id)
+            }
             if case APIError.serverError(404, _) = error,
                edit.updatesTask(edit.taskID ?? "") || edit.completesTask(edit.taskID ?? "") {
                 return .conflict(.deletedElsewhere, serverTask: nil)
             }
-            if case APIError.serverError(400, _) = error, case let .update(_, _, after) = edit.kind,
-               edit.changesDeadline, after.deadline != nil {
-                return .conflict(.failed(message: Self.deadlineRefusedMessage), serverTask: nil)
+            return outcome(for: error, edit: edit)
+        }
+    }
+
+    /// Another device moved the task of `edit` to `listID`: the edit follows
+    /// it there, unless the task was also changed.
+    private func replay(
+        _ edit: PendingEdit,
+        ofTaskMovedTo listID: String,
+        serverTask: TaskItem,
+        base: TaskItem,
+        api: any TasksAPIProtocol
+    ) async -> ReplayOutcome {
+        if case .move(_, _, _, _, nil) = edit.kind {
+            return .conflict(.failed(message: "Another device moved the task to another list."), serverTask: nil)
+        }
+        pendingEdits.follow(taskID: base.id, from: edit.listID, to: listID)
+        savePendingEdits()
+        // The move itself gave the task a new parent and stamp.
+        let sameFields = switch edit.kind {
+        case .move: PendingEditQueue.hasSameFields(serverTask, base)
+        default: Self.onlyStampChanged(for: edit, base: base, serverTask: serverTask)
+        }
+        var followed = edit
+        followed.move(toList: listID)
+        do {
+            let serverTasks = try await replayServerCopy(of: listID, api: api)
+            if Self.hasApplied(followed, serverTask: serverTask, in: serverTasks) {
+                recordWrite(serverTask, by: followed)
+                return .sent
             }
+            if !sameFields || hasUnseenSubtasks(followed, in: serverTasks) {
+                return .conflict(.changedElsewhere, serverTask: serverTask)
+            }
+        } catch {
+            return outcome(for: error, edit: edit)
+        }
+        return await replay(followed, checkingConflicts: false)
+    }
+
+    /// Google's copy of a task missing from `listID`, if another list has it.
+    /// Only its own account's: a task never moves between accounts.
+    private func findInAnotherList(
+        _ taskID: String,
+        than listID: String,
+        api: any TasksAPIProtocol
+    ) async throws -> (listID: String, task: TaskItem)? {
+        let accountID = taskLists.first { $0.id == listID }?.accountID
+        for list in taskLists
+            where list.id != listID && list.accountID == accountID && !PendingEditQueue.isTemporaryID(list.id) {
+            if let task = try await replayServerCopy(of: list.id, api: api).first(where: { $0.id == taskID }) {
+                return (list.id, task)
+            }
+        }
+        return nil
+    }
+
+    /// Whether Google would delete, with the task of `edit`, a subtask the
+    /// user did not see, or saw before another device changed it.
+    private func hasUnseenSubtasks(_ edit: PendingEdit, in serverTasks: [TaskItem]) -> Bool {
+        guard case let .delete(_, task) = edit.kind, let seen = edit.knownSubtasks else { return false }
+        let beneath = Set(taskIDsIncludingDescendants(of: task.id, in: serverTasks)).subtracting([task.id])
+        return serverTasks.contains { subtask in
+            guard beneath.contains(subtask.id), !replayWrittenTaskIDs.contains(subtask.id) else { return false }
+            guard let known = seen.first(where: { $0.id == subtask.id }) else { return true }
+            return known.updated != subtask.updated && !PendingEditQueue.hasSameFields(known, subtask)
+        }
+    }
+
+    /// Google refused `edit`, an update that sets a deadline, as it does for
+    /// one on a repeating task. Its other changes are sent without it, so that
+    /// only the deadline is left for review.
+    private func saveWithoutRefusedDeadline(
+        _ edit: PendingEdit,
+        sent: TaskItem,
+        body: String?,
+        api: any TasksAPIProtocol
+    ) async -> ReplayOutcome {
+        let refusal = PendingEditConflict.Reason.failed(message: Self.deadlineRefusalMessage(body))
+        guard case let .update(listID, before, after) = edit.kind else { return .conflict(refusal, serverTask: nil) }
+        var others = after
+        others.deadline = before.deadline
+        guard !PendingEditQueue.hasSameFields(before, others) else { return .conflict(refusal, serverTask: nil) }
+        let generation = sessionGeneration
+        var rest = sent
+        rest.deadline = before.deadline
+        do {
+            let result = try await api.updateTask(listId: listID, taskId: after.id, task: rest, changesDeadline: false)
+            guard generation == sessionGeneration else { return .stopped }
+            recordWrite(result)
+            var withDeadline = result
+            withDeadline.deadline = after.deadline
+            let left = PendingEdit.Kind.update(listID: listID, before: result, after: withDeadline)
+            pendingEdits.replace(id: edit.id, with: left)
+            if let index = pendingEditConflicts.firstIndex(where: { $0.id == edit.id }) {
+                pendingEditConflicts[index] = PendingEditConflict(
+                    edit: PendingEdit(id: edit.id, kind: left, accountID: edit.accountID),
+                    serverTask: nil,
+                    reason: refusal
+                )
+                savePendingEdits()
+            }
+            return .conflict(refusal, serverTask: nil)
+        } catch {
+            guard generation == sessionGeneration else { return .stopped }
             return outcome(for: error, edit: edit)
         }
     }
@@ -5362,20 +6282,31 @@ final class AppState {
         }
     }
 
+    /// Whether `listID` is one Google had before `edit`, a list creation, was
+    /// first sent, or that this device knows otherwise.
+    private func isKnownList(_ listID: String, to edit: PendingEdit) -> Bool {
+        guard let knownIDs = edit.knownIDs else { return taskLists.contains { $0.id == listID } }
+        return self.knownIDs(knownIDs).contains(listID)
+    }
+
     /// A task on Google that a create sent before, whose reply never came,
-    /// made: same title, notes, due date and parent, and not a task this
-    /// device already knows.
+    /// made: same title, notes, due date and parent, and not one Google had
+    /// before that request (`knownIDs`) or this device created or changed
+    /// otherwise. Where it is not known what Google had, only an open task
+    /// counts: that is how Google creates them.
     private func taskCreatedWithoutReply(
         _ task: TaskItem,
         in listID: String,
+        knownIDs: [String]?,
         api: any TasksAPIProtocol
     ) async throws -> TaskItem? {
-        var knownIDs = Set((taskCacheByListID[listID] ?? []).map(\.id))
-        knownIDs.formUnion(syncedTaskIDs.values)
-        knownIDs.formUnion(replayWrittenTaskIDs)
+        let known = Set(self.knownIDs(knownIDs ?? (taskCacheByListID[listID] ?? []).map(\.id)))
+            .union(syncedTaskIDs.values)
+            .union(replayWrittenTaskIDs)
         func normalizedNotes(_ notes: String?) -> String? { notes?.isEmpty == true ? nil : notes }
         return try await replayServerCopy(of: listID, api: api).first { candidate in
-            !knownIDs.contains(candidate.id)
+            !known.contains(candidate.id)
+                && (knownIDs != nil || !candidate.isCompleted)
                 && candidate.title == task.title
                 && normalizedNotes(candidate.notes) == normalizedNotes(task.notes)
                 && candidate.due?.prefix(10) == task.due?.prefix(10)
@@ -5405,22 +6336,24 @@ final class AppState {
         }
     }
 
-    /// Whether Google's copy differs from the one an update or delete was
-    /// made on only by its `updated` stamp: the same title, notes, status and
-    /// due date. A move still needs the stamps to agree, since another
-    /// device's reorder changes no field.
+    /// Whether Google's copy differs from the one an edit was made on only by
+    /// its `updated` stamp: the same title, notes, status and dates, and for
+    /// a move also the same parent. Google restamps the subtasks of a task
+    /// that moves to another list.
     private static func onlyStampChanged(for edit: PendingEdit, base: TaskItem, serverTask: TaskItem) -> Bool {
         switch edit.kind {
         case .update, .delete:
             return PendingEditQueue.hasSameFields(serverTask, base)
         case .complete:
-            // The widget never has the notes or the deadline, and the
+            // The widget never has the notes and the deadline, and the
             // completion leaves them.
             var seen = base
             seen.notes = serverTask.notes
             seen.deadline = serverTask.deadline
             return PendingEditQueue.hasSameFields(serverTask, seen)
-        default:
+        case .move:
+            return serverTask.parent == base.parent && PendingEditQueue.hasSameFields(serverTask, base)
+        case .createList, .createTask:
             return false
         }
     }
@@ -5432,6 +6365,7 @@ final class AppState {
     /// change) tries again. An expired session goes through the usual
     /// sign-out; anything else is reported for review and the replay moves on.
     private func outcome(for error: Error, edit: PendingEdit) -> ReplayOutcome {
+        guard isWaiting(edit) else { return .continued }
         if Self.isNetworkError(error) { return .offline }
         if case let APIError.serverError(status, body) = error {
             if status >= 500 {
@@ -5456,7 +6390,13 @@ final class AppState {
                 break
             }
         }
-        let message = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+        let message = if case let APIError.serverError(status, body) = error {
+            status == 404
+                ? "The task, its parent or its list no longer exists."
+                : GoogleErrorText.message(in: body) ?? "Error \(status)."
+        } else {
+            (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+        }
         return .conflict(.failed(message: message), serverTask: nil)
     }
 
@@ -5496,6 +6436,7 @@ final class AppState {
     private func adoptCreatedList(temporaryID: String, list: TaskList) {
         syncedListIDs[temporaryID] = list.id
         replaceIDInReminders(temporaryID, with: list.id)
+        noteCreatedHere(list.id)
         pendingEdits.replaceListID(temporaryID, with: list.id)
         for index in pendingEditConflicts.indices {
             pendingEditConflicts[index].edit.replaceListID(temporaryID, with: list.id)
@@ -5504,6 +6445,8 @@ final class AppState {
             var list = list
             list.accountID = taskLists[index].accountID
             taskLists[index] = list
+            // Fetched before the reply was known to be lost: not twice.
+            taskLists = taskLists.enumerated().filter { $0.offset == index || $0.element.id != list.id }.map(\.element)
         }
         if let cached = taskCacheByListID.removeValue(forKey: temporaryID) {
             taskCacheByListID[list.id] = cached
@@ -5514,6 +6457,7 @@ final class AppState {
         for index in savedViews.indices {
             savedViews[index].replaceListIDs([temporaryID: list.id])
         }
+        if newTaskListID == temporaryID { setNewTaskList(list.id) }
         persistSavedViews()
         // Their tasks must not point at the temporary list any more.
         for pane in allPanes where pane.selectedViewID != nil { rebuildView(in: pane) }
@@ -5526,26 +6470,38 @@ final class AppState {
     private func adoptCreatedTask(temporaryID: String, created: TaskItem, in listID: String) {
         syncedTaskIDs[temporaryID] = created.id
         replaceIDInReminders(temporaryID, with: created.id)
+        noteCreatedHere(created.id)
         pendingEdits.replaceTaskID(temporaryID, with: created.id)
         for index in pendingEditConflicts.indices {
             pendingEditConflicts[index].edit.replaceTaskID(temporaryID, with: created.id)
         }
         pendingEdits.rebase(taskID: created.id, updated: created.updated)
-        commitTaskChange(to: listID) { tasks in
-            tasks = tasks.map { task in
-                if task.id == temporaryID {
-                    return task.with(id: created.id, updated: .some(created.updated))
+        // A queued move may have it on screen in another list already.
+        let holdingListIDs = taskCacheByListID.filter { id, tasks in
+            id != listID && tasks.contains { $0.id == temporaryID || $0.parent == temporaryID }
+        }.keys
+        for listID in [listID] + holdingListIDs {
+            commitTaskChange(to: listID) { tasks in
+                // Google's copy may be on screen already: not twice.
+                if tasks.contains(where: { $0.id == temporaryID }) {
+                    tasks.removeAll { $0.id == created.id }
                 }
-                if task.parent == temporaryID {
-                    return task.with(parent: .some(created.id))
+                tasks = tasks.map { task in
+                    if task.id == temporaryID {
+                        return task.with(id: created.id, updated: .some(created.updated))
+                    }
+                    if task.parent == temporaryID {
+                        return task.with(parent: .some(created.id))
+                    }
+                    return task
                 }
-                return task
             }
         }
     }
 
     /// Settles a conflict: `keepingMine` sends the queued edit without the
-    /// conflict check; otherwise it is discarded and Google's copy stays.
+    /// conflict check, an update as Google's copy with only the fields it
+    /// changed; otherwise it is discarded and Google's copy stays.
     /// A task or list to create goes back through the queue instead, which
     /// knows how to follow it with a completion and how to retry it without
     /// creating it twice when the reply is lost.
@@ -5560,8 +6516,13 @@ final class AppState {
         }
 
         if let create = createEdit(for: conflict) {
+            let generation = sessionGeneration
+            let placed = await placedWhereItCanBeCreated(create)
+            guard generation == sessionGeneration,
+                  let index = pendingEditConflicts.firstIndex(where: { $0.id == id })
+            else { return }
             pendingEditConflicts.remove(at: index)
-            await createAgain(create)
+            await createAgain(placed)
             return
         }
 
@@ -5591,6 +6552,10 @@ final class AppState {
         case .conflict(let reason, _):
             if case let .failed(message) = reason {
                 errorMessage = message
+            } else if let index = pendingEditConflicts.firstIndex(where: { $0.id == id }) {
+                // Deleted there since: the next Review says so.
+                pendingEditConflicts[index] = PendingEditConflict(edit: conflict.edit, serverTask: nil, reason: reason)
+                savePendingEdits()
             }
         case .accountExpired, .stopped:
             return
@@ -5609,6 +6574,31 @@ final class AppState {
         default:
             return nil
         }
+    }
+
+    /// `edit`, a create, out from under a parent that is gone, and in the
+    /// first list when its own is gone: Google would refuse it for good. One
+    /// whose parent or list is itself waiting to be created stays as it is.
+    private func placedWhereItCanBeCreated(_ edit: PendingEdit) async -> PendingEdit {
+        guard case let .createTask(listID, task) = edit.kind else { return edit }
+        let api = session(for: edit)?.api ?? self.api(forListID: listID)
+        let waiting = pendingEdits.edits + pendingEditConflicts.map(\.edit)
+        var placedListID = listID
+        var parentID = task.parent
+        if !waiting.contains(where: { if case .createList(listID, _) = $0.kind { true } else { false } }) {
+            guard let lists = try? await api.listTaskLists(), let first = lists.first else { return edit }
+            if !lists.contains(where: { $0.id == listID }) {
+                placedListID = first.id
+                parentID = nil
+            }
+        }
+        if let id = parentID, !waiting.contains(where: { $0.createsTask(id) }) {
+            guard let tasks = try? await api.listTasks(listId: placedListID, showCompleted: true, showHidden: true)
+            else { return edit }
+            if !tasks.contains(where: { $0.id == id }) { parentID = nil }
+        }
+        guard placedListID != listID || parentID != task.parent else { return edit }
+        return PendingEdit(kind: .createTask(listID: placedListID, task: task.with(parent: .some(parentID))), accountID: edit.accountID)
     }
 
     /// Queues `edit`, a create the reload after the replay took off the
@@ -5755,8 +6745,8 @@ extension AppState: SettingsTransferStore {
             settings.accounts = accountAppearances.isEmpty ? nil : accountAppearances
             settings.views = savedViews.isEmpty ? nil : savedViews
         }
-        #if !APP_STORE_BUILD
-        settings.automaticUpdateChecks = automaticUpdateChecksEnabled
+        #if DIRECT_DOWNLOAD_BUILD || os(Linux)
+        settings.automaticUpdateChecks = SoftwareUpdateService.shared.automaticallyChecksForUpdates
         #endif
         return settings
     }
@@ -5784,8 +6774,10 @@ extension AppState: SettingsTransferStore {
         case let .shortcut(shortcut)?: setGlobalShortcut(shortcut)
         case nil: break
         }
-        #if !APP_STORE_BUILD
-        if let value = settings.automaticUpdateChecks { automaticUpdateChecksEnabled = value }
+        #if DIRECT_DOWNLOAD_BUILD || os(Linux)
+        if let value = settings.automaticUpdateChecks {
+            SoftwareUpdateService.shared.automaticallyChecksForUpdates = value
+        }
         #endif
         // Layout before list selections, so a secondary list lands in a pane
         // that is already shown.
@@ -5868,15 +6860,30 @@ extension AppState: SettingsSyncHost {
         return accountSessions.first { $0.accountID == accountID && !$0.needsSignIn }?.api
     }
 
+    var accountOrder: [String] { isDemoMode ? [] : accountSessions.compactMap(\.accountID) }
+
+    /// Accounts `accountIDs` doesn't name go last, in the order they have.
+    func applyAccountOrder(_ accountIDs: [String]) {
+        guard !isDemoMode else { return }
+        let rank = { (session: GoogleAccountSession) in
+            session.accountID.flatMap { accountIDs.firstIndex(of: $0) } ?? accountIDs.count
+        }
+        let sessions = accountSessions.enumerated()
+            .sorted { (rank($0.element), $0.offset) < (rank($1.element), $1.offset) }
+            .map(\.element)
+        guard !zip(sessions, accountSessions).allSatisfy({ $0 === $1 }) else { return }
+        reorderAccounts(sessions)
+    }
+
     var settingsSyncAccountIDs: [String] {
-        let usable = accounts.filter { $0.id != GoogleAccount.pendingID && !$0.needsSignIn }
+        let usable = accounts.filter { $0.id != AccountSummary.pendingID && !$0.needsSignIn }
         return (usable.filter(\.isDefault) + usable.filter { !$0.isDefault }).map(\.id)
     }
 
     /// The accounts that can hold the settings list. The one that already
     /// has it comes first, else the default account.
-    var settingsSyncAccounts: [GoogleAccount] {
-        let usable = accounts.filter { $0.id != GoogleAccount.pendingID && !$0.needsSignIn }
+    var settingsSyncAccounts: [AccountSummary] {
+        let usable = accounts.filter { $0.id != AccountSummary.pendingID && !$0.needsSignIn }
         let preferred = usable.first { settingsSync.foundLists[$0.id]?.isEmpty == false } ?? usable.first { $0.isDefault }
         return (preferred.map { [$0] } ?? []) + usable.filter { $0.id != preferred?.id }
     }

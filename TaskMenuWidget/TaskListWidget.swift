@@ -19,7 +19,7 @@ struct TaskListWidget: Widget {
         .description("View and complete a Google Tasks list from your desktop.")
         .supportedFamilies([.systemSmall, .systemMedium, .systemLarge] + WidgetFamily.extraLargeFamilies)
         #else
-        .description("See and complete the tasks of a Google Tasks list or a saved view.")
+        .description("See and complete what is due today, or the tasks of any view or list.")
         .supportedFamilies(
             [.systemSmall, .systemMedium, .systemLarge] + WidgetFamily.extraLargeFamilies
                 + [.accessoryInline, .accessoryCircular, .accessoryRectangular]

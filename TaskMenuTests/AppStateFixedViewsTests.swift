@@ -1,0 +1,138 @@
+import XCTest
+@testable import TaskMenu
+
+/// Today, Scheduled, All and Completed in `AppState`, across two accounts.
+@MainActor
+final class AppStateFixedViewsTests: XCTestCase {
+    private typealias D = AccountTestData
+
+    private var userDefaults: UserDefaults!
+    private var suiteName: String!
+    private var apiA: AccountFakeTasksAPI!
+    private var apiB: AccountFakeTasksAPI!
+    private let now = Date()
+
+    override func setUp() async throws {
+        suiteName = "dev.crazytan.TaskMenu.tests.fixedviews.\(UUID().uuidString)"
+        userDefaults = UserDefaults(suiteName: suiteName)
+        apiA = AccountFakeTasksAPI(
+            lists: [D.list("a1", "My Tasks"), D.list("a2", "Errands")],
+            tasksByListID: [
+                "a1": [task("a1-today", dueIn: 0), task("a1-undated"), task("a1-done", isCompleted: true)],
+                "a2": [task("a2-late", dueIn: -3), task("a2-parent"), task("a2-sub", dueIn: 0, parent: "a2-parent")],
+            ]
+        )
+        apiB = AccountFakeTasksAPI(
+            lists: [D.list("b1", "My Tasks")],
+            tasksByListID: ["b1": [task("b1-today", dueIn: 0), task("b1-later", dueIn: 4)]]
+        )
+    }
+
+    override func tearDown() async throws {
+        userDefaults.removePersistentDomain(forName: suiteName)
+    }
+
+    private func task(
+        _ id: String, dueIn days: Int? = nil, isCompleted: Bool = false, parent: String? = nil
+    ) -> TaskItem {
+        let due = days.flatMap { Calendar.current.date(byAdding: .day, value: $0, to: now) }
+        return TaskItem(
+            id: id, title: id, notes: nil, status: isCompleted ? .completed : .needsAction,
+            due: due.map { DateFormatting.formatGoogleTaskDueDate($0) },
+            selfLink: nil, parent: parent, position: nil, updated: nil
+        )
+    }
+
+    private func makeState() -> AppState {
+        AppState(
+            authService: GoogleAuthService(keychain: InMemoryKeychainService(), legacyKeychain: InMemoryKeychainService()),
+            api: apiA,
+            userDefaults: userDefaults,
+            dueDateNotificationService: TestDueDateNotificationService(),
+            menuBarCountRefreshInterval: .seconds(300),
+            accountProvider: FakeGoogleAccountProvider(
+                accountOrder: [D.accountA, D.accountB], defaultAccountID: D.accountA
+            ),
+            accountSessions: [
+                GoogleAccountSession(accountID: D.accountA, email: D.emailA, api: apiA),
+                GoogleAccountSession(accountID: D.accountB, email: D.emailB, api: apiB),
+            ]
+        )
+    }
+
+    private func showing(_ view: FixedView) async -> AppState {
+        let state = makeState()
+        await state.loadTaskLists()
+        await state.selectView(view.id)
+        return state
+    }
+
+    private func rootIDs(_ state: AppState) -> [String] { state.rootTasks.map(\.id) }
+
+    func testTodayMergesEveryAccountOverdueFirst() async {
+        let state = await showing(.today)
+        XCTAssertEqual(rootIDs(state), ["a2-late", "a1-today", "a2-sub", "b1-today"])
+        XCTAssertEqual(state.paneTitle(state.primaryPane), "Today")
+        XCTAssertEqual(state.openTaskCount(of: FixedView.today.view), 4)
+        XCTAssertEqual(state.pendingTaskCount(for: .dueToday), 4)
+    }
+
+    func testScheduledAllAndCompleted() async {
+        let state = await showing(.scheduled)
+        XCTAssertEqual(rootIDs(state).last, "b1-later")
+        XCTAssertEqual(state.openTaskCount(of: FixedView.scheduled.view), 5)
+        await state.selectView(FixedView.all.id)
+        XCTAssertEqual(Set(rootIDs(state)), ["a1-today", "a1-undated", "a2-late", "a2-parent", "b1-today", "b1-later"])
+        XCTAssertEqual(state.openTaskCount(of: FixedView.all.view), 7)
+        await state.selectView(FixedView.completed.id)
+        XCTAssertEqual(rootIDs(state), ["a1-done"])
+    }
+
+    func testRowsNameTheAccountOnlyForASharedTitle() async throws {
+        let state = await showing(.today)
+        let late = try XCTUnwrap(state.tasks.first { $0.id == "a2-late" })
+        XCTAssertEqual(state.listTag(for: late, in: state.primaryPane), "Errands")
+        let work = try XCTUnwrap(state.tasks.first { $0.id == "b1-today" })
+        XCTAssertEqual(state.listTag(for: work, in: state.primaryPane), "My Tasks · \(D.emailB)")
+        XCTAssertNil(state.rowAccount(for: work, in: state.primaryPane))
+    }
+
+    func testCompletingLeavesTodayAndChangesTheTasksOwnList() async throws {
+        let state = await showing(.today)
+        let work = try XCTUnwrap(state.tasks.first { $0.id == "b1-today" })
+        await state.toggleTask(work)
+        XCTAssertFalse(rootIDs(state).contains("b1-today"))
+        let calls = await apiB.recordedCalls()
+        XCTAssertTrue(calls.contains("updateTask:b1"))
+    }
+
+    func testNewTasksGoToTheDefaultListUnlessAnotherIsPicked() async {
+        let state = await showing(.today)
+        XCTAssertEqual(state.addTarget(in: state.primaryPane, selectedTaskIDs: [])?.id, "a1")
+        state.setNewTaskList("b1")
+        XCTAssertEqual(state.addTarget(in: state.primaryPane, selectedTaskIDs: [])?.id, "b1")
+        // Kept for the next launch.
+        let next = makeState()
+        await next.loadTaskLists()
+        XCTAssertEqual(next.newTaskList?.id, "b1")
+        // A list that is gone gives way to the default one.
+        next.setNewTaskList("gone")
+        XCTAssertEqual(next.newTaskList?.id, "a1")
+    }
+
+    func testFixedViewsAreNeverSavedOrChanged() async {
+        let state = await showing(.today)
+        state.saveView(FixedView.today.view)
+        state.setViewSort(.title, in: state.primaryPane)
+        XCTAssertTrue(state.savedViews.isEmpty)
+        XCTAssertEqual(state.savedView(in: state.primaryPane)?.sort, .dueDate)
+    }
+
+    func testTheViewReopensAtTheNextLaunch() async {
+        _ = await showing(.scheduled)
+        let next = makeState()
+        await next.loadTaskLists()
+        XCTAssertEqual(next.fixedView(in: next.primaryPane), .scheduled)
+        XCTAssertEqual(rootIDs(next).count, 5)
+    }
+}

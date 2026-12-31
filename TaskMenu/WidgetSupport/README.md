@@ -10,7 +10,7 @@ security boundary and invariants agents must preserve.
 
 - `TaskWidgetConstants.swift` - widget kind, snapshot file name, deep-link
   scheme, Darwin change-notification name, and current schema version.
-- `TaskWidgetSavedViews.swift` - saved views for the widget: `TaskWidgetViewSnapshot`/`TaskWidgetViewMember` (a view's definition only: id, name, members by account ID, filter text, sort, reversed; no emails, short names or task data), `TaskWidgetSource` ("view:<id>"/"list:<id>"), `TaskWidgetSourceCatalog` (the Show menu: views, then each account's lists in account order; the default keeps an older widget's list), `TaskWidgetViewLists`, and `TaskWidgetTimelineLoader.viewContent`/`loadLiveView` (resolve with `SavedView.resolve`, merge open tasks, filter by title like the app's search, sort with `SavedViewSorting` through `TaskWidgetProjection.projectView`; fetch each list with its own account, saved tasks for the rest, a rejected account signed out as a list widget does).
+- `TaskWidgetSavedViews.swift` - views for the widget, saved ones and the fixed ones it knows by itself (`TaskWidgetSnapshot.view(withID:)`): `TaskWidgetViewSnapshot`/`TaskWidgetViewMember` (a view's definition only: id, name, members by account ID, filter text, sort, reversed; no emails, short names or task data), `TaskWidgetSource` ("view:<id>"/"list:<id>"), `TaskWidgetSourceCatalog` (the Show menu: views, then each account's lists in account order; the default keeps an older widget's list), `TaskWidgetViewLists`, and `TaskWidgetTimelineLoader.viewContent`/`loadLiveView` (resolve with `SavedView.resolve`, merge open tasks, filter by title like the app's search, sort with `SavedViewSorting` through `TaskWidgetProjection.projectView`; fetch each list with its own account, saved tasks for the rest, a rejected account signed out as a list widget does).
 - `TaskWidgetSnapshot.swift` - versioned, minimized DTOs written to the App
   Group container: `TaskWidgetSnapshot`, `TaskWidgetAuthenticationState`,
   `TaskWidgetListSnapshot`, `TaskWidgetTaskSnapshot`, and
@@ -79,6 +79,11 @@ security boundary and invariants agents must preserve.
   before the widget completes a task or loads a timeline. Offline, both use the
   shared files at once: a request over a connection still open from before
   takes about 7 seconds to fail.
+- `TaskWidgetReplacedBuild.swift` - Mac only: `TaskWidgetBuild` (the version
+  and build in an Info.plist) and `TaskWidgetReplacementGuard`, which quits
+  the widget's process at its next refresh once another build of TaskMenu is
+  installed, except while a tick is being saved. macOS would keep the old
+  process and refuse all it draws.
 - `TaskWidgetPendingCompletionStore.swift` - `TaskWidgetPendingCompletion`
   (list id, the minimized task as the widget saw it, including Google's
   `updated` stamp, when it was queued, the list's account ID and the account key), the
@@ -93,7 +98,8 @@ security boundary and invariants agents must preserve.
   Until then the task stays hidden in the widget. The account ID
   (or, for a sign-in whose ID is not known yet, `TaskWidgetAccountKey`, a
   hash of its email kept in the snapshot) keeps a completion from reaching
-  another account; the address itself is not in the App Group. Also owns `isOfflineError(_:)`, the same "worth queuing" rule as
+  another account (it waits for its own, or for the user to delete it); the
+  address itself is not in the App Group. Also owns `isOfflineError(_:)`, the same "worth queuing" rule as
   the app's queue. `TaskWidgetSnapshotStore.replaceList` leaves out tasks
   still waiting here, and `TaskWidgetTimelineLoader` leaves them out of the
   live fetch it draws, as `loadLiveView` does for a saved view, so neither the widget nor the app's publish shows them
@@ -142,10 +148,10 @@ Consequences:
 - Every type here must be `Codable` (where persisted) and `Sendable`, and
   must compile clean under `SWIFT_STRICT_CONCURRENCY: complete`.
 - Keep dependencies limited to Foundation, plus the specific existing files
-  the CONTRACT allow-lists for the widget target: the models `TaskItem`,
-  `TaskList`, `TaskSortOrder`, `TaskOrdering`, `DateFormatting`,
+  the CONTRACT allow-lists for the widget target: the models `GoogleAccountList`,
+  `TaskItem`, `TaskList`, `TaskSortOrder`, `TaskOrdering`, `DateFormatting`,
   `SharedConstants`, and — now that the Slice 2 token-provider refactor has
-  landed — the services `KeychainService.swift` (`KeychainServiceProtocol`),
+  landed — the services `GoogleAccountStore.swift`, `KeychainService.swift` (`KeychainServiceProtocol`),
   `TasksAPIProtocol.swift` (`TasksAPIProtocol`, `APIError`),
   `GoogleTasksAPI.swift`, `AccessTokenProviding.swift`,
   `GoogleTokenRefresher.swift`, and `WidgetGoogleAccessTokenProvider.swift`.

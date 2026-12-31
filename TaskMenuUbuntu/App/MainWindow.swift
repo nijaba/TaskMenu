@@ -45,6 +45,7 @@ final class MainWindow {
     private var observations: [Observing] = []
     private var settings: SettingsWindow?
     private var syncQuestions: SettingsSyncQuestions?
+    private var otherAccountQuestion: OtherAccountQuestion?
     private(set) var tier: TaskLayoutTier = .compact
     /// Too small for more than the list's name and its tasks.
     private(set) var isCramped = false
@@ -104,7 +105,10 @@ final class MainWindow {
                 closeUnlessActive()
             }
         }
-        if !isPanel { syncQuestions = SettingsSyncQuestions(state: state, window: window) }
+        if !isPanel {
+            syncQuestions = SettingsSyncQuestions(state: state, window: window)
+            otherAccountQuestion = OtherAccountQuestion(state: state, window: window)
+        }
         observations = [Observing { [weak self] in self?.show() }]
     }
 
@@ -328,8 +332,8 @@ final class MainWindow {
             statusMarks.show(.problem)
             statusButton.label = "Dismiss"
             statusButton.visible = true
-        } else if let line = state.statusLine(compact: isCramped) {
-            statusText.text = line.text
+        } else if let line = state.statusLine() {
+            statusText.text = isCramped ? shortText(of: line) : line.text
             statusText.tooltipText = line.text
             statusText.removeCSSClass(.error)
             statusMarks.show(.line(line.kind))
@@ -346,6 +350,20 @@ final class MainWindow {
             return
         }
         statusLine.visible = true
+    }
+
+    /// What fits in a tiny window; pointing at it shows all of it.
+    private func shortText(of line: PendingEditPresentation.StatusLine) -> String {
+        let count = state.pendingEdits.count
+        switch line.kind {
+        case .offline: return count > 0 ? "Offline · \(count) waiting" : "Offline"
+        case .waiting: return count > 0 ? "\(count) waiting" : line.text
+        case .conflicts:
+            let conflicts = state.pendingEditConflicts.count
+            return conflicts == 1 ? "1 conflict" : "\(conflicts) conflicts"
+        case .synced: return "Synced"
+        case .syncing: return line.text
+        }
     }
 
     private func statusAction() {

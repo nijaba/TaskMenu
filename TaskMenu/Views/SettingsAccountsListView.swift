@@ -9,14 +9,14 @@ final class SettingsAccountsListView: NSView, NSTableViewDataSource, NSTableView
     static let rowHeight: CGFloat = 70
     private static let dragType = NSPasteboard.PasteboardType("dev.crazytan.TaskMenu.account-row")
 
-    private let accounts: [GoogleAccount]
-    private let makeRow: (GoogleAccount) -> NSView
+    private let accounts: [AccountSummary]
+    private let makeRow: (AccountSummary) -> NSView
     private let onMove: (String, Int) -> Void
     private let tableView = NSTableView()
 
     init(
-        accounts: [GoogleAccount],
-        makeRow: @escaping (GoogleAccount) -> NSView,
+        accounts: [AccountSummary],
+        makeRow: @escaping (AccountSummary) -> NSView,
         onMove: @escaping (String, Int) -> Void
     ) {
         self.accounts = accounts

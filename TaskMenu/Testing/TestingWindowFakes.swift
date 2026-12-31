@@ -98,7 +98,8 @@ actor TestingWindowTasksAPI: TasksAPIProtocol {
         TaskList(id: "seeded-list", title: "Seeded Tasks", selfLink: nil, updated: nil),
         TaskList(id: "seeded-due-dates", title: "Due Dates", selfLink: nil, updated: nil),
         TaskList(id: "seeded-long-subtasks", title: "Long Subtasks", selfLink: nil, updated: nil),
-        TaskList(id: "seeded-empty", title: "Empty List", selfLink: nil, updated: nil)
+        TaskList(id: "seeded-empty", title: "Empty List", selfLink: nil, updated: nil),
+        TaskList(id: "seeded-completed", title: "All Completed", selfLink: nil, updated: nil)
     ]
     private static let refusesDeadlineTaskID = "deadline-refused"
     private var lists = TestingWindowTasksAPI.seededLists
@@ -265,7 +266,11 @@ actor TestingWindowTasksAPI: TasksAPIProtocol {
             "seeded-long-subtasks": [
                 task("long-parent", "Parent with 12 subtasks", position: 0)
             ] + longSubtasks,
-            "seeded-empty": []
+            "seeded-empty": [],
+            "seeded-completed": [
+                task("all-done-first", "First completed task", status: .completed, position: 0),
+                task("all-done-second", "Second completed task", status: .completed, position: 1)
+            ]
         ]
     }
 

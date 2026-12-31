@@ -96,7 +96,7 @@ struct TaskListTaskEntry {
     var listTag: String? = nil
     /// In a view that mixes accounts: the row's account, whose icon goes
     /// before the checkbox.
-    var account: GoogleAccount? = nil
+    var account: AccountSummary? = nil
 }
 
 /// Pure read helpers over one pane's tasks and filter (the primary pane when
@@ -122,6 +122,8 @@ enum TaskListPresentation {
     /// (complete and incomplete) appear inline for context.
     static func displaySubtasks(of taskID: String, from appState: AppState, pane: TaskListPane? = nil) -> [TaskItem] {
         let pane = pane ?? appState.primaryPane
+        // There a subtask is a row of its own.
+        if appState.savedView(in: pane)?.show.isFlat == true { return [] }
         return pane.isSearching
             ? appState.searchFilteredSubtasks(of: taskID, in: pane)
             : appState.subtasks(of: taskID, in: pane)

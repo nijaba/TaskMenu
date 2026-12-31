@@ -23,8 +23,7 @@ final class UbuntuSettingsTests: XCTestCase {
                 authService: GoogleAuthService(keychain: TestingWindowKeychainService(), legacyKeychain: nil),
                 api: TestingWindowTasksAPI(),
                 userDefaults: UserDefaults(suiteName: suite)!,
-                dueDateNotificationService: NoOpDueDateNotificationService(),
-                updateChecker: DisabledUpdateChecker()
+                dueDateNotificationService: NoOpDueDateNotificationService()
             )
             state.menuBarCounterMode = .openTasks
             self.state = state
@@ -115,6 +114,44 @@ final class UbuntuSettingsTests: XCTestCase {
         }
         let development = try await checker("{}", status: 403).latestUpdate(currentVersion: "dev")
         XCTAssertNil(development)
+    }
+
+    @MainActor
+    private func updates(_ defaults: UserDefaults) -> SoftwareUpdateService {
+        SoftwareUpdateService(checker: TestingUpdateChecker(), defaults: defaults, currentVersion: "1.7.0")
+    }
+
+    @MainActor
+    func testAnUpdateIsOfferedOnceADayUntilItIsAnswered() async throws {
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "UbuntuSettingsTests.\(UUID().uuidString)"))
+        let service = updates(defaults)
+        let first = await service.checkIfNeeded()
+        XCTAssertEqual(first?.version, "9.9.9")
+        let soon = await service.checkIfNeeded()
+        XCTAssertNil(soon)
+        // After a restart the day still counts.
+        let restarted = updates(defaults)
+        let sameDay = await restarted.checkIfNeeded()
+        XCTAssertNil(sameDay)
+        let tomorrow = Date().addingTimeInterval(SoftwareUpdateService.checkInterval + 60)
+        let next = await restarted.checkIfNeeded(now: tomorrow)
+        let release = try XCTUnwrap(next)
+        restarted.markAnswered(release)
+        let answered = await restarted.checkIfNeeded(now: tomorrow)
+        XCTAssertNil(answered)
+    }
+
+    @MainActor
+    func testTurningUpdateChecksOffSurvivesTheUpgrade() async throws {
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "UbuntuSettingsTests.\(UUID().uuidString)"))
+        defaults.set(false, forKey: "automaticUpdateChecksEnabled")
+        let service = updates(defaults)
+        let isOn = service.automaticallyChecksForUpdates
+        XCTAssertFalse(isOn)
+        let release = await service.checkIfNeeded()
+        XCTAssertNil(release)
+        let again = updates(defaults).automaticallyChecksForUpdates
+        XCTAssertFalse(again)
     }
 
     func testVersionComesFromTheInstalledFile() throws {

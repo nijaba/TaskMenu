@@ -2,11 +2,10 @@ import AppKit
 import XCTest
 @testable import TaskMenu
 
-/// Multi-select in the resizable window: ⌘-/⇧-click and ⌘A select several
-/// tasks; with two or more, an action bar (the "…" and right-click menus in
-/// tiny) offers Mark Done, Mark Not Done, Move to and Delete (confirmed).
-/// Space, Delete, Return and Escape act on the selection. The popover keeps
-/// single selection.
+/// Multi-select: ⌘-/⇧-click and ⌘A select several tasks; with two or more, an
+/// action bar and the "…" and right-click menus offer Mark Done, Mark Not Done, Move to and Delete (confirmed).
+/// Space, Delete, Return and Escape act on the selection. Escape
+/// with one task selected is left to close the popover.
 @MainActor
 final class MultiSelectTests: XCTestCase {
     private var isolated: IsolatedDefaults!
@@ -25,7 +24,6 @@ final class MultiSelectTests: XCTestCase {
 
     private func makeList(
         state: AppState,
-        inWindow: Bool = true,
         size: NSSize = NSSize(width: 320, height: 480),
         configure: (TaskListAppKitViewController) -> Void = { _ in }
     ) async -> TaskListAppKitViewController {
@@ -35,7 +33,6 @@ final class MultiSelectTests: XCTestCase {
             onOpenSettings: {},
             onRequestClose: {}
         )
-        list.isInResizableWindow = inWindow
         configure(list)
         let window = NSWindow(
             contentRect: NSRect(origin: .zero, size: size),
@@ -110,12 +107,10 @@ final class MultiSelectTests: XCTestCase {
 
     // MARK: - Selecting
 
-    func testTheWindowAllowsSeveralAndThePopoverOne() async throws {
+    func testSeveralCanBeSelected() async throws {
         let state = await WindowTestSupport.makeSignedInState(userDefaults: isolated.defaults)
-        let windowList = await makeList(state: state)
-        XCTAssertTrue(try outline(in: windowList).allowsMultipleSelection)
-        let popoverList = await makeList(state: state, inWindow: false)
-        XCTAssertFalse(try outline(in: popoverList).allowsMultipleSelection)
+        let list = await makeList(state: state)
+        XCTAssertTrue(try outline(in: list).allowsMultipleSelection)
     }
 
     func testSelectionIsReadInRowOrderAndSurvivesARefresh() async throws {
@@ -220,14 +215,13 @@ final class MultiSelectTests: XCTestCase {
         XCTAssertNil(task("today-walk", in: state))
     }
 
-    // MARK: - Tiny and menus
+    // MARK: - Menus
 
-    func testTinyOffersTheBulkItemsInMoreActionsInsteadOfTheBar() async throws {
+    func testMoreActionsOffersTheBulkItemsToo() async throws {
         let state = await WindowTestSupport.makeSignedInState(userDefaults: isolated.defaults)
-        let list = await makeList(state: state, size: NSSize(width: 200, height: 300)) { $0.isTiny = true }
+        let list = await makeList(state: state)
         list.selectTasks(withIDs: ["today-standup", "today-walk"])
         await WindowTestSupport.settle()
-        XCTAssertFalse(isShown(WindowTestSupport.view(identifier: "selectionActionBar", in: list.view)))
 
         let header = try XCTUnwrap(WindowTestSupport.descendants(of: TaskListHeaderView.self, in: list.view).first)
         let titles = header.overflowMenu().items.prefix(4).map(\.title)
@@ -274,9 +268,13 @@ final class MultiSelectTests: XCTestCase {
         XCTAssertNil(task("today-walk", in: state))
     }
 
-    func testEscapeClearsTheSelection() async throws {
+    func testEscapeClearsSeveralButNotOne() async throws {
         let state = await WindowTestSupport.makeSignedInState(userDefaults: isolated.defaults)
         let list = await makeList(state: state)
+        list.selectTasks(withIDs: ["today-standup"])
+        try outline(in: list).keyDown(with: key(53, "\u{1b}"))
+        XCTAssertEqual(list.selectedTaskIDs, ["today-standup"])
+
         list.selectTasks(withIDs: ["today-standup", "today-walk"])
         try outline(in: list).keyDown(with: key(53, "\u{1b}"))
         XCTAssertEqual(list.selectedTaskIDs, [])

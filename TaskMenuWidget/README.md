@@ -52,10 +52,14 @@ tasks in the header, bigger tap targets, and contents marked private.
   and `snapshot(for:in:)` in preview context never touch I/O; `snapshot`
   otherwise reads the cache only; `timeline(for:in:)` is live-first with
   cache fallback and always schedules `.after(now + 30 minutes)`.
+  On the Mac it first asks `TaskWidgetReplacementGuard` to quit a process left
+  over from a replaced build; `CompleteTaskIntent` runs inside the guard's
+  `whileTicking`, so a tick is always saved first.
 - `WidgetServices.swift` - the snapshot store, Keychain and API client that
   every type here uses; in an iOS Debug build, the sample ones while the app
   is in testing mode (`WidgetTestingMode`).
 - `LockScreenWidgetView.swift` - the Lock Screen sizes, to read only (iOS).
+- On iOS the Show menu starts with Today, Scheduled and All (`TaskWidgetSourceEntityQuery.fixedViews`), and a new widget shows Today. The header is the name in the view's color and the count; a row has its date at the end and, in a view, its list below; the small size has titles only. The timeline ends at midnight at the latest, when Today changes.
 - `TaskListWidgetEntry.swift` - the `TimelineEntry`: `date`, `family`, and a
   `TaskWidgetEntryContent` (pure data, `TaskMenu/WidgetSupport/`).
   `.placeholder(family:)` builds fictional sample content faithful to the
@@ -128,7 +132,7 @@ around it:
   already declared in `project.yml`'s `TaskMenuWidget` target sources.
 - Never import `AppState`, anything in `TaskMenu/Views/`,
   `GoogleAuthService`, `DemoTasksAPI`, `DueDateNotificationService`,
-  `MetricKitService`, `GitHubUpdateChecker`, `StatusBarController`,
+  `MetricKitService`, `SoftwareUpdateService`, `StatusBarController`,
   `TaskMenuApp`, `TaskMenuMainMenu`, `Constants`, `MenuBarCounter`, or
   `TaskListPane` into this target.
 - The widget UI (`TaskListWidgetView`) never reads Keychain, the App Group

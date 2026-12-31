@@ -59,6 +59,12 @@ struct AccountKeychainMigration: AccountKeychainMigrating {
 
     @discardableResult
     func migrateIfNeeded() -> AccountKeychainMigrationResult {
+        // Not while the original items hold a sign-in: `accounts` may name its
+        // account as the first slot, which is true until step 2. A failure is
+        // retried at the next run; the sign-ins don't need the list.
+        defer {
+            if !store.hasRefreshToken(at: .pending) { try? store.updateAccountList() }
+        }
         guard store.hasRefreshToken(at: .pending) else {
             return cleanUpLeftovers()
         }

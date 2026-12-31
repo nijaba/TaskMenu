@@ -331,10 +331,10 @@ final class AppStateWidgetQueueTests: OfflineEditTestCase {
         saveProfile()
         let state = await makeOfflineState()
         await api.setOffline(false)
-        await api.failWrite(startingWith: "update t1", with: APIError.unauthorized)
+        await api.failWrite(startingWith: "renameList", with: APIError.unauthorized)
         monitor.send(true)
         await state.loadTaskLists()
-        try await rename("t1", to: "Buy oat milk", in: state)
+        await state.renameTaskList("list1", to: "Errands")
         XCTAssertFalse(state.isSignedIn)
         XCTAssertNil(editStore.snapshot)
         try widgetTapsOffline("w1", title: "Write report", list: "list2", account: Self.me)
@@ -352,15 +352,42 @@ final class AppStateWidgetQueueTests: OfflineEditTestCase {
         XCTAssertEqual(widgetStore.read(), [])
     }
 
-    func testWidgetTapsOfAnotherAccountAreDropped() async throws {
+    func testWidgetTapsOfAnotherAccountAreDroppedOnlyAfterAsking() async throws {
         let state = try await expireWithAWidgetTap()
 
         await state.completeSignIn(profile: GoogleAccountProfile(email: "someone.else@example.com"))
+        XCTAssertFalse(state.isSignedIn)
+        XCTAssertEqual(
+            state.otherAccountEdits,
+            OtherAccountEdits(count: 1, ownerEmail: nil, currentEmail: "someone.else@example.com"),
+            "the widget's file has no email address"
+        )
+        XCTAssertEqual(widgetStore.read().map(\.task.id), ["w1"])
+
+        await state.resolveOtherAccountEdits(deleting: true)?.value
         await state.waitForPendingEditSync()
 
         let writes = await api.writes
         XCTAssertEqual(writes, [])
         XCTAssertEqual(widgetStore.read(), [])
+    }
+
+    func testWidgetTapsOfAnotherAccountSurviveCancellingAndASignOut() async throws {
+        let state = try await expireWithAWidgetTap()
+        await state.completeSignIn(profile: GoogleAccountProfile(email: "someone.else@example.com"))
+        state.resolveOtherAccountEdits(deleting: false)
+        XCTAssertEqual(widgetStore.read().map(\.task.id), ["w1"])
+
+        // Signed in to the other account with the question unanswered.
+        signIn()
+        try? keychain.save(
+            key: Constants.Keychain.accountProfileKey,
+            data: try JSONEncoder().encode(GoogleAccountProfile(email: "someone.else@example.com"))
+        )
+        let relaunched = makeState()
+        XCTAssertEqual(relaunched.otherAccountEdits?.count, 1)
+        relaunched.signOut()
+        XCTAssertEqual(widgetStore.read().map(\.task.id), ["w1"])
     }
 
     func testWidgetTapsWaitWhileTheAccountIsUnknownAndItsListsDiffer() async throws {
@@ -455,6 +482,7 @@ final class AppStateWidgetQueueTests: OfflineEditTestCase {
     // MARK: Quitting between the two files
 
     func testTheSharedFileIsOnlyChangedAfterTheAppSavedItsQueue() async throws {
+        saveProfile()
         let state = await makeOfflineState()
         try widgetTapsOffline("w1", title: "Write report", list: "list2")
         // What is left on disk if the app quits right after its own save.
@@ -463,7 +491,6 @@ final class AppStateWidgetQueueTests: OfflineEditTestCase {
         XCTAssertEqual(saved.queue.count, 1)
         XCTAssertEqual(widgetStore.read().count, 1)
 
-        saveProfile()
         cacheStore.snapshot = nil
         let relaunched = makeState()
         XCTAssertEqual(relaunched.pendingEditCount, 1)
@@ -562,5 +589,70 @@ final class AppStateWidgetQueueTests: OfflineEditTestCase {
         XCTAssertEqual(state.pendingEditConflicts, [])
         XCTAssertEqual(state.pendingEditCount, 0)
         XCTAssertEqual(widgetStore.read(), [])
+    }
+
+    // MARK: - Other versions than the app's
+
+    /// Completed when the app last looked, reopened elsewhere since, and
+    /// completed again in the widget.
+    func testATapOnATaskReopenedElsewhereCompletesItAgain() async throws {
+        await api.completeElsewhere("t2", in: "list1")
+        let state = await makeOfflineState()
+        XCTAssertEqual(liveTask("t2", in: state)?.isCompleted, true)
+        let reopenedAt = "2026-12-11T12:00:00.000Z"
+        await api.changeElsewhere("t2", in: "list1", updated: reopenedAt) { $0.isCompleted = false }
+        try widgetTapsOffline("t2", title: "Call Sam", updated: reopenedAt)
+
+        XCTAssertTrue(state.importWidgetCompletions())
+        XCTAssertEqual(widgetStore.pendingTaskIDs(inList: "list1"), ["t2"])
+        await goOnline(state)
+
+        let writes = await api.writes
+        XCTAssertEqual(writes, ["complete t2"])
+        let server = await api.serverTasks(in: "list1").first { $0.id == "t2" }
+        XCTAssertEqual(server?.isCompleted, true)
+        XCTAssertEqual(widgetStore.read(), [])
+    }
+
+    /// The widget had the older copy: the completion is the newer news.
+    func testATapOnAnOlderCopyOfACompletedTaskIsSettled() async throws {
+        await api.completeElsewhere("t2", in: "list1")
+        let state = await makeOfflineState()
+        try widgetTapsOffline("t2", title: "Call Sam")
+
+        XCTAssertFalse(state.importWidgetCompletions())
+        XCTAssertEqual(state.pendingEditCount, 0)
+        XCTAssertEqual(widgetStore.read(), [])
+    }
+
+    func testDeletingATaskAfterATapOnANewerCopyIsAConflict() async throws {
+        let state = await makeOfflineState()
+        await api.editElsewhere("t2", in: "list1", title: "Call Sam at noon")
+        try widgetTapsOffline("t2", title: "Call Sam at noon", updated: ServerTasksAPI.elsewhereUpdated)
+        state.importWidgetCompletions()
+        await state.deleteTask(try XCTUnwrap(liveTask("t2", in: state)))
+
+        await goOnline(state)
+
+        XCTAssertEqual(state.pendingEditConflicts.map(\.reason), [.changedElsewhere])
+        let server = await api.serverTasks(in: "list1")
+        XCTAssertTrue(server.contains { $0.id == "t2" })
+    }
+
+    func testDeletingATaskCompletedInTheWidgetIsSentWhenNothingElseChanged() async throws {
+        for updated in [ServerTasksAPI.baseUpdated, "2026-12-10T09:00:00.000Z"] {
+            try await tearDown()
+            try await setUp()
+            let state = await makeOfflineState()
+            try widgetTapsOffline("t2", title: "Call Sam", updated: updated)
+            state.importWidgetCompletions()
+            await state.deleteTask(try XCTUnwrap(liveTask("t2", in: state)))
+
+            await goOnline(state)
+
+            let writes = await api.writes
+            XCTAssertEqual(writes, ["delete t2"])
+            XCTAssertEqual(state.pendingEditConflicts, [])
+        }
     }
 }

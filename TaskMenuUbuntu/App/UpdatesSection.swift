@@ -6,6 +6,7 @@ import Foundation
 final class UpdatesSection {
     private(set) lazy var widget = makeWidget()
     private let state: AppState
+    private let updates = SoftwareUpdateService.shared
     private let status = SettingsWindow.text()
     private let check = Button(label: "Check Now")
     private let download = Button(label: "Download").cssClass(.suggestedAction)
@@ -13,10 +14,10 @@ final class UpdatesSection {
     init(state: AppState) { self.state = state }
 
     private func makeWidget() -> Widget {
-        check.onClicked { [state] in Task { await state.checkForUpdatesManually() } }
-        download.onClicked { [state] in
-            guard let update = state.latestAvailableUpdate else { return }
-            state.markUpdateAlertShown(for: update)
+        check.onClicked { [updates] in Task { await updates.checkNow() } }
+        download.onClicked { [updates] in
+            guard let update = updates.available else { return }
+            updates.markAnswered(update)
             UpdateQuestion.open(update.releaseURL)
         }
         let version = InstalledVersion.shared.version == nil
@@ -30,19 +31,19 @@ final class UpdatesSection {
 
     /// Reads what it shows from `state`, inside the window's observation.
     func show() {
-        check.label = state.isCheckingForUpdates ? "Checking…" : "Check Now"
-        check.sensitive = !state.isCheckingForUpdates
-        download.visible = state.latestAvailableUpdate != nil
-        let failure = state.isCheckingForUpdates ? nil : state.updateCheckErrorMessage
+        check.label = updates.isChecking ? "Checking…" : "Check Now"
+        check.sensitive = !updates.isChecking
+        download.visible = updates.available != nil
+        let failure = updates.isChecking ? nil : updates.errorMessage
         if failure == nil { status.removeCSSClass(.error) } else { status.addCSSClass(.error) }
         if failure == nil { status.addCSSClass(.dimLabel) } else { status.removeCSSClass(.dimLabel) }
-        status.text = if state.isCheckingForUpdates {
+        status.text = if updates.isChecking {
             "Checking for updates…"
         } else if let failure {
             "Update check failed: \(failure)"
-        } else if let update = state.latestAvailableUpdate {
+        } else if let update = updates.available {
             "\(update.displayVersion) is available."
-        } else if let date = state.lastUpdateCheckDate {
+        } else if let date = updates.lastCheckDate {
             "Up to date · checked \(Self.age(of: date, now: Date()))"
         } else {
             "Not checked yet"
@@ -78,22 +79,22 @@ final class UpdatesSection {
 /// Looks for updates once a day, and offers one that is there.
 @MainActor
 enum UpdateQuestion {
-    static func run(state: AppState, window: ApplicationWindow) async {
+    static func run(_ updates: SoftwareUpdateService, window: ApplicationWindow) async {
         while !Task.isCancelled {
-            if let release = await state.checkForUpdatesIfNeeded() {
+            if let release = await updates.checkIfNeeded() {
                 // Not over an app that is only an icon in the top bar.
                 while !window.visible { try? await Task.sleep(for: .seconds(30)) }
-                await ask(about: release, state: state, window: window)
+                await ask(about: release, updates: updates, window: window)
             }
-            // The state itself waits a day between two checks.
+            // The service itself waits a day between two checks.
             try? await Task.sleep(for: .seconds(60 * 60))
         }
     }
 
-    private static func ask(about release: AppUpdateRelease, state: AppState, window: ApplicationWindow) async {
+    private static func ask(about release: AppUpdateRelease, updates: SoftwareUpdateService, window: ApplicationWindow) async {
         let answer = await Questions.ask(
             "TaskMenu \(release.version) is available",
-            detail: "You are using TaskMenu \(state.currentAppVersion). Download the latest release from GitHub?",
+            detail: "You are using TaskMenu \(updates.currentVersion). Download the latest release from GitHub?",
             choices: [
                 .init(id: "skip", title: "Skip This Version"), .init(id: "download", title: "Download", appearance: .suggested),
             ],
@@ -101,7 +102,7 @@ enum UpdateQuestion {
         )
         // "Later" asks again after the next check.
         guard answer != Questions.cancel else { return }
-        state.markUpdateAlertShown(for: release)
+        updates.markAnswered(release)
         if answer == "download" { open(release.releaseURL) }
     }
 

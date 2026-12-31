@@ -12,7 +12,7 @@ enum PendingEditPresentation {
 
     /// The marker on a task row, or a list in the picker, whose change has
     /// not reached Google yet.
-    static let pendingMarkerSymbol = "clock.arrow.circlepath"
+    static let pendingMarkerSymbol = "icloud.and.arrow.up"
     static let pendingMarkerLabel = "Waiting to sync"
 
     /// The one status line under the list: offline, changes waiting, a
@@ -38,7 +38,6 @@ enum PendingEditPresentation {
     }
 
     /// Picks the line from the app's state; nil when there is nothing to say.
-    /// `compact` is the Tiny window's short wording.
     static func statusLine(
         isOffline: Bool,
         savedAt: Date?,
@@ -48,17 +47,14 @@ enum PendingEditPresentation {
         progress: PendingEditSyncProgress?,
         conflictCount: Int,
         isSigningOut: Bool,
-        justSynced: Bool,
-        compact: Bool = false
+        justSynced: Bool
     ) -> StatusLine? {
         let review: StatusLine.Action? = conflictCount > 0 ? .review : nil
         let changes = { (count: Int) in count == 1 ? "1 change" : "\(count) changes" }
 
         if let progress {
             let current = min(progress.completed + 1, progress.total)
-            let text = compact
-                ? "Syncing \(current) of \(progress.total)…"
-                : "Syncing \(current) of \(progress.total) \(progress.total == 1 ? "change" : "changes")…"
+            let text = "Syncing \(current) of \(progress.total) \(progress.total == 1 ? "change" : "changes")…"
             return StatusLine(
                 kind: .syncing(fractionCompleted: progress.fractionCompleted),
                 text: text,
@@ -68,23 +64,19 @@ enum PendingEditPresentation {
 
         if isOffline {
             var parts = ["Offline"]
-            if !compact {
-                if isSigningOut, queuedCount > 0 {
-                    parts.append("signing out after \(changes(queuedCount)) sync")
-                } else if queuedCount > 0 {
-                    parts.append("\(changes(queuedCount)) waiting")
-                }
-                if let savedAt, !isSigningOut {
-                    // "07:15" today, "Dec 16, 07:15" on another day.
-                    let isToday = calendar.isDate(savedAt, inSameDayAs: now)
-                    let time = savedAt.formatted(date: .omitted, time: .shortened)
-                    let when = isToday ? time : "\(savedAt.formatted(date: .abbreviated, time: .omitted)), \(time)"
-                    parts.append(queuedCount > 0
-                        ? "saved \(when)"
-                        : "showing tasks saved \(isToday ? "at " : "")\(when)")
-                }
+            if isSigningOut, queuedCount > 0 {
+                parts.append("signing out after \(changes(queuedCount)) sync")
             } else if queuedCount > 0 {
-                parts.append("\(queuedCount) waiting")
+                parts.append("\(changes(queuedCount)) waiting")
+            }
+            if let savedAt, !isSigningOut {
+                // "07:15" today, "Dec 16, 07:15" on another day.
+                let isToday = calendar.isDate(savedAt, inSameDayAs: now)
+                let time = savedAt.formatted(date: .omitted, time: .shortened)
+                let when = isToday ? time : "\(savedAt.formatted(date: .abbreviated, time: .omitted)), \(time)"
+                parts.append(queuedCount > 0
+                    ? "saved \(when)"
+                    : "showing tasks saved \(isToday ? "at " : "")\(when)")
             }
             return StatusLine(
                 kind: .offline,
@@ -96,33 +88,33 @@ enum PendingEditPresentation {
         if isSigningOut, queuedCount > 0 {
             return StatusLine(
                 kind: .waiting,
-                text: compact ? "\(queuedCount) waiting" : "Signing out after \(changes(queuedCount)) sync",
+                text: "Signing out after \(changes(queuedCount)) sync",
                 action: .cancelSignOut
             )
+        }
+
+        if isSigningOut {
+            // Nothing queued, but a request is still on its way to Google.
+            return StatusLine(kind: .waiting, text: "Signing out after the last change", action: .cancelSignOut)
         }
 
         if queuedCount > 0 {
             return StatusLine(
                 kind: .waiting,
-                text: compact ? "\(queuedCount) waiting" : "\(changes(queuedCount)) waiting to sync",
+                text: "\(changes(queuedCount)) waiting to sync",
                 action: review
             )
         }
 
         if conflictCount > 0 {
-            let text: String
-            if compact {
-                text = conflictCount == 1 ? "1 conflict" : "\(conflictCount) conflicts"
-            } else {
-                text = conflictCount == 1
-                    ? "1 change conflicts with an edit made elsewhere"
-                    : "\(conflictCount) changes conflict with edits made elsewhere"
-            }
+            let text = conflictCount == 1
+                ? "1 change conflicts with an edit made elsewhere"
+                : "\(conflictCount) changes conflict with edits made elsewhere"
             return StatusLine(kind: .conflicts, text: text, action: .review)
         }
 
         if justSynced {
-            return StatusLine(kind: .synced, text: compact ? "Synced" : "All changes synced", action: nil)
+            return StatusLine(kind: .synced, text: "All changes synced", action: nil)
         }
         return nil
     }
@@ -163,6 +155,10 @@ enum PendingEditPresentation {
             var informative = change
             if let serverTask = conflict.serverTask {
                 informative += "\nGoogle Tasks now has: “\(serverTask.title)”."
+                let changes = changesElsewhere(for: conflict.edit, serverTask: serverTask)
+                if !changes.isEmpty {
+                    informative += "\nAlso changed there: \(changes.joined(separator: ", "))."
+                }
             }
             return ConflictAlert(
                 messageText: "“\(conflict.title)” was changed on another device",
@@ -184,14 +180,52 @@ enum PendingEditPresentation {
                 laterTitle: "Later"
             )
         case let .failed(message):
+            var informative = change + "\nGoogle Tasks said: \(message)"
+            if case .createTask = conflict.edit.kind {
+                informative += "\nIf its parent task or list is gone, Try Again adds it without the parent, or to your first list."
+            }
             return ConflictAlert(
                 messageText: "“\(conflict.title)” could not be saved",
-                informativeText: change + "\nGoogle Tasks said: \(message)",
+                informativeText: informative,
                 keepMineTitle: "Try Again",
                 keepGooglesTitle: "Discard",
                 laterTitle: "Later"
             )
         }
+    }
+
+    /// What Google's copy of a task has besides its title that the copy the
+    /// change was made on did not.
+    private static func changesElsewhere(for edit: PendingEdit, serverTask: TaskItem) -> [String] {
+        guard let base = edit.serverBase else { return [] }
+        var changes: [String] = []
+        // The widget never has the notes and the deadline.
+        let knowsAllFields = if case .complete = edit.kind { false } else { true }
+        if knowsAllFields, (base.notes ?? "") != (serverTask.notes ?? "") { changes.append("notes") }
+        if base.due != serverTask.due { changes.append("scheduled date") }
+        if knowsAllFields, PendingEditQueue.changesDeadline(from: base, to: serverTask) { changes.append("deadline") }
+        if base.isCompleted != serverTask.isCompleted {
+            changes.append(serverTask.isCompleted ? "marked completed" : "marked not completed")
+        }
+        // Then only the subtasks can be why a delete was held back.
+        if case .delete = edit.kind, changes.isEmpty, base.title == serverTask.title { changes.append("its subtasks") }
+        return changes
+    }
+
+    /// Asked before another account's sign-in deletes unsent changes.
+    static func otherAccountAlert(for edits: OtherAccountEdits) -> InAppAlert {
+        let isOne = edits.count == 1
+        let them = isOne ? "it" : "them"
+        let made = isOne ? "It was made by" : "They were made by"
+        let have = isOne ? "hasn't" : "haven't"
+        return InAppAlert(
+            icon: .warning,
+            title: isOne ? "Delete 1 unsynced change?" : "Delete \(edits.count) unsynced changes?",
+            message: "\(made) \(edits.ownerEmail ?? "another account") and \(have) reached Google Tasks yet. "
+                + "Signing in as \(edits.currentEmail) deletes \(them) from \(deviceName). "
+                + "Cancel signs out and keeps \(them) for \(edits.ownerEmail ?? "that account").",
+            buttons: [.cancel, InAppAlert.Button(title: "Sign In Anyway", role: .destructive)]
+        )
     }
 
     struct SignOutConfirmation: Equatable {

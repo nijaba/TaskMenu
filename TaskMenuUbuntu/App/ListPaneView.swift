@@ -835,12 +835,12 @@ final class ListPaneView {
         menu.separator()
         if view == nil, let list = state.selectedList(in: pane) {
             menu.item(
-                TaskListManagementPresentation.renameMenuTitle(listTitle: list.title),
+                TaskListManagementPresentation.renameMenuTitle,
                 isEnabled: state.canManageTaskList(list.id)
             ) { [weak self] in self?.rename(list) }
             let isDefault = state.isDefaultTaskList(list.id)
             menu.item(
-                TaskListManagementPresentation.deleteMenuTitle(listTitle: list.title),
+                TaskListManagementPresentation.deleteMenuTitle,
                 isEnabled: state.canDeleteTaskList(list.id),
                 note: isDefault ? TaskListManagementPresentation.defaultListDeleteNote : nil
             ) { [weak self] in self?.delete(list) }
@@ -912,12 +912,7 @@ final class ListPaneView {
         Task {
             // Google is asked first how much would be deleted.
             guard let summary = await state.deletionSummary(forList: list.id),
-                  await Questions.confirm(
-                      TaskListManagementPresentation.deleteConfirmationTitle(for: summary),
-                      detail: TaskListManagementPresentation.deleteConfirmationDetail(for: summary),
-                      button: "Delete",
-                      over: window.window
-                  )
+                  await Questions.ask(TaskListManagementPresentation.deleteAlert(for: summary), over: window.window)?.role == .destructive
             else { return }
             _ = await state.deleteTaskList(summary.listID)
         }

@@ -58,7 +58,6 @@ final class AppStateMultiAccountOfflineTests: XCTestCase {
             api: apiA,
             userDefaults: userDefaults,
             dueDateNotificationService: TestDueDateNotificationService(),
-            updateChecker: DisabledUpdateChecker(),
             widgetSnapshotPublisher: NoOpTaskWidgetSnapshotPublisher(),
             taskCacheStore: cacheStore,
             taskCacheSaveDelay: .zero,
@@ -494,6 +493,265 @@ final class AppStateMultiAccountOfflineTests: XCTestCase {
         XCTAssertNil(cacheStore.snapshots[D.accountB])
         XCTAssertEqual(editStore.snapshots[D.accountA]?.queue.edits.map(\.taskID), ["ta1"])
         XCTAssertNotNil(cacheStore.snapshots[D.accountA])
+    }
+
+    // MARK: An account removed during a request
+
+    /// The removed account's server and list, then those of the one that stays.
+    private func sides(removing accountID: String) -> (ServerTasksAPI, String, ServerTasksAPI, String) {
+        accountID == D.accountB ? (apiB, "b1", apiA, "a1") : (apiA, "a1", apiB, "b1")
+    }
+
+    private func startOver() async throws {
+        try await tearDown()
+        try await setUp()
+    }
+
+    private func checkOnlyTheRemovedAccountLeft(_ state: AppState, _ accountID: String, line: UInt) {
+        XCTAssertTrue(state.isSignedIn, line: line)
+        XCTAssertEqual(state.accounts.map(\.id), [accountID == D.accountB ? D.accountA : D.accountB], line: line)
+        XCTAssertEqual(state.taskLists.map(\.id), [sides(removing: accountID).3], line: line)
+        XCTAssertEqual(state.pendingEditCount, 0, line: line)
+        XCTAssertTrue(state.pendingEditConflicts.isEmpty, line: line)
+        XCTAssertNil(state.errorMessage, line: line)
+    }
+
+    /// Queues `change` in the account, and a task in the other one behind it,
+    /// goes online, and removes the account while the replay waits: for the
+    /// fetch of `listID` (the lists when nil), or else for the first write.
+    private func removeDuringReplay(
+        _ accountID: String,
+        fetching listID: String?? = .none,
+        before pausing: (ServerTasksAPI) async -> Void = { _ in },
+        expecting writes: [String] = [],
+        line: UInt = #line,
+        change: (AppState, String) async throws -> Void
+    ) async throws {
+        let (removed, removedList, other, otherList) = sides(removing: accountID)
+        let state = await makeOfflineState()
+        try await change(state, removedList)
+        await state.selectList(otherList, in: state.primaryPane)
+        await state.addTask(title: "Behind", in: state.primaryPane)
+        await state.waitForPendingEditSync()
+        XCTAssertEqual(state.pendingEditCount, 2, line: line)
+        if let listID {
+            await removed.pauseFetch(ofList: listID)
+        } else {
+            await removed.pause(beforeWrite: 1)
+        }
+        await pausing(removed)
+        await apiA.setOffline(false)
+        await apiB.setOffline(false)
+        monitor.send(true)
+        try await waitUntilPaused(removed, line: line)
+
+        await remove(accountID, from: state, thenResume: removed, line: line)
+        await state.waitForPendingEditSync()
+
+        let toRemoved = await removed.writes
+        let toOther = await other.writes
+        XCTAssertEqual(toRemoved, writes, line: line)
+        XCTAssertEqual(toOther, ["create \(otherList) Behind"], line: line)
+        checkOnlyTheRemovedAccountLeft(state, accountID, line: line)
+    }
+
+    /// The removal ends with a refresh, which waits for a move on its way.
+    private func remove(
+        _ accountID: String,
+        from state: AppState,
+        thenResume api: ServerTasksAPI,
+        line: UInt
+    ) async {
+        let removal = Task { await state.removeAccount(accountID) }
+        for _ in 0..<400 where state.accounts.count > 1 {
+            try? await Task.sleep(nanoseconds: 5_000_000)
+        }
+        XCTAssertEqual(state.accounts.count, 1, line: line)
+        await api.resume()
+        await removal.value
+    }
+
+    private func waitUntilPaused(_ api: ServerTasksAPI, line: UInt) async throws {
+        for _ in 0..<400 {
+            if await api.isPaused { return }
+            try await Task.sleep(nanoseconds: 5_000_000)
+        }
+        XCTFail("No request was paused", line: line)
+        throw CancellationError()
+    }
+
+    func testAListOfARemovedAccountIsNotSentAnyMore() async throws {
+        for account in [D.accountB, D.accountA] {
+            try await startOver()
+            try await removeDuringReplay(account, fetching: .some(nil)) { state, _ in
+                await state.createTaskList(title: "Ideas", in: state.primaryPane, accountID: account)
+            }
+        }
+    }
+
+    func testATaskOfARemovedAccountIsNotSentAnyMore() async throws {
+        for account in [D.accountB, D.accountA] {
+            try await startOver()
+            let list = sides(removing: account).1
+            try await removeDuringReplay(account, fetching: list) { state, list in
+                await state.selectList(list, in: state.primaryPane)
+                await state.addTask(title: "Book room", in: state.primaryPane)
+            }
+        }
+    }
+
+    func testAConflictOfARemovedAccountIsNotKept() async throws {
+        for account in [D.accountB, D.accountA] {
+            try await startOver()
+            let (_, list, _, _) = sides(removing: account)
+            let task = account == D.accountB ? "tb1" : "ta1"
+            try await removeDuringReplay(account, fetching: list, before: { api in
+                await api.editElsewhere(task, in: list, title: "Changed elsewhere")
+            }) { state, list in
+                try await rename(task, in: list, to: "Changed here", state: state)
+            }
+        }
+    }
+
+    /// Removing an account revokes its access, so Google may refuse what was
+    /// already on its way.
+    func testARefusalAfterTheRemovalLeavesTheOtherAccountSignedIn() async throws {
+        for account in [D.accountB, D.accountA] {
+            try await startOver()
+            try await removeDuringReplay(account, before: { api in
+                await api.failWrite(startingWith: "createList", with: APIError.unauthorized)
+            }) { state, _ in
+                await state.createTaskList(title: "Ideas", in: state.primaryPane, accountID: account)
+            }
+        }
+    }
+
+    /// The same for a request sent directly, with nothing queued.
+    private func removeDuringRequest(
+        _ accountID: String,
+        refusing: Bool = true,
+        line: UInt = #line,
+        request: @escaping @MainActor (AppState, String, String) async -> Void
+    ) async throws {
+        let (removed, list, other, _) = sides(removing: accountID)
+        let state = await makeOnlineState()
+        await state.selectList(list, in: state.primaryPane)
+        await removed.pause(beforeWrite: 1)
+        if refusing { await removed.failWrite(startingWith: "", with: APIError.unauthorized) }
+        let sending = Task { await request(state, list, accountID == D.accountB ? "tb1" : "ta1") }
+        try await waitUntilPaused(removed, line: line)
+
+        await remove(accountID, from: state, thenResume: removed, line: line)
+        await sending.value
+        await state.waitForPendingEditSync()
+
+        let toOther = await other.writes
+        XCTAssertEqual(toOther, [], line: line)
+        checkOnlyTheRemovedAccountLeft(state, accountID, line: line)
+    }
+
+    func testADirectRequestRefusedAfterTheRemovalLeavesTheOtherAccountSignedIn() async throws {
+        for account in [D.accountB, D.accountA] {
+            try await startOver()
+            try await removeDuringRequest(account) { state, _, _ in
+                await state.addTask(title: "Book room", in: state.primaryPane)
+            }
+            try await startOver()
+            try await removeDuringRequest(account) { state, _, _ in
+                await state.createTaskList(title: "Ideas", in: state.primaryPane, accountID: account)
+            }
+            try await startOver()
+            try await removeDuringRequest(account) { state, list, _ in
+                await state.renameTaskList(list, to: "Renamed")
+            }
+            try await startOver()
+            try await removeDuringRequest(account) { state, list, task in
+                guard let shown = state.cachedTasks(forListID: list)?.first(where: { $0.id == task }) else { return }
+                await state.updateTask(shown, in: state.primaryPane)
+            }
+        }
+    }
+
+    func testAMoveRefusedAfterTheRemovalLeavesTheOtherAccountSignedIn() async throws {
+        try await removeDuringRequest(D.accountA) { state, _, _ in
+            await state.moveTask(T.task("ta2", "Call Sam", position: 1), toParent: nil, after: nil)
+            await state.flushPendingMoves()
+        }
+    }
+
+    func testAListCreatedJustAfterItsAccountIsRemovedIsNotShown() async throws {
+        for account in [D.accountB, D.accountA] {
+            try await startOver()
+            try await removeDuringRequest(account, refusing: false) { state, _, _ in
+                await state.createTaskList(title: "Ideas", in: state.primaryPane, accountID: account)
+            }
+        }
+    }
+
+    func testANewListForARemovedAccountIsNotCreated() async throws {
+        for (account, isOffline) in [(D.accountB, false), (D.accountA, false), (D.accountB, true), (D.accountA, true)] {
+            try await startOver()
+            let (_, _, other, otherList) = sides(removing: account)
+            let state = isOffline ? await makeOfflineState() : await makeOnlineState()
+            await state.removeAccount(account)
+
+            let list = await state.createTaskList(title: "Ideas", in: state.primaryPane, accountID: account)
+
+            XCTAssertNil(list)
+            XCTAssertEqual(state.errorMessage, "List not created: its account is signed out.")
+            XCTAssertEqual(state.taskLists.map(\.id), [otherList])
+            XCTAssertEqual(state.pendingEditCount, 0)
+            await goOnline(state)
+            let toOther = await other.writes
+            XCTAssertEqual(toOther, [])
+        }
+    }
+
+    /// The iPhone's task screen saves what was typed when it closes.
+    func testTextTypedInARemovedAccountsTaskIsNotSavedInAnother() async throws {
+        for account in [D.accountB, D.accountA] {
+            try await startOver()
+            let (removed, list, other, otherList) = sides(removing: account)
+            let state = await makeOnlineState()
+            let shown = try XCTUnwrap(state.cachedTasks(forListID: list)?.first)
+            var typed = shown
+            typed.title = "Typed late"
+            await state.removeAccount(account)
+
+            state.saveEdit(before: shown, after: typed, listID: list)
+            state.saveNewTask(title: "Subtask", parentID: shown.id, listID: list)
+            await state.waitForPendingEditSync()
+
+            let writes = await removed.writes + other.writes
+            XCTAssertEqual(writes, [])
+            XCTAssertEqual(state.pendingEditCount, 0)
+            XCTAssertTrue(state.pendingEditConflicts.isEmpty)
+            XCTAssertNil(state.cachedTasks(forListID: list))
+            XCTAssertEqual(state.taskLists.map(\.id), [otherList])
+        }
+    }
+
+    func testTextTypedAsASignInExpiresWaitsForThatAccount() async throws {
+        for account in [D.accountB, D.accountA] {
+            try await startOver()
+            let (expired, list, other, otherList) = sides(removing: account)
+            let state = await makeOnlineState()
+            await state.selectList(list, in: state.primaryPane)
+            let shown = try XCTUnwrap(state.cachedTasks(forListID: list)?.first)
+            var typed = shown
+            typed.title = "Typed late"
+            await expired.failWrite(startingWith: "create", with: APIError.unauthorized)
+            await state.addTask(title: "Refused", in: state.primaryPane)
+            XCTAssertEqual(state.taskLists.map(\.id), [otherList])
+
+            state.saveEdit(before: shown, after: typed, listID: list)
+            await state.waitForPendingEditSync()
+
+            let toOther = await other.writes
+            XCTAssertEqual(toOther, [])
+            XCTAssertEqual(state.unsyncedChangeCount(forAccountID: account), 2)
+            XCTAssertTrue(state.pendingEditConflicts.isEmpty)
+        }
     }
 
     func testSyncAndSignOutWaitsForEveryAccount() async throws {

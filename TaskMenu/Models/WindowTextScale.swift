@@ -1,6 +1,6 @@
 import Foundation
 
-/// The resizable window's text size, as a scale of the normal size. The
+/// The text size of the lists and editors, as a scale of the normal size. The
 /// steps are fixed so ⌘+ and ⌘− always land on the same sizes, like a
 /// browser's zoom.
 enum WindowTextScale {

@@ -15,10 +15,10 @@ enum AppStateFactory {
     private static func live(reminders: ReminderSchedule, shortcut: any GlobalHotKeyRegistering) -> AppState {
         let userDefaults = SavingUserDefaults.app
         joinSettingsSync(userDefaults)
+        useUpdates(UbuntuUpdateChecker(), defaults: userDefaults)
         let state = AppState(
             userDefaults: userDefaults,
             dueDateNotificationService: DueDateNotificationService(center: reminders, defaults: userDefaults),
-            updateChecker: UbuntuUpdateChecker(),
             widgetSnapshotPublisher: TaskWidgetSnapshotPublisher(store: TaskWidgetSnapshotStore(directoryURL: nil)),
             taskCacheStore: FileTaskCacheStore(),
             pendingEditStore: FilePendingEditStore(),
@@ -30,6 +30,13 @@ enum AppStateFactory {
         )
         loadEveryList(in: state)
         return state
+    }
+
+    /// Before `AppState`, which may take the setting from another device.
+    private static func useUpdates(_ checker: any UpdateChecking, defaults: UserDefaults) {
+        SoftwareUpdateService.shared = SoftwareUpdateService(
+            checker: checker, defaults: defaults, currentVersion: InstalledVersion.shared.version ?? "dev"
+        )
     }
 
     /// The first versions saved no settings, so an install of theirs has no
@@ -54,6 +61,7 @@ enum AppStateFactory {
         let suiteName = "TaskMenu.TestingWindow"
         let userDefaults = UserDefaults(suiteName: suiteName) ?? .standard
         userDefaults.removePersistentDomain(forName: suiteName)
+        useUpdates(options.hasUpdate ? TestingUpdateChecker() : DisabledUpdateChecker(), defaults: userDefaults)
         let queueAPI = options.hasConflict ? QueueTestingWindowTasksAPI() : nil
         let api: any TasksAPIProtocol = if let queueAPI {
             queueAPI
@@ -73,7 +81,6 @@ enum AppStateFactory {
             dueDateNotificationService: options.hasReminders
                 ? DueDateNotificationService(center: reminders, defaults: userDefaults) as any DueDateNotificationServicing
                 : NoOpDueDateNotificationService(),
-            updateChecker: options.hasUpdate ? TestingUpdateChecker() as any UpdateChecking : DisabledUpdateChecker(),
             widgetSnapshotPublisher: TaskWidgetSnapshotPublisher(store: TaskWidgetSnapshotStore(directoryURL: nil)),
             taskCacheStore: taskCacheStore,
             accountProvider: options.hasTwoAccounts ? TestingWindowAccountProvider() : nil,

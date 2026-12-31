@@ -10,11 +10,31 @@ enum TaskMenuMetrics {
     /// Popover width while two panes are shown: two panes plus the divider.
     static var sideBySidePopoverWidth: CGFloat { popoverWidth * 2 + paneDividerWidth }
     static let signedInPopoverHeight: CGFloat = 480
+    /// The signed-in popover's size until it is dragged, and the least it
+    /// can be dragged to.
+    static func minimumPopoverSize(sideBySide: Bool) -> NSSize {
+        NSSize(width: sideBySide ? sideBySidePopoverWidth : popoverWidth, height: signedInPopoverHeight)
+    }
+    /// Room for the panes and every strip that can show around them, and
+    /// never smaller than with one list.
+    static func minimumPopoverSize(panes: WindowPaneLayout) -> NSSize {
+        return NSSize(
+            width: max(CGFloat(panes.minimumSize.width), popoverWidth),
+            height: max(CGFloat(panes.minimumSize.height) + stripsHeight, signedInPopoverHeight)
+        )
+    }
     static let signedOutPopoverHeight: CGFloat = 324
     static let loadingPopoverHeight: CGFloat = 180
     static let errorStripHeight: CGFloat = 34
     static let syncStripHeight: CGFloat = 36
     static let demoBannerHeight: CGFloat = 34
+    /// All that can show around the lists at once.
+    static let stripsHeight = errorStripHeight + syncStripHeight + demoBannerHeight
+    /// From this popover width with one list, an open task shows beside it.
+    static let editorBesideMinimumWidth: CGFloat = 560
+    /// How far under that width it stays, so that a size on the limit does not
+    /// flip back and forth.
+    static let editorBesideSlack: CGFloat = 16
     static let taskIndentWidth: CGFloat = 20
 }
 
@@ -434,7 +454,7 @@ enum AccountListGroups {
     }
 
     /// Groups in the order the lists come, each account once.
-    static func groups(_ lists: [TaskList], accounts: [GoogleAccount]) -> [Group] {
+    static func groups(_ lists: [TaskList], accounts: [AccountSummary]) -> [Group] {
         var order: [String?] = []
         for list in lists where !order.contains(list.accountID) {
             order.append(list.accountID)
@@ -453,10 +473,21 @@ enum AccountListGroups {
     }
 
     /// "My Tasks · Work" when `lists` span accounts, else the list's title.
-    static func title(of list: TaskList, among lists: [TaskList], accounts: [GoogleAccount]) -> String {
+    static func title(of list: TaskList, among lists: [TaskList], accounts: [AccountSummary]) -> String {
         guard Set(lists.map(\.accountID)).count > 1,
               let account = accounts.first(where: { $0.id == list.accountID })
         else { return list.title }
         return "\(list.title) · \(account.displayName)"
+    }
+}
+
+extension NSMenuItem {
+    /// macOS 27 hides menu item images unless an item asks to keep its own.
+    func alwaysShowsImage() {
+        #if compiler(>=6.4)
+        if #available(macOS 27.0, *) {
+            preferredImageVisibility = .visible
+        }
+        #endif
     }
 }

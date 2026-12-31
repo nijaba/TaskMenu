@@ -256,18 +256,55 @@ struct GoogleTasksErrorResponse: Decodable {
     }
 }
 
+/// Reads the text of an `APIError.serverError`, which is Google's whole
+/// response body: usually JSON, sometimes plain text.
+enum GoogleErrorText {
+    private struct Response: Decodable {
+        struct Body: Decodable { let message: String? }
+        let error: Body
+    }
+
+    /// Google's own sentence, on one line. Nil when there is no text.
+    static func message(in body: String?) -> String? {
+        guard let body else { return nil }
+        let decoded = try? JSONDecoder().decode(Response.self, from: Data(body.utf8))
+        let line = (decoded?.error.message ?? body)
+            .split(whereSeparator: \.isWhitespace)
+            .joined(separator: " ")
+        return line.isEmpty ? nil : line
+    }
+
+    /// Whether Google refused because the task repeats. Its exact wording
+    /// isn't documented, so this matches loosely, but not a bare "repeat":
+    /// Google calls list-valued JSON fields "repeated" and "repeating" too.
+    static func isAboutRepeatingTask(_ body: String?) -> Bool {
+        guard let text = body?.lowercased() else { return false }
+        return ["recurring", "recurrence", "repeating task", "repeated task", "task repeats"]
+            .contains { text.contains($0) }
+    }
+}
+
 extension URLSession {
     /// The session for Google requests. URLSession's default waits a minute
     /// for a stalled request, so on a network that drops packets (connected
     /// Wi-Fi with no internet, a dead VPN) the refresh button spun for a
     /// minute or more per request. 15 s is an idle limit between bytes, not
     /// a cap on the whole request, so slow but working connections are fine.
-    static let googleAPI: URLSession = {
-        let configuration = URLSessionConfiguration.default
+    ///
+    /// It keeps no answers on disk: `URLSessionConfiguration.default` saved
+    /// them, tasks and email included, where signing out didn't reach them.
+    static let googleAPI: URLSession = makeGoogleAPI()
+
+    /// `oldCache` is where earlier versions left Google's answers.
+    static func makeGoogleAPI(emptying oldCache: URLCache = .shared) -> URLSession {
+        oldCache.removeAllCachedResponses()
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.urlCache = nil
+        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
         configuration.timeoutIntervalForRequest = 15
         #if !os(Linux)
         configuration.waitsForConnectivity = false
         #endif
         return URLSession(configuration: configuration)
-    }()
+    }
 }

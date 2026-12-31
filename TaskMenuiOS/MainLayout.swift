@@ -1,12 +1,12 @@
 import SwiftUI
 
-/// How the lists, the tasks and the open task share the window.
+/// How the lists and the tasks share the window.
 enum MainLayout {
     /// One screen at a time: iPhone upright, and a narrow iPad window.
     case stack
-    /// iPhone on its side: lists and tasks, or tasks and the open task.
+    /// iPhone on its side: the lists and the tasks.
     case pair
-    /// iPad: lists in the sidebar, tasks and the open task in two panes.
+    /// iPad: the lists in the sidebar, and one or two lists of tasks.
     case panes
 
     init(horizontal: UserInterfaceSizeClass?, vertical: UserInterfaceSizeClass?) {
@@ -20,17 +20,17 @@ enum MainLayout {
     /// Whether two lists fit side by side.
     static func hasRoomForTwoLists(in window: CGSize) -> Bool { window.width >= 700 }
 
-    /// Whether the lists fit beside two panes that keep their minimum width.
-    static func hasRoomForSidebar(in window: CGSize, sidebarWidth: CGFloat) -> Bool {
+    /// Whether the sidebar fits beside the tasks. Upright it stays behind its
+    /// button.
+    static func hasRoomForSidebar(in window: CGSize, sidebarWidth: CGFloat, listCount: Int = 1) -> Bool {
         window.width > window.height
-            && window.width >= sidebarWidth + PaneSplit.minListWidth + PaneSplit.minTaskWidth
+            && window.width >= sidebarWidth + CGFloat(max(listCount, 1)) * PaneSplit.minListWidth
     }
 }
 
 /// The sizes of two panes with a divider between them that can be dragged.
 struct PaneSplit {
-    static let minListWidth: CGFloat = 280
-    static let minTaskWidth: CGFloat = 320
+    static let minListWidth: CGFloat = 320
 
     let length: CGFloat
     let minFirst: CGFloat
@@ -90,5 +90,17 @@ private struct HoldsLayout: ViewModifier {
             .onChange(of: isPresenting) { hold?.set(isPresenting, for: id) }
             .onAppear { hold?.set(isPresenting, for: id) }
             .onDisappear { hold?.set(false, for: id) }
+    }
+}
+
+private struct WindowWidthKey: EnvironmentKey {
+    static let defaultValue: CGFloat = 0
+}
+
+extension EnvironmentValues {
+    /// Of the whole window, for what opens beside a row.
+    var windowWidth: CGFloat {
+        get { self[WindowWidthKey.self] }
+        set { self[WindowWidthKey.self] = newValue }
     }
 }

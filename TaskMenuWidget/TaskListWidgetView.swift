@@ -44,6 +44,15 @@ struct TaskListWidgetView: View {
         #endif
     }
 
+    /// None in the medium size on iOS, where it would cost the third task.
+    private var verticalPadding: CGFloat {
+        #if os(iOS)
+        entry.family == .systemMedium ? 0 : 2
+        #else
+        2
+        #endif
+    }
+
     private var homeScreen: some View {
         HStack(alignment: .top, spacing: TaskListPane.columnSpacing) {
             TaskListPane(content: entry.content, family: entry.family, isPaired: entry.secondContent != nil)
@@ -51,7 +60,7 @@ struct TaskListWidgetView: View {
                 TaskListPane(content: second, family: entry.family, isPaired: true)
             }
         }
-        .padding(.vertical, 2)
+        .padding(.vertical, verticalPadding)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .widgetURL(widgetURL)
         .containerBackground(for: .widget) {
@@ -85,21 +94,28 @@ private struct TaskListPane: View {
         return content.listID.flatMap(TaskWidgetDeepLink.url(forListID:))
     }
 
-    /// The small size on iOS needs the width for the name.
-    private var showsListIcon: Bool {
-        #if os(macOS)
-        true
-        #else
-        family != .systemSmall
-        #endif
-    }
-
     /// Room for a finger, where the size has it.
     private var rowSpacing: CGFloat {
         #if os(macOS)
         4
         #else
-        family == .systemSmall ? 4 : 8
+        switch family {
+        case .systemSmall: 4
+        // Three tasks with their lists just fit on an iPhone 18 Pro, with
+        // `verticalPadding`.
+        case .systemMedium: 2
+        default: 8
+        }
+        #endif
+    }
+
+    /// "+N more". The medium size on iOS has the count in its header, and
+    /// the line would take the place of a task.
+    private var showsRemainder: Bool {
+        #if os(macOS)
+        true
+        #else
+        family != .systemMedium
         #endif
     }
 
@@ -108,6 +124,15 @@ private struct TaskListPane: View {
         content.taskCount
         #else
         content.openTaskCount
+        #endif
+    }
+
+    /// Whether a row has a second line: its date on the Mac, its list on iOS.
+    private func isTall(_ row: TaskWidgetProjectedRow) -> Bool {
+        #if os(macOS)
+        row.dueTreatment != .undated
+        #else
+        family != .systemSmall && row.listName != nil
         #endif
     }
 
@@ -120,6 +145,15 @@ private struct TaskListPane: View {
         #endif
     }
 
+    /// iOS ends the extension above about 30 MB.
+    private var isMemoryLimited: Bool {
+        #if os(macOS)
+        false
+        #else
+        true
+        #endif
+    }
+
     /// The layouts to measure in `height`, from the most rows to none.
     private func arrangements(height: CGFloat) -> [TaskWidgetArrangement] {
         TaskWidgetArrangements.candidates(
@@ -128,7 +162,10 @@ private struct TaskListPane: View {
             showsLastUpdated: showsLastUpdated,
             allowsTwoColumns: family == .systemExtraLarge && !isPaired,
             rowSpacing: rowSpacing,
-            height: height
+            height: height,
+            showsRemainder: showsRemainder,
+            isMemoryLimited: isMemoryLimited,
+            isTall: isTall
         )
     }
 
@@ -153,10 +190,24 @@ private struct TaskListPane: View {
                             }
                         } else {
                             statusContent(visibleCount: arrangement.visibleCount)
+                            #if os(iOS)
+                            // One view, and none without a footer: the space
+                            // around the spacer would cost a task.
+                            if hasFooter(hiddenRows: rowCount - arrangement.visibleCount) {
+                                VStack(spacing: 0) {
+                                    Spacer(minLength: 0)
+                                    footer(hiddenRows: rowCount - arrangement.visibleCount)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                }
+                            }
+                            #else
                             footer(hiddenRows: rowCount - arrangement.visibleCount)
+                            #endif
                         }
                     }
+                    #if os(macOS)
                     .fixedSize(horizontal: false, vertical: true)
+                    #endif
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -201,6 +252,24 @@ private struct TaskListPane: View {
         }
     }
 
+    #if os(iOS)
+    /// A view's name has the color of its tile in the app.
+    private func headerLabel(_ title: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Text(title)
+                .foregroundStyle(content.fixedView?.color ?? .primary)
+                .widgetAccentable()
+            Spacer(minLength: 0)
+            if let count = headerCount {
+                Text("\(count)")
+                    .foregroundStyle(.primary)
+                    .accessibilityLabel(count == 1 ? "1 task" : "\(count) tasks")
+            }
+        }
+        .font(.system(size: 16, weight: .bold))
+        .lineLimit(1)
+    }
+    #else
     /// With two or more accounts, the list's account icon in its color
     /// takes the checklist icon's place.
     private func headerLabel(_ title: String) -> some View {
@@ -221,13 +290,14 @@ private struct TaskListPane: View {
             } else if let look = content.accountLook, let rgb = look.rgb {
                 Image(systemName: look.iconName)
                     .foregroundStyle(Color(red: rgb.red, green: rgb.green, blue: rgb.blue))
-            } else if showsListIcon {
+            } else {
                 Image(systemName: "checklist")
             }
         }
         .font(.system(size: 16, weight: .bold))
         .lineLimit(1)
     }
+    #endif
 
     // MARK: Body by status
 
@@ -253,7 +323,7 @@ private struct TaskListPane: View {
         case .live, .stale:
             if let projection = content.projection {
                 if projection.rows.isEmpty {
-                    messageBody(systemImage: "checkmark.circle", text: "Nothing due — nice work")
+                    messageBody(systemImage: "checkmark.circle", text: content.fixedView == nil ? "No open tasks — nice work" : content.emptyMessage)
                 } else {
                     rows(projection.rows.prefix(visibleCount))
                 }
@@ -284,14 +354,25 @@ private struct TaskListPane: View {
     private func rows(_ rows: ArraySlice<TaskWidgetProjectedRow>) -> some View {
         VStack(alignment: .leading, spacing: rowSpacing) {
             ForEach(rows) { row in
+                #if os(macOS)
                 TaskListWidgetRowView(
                     row: row, completion: content.completionTarget(for: row), deepLinkURL: rowURL(row)
                 )
+                #else
+                TaskListWidgetRowView(
+                    row: row, completion: content.completionTarget(for: row), deepLinkURL: rowURL(row),
+                    showsDetails: family != .systemSmall, isInToday: content.fixedView == .today
+                )
+                #endif
             }
         }
     }
 
     // MARK: Footer — "Last updated" (medium/large only) and "+N more".
+
+    private func hasFooter(hiddenRows: Int) -> Bool {
+        showsLastUpdated || (showsRemainder && (content.projection?.remainderCount ?? 0) + hiddenRows > 0)
+    }
 
     @ViewBuilder
     private func footer(hiddenRows: Int) -> some View {
@@ -300,7 +381,7 @@ private struct TaskListPane: View {
                 lastUpdatedText(lastUpdated)
             }
             let remainder = (content.projection?.remainderCount ?? 0) + hiddenRows
-            if remainder > 0 {
+            if showsRemainder, remainder > 0 {
                 if let deepLinkURL {
                     Link(destination: deepLinkURL) {
                         Text("+\(remainder) more")
@@ -323,7 +404,11 @@ private struct TaskListPane: View {
     private func lastUpdatedText(_ date: Date?) -> some View {
         Group {
             if let date {
+                #if os(macOS)
                 Text("Last updated ") + Text(date, style: .relative)
+                #else
+                Text("Updated \(Text(date, style: .relative)) ago")
+                #endif
             } else {
                 Text("Offline")
             }
@@ -333,6 +418,83 @@ private struct TaskListPane: View {
     }
 }
 
+/// The completion control of a row: owns only its own hit region.
+private struct CompletionToggle: View {
+    let task: TaskWidgetTaskSnapshot
+    let completion: (listID: String, accountID: String?)
+
+    var body: some View {
+        // A toggle, not a button: the system draws it on as soon as
+        // it is tapped, while the intent still runs. Always off here,
+        // since the next entry no longer has the task.
+        Toggle(isOn: false, intent: CompleteTaskIntent(
+            listID: completion.listID, taskID: task.id, taskTitle: task.title, accountID: completion.accountID
+        )) {
+            Text("Complete \(task.title)")
+        }
+        .toggleStyle(CompletionCircleStyle())
+        .accessibilityLabel("Complete \(task.title)")
+    }
+}
+
+#if os(iOS)
+/// One task row: the completion circle, the title with its list beneath in a
+/// view, and its date at the end. The small size has the title alone.
+private struct TaskListWidgetRowView: View {
+    let row: TaskWidgetProjectedRow
+    let completion: (listID: String, accountID: String?)?
+    let deepLinkURL: URL?
+    let showsDetails: Bool
+    /// Today says so itself: only a day that has passed is worth a word.
+    let isInToday: Bool
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 8) {
+            if let completion { CompletionToggle(task: row.task, completion: completion) }
+            if let deepLinkURL {
+                Link(destination: deepLinkURL) { text }
+                    .foregroundStyle(.primary)
+                    .accessibilityLabel([row.task.title, dateText, row.listName].compactMap { $0 }.joined(separator: ", "))
+            } else {
+                text
+            }
+        }
+        .padding(.leading, row.isSubtask ? 24 : 0)
+    }
+
+    private var text: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(row.task.title).font(.system(size: 14))
+                Spacer(minLength: 0)
+                if showsDetails, let dateText {
+                    Text(dateText)
+                        .font(.system(size: 12))
+                        .foregroundStyle(dateColor)
+                        .layoutPriority(1)
+                }
+            }
+            if showsDetails, let listName = row.listName {
+                Text(listName).font(.system(size: 12)).foregroundStyle(.secondary)
+            }
+        }
+        .lineLimit(1)
+        .contentShape(.rect)
+    }
+
+    private var dateText: String? {
+        isInToday && row.dueTreatment == .dueToday ? nil : row.shortDateText()
+    }
+
+    private var dateColor: Color {
+        switch row.dueTreatment {
+        case .overdue: .red
+        case .dueToday: .blue
+        case .dueTomorrow, .dated, .undated: .secondary
+        }
+    }
+}
+#else
 /// One task row: a leading `Toggle(isOn:intent:)` completion control that owns
 /// only its own hit region (never the whole row), and a `Link` over the task
 /// text/due badge. In a saved view's widget on the Mac the text has no link of its own,
@@ -345,16 +507,7 @@ private struct TaskListWidgetRowView: View {
     var body: some View {
         HStack(alignment: .top, spacing: 6) {
             if let completion {
-                // A toggle, not a button: the system draws it on as soon as
-                // it is tapped, while the intent still runs. Always off here,
-                // since the next entry no longer has the task.
-                Toggle(isOn: false, intent: CompleteTaskIntent(
-                    listID: completion.listID, taskID: row.task.id, taskTitle: row.task.title, accountID: completion.accountID
-                )) {
-                    Text("Complete \(row.task.title)")
-                }
-                .toggleStyle(CompletionCircleStyle())
-                .accessibilityLabel("Complete \(row.task.title)")
+                CompletionToggle(task: row.task, completion: completion)
             }
 
             textContent
@@ -386,9 +539,6 @@ private struct TaskListWidgetRowView: View {
 
         if let deepLinkURL {
             Link(destination: deepLinkURL) { rowText }
-                #if os(iOS)
-                .foregroundStyle(.primary)
-                #endif
                 .accessibilityLabel(dueText.map { "\(row.task.title), \($0)" } ?? row.task.title)
         } else {
             rowText
@@ -406,6 +556,7 @@ private struct TaskListWidgetRowView: View {
         }
     }
 }
+#endif
 
 extension TaskWidgetDueTreatment {
     var text: String? {

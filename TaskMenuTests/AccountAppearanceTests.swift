@@ -91,7 +91,7 @@ final class AccountAppearanceTests: XCTestCase {
     }
 
     func testTheDisplayNameIsTheShortNameElseTheEmail() {
-        var account = GoogleAccount(id: D.accountA, email: D.emailA, isDefault: true, needsSignIn: false)
+        var account = AccountSummary(id: D.accountA, email: D.emailA, isDefault: true, needsSignIn: false)
         XCTAssertEqual(account.displayName, D.emailA)
         account.shortName = "Work"
         XCTAssertEqual(account.displayName, "Work")
@@ -181,10 +181,10 @@ final class AccountAppearanceTests: XCTestCase {
     // MARK: - List picker
 
     func testPickerHeadersShowTheShortNameWithTheEmailAsToolTip() {
-        var work = GoogleAccount(id: D.accountA, email: D.emailA, isDefault: true, needsSignIn: false)
+        var work = AccountSummary(id: D.accountA, email: D.emailA, isDefault: true, needsSignIn: false)
         work.shortName = "Work"
         work.colorHex = "#0A84FF"
-        var home = GoogleAccount(id: D.accountB, email: D.emailB, isDefault: false, needsSignIn: false)
+        var home = AccountSummary(id: D.accountB, email: D.emailB, isDefault: false, needsSignIn: false)
         home.colorHex = "#FF9F0A"
         var a1 = D.list("a1", "Inbox")
         a1.accountID = D.accountA
@@ -208,7 +208,7 @@ final class AccountAppearanceTests: XCTestCase {
 
     func testThePaneHeaderShowsTheAccountOnlyWhenGiven() throws {
         let header = TaskListHeaderView()
-        var home = GoogleAccount(id: D.accountB, email: D.emailB, isDefault: false, needsSignIn: false)
+        var home = AccountSummary(id: D.accountB, email: D.emailB, isDefault: false, needsSignIn: false)
         home.shortName = "Home"
         home.colorHex = "#FF9F0A"
         var chores = D.list("b1", "Chores")
@@ -239,6 +239,7 @@ final class AccountAppearanceTests: XCTestCase {
         defer { controller.window?.close() }
         let content = try XCTUnwrap(controller.window?.contentViewController)
         content.loadViewIfNeeded()
+        controller.select(.account)
 
         // A table only makes the rows it shows; with more General rows
         // above, the second account sits below the fold.

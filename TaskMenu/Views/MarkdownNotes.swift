@@ -23,7 +23,29 @@ enum MarkdownNotesRenderer {
         return Int(url.absoluteString.dropFirst(checkboxURLScheme.count + 1))
     }
 
-    static func render(_ source: String, font: NSFont, color: NSColor) -> NSAttributedString {
+    /// One font for both checklist boxes. The system font has a ticked box but
+    /// no empty one, so left to font fallback the two differ in size.
+    private static func checkboxFont(for font: NSFont) -> NSFont {
+        NSFont(name: "AppleSymbols", size: font.pointSize + 5) ?? .systemFont(ofSize: font.pointSize + 2)
+    }
+
+    /// The grey behind code. Resolved each time it is drawn:
+    /// `withAlphaComponent` alone would keep the light or dark variant that
+    /// was current when the notes were rendered.
+    private static let codeBackground = NSColor(name: nil) { appearance in
+        var color = NSColor.clear
+        appearance.performAsCurrentDrawingAppearance {
+            color = NSColor.secondaryLabelColor.withAlphaComponent(0.12)
+        }
+        return color
+    }
+
+    static func render(
+        _ source: String,
+        font: NSFont,
+        color: NSColor,
+        appResolver: TaskAppLinkResolver = .system
+    ) -> NSAttributedString {
         let text = source as NSString
         let output = NSMutableAttributedString()
         var previousWasBlank = true
@@ -57,7 +79,7 @@ enum MarkdownNotesRenderer {
                     attributes: [
                         .font: mono,
                         .foregroundColor: color,
-                        .backgroundColor: NSColor.secondaryLabelColor.withAlphaComponent(0.12)
+                        .backgroundColor: codeBackground
                     ]
                 ))
             case .rule:
@@ -69,19 +91,19 @@ enum MarkdownNotesRenderer {
             case .heading(let level):
                 let size = font.pointSize + CGFloat(max(0, 4 - level))
                 attributes[.font] = NSFont.systemFont(ofSize: size, weight: .bold)
-                lineOutput.append(inline(text, line.contentRange, attributes))
+                lineOutput.append(inline(text, line.contentRange, attributes, appResolver: appResolver))
             case .bullet:
                 listStyle(line.indentLevel)
                 lineOutput.append(NSAttributedString(string: "\u{2022}\t", attributes: attributes))
-                lineOutput.append(inline(text, line.contentRange, attributes))
+                lineOutput.append(inline(text, line.contentRange, attributes, appResolver: appResolver))
             case .ordered(let marker):
                 listStyle(line.indentLevel, markerWidth: markerWidth + 6)
                 lineOutput.append(NSAttributedString(string: "\(marker)\t", attributes: attributes))
-                lineOutput.append(inline(text, line.contentRange, attributes))
+                lineOutput.append(inline(text, line.contentRange, attributes, appResolver: appResolver))
             case .task(let isChecked, let box):
                 listStyle(line.indentLevel, markerWidth: markerWidth + 2)
                 var boxAttributes: [NSAttributedString.Key: Any] = [
-                    .font: NSFont.systemFont(ofSize: font.pointSize + 2),
+                    .font: checkboxFont(for: font),
                     .foregroundColor: isChecked ? NSColor.controlAccentColor : NSColor.secondaryLabelColor
                 ]
                 if let url = checkboxURL(boxLocation: box.location) {
@@ -93,7 +115,7 @@ enum MarkdownNotesRenderer {
                     attributes[.foregroundColor] = NSColor.secondaryLabelColor
                     attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue
                 }
-                lineOutput.append(inline(text, line.contentRange, attributes))
+                lineOutput.append(inline(text, line.contentRange, attributes, appResolver: appResolver))
             case .quote:
                 paragraph.headIndent = 12
                 attributes[.foregroundColor] = NSColor.secondaryLabelColor
@@ -101,9 +123,9 @@ enum MarkdownNotesRenderer {
                     string: "\u{258E} ",
                     attributes: [.font: font, .foregroundColor: NSColor.tertiaryLabelColor]
                 ))
-                lineOutput.append(inline(text, line.contentRange, attributes))
+                lineOutput.append(inline(text, line.contentRange, attributes, appResolver: appResolver))
             case .paragraph:
-                lineOutput.append(inline(text, line.contentRange, attributes))
+                lineOutput.append(inline(text, line.contentRange, attributes, appResolver: appResolver))
             }
             if line.kind != .blank { previousWasBlank = false }
 
@@ -118,7 +140,7 @@ enum MarkdownNotesRenderer {
                 range: NSRange(location: start, length: output.length - start)
             )
         }
-        styleBareLinks(in: output)
+        styleBareLinks(in: output, appResolver: appResolver)
         return output
     }
 
@@ -126,7 +148,8 @@ enum MarkdownNotesRenderer {
     static func inline(
         _ text: NSString,
         _ range: NSRange,
-        _ attributes: [NSAttributedString.Key: Any]
+        _ attributes: [NSAttributedString.Key: Any],
+        appResolver: TaskAppLinkResolver = .system
     ) -> NSAttributedString {
         let output = NSMutableAttributedString(string: text.substring(with: range), attributes: attributes)
         let spans = MarkdownNotesParser.inlineSpans(in: text, range: range)
@@ -145,16 +168,23 @@ enum MarkdownNotesRenderer {
                 let size = (attributes[.font] as? NSFont)?.pointSize ?? 13
                 output.addAttributes([
                     .font: NSFont.monospacedSystemFont(ofSize: size - 1, weight: .regular),
-                    .backgroundColor: NSColor.secondaryLabelColor.withAlphaComponent(0.12)
+                    .backgroundColor: codeBackground
                 ], range: spanRange)
             case .link(let url):
+                // An app link with no app to open it stays plain text, as
+                // detected links do.
+                if TaskLinkOpener.isAppLink(url), appResolver.appName(url) == nil { continue }
                 output.addAttributes(linkAttributes(url), range: spanRange)
             }
         }
-        // Delete markers from the end so earlier ranges stay valid.
-        let markers = spans.flatMap(\.markerRanges).map(local).sorted { $0.location > $1.location }
-        for marker in markers where marker.length > 0 {
-            output.deleteCharacters(in: marker)
+        // Merged, so no character is deleted twice, and deleted from the end,
+        // so earlier ranges stay valid.
+        var hidden = IndexSet()
+        for marker in spans.flatMap(\.markerRanges).map(local) {
+            hidden.insert(integersIn: marker.location..<NSMaxRange(marker))
+        }
+        for marker in hidden.rangeView.reversed() {
+            output.deleteCharacters(in: NSRange(marker))
         }
         return output
     }
@@ -176,8 +206,8 @@ enum MarkdownNotesRenderer {
     }
 
     /// Plain web and mail addresses stay clickable, as in the editor today.
-    private static func styleBareLinks(in string: NSMutableAttributedString) {
-        for link in taskTextLinks(in: string.string) {
+    private static func styleBareLinks(in string: NSMutableAttributedString, appResolver: TaskAppLinkResolver) {
+        for link in taskTextLinks(in: string.string, appResolver: appResolver) {
             var alreadyLinked = false
             string.enumerateAttribute(.link, in: link.range) { value, _, stop in
                 if value != nil {
@@ -191,7 +221,9 @@ enum MarkdownNotesRenderer {
     }
 
     /// The list row's one-line preview, see `markdownNotesPreview`: bold and
-    /// italic kept, no links, since the row label does not open them.
+    /// italic kept, no links, since the row label does not open them. Reads
+    /// only as much of the notes as fills `limit`, except for counting the
+    /// checklist.
     static func preview(
         _ source: String,
         font: NSFont,

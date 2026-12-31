@@ -48,6 +48,7 @@ final class SettingsTransferRowTests: XCTestCase {
         defer { controller.window?.close() }
         let content = try XCTUnwrap(controller.window?.contentViewController)
         content.loadViewIfNeeded()
+        controller.select(.sync)
 
         let export = try XCTUnwrap(button(titled: "Export Settings", in: content.view))
         XCTAssertTrue(export.sendAction(export.action, to: export.target))
@@ -70,12 +71,13 @@ final class SettingsTransferRowTests: XCTestCase {
         defer { controller.window?.close() }
         let content = try XCTUnwrap(controller.window?.contentViewController)
         content.loadViewIfNeeded()
+        controller.select(.sync)
 
         let importButton = try XCTUnwrap(button(titled: "Import Settings…", in: content.view))
         XCTAssertTrue(importButton.sendAction(importButton.action, to: importButton.target))
 
         // Opens inside the settings window, not as a new app window.
-        let sheet = try XCTUnwrap(content.presentedViewControllers?.first)
+        let sheet = try XCTUnwrap(content.children.compactMap { $0.presentedViewControllers?.first }.first)
         sheet.loadViewIfNeeded()
         let textView = try XCTUnwrap(textView(in: sheet.view))
         XCTAssertEqual(textView.string, file)
@@ -100,11 +102,12 @@ final class SettingsTransferRowTests: XCTestCase {
         defer { controller.window?.close() }
         let content = try XCTUnwrap(controller.window?.contentViewController)
         content.loadViewIfNeeded()
+        controller.select(.sync)
 
         let importButton = try XCTUnwrap(button(titled: "Import Settings…", in: content.view))
         XCTAssertTrue(importButton.sendAction(importButton.action, to: importButton.target))
 
-        let sheet = try XCTUnwrap(content.presentedViewControllers?.first)
+        let sheet = try XCTUnwrap(content.children.compactMap { $0.presentedViewControllers?.first }.first)
         sheet.loadViewIfNeeded()
         let apply = try XCTUnwrap(button(titled: "Apply", in: sheet.view))
         XCTAssertFalse(apply.isEnabled)

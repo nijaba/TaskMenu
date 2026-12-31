@@ -11,8 +11,15 @@ homepage dependency-free and preserve the existing public routes.
   the reported titlebar, and never use a real account's tasks. `assets/fonts/`
   contains self-hosted Geist and Bricolage Grotesque with their OFL licenses.
 - `privacy.html`, `terms.html`, `support.html` — existing policy/support pages.
+- `appcast.xml` — the update feed that direct-download copies read, once the first
+  release with in-app updates is out. Written by `scripts/stage_appcast.sh`; never
+  edit it by hand. Pushing it to `main` offers the update to users.
 - `RELEASING.md` — app distribution and signing guide.
 - `.hallmark/` — homepage design findings and history.
+
+Cloudflare Pages publishes this directory as soon as it is pushed to `main`,
+before any release. Keep text and images about unreleased features on a branch
+until the release commit; the `release` skill checks every page and image then.
 
 Preview from the repository root with `python3 -m http.server 8765 --directory docs`
 and open `http://localhost:8765/`. Check 320, 375, 414, 768, and desktop widths,

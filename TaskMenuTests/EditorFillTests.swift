@@ -2,11 +2,9 @@ import AppKit
 import XCTest
 @testable import TaskMenu
 
-/// In the resizable window the task editor fills its space: fields span the
-/// width, subtasks show every row that fits once notes have about eight
-/// lines, and notes take the rest; in the fixed-size popover the notes take
-/// the spare height. In
-/// the wide tier a draggable divider splits list and editor, half by
+/// The task editor fills its space: fields span the width, subtasks show every
+/// row that fits once notes have about eight lines, and notes take the rest.
+/// Beside the list, a draggable divider splits list and editor, half by
 /// default, and the split is remembered.
 @MainActor
 final class EditorFillTests: XCTestCase {
@@ -113,7 +111,7 @@ final class EditorFillTests: XCTestCase {
         XCTAssertLessThan(subtasks, 11 * rowHeight)
     }
 
-    // MARK: - Hosted by the window
+    // MARK: - Hosted by the list
 
     private func makeList(
         state: AppState,
@@ -126,7 +124,6 @@ final class EditorFillTests: XCTestCase {
             onOpenSettings: {},
             onRequestClose: {}
         )
-        list.isInResizableWindow = true
         list.showsEditorBeside = wide
         let window = NSWindow(
             contentRect: NSRect(origin: .zero, size: size),
@@ -197,12 +194,16 @@ final class EditorFillTests: XCTestCase {
     func testTheWideEditorNeverGoesUnderThePopoverWidth() async throws {
         let state = await WindowTestSupport.makeSignedInState(userDefaults: isolated.defaults)
         let list = await makeList(state: state, size: NSSize(width: 580, height: 600), wide: true)
+        list.selectTasks(withIDs: ["today-review"])
+        await WindowTestSupport.settle()
         XCTAssertEqual(list.editorColumnWidth, TaskMenuMetrics.popoverWidth + TaskMenuMetrics.paneDividerWidth, accuracy: 0.5)
     }
 
     func testDraggingTheDividerResizesAndIsRemembered() async throws {
         let state = await WindowTestSupport.makeSignedInState(userDefaults: isolated.defaults)
         let list = await makeList(state: state, size: NSSize(width: 1000, height: 600), wide: true)
+        list.selectTasks(withIDs: ["today-review"])
+        await WindowTestSupport.settle()
         list.setEditorFraction(0.7)
         window?.layoutIfNeeded()
         XCTAssertEqual(list.editorColumnWidth, 700, accuracy: 0.5)
@@ -216,6 +217,8 @@ final class EditorFillTests: XCTestCase {
     func testTheDividerLeavesTheListAUsableWidth() async throws {
         let state = await WindowTestSupport.makeSignedInState(userDefaults: isolated.defaults)
         let list = await makeList(state: state, size: NSSize(width: 1000, height: 600), wide: true)
+        list.selectTasks(withIDs: ["today-review"])
+        await WindowTestSupport.settle()
         list.setEditorFraction(0.95)
         window?.layoutIfNeeded()
         XCTAssertEqual(list.editorColumnWidth, 1000 - 240, accuracy: 0.5)
@@ -225,6 +228,8 @@ final class EditorFillTests: XCTestCase {
     func testTheSplitFollowsTheWindowWidth() async throws {
         let state = await WindowTestSupport.makeSignedInState(userDefaults: isolated.defaults)
         let list = await makeList(state: state, size: NSSize(width: 1000, height: 600), wide: true)
+        list.selectTasks(withIDs: ["today-review"])
+        await WindowTestSupport.settle()
         window?.setContentSize(NSSize(width: 1200, height: 600))
         window?.layoutIfNeeded()
         await WindowTestSupport.settle()
@@ -246,6 +251,9 @@ final class EditorFillTests: XCTestCase {
         let state = await WindowTestSupport.makeSignedInState(userDefaults: isolated.defaults)
         let list = await makeList(state: state, size: NSSize(width: 1000, height: 600), wide: true)
         let divider = try XCTUnwrap(WindowTestSupport.view(identifier: "editorDivider", in: list.view))
+        XCTAssertTrue(divider.isHidden, "no task is open")
+        list.selectTasks(withIDs: ["today-review"])
+        await WindowTestSupport.settle()
         XCTAssertFalse(divider.isHidden)
         list.showsEditorBeside = false
         XCTAssertTrue(divider.isHidden)

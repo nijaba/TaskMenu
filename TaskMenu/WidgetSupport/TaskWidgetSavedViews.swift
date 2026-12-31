@@ -17,6 +17,19 @@ struct TaskWidgetViewSnapshot: Codable, Sendable, Equatable, Identifiable {
     /// A `SavedViewSort` raw value.
     var sort: String
     var isSortReversed: Bool
+    /// A `SavedViewFilter` raw value; nil for every task.
+    var show: String? = nil
+    /// Every list of every account; nil when `members` says which.
+    var includesEveryAccount: Bool? = nil
+}
+
+extension TaskWidgetSnapshot {
+    /// A saved view the app shared, or one of the views every account has,
+    /// which are the same everywhere and never shared.
+    func view(withID id: String) -> TaskWidgetViewSnapshot? {
+        views?.first { $0.id == id }
+            ?? UUID(uuidString: id).flatMap(FixedView.init(id:)).map { TaskWidgetViewSnapshot($0.view) }
+    }
 }
 
 extension TaskWidgetViewSnapshot {
@@ -29,7 +42,9 @@ extension TaskWidgetViewSnapshot {
             },
             searchText: view.searchText,
             sort: view.sort.rawValue,
-            isSortReversed: view.isSortReversed
+            isSortReversed: view.isSortReversed,
+            show: view.show == .all ? nil : view.show.rawValue,
+            includesEveryAccount: view.includesEveryAccount ? true : nil
         )
     }
 
@@ -47,7 +62,9 @@ extension TaskWidgetViewSnapshot {
             showsCompleted: false,
             sort: SavedViewSort(rawValue: sort) ?? .byList,
             defaultListID: nil,
-            isSortReversed: isSortReversed
+            isSortReversed: isSortReversed,
+            show: show.flatMap(SavedViewFilter.init(rawValue:)) ?? .all,
+            includesEveryAccount: includesEveryAccount ?? false
         )
     }
 }
@@ -90,6 +107,8 @@ enum TaskWidgetSource: Sendable, Equatable {
 /// One item of the widget's "Show" menu.
 struct TaskWidgetSourceCatalogEntry: Sendable, Equatable, Identifiable {
     enum Section: Sendable, Equatable {
+        /// The views of every account, such as Today.
+        case fixedViews
         case views
         /// An account's lists; nil for lists without an account.
         case account(String?)
@@ -101,15 +120,17 @@ struct TaskWidgetSourceCatalogEntry: Sendable, Equatable, Identifiable {
     let section: Section
 }
 
-/// The widget's "Show" menu, read from the shared snapshot only: saved
-/// views first, then each account's lists in TaskMenu's account order (a
+/// The widget's "Show" menu, read from the shared snapshot only: the fixed
+/// views asked for and the saved views first, then each account's lists in TaskMenu's account order (a
 /// list saved without an account belongs to the default account).
 enum TaskWidgetSourceCatalog {
-    static func entries(in snapshot: TaskWidgetSnapshot, accountOrder: [String], defaultAccountID: String?) -> [TaskWidgetSourceCatalogEntry] {
+    static func entries(
+        in snapshot: TaskWidgetSnapshot, fixedViews: [FixedView] = [], accountOrder: [String], defaultAccountID: String?
+    ) -> [TaskWidgetSourceCatalogEntry] {
         let views = (snapshot.views ?? []).map(viewEntry)
         let lists = TaskWidgetViewLists.ordered(snapshot.lists, accountOrder: accountOrder, defaultAccountID: defaultAccountID)
             .map { listEntry($0, defaultAccountID: defaultAccountID) }
-        return views + lists
+        return fixedViews.map(fixedEntry) + views + lists
     }
 
     /// The entries still there, in the order asked; gone ones are dropped.
@@ -117,7 +138,8 @@ enum TaskWidgetSourceCatalog {
         identifiers.compactMap { identifier in
             switch TaskWidgetSource(identifier: identifier) {
             case .view(let id):
-                return snapshot.views?.first { $0.id == id }.map(viewEntry)
+                if let fixed = UUID(uuidString: id).flatMap(FixedView.init(id:)) { return fixedEntry(fixed) }
+                return snapshot.view(withID: id).map(viewEntry)
             case .list(let id):
                 return snapshot.lists.first { $0.id == id }.map { listEntry($0, defaultAccountID: defaultAccountID) }
             case nil:
@@ -139,6 +161,12 @@ enum TaskWidgetSourceCatalog {
             ?? lists.first { $0.id == snapshot.defaultListID }
             ?? lists.first
         return match.map { listEntry($0, defaultAccountID: defaultAccountID) }
+    }
+
+    static func fixedEntry(_ view: FixedView) -> TaskWidgetSourceCatalogEntry {
+        TaskWidgetSourceCatalogEntry(
+            id: TaskWidgetSource.view(view.id.uuidString).identifier, title: view.name, section: .fixedViews
+        )
     }
 
     private static func viewEntry(_ view: TaskWidgetViewSnapshot) -> TaskWidgetSourceCatalogEntry {
@@ -191,6 +219,7 @@ extension TaskWidgetTimelineLoader {
         liveTasksByListID: [String: [TaskWidgetTaskSnapshot]] = [:],
         accountOrder: [String],
         defaultAccountID: String?,
+        accountNames: [String: String] = [:],
         rowBudget: Int,
         now: Date = Date(),
         calendar: Calendar = .current
@@ -201,7 +230,7 @@ extension TaskWidgetTimelineLoader {
             return content
         }
         guard snapshot.authentication == .signedIn else { return empty(.signedOut, title: viewTitle) }
-        guard let shared = snapshot.views?.first(where: { $0.id == viewID }), let view = shared.savedView else {
+        guard let shared = snapshot.view(withID: viewID), let view = shared.savedView else {
             return empty(.viewDeleted, title: viewTitle)
         }
         let lists = resolvedLists(of: view, in: snapshot, accountOrder: accountOrder, defaultAccountID: defaultAccountID)
@@ -229,6 +258,7 @@ extension TaskWidgetTimelineLoader {
         let looks = spansAccounts ? (snapshot.accountLooks ?? []) : []
         let projected = TaskWidgetProjection.projectView(
             tasks: filtered(tasks, by: view.searchText),
+            show: view.show,
             sort: view.sort,
             reversed: view.isSortReversed,
             listIDByTaskID: listIDByTaskID,
@@ -237,6 +267,7 @@ extension TaskWidgetTimelineLoader {
                 guard let listID = listIDByTaskID[taskID], let accountID = accountByListID[listID] ?? nil else { return nil }
                 return looks.first { $0.accountID == accountID }
             },
+            accountNames: accountNames,
             rowBudget: rowBudget,
             now: now,
             calendar: calendar
@@ -263,6 +294,7 @@ extension TaskWidgetTimelineLoader {
         keychain: any KeychainServiceProtocol,
         accountOrder: [String],
         defaultAccountID: String?,
+        accountNames: [String: String] = [:],
         makeAPI: @Sendable (String?) -> any TasksAPIProtocol,
         rowBudget: Int,
         isOffline: Bool = false,
@@ -272,7 +304,7 @@ extension TaskWidgetTimelineLoader {
         let snapshot = store.read()
         var live: [String: [TaskWidgetTaskSnapshot]] = [:]
         if snapshot.authentication == .signedIn, !isOffline,
-           let view = snapshot.views?.first(where: { $0.id == viewID })?.savedView {
+           let view = snapshot.view(withID: viewID)?.savedView {
             let lists = resolvedLists(of: view, in: snapshot, accountOrder: accountOrder, defaultAccountID: defaultAccountID)
             // One clock for the whole load: `now` (the real time outside tests).
             let requestStartedAt = now
@@ -327,7 +359,7 @@ extension TaskWidgetTimelineLoader {
         }
         return viewContent(
             viewID: viewID, viewTitle: viewTitle, snapshot: store.read(), liveTasksByListID: live,
-            accountOrder: accountOrder, defaultAccountID: defaultAccountID,
+            accountOrder: accountOrder, defaultAccountID: defaultAccountID, accountNames: accountNames,
             rowBudget: rowBudget, now: now, calendar: calendar
         )
     }

@@ -33,7 +33,7 @@ struct AppSettings: Codable, Sendable, Equatable {
     var secondaryListId: String?
     var dueDateNotifications: Bool?
     var reduceTransparency: Bool?
-    /// Always nil in Mac App Store builds, which have no update checker.
+    /// Only in the direct download, the one build that updates itself.
     var automaticUpdateChecks: Bool?
     var primarySortReversed: Bool?
     var secondarySortReversed: Bool?
@@ -266,9 +266,9 @@ final class UserDefaultsSettingsStore: SettingsTransferStore {
         settings.accounts = accounts.isEmpty ? nil : accounts
         let views = SavedViewStore.load(from: userDefaults)
         settings.views = views.isEmpty ? nil : views
-        #if !APP_STORE_BUILD
+        #if DIRECT_DOWNLOAD_BUILD || os(Linux)
         settings.automaticUpdateChecks = userDefaults.object(
-            forKey: Keys.automaticUpdateChecksEnabledKey
+            forKey: Keys.sparkleAutomaticChecksKey
         ) as? Bool ?? true
         #endif
         return settings
@@ -342,9 +342,9 @@ final class UserDefaultsSettingsStore: SettingsTransferStore {
                 userDefaults.set(data, forKey: Keys.globalShortcutKey)
             }
         }
-        #if !APP_STORE_BUILD
+        #if DIRECT_DOWNLOAD_BUILD || os(Linux)
         if let value = settings.automaticUpdateChecks {
-            userDefaults.set(value, forKey: Keys.automaticUpdateChecksEnabledKey)
+            userDefaults.set(value, forKey: Keys.sparkleAutomaticChecksKey)
         }
         #endif
     }
@@ -624,11 +624,11 @@ enum SettingsTransfer {
             "windowEditorFraction", "windowTextScale"
         ]
         return macOnly.contains(key) ? "only for the Mac app" : nil
-        #elseif APP_STORE_BUILD
-        // No update checker, and no toggle, in Mac App Store builds.
-        return key == "automaticUpdateChecks" ? "not available in this build" : nil
-        #else
+        #elseif DIRECT_DOWNLOAD_BUILD || os(Linux)
         return nil
+        #else
+        // No updater, and no switch for it, outside the direct download.
+        return key == "automaticUpdateChecks" ? "not available in this build" : nil
         #endif
     }
 

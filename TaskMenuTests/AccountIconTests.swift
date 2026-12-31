@@ -74,10 +74,10 @@ final class AccountIconTests: XCTestCase {
     }
 
     func testPickerHeadersCarryTheIcon() {
-        var work = GoogleAccount(id: D.accountA, email: D.emailA, isDefault: true, needsSignIn: false)
+        var work = AccountSummary(id: D.accountA, email: D.emailA, isDefault: true, needsSignIn: false)
         work.iconName = "briefcase"
         work.colorHex = "#0A84FF"
-        let home = GoogleAccount(id: D.accountB, email: D.emailB, isDefault: false, needsSignIn: false)
+        let home = AccountSummary(id: D.accountB, email: D.emailB, isDefault: false, needsSignIn: false)
         var a1 = D.list("a1", "Inbox")
         a1.accountID = D.accountA
         var b1 = D.list("b1", "Chores")
@@ -96,6 +96,7 @@ final class AccountIconTests: XCTestCase {
         defer { controller.window?.close() }
         let content = try XCTUnwrap(controller.window?.contentViewController)
         content.loadViewIfNeeded()
+        controller.select(.account)
 
         // A table only makes the rows it shows; with more General rows
         // above, the second account sits below the fold.
@@ -117,7 +118,7 @@ final class AccountIconTests: XCTestCase {
 
     func testThePaneHeaderBadgeIsTheIcon() throws {
         let header = TaskListHeaderView()
-        var home = GoogleAccount(id: D.accountB, email: D.emailB, isDefault: false, needsSignIn: false)
+        var home = AccountSummary(id: D.accountB, email: D.emailB, isDefault: false, needsSignIn: false)
         home.iconName = "house"
         home.colorHex = "#FF9F0A"
         var chores = D.list("b1", "Chores")

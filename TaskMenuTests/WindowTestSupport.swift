@@ -41,40 +41,6 @@ final class FakeSystemShortcuts: SystemShortcutChecking {
     }
 }
 
-/// Records activation-policy changes instead of applying them.
-@MainActor
-final class FakeActivationPolicy: ActivationPolicyControlling {
-    private(set) var policies: [NSApplication.ActivationPolicy] = []
-
-    func setActivationPolicy(_ activationPolicy: NSApplication.ActivationPolicy) -> Bool {
-        policies.append(activationPolicy)
-        return true
-    }
-}
-
-/// Stands in for the window server: the test sets the front app's top
-/// window and calls `fire()` as macOS would on a change.
-@MainActor
-final class FakeFrontAppWindowProvider: FrontAppWindowProviding {
-    var frontWindow: NSRect?
-    private(set) var isObserving = false
-    private var onChange: (@MainActor () -> Void)?
-
-    func frontAppWindowFrame() -> NSRect? { frontWindow }
-
-    func startObserving(_ onChange: @escaping @MainActor () -> Void) {
-        isObserving = true
-        self.onChange = onChange
-    }
-
-    func stopObserving() {
-        isObserving = false
-        onChange = nil
-    }
-
-    func fire() { onChange?() }
-}
-
 /// Isolated defaults suite for one test.
 final class IsolatedDefaults {
     let suiteName = "dev.crazytan.TaskMenu.tests.window.\(UUID().uuidString)"

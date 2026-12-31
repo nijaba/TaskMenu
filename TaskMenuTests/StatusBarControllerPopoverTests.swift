@@ -23,4 +23,196 @@ final class StatusBarControllerPopoverTests: XCTestCase {
         // while the popover is visible must not toggle it closed.
         XCTAssertFalse(PopoverPresentationDecision.shouldPresent(isPopoverAlreadyShown: true))
     }
+
+    func testAnIconClickOpensAndCloses() {
+        XCTAssertEqual(click(isShown: false), .open)
+        XCTAssertEqual(click(isShown: true), .close)
+    }
+
+    func testAnIconClickWhileClosingReopensAndTheNextTakesItBack() {
+        XCTAssertEqual(click(isShown: true, isClosing: true), .reopenOnceClosed)
+        XCTAssertEqual(click(isShown: true, isClosing: true, reopensWhenClosed: true), .stayClosed)
+    }
+
+    /// Transient behaviour closes it as the button goes down; the button may
+    /// be let go during the animation or long after.
+    func testTheClickThatClosedItDoesNotReopenIt() {
+        XCTAssertEqual(click(isShown: true, isClosing: true, closedByThisClick: true), .stayClosed)
+        XCTAssertEqual(click(isShown: false, closedByThisClick: true), .stayClosed)
+    }
+
+    func testWhichClickClosedIt() {
+        func closed(fromMenuBar: Bool = false, press: TimeInterval, now: TimeInterval) -> Bool {
+            PopoverPresentationDecision.clickClosedIt(
+                closingBegan: 10, closedFromMenuBar: fromMenuBar, pressBegan: press, now: now
+            )
+        }
+        XCTAssertTrue(closed(press: 9.98, now: 12), "pressed, closed, let go much later")
+        XCTAssertTrue(closed(fromMenuBar: true, press: 10.02, now: 10.02), "the press is reported after the closing")
+        XCTAssertFalse(closed(press: 10.15, now: 10.2), "closed before: the next click")
+        XCTAssertFalse(closed(fromMenuBar: true, press: 11, now: 11), "Escape, with the pointer up there, then a click")
+        XCTAssertFalse(closed(press: -.infinity, now: 10.1), "pressed by VoiceOver")
+        XCTAssertFalse(PopoverPresentationDecision.clickClosedIt(
+            closingBegan: -.infinity, closedFromMenuBar: false, pressBegan: -.infinity, now: 5
+        ), "never closed")
+    }
+
+    func testAnIconClickBringsThePopoverFromAnotherDesktop() {
+        XCTAssertEqual(click(isShown: true, isOnAnotherDesktop: true), .bringHere)
+        XCTAssertEqual(click(isShown: true, isClosing: true, isOnAnotherDesktop: true), .reopenOnceClosed)
+    }
+
+    /// The shortcut pins the popover when it opens it, and unpins it when it
+    /// closes it, however it was opened.
+    func testWhichPressesOpenThePopover() {
+        XCTAssertTrue(click(isShown: false).opensPopover)
+        XCTAssertFalse(click(isShown: true).opensPopover)
+        XCTAssertTrue(click(isShown: true, isOnAnotherDesktop: true).opensPopover)
+        XCTAssertTrue(click(isShown: true, isClosing: true).opensPopover)
+        XCTAssertFalse(click(isShown: true, isClosing: true, reopensWhenClosed: true).opensPopover)
+    }
+
+    // MARK: - Without a visible icon
+
+    func testThePopoverOpensFromTheIconWhileItIsVisible() {
+        XCTAssertNil(standInFrame(icon: NSRect(x: 1012, y: 770, width: 38, height: 30), isVisible: true))
+    }
+
+    func testInAHiddenMenuBarThePopoverOpensWhereTheIconWouldBe() {
+        let icon = NSRect(x: 1012, y: 770, width: 38, height: 30)
+        XCTAssertEqual(standInFrame(icon: icon, isVisible: false), icon)
+    }
+
+    func testWithoutRoomForTheIconThePopoverOpensAtTheRightEndOfTheMenuBar() {
+        let icon = NSRect(x: 0, y: -30, width: 38, height: 30)
+        let expected = NSRect(x: 1280 - 173 - 19, y: 770, width: 38, height: 30)
+        XCTAssertEqual(standInFrame(icon: icon, isOnAScreen: false, isVisible: false), expected)
+        XCTAssertEqual(
+            standInFrame(icon: icon, isOnAScreen: false, isVisible: false, menuBarHeight: 0), expected,
+            "a menu bar that is hidden as well"
+        )
+    }
+
+    private func standInFrame(
+        icon: NSRect, isOnAScreen: Bool = true, isVisible: Bool, menuBarHeight: CGFloat = 30
+    ) -> NSRect? {
+        PopoverPlacement.standInFrame(
+            iconFrame: icon,
+            isIconOnAScreen: isOnAScreen,
+            isIconVisible: isVisible,
+            screenFrame: NSRect(x: 0, y: 0, width: 1280, height: 800),
+            visibleFrame: NSRect(x: 0, y: 0, width: 1280, height: 800 - menuBarHeight),
+            popoverWidth: 346
+        )
+    }
+
+    // MARK: - Pinning
+
+    func testAPinnedPopoverIsClosedOnlyByTaskMenu() {
+        XCTAssertEqual(PopoverPinning.behavior(isPinned: false), .transient)
+        XCTAssertEqual(PopoverPinning.behavior(isPinned: true), .applicationDefined)
+
+        XCTAssertTrue(PopoverPinning.shouldClose(isPinned: false, isClosingItself: false, justMissedAnEdge: false))
+        XCTAssertFalse(PopoverPinning.shouldClose(isPinned: false, isClosingItself: false, justMissedAnEdge: true))
+        XCTAssertFalse(PopoverPinning.shouldClose(isPinned: true, isClosingItself: false, justMissedAnEdge: false))
+        XCTAssertTrue(PopoverPinning.shouldClose(isPinned: true, isClosingItself: true, justMissedAnEdge: true))
+    }
+
+    func testSettingsOpensBesideAPinnedPopover() {
+        let screen = NSRect(x: 0, y: 0, width: 1280, height: 770)
+        let settings = NSRect(x: 390, y: 300, width: 500, height: 330)
+        func x(_ popover: NSRect) -> CGFloat {
+            let origin = PopoverPinning.origin(of: settings, beside: popover, in: screen)
+            XCTAssertEqual(origin.y, settings.minY)
+            return origin.x
+        }
+
+        XCTAssertEqual(x(NSRect(x: 900, y: 280, width: 320, height: 480)), 390, "not touching")
+        XCTAssertEqual(x(NSRect(x: 626, y: 280, width: 640, height: 480)), 114, "to its left")
+        XCTAssertEqual(x(NSRect(x: 100, y: 280, width: 320, height: 480)), 432, "to its right")
+        XCTAssertEqual(x(NSRect(x: 400, y: 280, width: 860, height: 480)), 0, "no room: at the screen's edge")
+    }
+
+    @MainActor
+    func testTheWindowInUseIsDrawnOverAPinnedPopover() {
+        func makeWindow() -> NSWindow {
+            let window = NSWindow(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: true)
+            window.isReleasedWhenClosed = false
+            return window
+        }
+        let popover = makeWindow()
+        let settings = makeWindow()
+        XCTAssertTrue(PopoverPinning.windowToRaise(windowInUse: settings, popoverWindow: popover) === settings)
+        XCTAssertNil(PopoverPinning.windowToRaise(windowInUse: settings, popoverWindow: nil), "not pinned, or closed")
+        XCTAssertNil(PopoverPinning.windowToRaise(windowInUse: popover, popoverWindow: popover), "clicked in again")
+        XCTAssertNil(PopoverPinning.windowToRaise(windowInUse: nil, popoverWindow: popover), "another app is in use")
+
+        let child = makeWindow()
+        popover.addChildWindow(child, ordered: .above)
+        XCTAssertNil(PopoverPinning.windowToRaise(windowInUse: child, popoverWindow: popover))
+        popover.removeChildWindow(child)
+    }
+
+    @MainActor
+    func testThePinIsOffAtFirstAndRemembered() throws {
+        let defaults = try makeDefaults()
+        let state = AppState(api: nil, userDefaults: defaults)
+        XCTAssertFalse(state.isPopoverPinned)
+
+        state.isPopoverPinned = true
+        XCTAssertTrue(AppState(api: nil, userDefaults: defaults).isPopoverPinned)
+    }
+
+    @MainActor
+    func testTheSignInScreenIgnoresThePin() throws {
+        let state = AppState(api: nil, userDefaults: try makeDefaults())
+        state.isPopoverPinned = true
+        XCTAssertFalse(PopoverPinning.isPinned(state))
+
+        state.isSignedIn = true
+        XCTAssertTrue(PopoverPinning.isPinned(state))
+        state.isPopoverPinned = false
+        XCTAssertFalse(PopoverPinning.isPinned(state))
+    }
+
+    @MainActor
+    func testTheHeadersPinTurnsItOnAndOff() async throws {
+        let state = AppState(api: nil, userDefaults: try makeDefaults())
+        let list = makeList(state)
+        XCTAssertEqual(list.isPinShownOn, false)
+
+        list.pressPin()
+        XCTAssertTrue(state.isPopoverPinned)
+        for _ in 0..<20 where list.isPinShownOn != true { await Task.yield() }
+        XCTAssertEqual(list.isPinShownOn, true)
+
+        list.pressPin()
+        XCTAssertFalse(state.isPopoverPinned)
+    }
+
+    @MainActor
+    private func makeList(_ state: AppState) -> TaskListAppKitViewController {
+        let list = TaskListAppKitViewController(
+            appState: state, pane: state.primaryPane, onOpenSettings: {}, onRequestClose: {}
+        )
+        _ = list.view
+        return list
+    }
+
+    private func makeDefaults() throws -> UserDefaults {
+        let name = "dev.crazytan.TaskMenu.tests.pin.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        addTeardownBlock { UserDefaults.standard.removePersistentDomain(forName: name) }
+        return defaults
+    }
+
+    private func click(
+        isShown: Bool, isClosing: Bool = false, reopensWhenClosed: Bool = false, closedByThisClick: Bool = false,
+        isOnAnotherDesktop: Bool = false
+    ) -> PopoverPresentationDecision.IconClick {
+        PopoverPresentationDecision.iconClick(
+            isShown: isShown, isClosing: isClosing, reopensWhenClosed: reopensWhenClosed, closedByThisClick: closedByThisClick,
+            isOnAnotherDesktop: isOnAnotherDesktop
+        )
+    }
 }

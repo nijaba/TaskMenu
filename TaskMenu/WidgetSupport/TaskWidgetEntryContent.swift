@@ -56,6 +56,20 @@ struct TaskWidgetEntryContent: Sendable, Equatable {
         taskCount ?? projection.map { $0.rows.count + $0.remainderCount }
     }
 
+    /// The view of every account it shows, if it shows one.
+    var fixedView: FixedView? {
+        viewID.flatMap(UUID.init(uuidString:)).flatMap(FixedView.init(id:))
+    }
+
+    /// What it says without tasks: Today can be empty while there are some.
+    var emptyMessage: String {
+        switch fixedView {
+        case .today: "Nothing due today"
+        case .scheduled: "Nothing scheduled"
+        case .all, .completed, nil: "No open tasks"
+        }
+    }
+
     /// Where `row`'s Complete button sends the task: in a view, the task's
     /// own list and account. Nil when a view's row has no known list: then
     /// it gets no button.
@@ -104,5 +118,34 @@ struct TaskWidgetEntryContent: Sendable, Equatable {
             calendar: calendar
         )
         return TaskWidgetEntryContent(status: .live, listID: nil, listTitle: "Sample List", sortOrder: .myOrder, projection: projection)
+    }
+
+    /// The same for the widget that shows Today: made up, and no row has a
+    /// real list or task to address.
+    static func todaySample(rowBudget: Int, now: Date = Date(), calendar: Calendar = .current) -> TaskWidgetEntryContent {
+        let samples = [
+            ("Book a dentist appointment", "Personal", -3), ("Send the December invoice", "Work", -1),
+            ("Pick up groceries", "Personal", 0), ("Write up standup notes", "Work", 0),
+            ("Water the plants", "Personal", 0), ("Reply to Sam about the offsite", "Work", 0),
+        ]
+        let rows = samples.enumerated().map { index, sample in
+            let due = calendar.date(byAdding: .day, value: sample.2, to: now)
+                .map { DateFormatting.formatGoogleTaskDueDate($0, calendar: calendar) }
+            return TaskWidgetProjectedRow(
+                task: TaskWidgetTaskSnapshot(id: "sample-\(index + 1)", title: sample.0, due: due),
+                isSubtask: false,
+                dueTreatment: TaskWidgetProjection.dueTreatment(for: due, now: now, calendar: calendar),
+                listID: "",
+                listName: sample.1
+            )
+        }
+        let visible = Array(rows.prefix(max(0, rowBudget)))
+        var content = TaskWidgetEntryContent(
+            status: .live, listID: nil, listTitle: FixedView.today.name, sortOrder: .myOrder,
+            projection: TaskWidgetProjectedList(rows: visible, remainderCount: rows.count - visible.count)
+        )
+        content.viewID = FixedView.today.id.uuidString
+        content.taskCount = rows.count
+        return content
     }
 }

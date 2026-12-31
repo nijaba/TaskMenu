@@ -7,8 +7,7 @@ final class TestingWindowController: NSWindowController {
 
     init(
         appState: AppState,
-        networkToggle: TestingWindowNetworkToggle? = nil,
-        onOpenInWindow: (() -> Void)? = nil
+        networkToggle: TestingWindowNetworkToggle? = nil
     ) {
         self.networkToggle = networkToggle
         let window = NSWindow(
@@ -22,7 +21,10 @@ final class TestingWindowController: NSWindowController {
             backing: .buffered,
             defer: false
         )
-        window.title = "TaskMenu Testing"
+        window.title = Self.title(
+            bundleName: Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String,
+            besideNetworkButton: networkToggle != nil
+        )
         window.isReleasedWhenClosed = false
         window.tabbingMode = .disallowed
         window.center()
@@ -36,7 +38,9 @@ final class TestingWindowController: NSWindowController {
             onContentSizeChanged: { [weak self] size in
                 self?.resizeWindowContent(to: size)
             },
-            onOpenInWindow: onOpenInWindow
+            // A clear window background also clears the title bar, and clicks
+            // fall through clear pixels, so the window could not be dragged.
+            clearsWindowBackground: false
         )
         if networkToggle != nil {
             addNetworkButton(to: window)
@@ -78,6 +82,19 @@ final class TestingWindowController: NSWindowController {
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+
+    /// Test copies made by the review-pr skill carry their own bundle name
+    /// (e.g. "TaskMenuTest-pr46"), which tells several open copies apart.
+    /// Beside the network button a long name would run under it, so only the
+    /// part that tells the copies apart is shown.
+    static func title(bundleName: String?, besideNetworkButton: Bool = false) -> String {
+        guard let bundleName, bundleName != "TaskMenu" else { return "TaskMenu Testing" }
+        let prefix = "TaskMenuTest-"
+        if besideNetworkButton, bundleName.count > 18, bundleName.hasPrefix(prefix) {
+            return String(bundleName.dropFirst(prefix.count))
+        }
+        return bundleName
     }
 
     override func showWindow(_ sender: Any?) {

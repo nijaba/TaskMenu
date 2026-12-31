@@ -50,7 +50,6 @@ enum AppStateFactory {
             dueDateNotificationService: options.hasReminders
                 ? DueDateNotificationService(defaults: userDefaults) as any DueDateNotificationServicing
                 : NoOpDueDateNotificationService(),
-            updateChecker: DisabledUpdateChecker(),
             widgetSnapshotPublisher: TaskWidgetSnapshotPublisher(store: widgetStore),
             taskCacheStore: taskCacheStore,
             widgetPendingCompletions: widgetStore.pendingCompletions,

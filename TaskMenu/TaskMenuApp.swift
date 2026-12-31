@@ -8,34 +8,6 @@ enum TaskMenuUIMode: Equatable {
     case testingWindow
 }
 
-/// User response to the update-available alert. "Later" only defers until the
-/// next due automatic check (nothing is persisted); "Download" and
-/// "Skip This Version" persist the version so it is not alerted again.
-enum UpdateAlertChoice: Equatable, Sendable {
-    case download
-    case later
-    case skipThisVersion
-
-    init(modalResponse: NSApplication.ModalResponse) {
-        switch modalResponse {
-        case .alertFirstButtonReturn:
-            self = .download
-        case .alertThirdButtonReturn:
-            self = .skipThisVersion
-        default:
-            self = .later
-        }
-    }
-
-    var persistsAlertedVersion: Bool {
-        self != .later
-    }
-
-    var opensReleasePage: Bool {
-        self == .download
-    }
-}
-
 @MainActor
 enum TaskMenuApp {
     static let isUnitTesting = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
@@ -91,23 +63,6 @@ enum TaskMenuApp {
         fflush(stdout)
     }
 
-    /// `--window-size WxH`: open the resizable window at that content size.
-    static func windowSize(arguments: [String]) -> NSSize? {
-        guard let flagIndex = arguments.firstIndex(of: "--window-size"),
-              arguments.indices.contains(flagIndex + 1)
-        else {
-            return nil
-        }
-        let parts = arguments[flagIndex + 1].split(separator: "x", omittingEmptySubsequences: false)
-        guard parts.count == 2,
-              let width = Double(parts[0]), let height = Double(parts[1]),
-              width > 0, height > 0
-        else {
-            return nil
-        }
-        return NSSize(width: width, height: height)
-    }
-
     /// `--select <n>`: start with the first n open tasks selected.
     static func initialSelectionCount(arguments: [String]) -> Int? {
         guard let flagIndex = arguments.firstIndex(of: "--select"),
@@ -138,6 +93,14 @@ enum TaskMenuApp {
               let count = Int(arguments[flagIndex + 1]), count > 0
         else { return 1 }
         return min(count, 2)
+    }
+
+    /// `--testing-window --settings <pane>` also opens Settings on that pane
+    /// ("general", "tasks", "account" or "about"); without one, on General.
+    static func settingsPane(arguments: [String]) -> SettingsPane? {
+        guard let flagIndex = arguments.firstIndex(of: "--settings") else { return nil }
+        guard arguments.indices.contains(flagIndex + 1) else { return .general }
+        return SettingsPane(rawValue: arguments[flagIndex + 1]) ?? .general
     }
 
     static func uiMode(arguments: [String]) -> TaskMenuUIMode {
@@ -245,6 +208,9 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
         let isOfflineQueue = !isCapture && !isOffline && arguments.contains("--offline-queue")
         let queueAPI = isOfflineQueue ? QueueTestingWindowTasksAPI() : nil
         let queueNetwork = isOfflineQueue ? TestingWindowNetworkMonitor() : nil
+        // `--other-account-edits` signs in as a second account while the first
+        // one left unsent edits, so the question about them shows.
+        let hasOtherAccountEdits = !isCapture && arguments.contains("--other-account-edits")
         let taskCacheStore = FileTaskCacheStore(
             directoryURL: FileManager.default.temporaryDirectory
                 .appendingPathComponent("TaskMenu.TestingWindow.TaskCache.\(UUID().uuidString)")
@@ -289,15 +255,16 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
             api: api,
             userDefaults: userDefaults,
             dueDateNotificationService: NoOpDueDateNotificationService(),
-            updateChecker: DisabledUpdateChecker(),
             widgetSnapshotPublisher: TaskWidgetSnapshotPublisher(
                 store: TaskWidgetSnapshotStore(directoryURL: widgetSnapshotDirectory)
             ),
             taskCacheStore: taskCacheStore,
-            pendingEditStore: FilePendingEditStore(
-                directoryURL: FileManager.default.temporaryDirectory
-                    .appendingPathComponent("TaskMenu.TestingWindow.PendingEdits.\(UUID().uuidString)")
-            ),
+            pendingEditStore: hasOtherAccountEdits
+                ? OtherAccountTestingWindowEditStore() as any PendingEditStoring
+                : FilePendingEditStore(
+                    directoryURL: FileManager.default.temporaryDirectory
+                        .appendingPathComponent("TaskMenu.TestingWindow.PendingEdits.\(UUID().uuidString)")
+                ),
             networkMonitor: queueNetwork,
             accountProvider: accountProvider,
             // `--offline` restores the saved copy at launch, which skips an
@@ -335,14 +302,19 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
         if arguments.contains("--sort-reversed") {
             state.isTaskSortReversed = true
         }
+        // `--solid` drops the vibrancy, so a screenshot isn't tinted by
+        // whatever wallpaper is behind the window.
+        if arguments.contains("--solid") {
+            state.reduceTransparency = true
+        }
         // Not signed in yet, so this only records the preference; the signed-in
         // bootstrap (or demo entry) below picks the second pane's list.
         if arguments.contains("--side-by-side") {
             state.sideBySideListsEnabled = true
-            // The window's panes too: two lists, then the editor.
+            // The popover's panes too: two lists, then the editor.
             state.windowPaneLayout = .initial(sideBySide: true)
         }
-        // `--panes column` starts the window with two lists stacked beside
+        // `--panes column` starts the panes with two lists stacked beside
         // the editor, `--panes lists` with two lists and no editor pane.
         if let flagIndex = arguments.firstIndex(of: "--panes"),
            arguments.indices.contains(flagIndex + 1) {
@@ -363,12 +335,26 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
                 break
             }
         }
-        // `--text-size <percent>` (e.g. 150) starts the window at that text
+        // `--popover-panes` shows that layout in the popover stand-in.
+        if arguments.contains("--popover-panes") {
+            state.popoverShowsPanes = true
+        }
+        // `--text-size <percent>` (e.g. 150) starts at that text
         // size, snapped to the nearest step, for screenshots.
         if let flagIndex = arguments.firstIndex(of: "--text-size"),
            arguments.indices.contains(flagIndex + 1),
            let percent = Double(arguments[flagIndex + 1]) {
             state.windowTextScale = WindowTextScale.snapped(percent / 100)
+        }
+        // `--popover-size 480x640` opens as if it had been dragged to that.
+        if let flagIndex = arguments.firstIndex(of: "--popover-size"), arguments.indices.contains(flagIndex + 1) {
+            let sides = arguments[flagIndex + 1].split(separator: "x").compactMap { Double($0) }
+            if sides.count == 2 {
+                state.setPopoverSize(
+                    CGSize(width: sides[0], height: sides[1]),
+                    sideBySide: state.sideBySideListsEnabled
+                )
+            }
         }
         // `--list <id>` switches to that seeded list (e.g. `seeded-due-dates`)
         // once the first load lands, so screenshots need no clicking, and
@@ -410,6 +396,10 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         guard !arguments.contains("--signed-out") else { return state }
+        if hasOtherAccountEdits {
+            Task { await state.completeSignIn(profile: GoogleAccountProfile(email: "second@example.com")) }
+            return state
+        }
 
         if !isCapture, arguments.contains("--demo") {
             state.enterDemoMode()
@@ -459,12 +449,7 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
 
     private var statusBarController: StatusBarController?
     private var testingWindowController: TestingWindowController?
-    /// The resizable window, created the first time it is opened.
-    private var taskWindowController: TaskWindowController?
     private var settingsWindowController: SettingsWindowController?
-    #if !APP_STORE_BUILD
-    private var automaticUpdateCheckTask: Task<Void, Never>?
-    #endif
     private let metricKitService = MetricKitService()
 
     /// Buffers a widget deep link that arrives before `statusBarController`
@@ -522,14 +507,12 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
 
     private func openReminder(_ identifier: String) {
         guard let statusBarController else { return }
-        let window = taskWindowController.flatMap { $0.isShown ? $0 : nil }
-        let presenter: any ReminderTaskPresenting = window ?? statusBarController
         Task { @MainActor [appState] in
             await ReminderClickRouter.route(
                 identifier: identifier,
                 activate: { NSApp.activate(ignoringOtherApps: true) },
                 appState: appState,
-                presenter: presenter
+                presenter: statusBarController
             )
         }
     }
@@ -581,6 +564,11 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    func applicationWillTerminate(_ notification: Notification) {
+        guard !TaskMenuApp.isUnitTesting else { return }
+        appState.prepareForTermination()
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Install before any UI. The main menu is what routes Cut/Copy/Paste/
         // Select All/Undo to the first responder, and every UI mode needs it:
@@ -600,44 +588,39 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
         switch uiMode {
         case .menuBar:
             metricKitService.start()
-            statusBarController = StatusBarController(appState: appState) { [weak self] in
-                self?.showTaskWindow()
-            }
+            statusBarController = StatusBarController(appState: appState)
             appState.keepShownTasksFresh { [weak self] in
-                self?.statusBarController?.popoverWindow != nil || self?.taskWindowController?.isOnScreen == true
+                self?.statusBarController?.popoverWindow != nil
             }
             // Before launching ends, or a click that launched the app is lost.
             UNUserNotificationCenter.current().delegate = reminderClickDelegate
             appState.activateGlobalShortcut { [weak self] in
-                self?.toggleTaskWindow()
+                self?.statusBarController?.togglePopoverFromAnyApp()
             }
-            #if !APP_STORE_BUILD
-            startAutomaticUpdateCheck()
+            #if DIRECT_DOWNLOAD_BUILD
+            // Creating the service starts Sparkle's daily check.
+            _ = SoftwareUpdateService.shared
             #endif
             flushBufferedDeepLink()
             startObservingWidgetChangeSignal()
         case .testingWindow:
             _ = NSApp.setActivationPolicy(.regular)
-            if let size = TaskMenuApp.windowSize(arguments: CommandLine.arguments) {
-                // Only the resizable window, at the requested size; closing
-                // it quits, as closing the testing window does.
-                let controller = makeTaskWindowController(contentSize: size)
-                controller.onClose = { NSApplication.shared.terminate(nil) }
-                controller.show()
-                return
+            // `--dark` shows the dark look without touching the Mac's setting.
+            if CommandLine.arguments.contains("--dark") {
+                NSApp.appearance = NSAppearance(named: .darkAqua)
             }
             testingWindowController = TestingWindowController(
                 appState: appState,
                 networkToggle: Self.testingWindowNetworkToggle
-            ) { [weak self] in
-                self?.showTaskWindow()
-            }
+            )
             testingWindowController?.showWindow(nil)
             NSApp.activate(ignoringOtherApps: true)
             // `--settings` opens Settings beside the window, so its states
             // can be screenshotted without clicking.
-            if TaskMenuApp.captureScreen == .settings || CommandLine.arguments.contains("--settings") {
+            let settingsPane = TaskMenuApp.settingsPane(arguments: CommandLine.arguments)
+            if settingsPane != nil || TaskMenuApp.captureScreen == .settings {
                 showSettingsWindow(nil)
+                settingsWindowController?.select(settingsPane ?? .general)
             }
             // `--open-list-picker` opens the first pane's list picker once
             // the lists have loaded (the grouped picker of `--accounts 2`).
@@ -681,102 +664,8 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
         return nil
     }
 
-    // Guideline 2.4.5(vii): no update loop in Mac App Store builds.
-    #if !APP_STORE_BUILD
-    private func startAutomaticUpdateCheck() {
-        let interval = appState.updateCheckInterval
-        automaticUpdateCheckTask = Task { [weak self] in
-            await TaskMenuAppDelegate.runAutomaticUpdateChecks(
-                checkForUpdates: { [weak self] in
-                    guard let self else { return nil }
-                    return await self.appState.checkForUpdatesIfNeeded()
-                },
-                presentAlert: { [weak self] release in
-                    self?.presentUpdateAlert(for: release)
-                },
-                sleepBetweenChecks: {
-                    try await Task.sleep(for: .seconds(interval))
-                }
-            )
-        }
-    }
-
-    /// Long-lived automatic check loop for the resident menu-bar app: check at
-    /// launch, then re-check each time the sleep interval elapses.
-    /// `checkForUpdatesIfNeeded` already gates on the user preference and the
-    /// 24-hour due window, so the loop can unconditionally call it. The loop
-    /// ends when its `Task` is cancelled or the sleep throws.
-    static func runAutomaticUpdateChecks(
-        checkForUpdates: @MainActor () async -> AppUpdateRelease?,
-        presentAlert: @MainActor (AppUpdateRelease) -> Void,
-        sleepBetweenChecks: @MainActor () async throws -> Void
-    ) async {
-        while !Task.isCancelled {
-            if let release = await checkForUpdates() {
-                presentAlert(release)
-            }
-
-            do {
-                try await sleepBetweenChecks()
-            } catch {
-                return
-            }
-        }
-    }
-
-    private func presentUpdateAlert(for release: AppUpdateRelease) {
-        let alert = NSAlert()
-        alert.alertStyle = .informational
-        alert.messageText = "TaskMenu \(release.version) is available"
-        alert.informativeText = "You are using TaskMenu \(appState.currentAppVersion). Download the latest release from GitHub?"
-        alert.addButton(withTitle: "Download")
-        alert.addButton(withTitle: "Later")
-        alert.addButton(withTitle: "Skip This Version")
-
-        NSApplication.shared.activate(ignoringOtherApps: true)
-        let choice = UpdateAlertChoice(modalResponse: alert.runModal())
-
-        // "Later" leaves the version eligible so the next due automatic check
-        // re-alerts; the other choices persist it as seen.
-        if choice.persistsAlertedVersion {
-            appState.markUpdateAlertShown(for: release)
-        }
-
-        if choice.opensReleasePage {
-            NSWorkspace.shared.open(release.releaseURL)
-        }
-    }
-    #endif
-
-    /// "…" > Open in Window in the popover.
-    func showTaskWindow() {
-        (taskWindowController ?? makeTaskWindowController(contentSize: nil)).show()
-    }
-
-    /// The global shortcut.
-    func toggleTaskWindow() {
-        (taskWindowController ?? makeTaskWindowController(contentSize: nil)).toggleVisibility()
-    }
-
-    /// `--testing-window` keeps the frame out of user defaults, like the
-    /// rest of its state.
-    private func makeTaskWindowController(contentSize: NSSize?) -> TaskWindowController {
-        let controller = TaskWindowController(
-            appState: appState,
-            frameAutosaveName: TaskMenuApp.currentUIMode == .testingWindow
-                ? nil
-                : TaskWindowController.defaultFrameAutosaveName,
-            contentSize: contentSize,
-            // The menu bar app joins the Dock while the window is up;
-            // `--testing-window` is a regular app throughout.
-            activationPolicy: TaskMenuApp.currentUIMode == .menuBar ? NSApp : nil,
-            frontWindowProvider: SystemFrontAppWindowProvider()
-        )
-        taskWindowController = controller
-        return controller
-    }
-
     @objc func showSettingsWindow(_ sender: Any?) {
+        statusBarController?.forgetAppInFront()
         if settingsWindowController == nil {
             // The testing window must not register the temporary build as a
             // real login item.
@@ -789,6 +678,9 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
         }
 
         settingsWindowController?.showSettings()
+        if let window = settingsWindowController?.window {
+            statusBarController?.moveOutFromUnderPinnedPopover(window)
+        }
     }
 }
 
@@ -857,4 +749,26 @@ final class TestingWindowNetworkToggle {
         await api.setOffline(!online)
         monitor.send(online)
     }
+}
+
+/// `--testing-window --other-account-edits`: three edits left behind by
+/// another account's expired session, in memory only.
+private final class OtherAccountTestingWindowEditStore: PendingEditStoring, @unchecked Sendable {
+    private var snapshot: PendingEditSnapshot?
+
+    init() {
+        var queue = PendingEditQueue()
+        for title in ["Water plants", "Call the bank", "Book flights"] {
+            let task = TaskItem(
+                id: PendingEditQueue.makeTemporaryID(), title: title, notes: nil, status: .needsAction,
+                due: nil, selfLink: nil, parent: nil, position: nil, updated: nil
+            )
+            queue.enqueue(.createTask(listID: "first-list", task: task))
+        }
+        snapshot = PendingEditSnapshot(accountEmail: "first@example.com", queue: queue, conflicts: [])
+    }
+
+    func load() -> PendingEditSnapshot? { snapshot }
+    func save(_ snapshot: PendingEditSnapshot) { self.snapshot = snapshot }
+    func clear() { snapshot = nil }
 }

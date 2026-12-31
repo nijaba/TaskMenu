@@ -3,7 +3,9 @@ import Foundation
 
 public typealias OSStatus = Int32
 public let errSecSuccess: OSStatus = 0
+public let errSecInteractionNotAllowed: OSStatus = -25308
 public let errSecItemNotFound: OSStatus = -25300
+public let errSecDuplicateItem: OSStatus = -25299
 public let errSecMissingEntitlement: OSStatus = -34018
 /// The desktop's password store refused, or there is none.
 public let errSecNotAvailable: OSStatus = -25291
@@ -60,9 +62,31 @@ public enum SecretStore {
         }
     }
 
+    /// The names of everything saved for `service`. Reads no secret.
+    public static func keys(service: String) -> (status: OSStatus, keys: [String]) {
+        withAttributes(service: service, key: nil) { schema, attributes in
+            var error: UnsafeMutablePointer<GError>?
+            let found = secret_password_searchv_sync(schema, attributes, SECRET_SEARCH_ALL, nil, &error)
+            defer { g_list_free_full(found) { g_object_unref($0) } }
+            if message(consuming: error) != nil { return (errSecNotAvailable, []) }
+            var keys: [String] = []
+            var next = found
+            while let entry = next {
+                if let item = entry.pointee.data, let table = secret_retrievable_get_attributes(OpaquePointer(item)) {
+                    if let name = g_hash_table_lookup(table, "account") {
+                        keys.append(String(cString: name.assumingMemoryBound(to: CChar.self)))
+                    }
+                    g_hash_table_unref(table)
+                }
+                next = entry.pointee.next
+            }
+            return (errSecSuccess, keys)
+        }
+    }
+
     private static func withAttributes<Result>(
         service: String,
-        key: String,
+        key: String?,
         _ body: (UnsafeMutablePointer<SecretSchema>?, OpaquePointer?) -> Result
     ) -> Result {
         // The names belong to the tables, which free them.
@@ -74,7 +98,7 @@ public enum SecretStore {
         let schema = secret_schema_newv(schemaName, SECRET_SCHEMA_NONE, types)
         let attributes = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free)
         g_hash_table_insert(attributes, g_strdup("service"), g_strdup(service))
-        g_hash_table_insert(attributes, g_strdup("account"), g_strdup(key))
+        if let key { g_hash_table_insert(attributes, g_strdup("account"), g_strdup(key)) }
         defer {
             g_hash_table_unref(attributes)
             secret_schema_unref(schema)

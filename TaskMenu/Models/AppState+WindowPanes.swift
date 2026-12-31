@@ -1,9 +1,9 @@
 import Foundation
 
-/// The resizable window's pane commands: split, close, move, dock, change a
+/// The popover's pane commands: split, close, move, dock, change a
 /// pane's role and resize. Each keeps `WindowPaneLayout`'s rules (a list
 /// always, an editor at most once), gives a new list pane a list, and makes
-/// the pane it acts on the window's active list pane where that applies.
+/// the pane it acts on the active list pane where that applies.
 extension AppState {
     /// Split Right / Split Down: a new list pane beside `id`, showing the
     /// list after the one `id` shows. Returns the new pane's id.
@@ -54,6 +54,15 @@ extension AppState {
         return true
     }
 
+    /// Move, with the pane it trades places with.
+    @discardableResult
+    func swapWindowPanes(_ id: TaskListPaneID, with other: TaskListPaneID) -> Bool {
+        var layout = windowPaneLayout
+        guard layout.swap(id, with: other) else { return false }
+        windowPaneLayout = layout
+        return true
+    }
+
     /// A pane dragged by its header onto another pane's edge.
     @discardableResult
     func dockWindowPane(_ id: TaskListPaneID, beside target: TaskListPaneID, toward edge: WindowPaneDirection) -> Bool {
@@ -63,10 +72,10 @@ extension AppState {
         return true
     }
 
-    /// A divider was dragged.
-    func setWindowPaneFractions(_ fractions: [Double], atSplit path: [Int]) {
+    /// A divider was dragged, with these panes hidden for want of room.
+    func setWindowPaneFractions(_ fractions: [Double], atSplit path: [Int], hiding hidden: [TaskListPaneID] = []) {
         var layout = windowPaneLayout
-        guard layout.setFractions(fractions, atSplit: path) else { return }
+        guard layout.setFractions(fractions, atSplit: path, hiding: hidden) else { return }
         windowPaneLayout = layout
     }
 

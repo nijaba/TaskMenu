@@ -8,6 +8,7 @@ struct SettingsScreen: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var confirmsSignOut = false
     @State private var notificationsAreOff = false
+    @AppStorage(BackgroundRefresh.isOnKey) private var refreshesInBackground = true
     @State private var importsSettings = false
     @State private var transferStatus: String?
     @State private var accountOfListToDelete: String?
@@ -25,12 +26,10 @@ struct SettingsScreen: View {
                 } else {
                     accountsSection
                 }
-                Section("Tasks") {
-                    Toggle("Show notes under tasks", isOn: $state.notesPreviewEnabled)
-                    Toggle("Format notes as Markdown", isOn: $state.markdownNotesEnabled)
-                }
+                if !state.taskLists.isEmpty { newTasksSection }
+                tasksSection
                 if !state.isDemoMode {
-                    remindersSection
+                    refreshSection
                     if !state.settingsSyncAccounts.isEmpty || state.settingsSync.isOn { syncSection }
                     transferSection
                 }
@@ -77,7 +76,7 @@ struct SettingsScreen: View {
             }
             .navigationDestination(for: String.self) { AccountScreen(state: state, accountID: $0) }
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) { Button("Done", systemImage: "checkmark") { dismiss() } }
             }
         }
     }
@@ -157,23 +156,64 @@ struct SettingsScreen: View {
         }
     }
 
-    private var remindersSection: some View {
+    /// Demo mode reminds of nothing.
+    private var tasksSection: some View {
         Section {
-            Toggle("Scheduled task reminders", isOn: $state.dueDateNotificationsEnabled)
-            if state.dueDateNotificationsEnabled, notificationsAreOff {
-                Button("Allow Notifications in Settings…") {
-                    if let url = URL(string: UIApplication.openNotificationSettingsURLString) { openURL(url) }
+            if !state.isDemoMode {
+                Toggle("Due date notifications", isOn: $state.dueDateNotificationsEnabled)
+                if state.dueDateNotificationsEnabled, notificationsAreOff {
+                    Button("Allow Notifications in Settings…") {
+                        if let url = URL(string: UIApplication.openNotificationSettingsURLString) { openURL(url) }
+                    }
                 }
             }
+            Toggle("Show notes in lists", isOn: $state.notesPreviewEnabled)
+            Toggle("Format notes as Markdown", isOn: $state.markdownNotesEnabled)
         } header: {
-            Text("Reminders")
+            Text("Tasks")
         } footer: {
-            Text("At 9:00 on the day a task is scheduled.")
+            if !state.isDemoMode { Text("Notifications come at 9:00 on the day a task is scheduled.") }
         }
         // Also when coming back from the Settings app.
         .task(id: scenePhase) {
             let settings = await UNUserNotificationCenter.current().notificationSettings()
             notificationsAreOff = settings.authorizationStatus == .denied
+        }
+    }
+
+    private var newTasksSection: some View {
+        Section {
+            Picker(selection: Binding { state.newTaskList?.id } set: { state.setNewTaskList($0) }) {
+                ForEach(ListSections.make(taskLists: state.taskLists, accounts: state.accounts).filter { !$0.lists.isEmpty }) { section in
+                    Section(section.title ?? "") {
+                        ForEach(section.lists) { Text($0.title).tag(Optional($0.id)) }
+                    }
+                }
+            } label: {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Default list")
+                    if state.hasMultipleAccounts, let account = state.newTaskList?.accountID.flatMap(state.accountDisplayName(forAccountID:)) {
+                        Text(account).font(.footnote).foregroundStyle(.secondary)
+                    }
+                }
+            }
+        } header: {
+            Text("New Tasks")
+        } footer: {
+            Text("Tasks you add in Today, Scheduled or All go here, unless you pick another list while typing.")
+        }
+    }
+
+    private var refreshSection: some View {
+        Section("Sync") {
+            Toggle("Refresh in the background", isOn: $refreshesInBackground)
+                .onChange(of: refreshesInBackground) { BackgroundRefresh.schedule(for: state) }
+            if let date = state.tasksUpdatedDate {
+                LabeledContent(
+                    "Last refresh",
+                    value: date.formatted(date: Calendar.current.isDateInToday(date) ? .omitted : .abbreviated, time: .shortened)
+                )
+            }
         }
     }
 

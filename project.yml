@@ -19,20 +19,21 @@ configFiles:
 
 settings:
   base:
-    CURRENT_PROJECT_VERSION: "1"
+    CURRENT_PROJECT_VERSION: "4"
     DEAD_CODE_STRIPPING: YES
     ENABLE_USER_SCRIPT_SANDBOXING: YES
     GCC_TREAT_WARNINGS_AS_ERRORS: YES
     SWIFT_VERSION: "6.0"
-    MARKETING_VERSION: "1.7.0"
+    MARKETING_VERSION: "1.9.0"
     MACOSX_DEPLOYMENT_TARGET: "14.4"
     SWIFT_STRICT_CONCURRENCY: complete
     SWIFT_TREAT_WARNINGS_AS_ERRORS: YES
   configs:
     Release:
       SWIFT_OPTIMIZATION_LEVEL: "-Osize"
-    # Compiles out the update checker (guideline 2.4.5(vii)) and the donation
-    # link (guideline 3.1.1); both stay in Debug and Release for the DMG.
+    # Compiles out the donation link (guideline 3.1.1). In-app updates are not
+    # in this spec at all (guideline 2.4.5(vii)): project-direct.yml adds them
+    # for the DMG.
     AppStore:
       SWIFT_OPTIMIZATION_LEVEL: "-Osize"
       SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) APP_STORE_BUILD"
@@ -64,6 +65,12 @@ targets:
         # SharedConstants.appGroupIdentifier / .keychainAccessGroup.
         APP_GROUP_IDENTIFIER: "$(DEVELOPMENT_TEAM).group.dev.crazytan.TaskMenu.shared"
         KEYCHAIN_ACCESS_GROUP: "$(DEVELOPMENT_TEAM).dev.crazytan.TaskMenu.shared"
+        # Fill the SU* keys in Info.plist. Blank here, so a Mac App Store build
+        # names no update feed; project-direct.yml sets them.
+        SPARKLE_FEED_URL: ""
+        SPARKLE_PUBLIC_ED_KEY: ""
+        SPARKLE_INSTALLER_LAUNCHER_SERVICE: ""
+        SPARKLE_AUTOMATIC_CHECKS: ""
       configs:
         Release:
           PROVISIONING_PROFILE_SPECIFIER: "$(TASKMENU_DEVELOPER_ID_PROFILE)"
@@ -88,13 +95,16 @@ targets:
         excludes: ["README.md"]
       - path: TaskMenu/WidgetSupport
         excludes: ["README.md"]
+      - path: TaskMenu/Models/GoogleAccountList.swift
       - path: TaskMenu/Models/TaskItem.swift
       - path: TaskMenu/Models/TaskList.swift
       - path: TaskMenu/Models/TaskSortOrder.swift
       - path: TaskMenu/Models/TaskOrdering.swift
+      - path: TaskMenu/Models/FixedView.swift
       - path: TaskMenu/Models/SavedView.swift
       - path: TaskMenu/Utilities/DateFormatting.swift
       - path: TaskMenu/Utilities/SharedConstants.swift
+      - path: TaskMenu/Services/GoogleAccountStore.swift
       - path: TaskMenu/Services/KeychainService.swift
       - path: TaskMenu/Services/GoogleAccountKeychain.swift
       - path: TaskMenu/Services/TasksAPIProtocol.swift
@@ -156,6 +166,7 @@ targets:
       - path: TaskMenu/Models/AppState+BulkActions.swift
       - path: TaskMenu/Models/AppState+WindowPanes.swift
       - path: TaskMenu/Models/AppState.swift
+      - path: TaskMenu/Models/FixedView.swift
       - path: TaskMenu/Models/GlobalShortcut.swift
       - path: TaskMenu/Models/GoogleAccounts.swift
       - path: TaskMenu/Models/MarkdownParsing.swift
@@ -178,11 +189,13 @@ targets:
       - path: TaskMenu/Models/WindowTextScale.swift
       - path: TaskMenu/Services/AccessTokenProviding.swift
       - path: TaskMenu/Services/AccountKeychainMigration.swift
+      - path: TaskMenu/Services/AlertService.swift
       - path: TaskMenu/Services/DemoTasksAPI.swift
       - path: TaskMenu/Services/DueDateNotificationService.swift
-      - path: TaskMenu/Services/GitHubUpdateChecker.swift
       - path: TaskMenu/Services/GlobalShortcutServices.swift
       - path: TaskMenu/Services/GoogleAccountKeychain.swift
+      - path: TaskMenu/Models/GoogleAccountList.swift
+      - path: TaskMenu/Services/GoogleAccountStore.swift
       - path: TaskMenu/Services/GoogleAuthService.swift
       - path: TaskMenu/Services/GoogleTasksAPI.swift
       - path: TaskMenu/Services/GoogleTokenRefresher.swift
@@ -205,7 +218,6 @@ targets:
       - path: TaskMenu/Views/MarkdownPreview.swift
       - path: TaskMenu/Views/PendingEditPresentation.swift
       - path: TaskMenu/Views/TaskDates.swift
-      - path: TaskMenu/Views/TaskLayoutTier.swift
       - path: TaskMenu/Views/TaskListManagementPresentation.swift
       - path: TaskMenu/Views/TaskListPicker.swift
       - path: TaskMenu/Views/TaskListSections.swift
@@ -276,15 +288,19 @@ targets:
         excludes: ["README.md", "Info.plist", "*.entitlements"]
       - path: TaskMenu/WidgetSupport
         excludes: ["README.md"]
+      - path: TaskMenuiOS/FixedViewLook.swift
       - path: TaskMenu/Models/TaskItem.swift
       - path: TaskMenu/Models/TaskList.swift
       - path: TaskMenu/Models/TaskSortOrder.swift
       - path: TaskMenu/Models/TaskOrdering.swift
+      - path: TaskMenu/Models/FixedView.swift
       - path: TaskMenu/Models/SavedView.swift
       - path: TaskMenu/Utilities/DateFormatting.swift
       - path: TaskMenu/Utilities/SharedConstants.swift
       - path: TaskMenu/Services/KeychainService.swift
       - path: TaskMenu/Services/GoogleAccountKeychain.swift
+      - path: TaskMenu/Models/GoogleAccountList.swift
+      - path: TaskMenu/Services/GoogleAccountStore.swift
       - path: TaskMenu/Services/TasksAPIProtocol.swift
       - path: TaskMenu/Services/GoogleTasksAPI.swift
       - path: TaskMenu/Services/AccessTokenProviding.swift
@@ -330,11 +346,14 @@ targets:
       - path: TaskMenuTests/AccountKeychainMigrationTests.swift
       - path: TaskMenuTests/AccountOfflineStoreTests.swift
       - path: TaskMenuTests/AccountTestDoubles.swift
+      - path: TaskMenuTests/AlertServiceTests.swift
       - path: TaskMenuTests/AppStateAccountsTests.swift
       - path: TaskMenuTests/AppStateBehaviorTests.swift
+      - path: TaskMenuTests/AppStateFixedViewsTests.swift
       - path: TaskMenuTests/AppStateMultiAccountOfflineTests.swift
       - path: TaskMenuTests/AppStateOfflineEditTests.swift
       - path: TaskMenuTests/AppStateReplayTests.swift
+      - path: TaskMenuTests/AppStateSavedTasksHandOffTests.swift
       - path: TaskMenuTests/AppStateSignOutWithQueueTests.swift
       - path: TaskMenuTests/AppStateTaskCacheTests.swift
       - path: TaskMenuTests/AppStateTaskListManagementTests.swift
@@ -346,7 +365,10 @@ targets:
       - path: TaskMenuTests/DateFormattingTests.swift
       - path: TaskMenuTests/DemoModeTests.swift
       - path: TaskMenuTests/DueDateNotificationServiceTests.swift
+      - path: TaskMenuTests/FixedViewTests.swift
       - path: TaskMenuTests/GoogleAccountKeychainTests.swift
+      - path: TaskMenuTests/GoogleAccountListUpgradeTests.swift
+      - path: TaskMenuTests/GoogleAccountStoreTests.swift
       - path: TaskMenuTests/GoogleAuthServiceAccountTests.swift
       - path: TaskMenuTests/GoogleAuthServiceTests.swift
       - path: TaskMenuTests/GoogleTasksAPIBehaviorTests.swift
@@ -369,12 +391,12 @@ targets:
       - path: TaskMenuTests/SystemNetworkPathMonitorTests.swift
       - path: TaskMenuTests/TaskCacheStoreTests.swift
       - path: TaskMenuTests/TaskItemModelTests.swift
-      - path: TaskMenuTests/TaskLayoutTierTests.swift
       - path: TaskMenuTests/TaskListManagementAcrossAccountsTests.swift
       - path: TaskMenuTests/TaskListPickerTests.swift
       - path: TaskMenuTests/TaskWidgetAccountLookTests.swift
       - path: TaskMenuTests/TaskWidgetDeepLinkRoutingTests.swift
       - path: TaskMenuTests/TaskWidgetDeepLinkTests.swift
+      - path: TaskMenuTests/TaskWidgetFixedViewTests.swift
       - path: TaskMenuTests/TaskWidgetIntentMetadataTests.swift
       - path: TaskMenuTests/TaskWidgetProjectionTests.swift
       - path: TaskMenuTests/TaskWidgetProviderTests.swift

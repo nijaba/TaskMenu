@@ -24,6 +24,7 @@ final class MenuBarWindowChromeTests: XCTestCase {
 
         let settings = SettingsWindowController(appState: state)
         defer { settings.window?.close() }
+        settings.select(.tasks)
         let settingsView = try XCTUnwrap(settings.window?.contentViewController?.view)
         let toggle = try XCTUnwrap(transparencySwitch(in: settingsView))
         XCTAssertEqual(toggle.state, .off)
@@ -87,6 +88,29 @@ final class MenuBarWindowChromeTests: XCTestCase {
         }
     }
 
+    func testTestingWindowKeepsAnOpaqueTitleBarAndThePopoverContentSize() throws {
+        let appState = TaskMenuAppDelegate.makeTestingWindowAppState(arguments: ["TaskMenu", "--signed-out"])
+        let controller = TestingWindowController(appState: appState)
+        let window = try XCTUnwrap(controller.window)
+        // Closing the window would quit the test host.
+        window.delegate = nil
+        window.orderFront(nil)
+        defer { window.orderOut(nil) }
+        window.contentViewController?.viewDidAppear()
+
+        XCTAssertTrue(window.styleMask.contains(.titled))
+        XCTAssertTrue(window.isMovable)
+        XCTAssertTrue(window.isOpaque)
+        XCTAssertNotEqual(window.backgroundColor, .clear)
+        XCTAssertEqual(window.contentLayoutRect.size, window.contentViewController?.preferredContentSize)
+    }
+
+    func testTestingWindowTitleNamesTheTestCopy() {
+        XCTAssertEqual(TestingWindowController.title(bundleName: "TaskMenuTest-pr46"), "TaskMenuTest-pr46")
+        XCTAssertEqual(TestingWindowController.title(bundleName: "TaskMenu"), "TaskMenu Testing")
+        XCTAssertEqual(TestingWindowController.title(bundleName: nil), "TaskMenu Testing")
+    }
+
     func testPopoverClickHandlingKeepsPopoverClicksOpen() {
         let popoverWindow = NSWindow()
         let statusWindow = NSWindow()
@@ -124,6 +148,30 @@ final class MenuBarWindowChromeTests: XCTestCase {
             popoverWindow: popoverWindow,
             statusItemWindow: statusWindow
         ))
+    }
+
+    /// The global monitor can report clicks in the popover too, which must
+    /// not close it.
+    func testOnlyClicksOutsideOurWindowsAreInAnotherApp() {
+        let window = NSWindow(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+
+        XCTAssertGreaterThan(window.windowNumber, 0)
+        XCTAssertFalse(PopoverClickHandling.isInAnotherApp(windowNumber: window.windowNumber))
+        XCTAssertTrue(PopoverClickHandling.isInAnotherApp(windowNumber: 0))
+    }
+
+    /// A press meant for an edge, to drag it, may land a little outside it.
+    func testAPressJustOutsideAnEdgeCountsAsMissingIt() {
+        let content = NSRect(x: 100, y: 200, width: 320, height: 480)
+        for (x, y) in [(98, 400), (422, 400), (250, 198), (98, 198), (422, 198)] as [(CGFloat, CGFloat)] {
+            XCTAssertTrue(PopoverClickHandling.justMissesAnEdge(NSPoint(x: x, y: y), of: content), "\(x), \(y)")
+        }
+        // 10 pt away, above the top, where there is no edge to drag, and inside.
+        for (x, y) in [(90, 400), (430, 400), (250, 190), (250, 682), (250, 400)] as [(CGFloat, CGFloat)] {
+            XCTAssertFalse(PopoverClickHandling.justMissesAnEdge(NSPoint(x: x, y: y), of: content), "\(x), \(y)")
+        }
     }
 
     func testStatusItemClickRoutingShowsContextMenuForRightAndControlClicks() {
@@ -314,5 +362,35 @@ final class MenuBarWindowChromeTests: XCTestCase {
         await refreshTrigger.menuDidOpen().value
 
         XCTAssertEqual(refreshCount, 2)
+    }
+
+    func testTestingWindowShortensALongNameBesideTheNetworkButton() {
+        XCTAssertEqual(TestingWindowController.title(bundleName: "TaskMenuTest-offline-final"), "TaskMenuTest-offline-final")
+        XCTAssertEqual(
+            TestingWindowController.title(bundleName: "TaskMenuTest-offline-final", besideNetworkButton: true),
+            "offline-final"
+        )
+        XCTAssertEqual(
+            TestingWindowController.title(bundleName: "TaskMenuTest-pr40", besideNetworkButton: true),
+            "TaskMenuTest-pr40"
+        )
+    }
+
+    /// `withAlphaComponent` replaces a color's alpha, so using it on the
+    /// already faint separator color drew these outlines nearly black.
+    func testBoxOutlinesStayAsFaintAsSeparators() throws {
+        for (name, view) in [
+            ("quick add", TaskQuickAddView() as NSView),
+            ("filter", TaskSearchBarView()),
+            ("detail panel", TaskDetailGroupBoxView())
+        ] {
+            for appearanceName in [NSAppearance.Name.aqua, .darkAqua] {
+                view.appearance = NSAppearance(named: appearanceName)
+                view.viewDidChangeEffectiveAppearance()
+                let outlined = ([view] + view.subviews).compactMap(\.layer).filter { $0.borderWidth > 0 }
+                let border = try XCTUnwrap(outlined.first?.borderColor, "\(name) has no outline")
+                XCTAssertLessThan(border.alpha, 0.5, "\(name) in \(appearanceName.rawValue)")
+            }
+        }
     }
 }

@@ -10,7 +10,7 @@ final class TestingWindowOfflineTests: XCTestCase {
         let state = TaskMenuAppDelegate.makeTestingWindowAppState(arguments: ["TaskMenu", "--testing-window", "--offline"])
 
         XCTAssertTrue(state.isSignedIn)
-        XCTAssertEqual(state.taskLists.map(\.id), ["seeded-list", "seeded-due-dates", "seeded-long-subtasks", "seeded-empty"])
+        XCTAssertEqual(state.taskLists.map(\.id), ["seeded-list", "seeded-due-dates", "seeded-long-subtasks", "seeded-empty", "seeded-completed"])
         XCTAssertNotNil(state.savedTasksDate)
         XCTAssertEqual(state.primaryPane.selectedListId, "seeded-list")
         XCTAssertFalse(state.primaryPane.tasks.isEmpty, "the first list shows its saved tasks")
@@ -20,7 +20,7 @@ final class TestingWindowOfflineTests: XCTestCase {
         await state.refreshTasks()
         XCTAssertEqual(state.statusLine()?.kind, .offline, "after a refresh")
         await state.loadTaskLists()
-        XCTAssertEqual(state.taskLists.count, 4)
+        XCTAssertEqual(state.taskLists.count, 5)
         XCTAssertNil(state.errorMessage)
         XCTAssertEqual(state.statusLine()?.kind, .offline)
     }

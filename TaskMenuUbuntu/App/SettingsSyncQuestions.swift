@@ -52,3 +52,32 @@ final class SettingsSyncQuestions {
         }
     }
 }
+
+/// Another account left changes that never reached Google: a sign-in waits
+/// until it is known whether they may go.
+@MainActor
+final class OtherAccountQuestion {
+    private let state: AppState
+    private unowned let window: ApplicationWindow
+    private var observing: Observing?
+    private var isAsking = false
+
+    init(state: AppState, window: ApplicationWindow) {
+        self.state = state
+        self.window = window
+        observing = Observing { [weak self] in self?.askIfNeeded() }
+    }
+
+    private func askIfNeeded() {
+        guard let edits = state.otherAccountEdits, !isAsking else { return }
+        isAsking = true
+        Task {
+            // Not from inside the observation of the change.
+            window.present()
+            let answer = await Questions.ask(PendingEditPresentation.otherAccountAlert(for: edits), over: window)
+            isAsking = false
+            guard state.otherAccountEdits == edits else { return askIfNeeded() }
+            state.resolveOtherAccountEdits(deleting: answer?.role == .destructive)
+        }
+    }
+}

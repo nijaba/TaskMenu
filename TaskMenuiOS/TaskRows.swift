@@ -11,6 +11,12 @@ struct TaskRows {
 
     init(state: AppState, pane: TaskListPane? = nil, showsCompleted: Bool = true) {
         let pane = pane ?? state.primaryPane
+        if state.savedView(in: pane)?.show == .completed {
+            active = TaskListPresentation.displayRootTasks(from: state, pane: pane).map {
+                TaskListTaskEntry(task: $0, indentLevel: 0, section: .completed, listTag: state.listTag(for: $0, in: pane))
+            }
+            return
+        }
         for task in TaskListPresentation.incompleteRootTasks(from: state, pane: pane) {
             active.append(TaskListTaskEntry(
                 task: task, indentLevel: 0, section: .active,
@@ -41,27 +47,6 @@ struct TaskRows {
     /// The open tasks without the subtasks of folded ones.
     func active(folding ids: Set<String>) -> [TaskListTaskEntry] {
         active.filter { entry in entry.indentLevel == 0 || !(entry.task.parent.map(ids.contains) ?? false) }
-    }
-}
-
-/// A row among the open tasks: a task, or the field for a new subtask.
-enum TaskListRow: Identifiable {
-    case task(TaskListTaskEntry)
-    case newSubtask
-
-    var id: String {
-        switch self {
-        case .task(let entry): entry.task.id
-        case .newSubtask: "new-subtask"
-        }
-    }
-
-    /// `entries` with the field right under `parentID`, where the subtask
-    /// it adds goes.
-    static func rows(_ entries: [TaskListTaskEntry], addingUnder parentID: String?) -> [TaskListRow] {
-        entries.flatMap { entry -> [TaskListRow] in
-            entry.task.id == parentID ? [.task(entry), .newSubtask] : [.task(entry)]
-        }
     }
 }
 

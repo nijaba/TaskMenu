@@ -11,7 +11,7 @@ as the Mac, iPhone and iPad apps. It needs Ubuntu 24.04 or later (libadwaita
 ```bash
 sudo apt install libadwaita-1-dev libgtksourceview-5-dev libsecret-1-dev
 swift build --product taskmenu
-swift test
+TASKMENU_CONFIG=TaskMenuUbuntu/test-config.txt swift test
 
 TaskMenuUbuntu/scripts/install.sh    # builds a release into ~/.local
 TaskMenuUbuntu/scripts/package.sh    # build/taskmenu-ubuntu-<arch>.tar.gz for a computer without Swift

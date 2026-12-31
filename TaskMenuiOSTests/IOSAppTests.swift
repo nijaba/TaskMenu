@@ -128,7 +128,7 @@ final class ProfileRecoveryTests: XCTestCase {
         await state.refreshEverything()
 
         XCTAssertEqual(state.accounts.first?.email, "you@example.com")
-        XCTAssertNotEqual(state.accounts.first?.id, GoogleAccount.pendingID)
+        XCTAssertNotEqual(state.accounts.first?.id, AccountSummary.pendingID)
     }
 }
 
@@ -137,8 +137,8 @@ final class ListSectionsTests: XCTestCase {
         TaskList(id: id, title: id, selfLink: nil, updated: nil, accountID: account)
     }
 
-    private func account(_ id: String, needsSignIn: Bool = false, shortName: String? = nil) -> GoogleAccount {
-        GoogleAccount(id: id, email: "\(id)@example.com", isDefault: false, needsSignIn: needsSignIn, shortName: shortName)
+    private func account(_ id: String, needsSignIn: Bool = false, shortName: String? = nil) -> AccountSummary {
+        AccountSummary(id: id, email: "\(id)@example.com", isDefault: false, needsSignIn: needsSignIn, shortName: shortName)
     }
 
     func testAnAccountThatMustSignInAgainKeepsItsSection() {
