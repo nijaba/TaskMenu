@@ -4,6 +4,8 @@ Tests of the iOS app target, run in a Simulator. Shared behavior is tested in `T
 
 - `IOSAppTests.swift` - launch switches, the testing states (accounts, demo, offline), lists by account, the rows of a list (folding, search, empty states) and their date label.
 - `IOSTickPauseTests.swift` - ticking: at once, the pause, undoing with subtasks, a refused change, leaving the list.
+- `IOSTaskEditingTests.swift` - `TaskEditor` against a fake Google (refused, offline, changed or moved meanwhile), where drops land, the date choices, hiding completed tasks.
+- `IOSInlineEditTests.swift` - typing in a row: new tasks one after the other, subtasks, other lists, offline, the demo, the place of the new row, and the title field's keyboard.
 - `IOSTaskDetailsTests.swift` - the open task: its draft, saving once, ticking a box and then typing, conflicts.
 - `IOSMarkdownNotesTests.swift` - formatted notes, the preview, the notes field with its format buttons, ticking a box.
 - `IOSLinksTests.swift` - addresses in titles and plain notes that a tap opens.

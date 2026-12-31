@@ -67,4 +67,20 @@ extension TaskEditor {
         notes = toggled
         save(in: state)
     }
+
+    /// Saves a new subtask of the task, unless it is blank.
+    func addSubtask(_ title: String, in state: AppState) {
+        let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty else { return }
+        let (live, listID) = state.locateTask(original.id, lastListID: listID)
+        state.saveNewTask(title: title, parentID: live?.id ?? original.id, listID: listID, isLast: true)
+    }
+}
+
+extension AppState {
+    /// The open task and its list, by the ID it was opened with.
+    func openTask(_ id: String, in pane: TaskListPane) -> (task: TaskItem, listID: String)? {
+        guard let listID = pane.selectedListId, let task = currentTask(id, inList: listID) else { return nil }
+        return (task, listID)
+    }
 }
