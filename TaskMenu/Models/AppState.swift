@@ -3767,7 +3767,13 @@ final class AppState {
                   !partiallyCachedListIDs.contains(targetListID),
                   let list = taskLists.first(where: { $0.id == targetListID })
             else { continue }
-            await dueDateNotificationService.syncNotifications(for: tasks(in: targetListID), in: list)
+            // The account is named only where there are several.
+            let accountName = hasSeveralAccounts
+                ? accounts.first { $0.id == list.accountID }?.displayName
+                : nil
+            await dueDateNotificationService.syncNotifications(
+                for: tasks(in: targetListID), in: list, accountName: accountName
+            )
         }
     }
 

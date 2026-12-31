@@ -5,6 +5,7 @@ actor TestDueDateNotificationService: DueDateNotificationServicing {
     struct SyncCall: Sendable {
         let tasks: [TaskItem]
         let list: TaskList
+        var accountName: String?
     }
 
     private(set) var syncCalls: [SyncCall] = []
@@ -16,8 +17,8 @@ actor TestDueDateNotificationService: DueDateNotificationServicing {
     /// Ordered record of every call ("sync", "removeTasks", "removeList", "removeAll").
     private(set) var eventLog: [String] = []
 
-    func syncNotifications(for tasks: [TaskItem], in list: TaskList) async {
-        syncCalls.append(SyncCall(tasks: tasks, list: list))
+    func syncNotifications(for tasks: [TaskItem], in list: TaskList, accountName: String?) async {
+        syncCalls.append(SyncCall(tasks: tasks, list: list, accountName: accountName))
         eventLog.append("sync")
     }
 

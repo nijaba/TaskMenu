@@ -5,7 +5,9 @@ import UIKit
 #endif
 
 protocol DueDateNotificationServicing: Sendable {
-    func syncNotifications(for tasks: [TaskItem], in list: TaskList) async
+    /// `accountName` is added to each reminder's text when given (two or
+    /// more accounts).
+    func syncNotifications(for tasks: [TaskItem], in list: TaskList, accountName: String?) async
     func removeNotifications(forTaskIDs taskIDs: [String], inListID listID: String) async
     /// Removes every pending and delivered reminder of list `listID`,
     /// including tasks the app never loaded, for a list that was deleted.
@@ -55,6 +57,12 @@ protocol UserNotificationCenterClientProtocol: Sendable {
     func removeAllDeliveredNotifications() async
 }
 
+extension DueDateNotificationServicing {
+    func syncNotifications(for tasks: [TaskItem], in list: TaskList) async {
+        await syncNotifications(for: tasks, in: list, accountName: nil)
+    }
+}
+
 struct DueDateNotificationService: DueDateNotificationServicing, Sendable {
     // The defaults key predates the record covering calendar triggers; the
     // string is kept for continuity with existing installs.
@@ -93,9 +101,9 @@ struct DueDateNotificationService: DueDateNotificationServicing, Sendable {
             : InertUserNotificationCenterClient()
     }
 
-    func syncNotifications(for tasks: [TaskItem], in list: TaskList) async {
+    func syncNotifications(for tasks: [TaskItem], in list: TaskList, accountName: String?) async {
         await serialQueue.run {
-            await self.performSyncNotifications(for: tasks, in: list)
+            await self.performSyncNotifications(for: tasks, in: list, accountName: accountName)
         }
     }
 
@@ -129,10 +137,12 @@ struct DueDateNotificationService: DueDateNotificationServicing, Sendable {
         let fireDate: Date
     }
 
-    private func performSyncNotifications(for tasks: [TaskItem], in list: TaskList) async {
+    private func performSyncNotifications(for tasks: [TaskItem], in list: TaskList, accountName: String?) async {
         let prefix = Self.identifierPrefix(forListID: list.id)
         let currentDate = now()
-        let desiredNotifications = tasks.compactMap { desiredNotification(for: $0, in: list, now: currentDate) }
+        let desiredNotifications = tasks.compactMap {
+            desiredNotification(for: $0, in: list, accountName: accountName, now: currentDate)
+        }
         let desiredIdentifiers = Set(desiredNotifications.map(\.request.identifier))
 
         let allPendingRequests = await center.pendingNotificationRequests()
@@ -328,7 +338,9 @@ struct DueDateNotificationService: DueDateNotificationServicing, Sendable {
         saveScheduledRecord([:])
     }
 
-    private func desiredNotification(for task: TaskItem, in list: TaskList, now: Date) -> DesiredNotification? {
+    private func desiredNotification(
+        for task: TaskItem, in list: TaskList, accountName: String?, now: Date
+    ) -> DesiredNotification? {
         guard !task.isCompleted, let dueDate = task.dueDate(in: calendar) else { return nil }
         guard let trigger = notificationTrigger(for: dueDate, now: now) else { return nil }
 
@@ -337,7 +349,8 @@ struct DueDateNotificationService: DueDateNotificationServicing, Sendable {
             identifier: Self.identifier(forTaskID: task.id, listID: list.id),
             title: task.title,
             // Set ahead of time, but shown on the scheduled day itself.
-            body: firesToday ? "Scheduled today" : "Scheduled today in \(list.title)",
+            body: (firesToday ? "Scheduled today" : "Scheduled today in \(list.title)")
+                + (accountName.map { " (\($0))" } ?? ""),
             trigger: trigger
         )
 

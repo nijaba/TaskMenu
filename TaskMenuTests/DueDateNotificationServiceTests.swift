@@ -632,6 +632,18 @@ final class DueDateNotificationServiceTests: XCTestCase {
         XCTAssertEqual(remaining, [kept])
     }
 
+    func testTheReminderNamesTheAccountWhenGiven() async {
+        let center = TestUserNotificationCenterClient(authorizationStatus: .authorized)
+        let service = DueDateNotificationService(center: center, defaults: makeDefaults())
+        let list = TaskList(id: "list1", title: "Home", selfLink: nil, updated: nil)
+        let task = makeTask(id: "a", title: "t", due: dueString(daysAfter: Date(), days: 2, calendar: .current))
+
+        await service.syncNotifications(for: [task], in: list, accountName: "you@example.com")
+
+        let bodies = await center.addedRequests().map(\.body)
+        XCTAssertEqual(bodies, ["Scheduled today in Home (you@example.com)"])
+    }
+
     /// A task created offline gets its real ID from Google later.
     func testARealIDDoesNotRemindTwice() async throws {
         let calendar = Calendar.current
