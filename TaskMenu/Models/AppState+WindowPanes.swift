@@ -1,9 +1,9 @@
 import Foundation
 
-/// The resizable window's pane commands: split, close, move, dock, change a
+/// The popover's pane commands: split, close, move, dock, change a
 /// pane's role and resize. Each keeps `WindowPaneLayout`'s rules (a list
 /// always, an editor at most once), gives a new list pane a list, and makes
-/// the pane it acts on the window's active list pane where that applies.
+/// the pane it acts on the active list pane where that applies.
 extension AppState {
     /// Split Right / Split Down: a new list pane beside `id`, showing the
     /// list after the one `id` shows. Returns the new pane's id.

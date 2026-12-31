@@ -21,13 +21,11 @@ final class IntegrationEditorFillTests: XCTestCase {
         isolated = nil
     }
 
-    private func makeList(state: AppState, inWindow: Bool) async -> TaskListAppKitViewController {
+    private func makeList(state: AppState, width: CGFloat = TaskMenuMetrics.popoverWidth) async -> TaskListAppKitViewController {
         let list = TaskListAppKitViewController(
             appState: state, pane: state.primaryPane, onOpenSettings: {}, onRequestClose: {}
         )
-        list.isInResizableWindow = inWindow
-        if inWindow { list.showsEditorBeside = false }
-        let size = NSSize(width: inWindow ? 480 : TaskMenuMetrics.popoverWidth, height: 600)
+        let size = NSSize(width: width, height: 600)
         let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentViewController = list
@@ -53,9 +51,9 @@ final class IntegrationEditorFillTests: XCTestCase {
         return try XCTUnwrap(list.subtaskDetailController)
     }
 
-    func testASubtaskEditorFillsTheWindow() async throws {
+    func testASubtaskEditorFillsAWiderPopover() async throws {
         let state = await WindowTestSupport.makeSignedInState(userDefaults: isolated.defaults)
-        let list = await makeList(state: state, inWindow: true)
+        let list = await makeList(state: state, width: 480)
         let subtask = try await openSubtask(in: list, state: state)
         XCTAssertTrue(subtask.fillsAvailableSpace)
         XCTAssertEqual(subtask.titleField.frame.width, 480 - 24, accuracy: 0.5)
@@ -63,7 +61,7 @@ final class IntegrationEditorFillTests: XCTestCase {
 
     func testThePopoverSubtaskEditorFillsLikeItsParent() async throws {
         let state = await WindowTestSupport.makeSignedInState(userDefaults: isolated.defaults)
-        let list = await makeList(state: state, inWindow: false)
+        let list = await makeList(state: state)
         let subtask = try await openSubtask(in: list, state: state)
         XCTAssertTrue(subtask.fillsAvailableSpace, "matches the popover's task editor")
         XCTAssertEqual(subtask.fillsAvailableSpace, list.detailController?.fillsAvailableSpace)

@@ -38,7 +38,6 @@ final class TaskCompletionSettleTests: XCTestCase {
         let list = TaskListAppKitViewController(
             appState: state, pane: state.primaryPane, onOpenSettings: {}, onRequestClose: {}
         )
-        list.isInResizableWindow = true
         let size = NSSize(width: 340, height: 600)
         let window = NSWindow(
             contentRect: NSRect(origin: .zero, size: size), styleMask: [.titled, .resizable], backing: .buffered, defer: false

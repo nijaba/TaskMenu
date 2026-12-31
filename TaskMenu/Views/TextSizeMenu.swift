@@ -1,11 +1,11 @@
 import AppKit
 
-/// Items the resizable window adds to a pane's "…" menu, under Keep on Top.
+/// "Text Size ›" in a pane's "…" menu.
 @MainActor
-enum TaskWindowMenuItems {
-    /// "Text Size ›" with Bigger, Smaller and Default Size, which also live
+enum TextSizeMenu {
+    /// Bigger, Smaller and Default Size, which also live
     /// in the View menu with the same shortcuts, and the current size.
-    static func textSizeItem(appState: AppState) -> NSMenuItem {
+    static func item(appState: AppState) -> NSMenuItem {
         let submenu = NSMenu(title: "Text Size")
         submenu.autoenablesItems = false
 

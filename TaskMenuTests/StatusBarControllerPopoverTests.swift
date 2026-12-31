@@ -62,6 +62,50 @@ final class StatusBarControllerPopoverTests: XCTestCase {
         XCTAssertEqual(click(isShown: true, isClosing: true, isOnAnotherDesktop: true), .reopenOnceClosed)
     }
 
+    /// The shortcut pins the popover when it opens it, and unpins it when it
+    /// closes it, however it was opened.
+    func testWhichPressesOpenThePopover() {
+        XCTAssertTrue(click(isShown: false).opensPopover)
+        XCTAssertFalse(click(isShown: true).opensPopover)
+        XCTAssertTrue(click(isShown: true, isOnAnotherDesktop: true).opensPopover)
+        XCTAssertTrue(click(isShown: true, isClosing: true).opensPopover)
+        XCTAssertFalse(click(isShown: true, isClosing: true, reopensWhenClosed: true).opensPopover)
+    }
+
+    // MARK: - Without a visible icon
+
+    func testThePopoverOpensFromTheIconWhileItIsVisible() {
+        XCTAssertNil(standInFrame(icon: NSRect(x: 1012, y: 770, width: 38, height: 30), isVisible: true))
+    }
+
+    func testInAHiddenMenuBarThePopoverOpensWhereTheIconWouldBe() {
+        let icon = NSRect(x: 1012, y: 770, width: 38, height: 30)
+        XCTAssertEqual(standInFrame(icon: icon, isVisible: false), icon)
+    }
+
+    func testWithoutRoomForTheIconThePopoverOpensAtTheRightEndOfTheMenuBar() {
+        let icon = NSRect(x: 0, y: -30, width: 38, height: 30)
+        let expected = NSRect(x: 1280 - 173 - 19, y: 770, width: 38, height: 30)
+        XCTAssertEqual(standInFrame(icon: icon, isOnAScreen: false, isVisible: false), expected)
+        XCTAssertEqual(
+            standInFrame(icon: icon, isOnAScreen: false, isVisible: false, menuBarHeight: 0), expected,
+            "a menu bar that is hidden as well"
+        )
+    }
+
+    private func standInFrame(
+        icon: NSRect, isOnAScreen: Bool = true, isVisible: Bool, menuBarHeight: CGFloat = 30
+    ) -> NSRect? {
+        PopoverPlacement.standInFrame(
+            iconFrame: icon,
+            isIconOnAScreen: isOnAScreen,
+            isIconVisible: isVisible,
+            screenFrame: NSRect(x: 0, y: 0, width: 1280, height: 800),
+            visibleFrame: NSRect(x: 0, y: 0, width: 1280, height: 800 - menuBarHeight),
+            popoverWidth: 346
+        )
+    }
+
     // MARK: - Pinning
 
     func testAPinnedPopoverIsClosedOnlyByTaskMenu() {
@@ -146,19 +190,11 @@ final class StatusBarControllerPopoverTests: XCTestCase {
         XCTAssertFalse(state.isPopoverPinned)
     }
 
-    /// The window stays open by itself and has Keep on Top.
     @MainActor
-    func testTheResizableWindowHasNoPin() throws {
-        let list = makeList(AppState(api: nil, userDefaults: try makeDefaults()), inWindow: true)
-        XCTAssertNil(list.isPinShownOn)
-    }
-
-    @MainActor
-    private func makeList(_ state: AppState, inWindow: Bool = false) -> TaskListAppKitViewController {
+    private func makeList(_ state: AppState) -> TaskListAppKitViewController {
         let list = TaskListAppKitViewController(
             appState: state, pane: state.primaryPane, onOpenSettings: {}, onRequestClose: {}
         )
-        list.isInResizableWindow = inWindow
         _ = list.view
         return list
     }

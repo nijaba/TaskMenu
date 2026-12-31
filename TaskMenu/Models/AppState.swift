@@ -346,9 +346,8 @@ final class AppState {
     var requiresSignOutConfirmation: Bool { !isDemoMode && unsyncedChangeCount > 0 }
 
     /// The one status line under the list (offline, waiting, syncing,
-    /// conflicts, just synced); nil when there is nothing to say. `compact`
-    /// gives the Tiny window's short wording.
-    func statusLine(compact: Bool = false) -> PendingEditPresentation.StatusLine? {
+    /// conflicts, just synced); nil when there is nothing to say.
+    func statusLine() -> PendingEditPresentation.StatusLine? {
         guard isSignedIn, !isDemoMode else { return nil }
         return PendingEditPresentation.statusLine(
             isOffline: isOffline,
@@ -358,8 +357,7 @@ final class AppState {
             progress: pendingEditSyncProgress,
             conflictCount: pendingEditConflicts.count,
             isSigningOut: pendingSignOut != nil,
-            justSynced: showsSyncedConfirmation,
-            compact: compact
+            justSynced: showsSyncedConfirmation
         )
     }
 
@@ -444,13 +442,13 @@ final class AppState {
     /// cache when shown again.
     let secondaryPane = TaskListPane(id: .secondary)
 
-    /// The resizable window's extra list panes, made on first use and
+    /// The extra list panes of a popover with panes, made on first use and
     /// restored from defaults like the two above.
     @ObservationIgnored private var windowOnlyPanes: [TaskListPaneID: TaskListPane] = [:]
 
     /// Panes that show tasks somewhere: the popover's (the primary alone, or
     /// both while the side-by-side layout is on) and every list pane of the
-    /// resizable window's layout. Loads, refreshes and commits reach these.
+    /// pane layout. Loads, refreshes and commits reach these.
     var visiblePanes: [TaskListPane] {
         var panes = sideBySideListsEnabled ? [primaryPane, secondaryPane] : [primaryPane]
         for pane in windowListPanes where !panes.contains(where: { $0 === pane }) {
@@ -464,7 +462,7 @@ final class AppState {
         [primaryPane, secondaryPane] + windowOnlyPanes.keys.sorted { $0.rawValue < $1.rawValue }.compactMap { windowOnlyPanes[$0] }
     }
 
-    /// The list pane with this id: the primary, the secondary, or a window
+    /// The list pane with this id: the primary, the secondary, or an extra
     /// pane (made, and restored from defaults, the first time it is asked for).
     func listPane(for id: TaskListPaneID) -> TaskListPane {
         if id == .primary { return primaryPane }
@@ -478,13 +476,12 @@ final class AppState {
         return pane
     }
 
-    /// The window layout's list panes, in layout order.
+    /// The pane layout's list panes, in layout order.
     var windowListPanes: [TaskListPane] {
         windowPaneLayout.listLeaves.map { listPane(for: $0.paneID) }
     }
 
-    /// The panes of the resizable window, and of the popover while
-    /// `popoverShowsPanes`: splits, roles and shares. Persisted.
+    /// The popover's panes while `popoverShowsPanes`: splits, roles and shares. Persisted.
     /// Change it through the `AppState+WindowPanes` methods, which keep its
     /// rules and give new list panes a list.
     var windowPaneLayout: WindowPaneLayout {
@@ -560,17 +557,17 @@ final class AppState {
         }
     }
 
-    /// Uses a solid popover surface for easier reading over other windows.
-    /// Whether the resizable window floats above other apps' windows.
-    /// Persisted; on by default.
+    /// Keep on Top of the separate window TaskMenu had. Nothing reads it any
+    /// more; it is kept so that settings shared with an older version, or
+    /// exported from one, keep their line.
     var windowKeepsOnTop: Bool {
         didSet {
             userDefaults.set(windowKeepsOnTop, forKey: Constants.UserDefaults.windowKeepsOnTopKey)
         }
     }
 
-    /// Share of the window's width the editor beside the list takes in the
-    /// wide tier, set by dragging the divider. Persisted; half by default.
+    /// Share of the popover's width the editor beside the list takes in a
+    /// wide one, set by dragging the divider. Persisted; half by default.
     /// The view clamps it so neither side gets too narrow.
     var windowEditorFraction: Double {
         didSet {
@@ -578,9 +575,8 @@ final class AppState {
         }
     }
 
-    /// Text size of the resizable window's task rows and editor, as a scale
-    /// of the normal size (one of `WindowTextScale.steps`). Persisted; the
-    /// popover always uses the normal size.
+    /// Text size of the task rows and editors, as a scale of the normal size
+    /// (one of `WindowTextScale.steps`). Persisted.
     var windowTextScale: Double {
         didSet {
             userDefaults.set(windowTextScale, forKey: Constants.UserDefaults.windowTextScaleKey)
@@ -609,7 +605,7 @@ final class AppState {
         windowTextScale = WindowTextScale.defaultScale
     }
 
-    /// The global show/hide-window shortcut; nil when the user cleared it.
+    /// The global shortcut that opens and closes the popover; nil when the user cleared it.
     /// Persisted; ⌥⇧⌘T until the user picks another.
     private(set) var globalShortcut: GlobalShortcut?
     /// Why the last change (or the launch registration) was refused, shown
@@ -677,6 +673,7 @@ final class AppState {
         }
     }
 
+    /// Uses a solid popover surface for easier reading over other windows.
     var reduceTransparency: Bool {
         didSet {
             userDefaults.set(reduceTransparency, forKey: Constants.UserDefaults.reduceTransparencyKey)
@@ -722,7 +719,7 @@ final class AppState {
         }
     }
 
-    /// The popover shows the window's panes (`windowPaneLayout`) instead of
+    /// The popover shows panes (`windowPaneLayout`) instead of
     /// one list or two. Persisted; off until the user picks Show Panes.
     var popoverShowsPanes: Bool {
         didSet {

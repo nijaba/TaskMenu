@@ -440,7 +440,7 @@ final class WindowEditorPaneViewController: NSViewController {
     private func showMenu(from button: NSView) {
         let menu = NSMenu()
         menu.autoenablesItems = false
-        menu.addItem(TaskWindowMenuItems.textSizeItem(appState: appState))
+        menu.addItem(TextSizeMenu.item(appState: appState))
         (paneMenuItems?() ?? []).forEach(menu.addItem)
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.height + 4), in: button)
     }

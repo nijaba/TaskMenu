@@ -1,6 +1,6 @@
 import Foundation
 
-/// A key combination for the global show/hide-window shortcut. Stores the
+/// A key combination for the global shortcut for the popover. Stores the
 /// virtual key code the system matches on, the modifiers, and the label
 /// shown in Settings (taken from the key the user pressed when recording).
 ///

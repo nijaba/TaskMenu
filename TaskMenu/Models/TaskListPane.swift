@@ -2,7 +2,7 @@ import Foundation
 import Observation
 
 /// Names a task-list pane. The popover's two panes are `primary` and
-/// `secondary`; the resizable window adds more as the user splits it
+/// `secondary`; Show Panes adds more as the user splits it
 /// (`WindowPaneLayout`), each with an id of its own.
 struct TaskListPaneID: RawRepresentable, Hashable, Codable, Sendable, CustomStringConvertible {
     let rawValue: String
@@ -24,8 +24,8 @@ struct TaskListPaneID: RawRepresentable, Hashable, Codable, Sendable, CustomStri
 
 /// Per-pane task-list state: the list a pane shows, that list's tasks as the
 /// pane sees them, its filter text, and its disclosure state. `AppState` owns
-/// `primaryPane` and `secondaryPane`, plus one per extra list pane of the
-/// resizable window (`AppState.listPane(for:)`), and is the only mutation path
+/// `primaryPane` and `secondaryPane`, plus one per extra list pane
+/// (`AppState.listPane(for:)`), and is the only mutation path
 /// for `selectedListId`/`tasks`; views may write `searchText` and the
 /// disclosure state directly, as they did on `AppState` before.
 @MainActor

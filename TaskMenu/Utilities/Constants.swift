@@ -65,15 +65,15 @@ enum Constants {
         static let popoverShowsPanesKey = "popoverShowsPanes"
         /// The popover stays open until it is unpinned.
         static let popoverPinnedKey = "popoverPinned"
-        /// Resizable window floats above other windows.
+        /// Of the separate window TaskMenu had; see `AppState.windowKeepsOnTop`.
         static let windowKeepsOnTopKey = "windowKeepsOnTop"
-        /// Share of a wide window's width the task editor beside the list takes.
+        /// Share of a wide popover's width the task editor beside the list takes.
         static let windowEditorFractionKey = "windowEditorFraction"
-        /// Text size of the resizable window, a scale of the normal size.
+        /// Text size, a scale of the normal size.
         static let windowTextScaleKey = "windowTextScale"
-        /// The panes of the resizable window and the popover (`WindowPaneLayout`), JSON.
+        /// The popover's panes (`WindowPaneLayout`), JSON.
         static let windowPaneLayoutKey = "windowPaneLayout"
-        /// Global show/hide-window shortcut, JSON; an explicit nil means none.
+        /// Global shortcut for the popover, JSON; an explicit nil means none.
         static let globalShortcutKey = "globalShortcut"
         /// Task rows show a preview of the notes.
         static let notesPreviewEnabledKey = "notesPreviewEnabled"

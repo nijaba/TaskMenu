@@ -1,6 +1,6 @@
 import Foundation
 
-/// What a pane of the resizable window shows.
+/// What a pane of the popover shows.
 enum WindowPaneRole: String, Codable, Sendable {
     /// A task list (or saved view), with its own picker, filter and quick add.
     case list
@@ -72,10 +72,10 @@ struct WindowPaneSize: Equatable, Sendable {
     var height: Double
 }
 
-/// The resizable window's panes: a tree of splits whose leaves are list or
+/// The popover's panes: a tree of splits whose leaves are list or
 /// editor panes. At least one pane is a list and at most one is the editor.
 /// Every change goes through a method here that keeps those rules, so a
-/// stored layout is always valid; the window hands it to `AppState`, which
+/// stored layout is always valid; the popover hands it to `AppState`, which
 /// persists it.
 struct WindowPaneLayout: Codable, Equatable, Sendable {
     var root: WindowPaneNode

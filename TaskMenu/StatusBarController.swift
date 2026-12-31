@@ -21,8 +21,6 @@ final class StatusBarController: NSObject {
     /// The window drawn over the pinned popover, and the level it goes back to.
     private var raisedWindow: (window: NSWindow, level: NSWindow.Level)?
     private var outsideClickMonitors: [Any] = []
-    /// "…" > Open in Window.
-    private let onOpenInWindow: () -> Void
     /// While this controller closes the popover itself, which nothing refuses.
     private var isClosingPopover = false
     /// From the start of the closing animation to its end; the popover still
@@ -41,11 +39,25 @@ final class StatusBarController: NSObject {
     /// The icon was clicked while the popover was closing: it opens again
     /// once it has closed.
     private var reopensWhenClosed = false
+    /// The app in front when the shortcut opened the popover. It gets the
+    /// keyboard back once the popover has closed.
+    private var appToReturnTo: NSRunningApplication?
+    /// While a popover the shortcut opened is open, which can be long once it
+    /// is pinned: the app to return to is the last one used meanwhile.
+    private var followsAppInFront = false
+    /// The shortcut opens the popover, so TaskMenu takes the keyboard.
+    private var activatesOnOpening = false
+    private var appInFrontObserver: (any NSObjectProtocol)?
+    /// The popover is closing for a click in another app.
+    private var closesForAnotherApp = false
+    /// Holds the popover while the icon can't be seen: macOS closes a popover
+    /// at once in a hidden menu bar, and puts it in a corner for an icon left
+    /// out of a full one.
+    private var iconStandIn: NSWindow?
     /// When a press last landed just outside an edge, in system uptime.
     private var lastEdgeMiss: TimeInterval = -.infinity
 
-    init(appState: AppState, onOpenInWindow: @escaping () -> Void = {}) {
-        self.onOpenInWindow = onOpenInWindow
+    init(appState: AppState) {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         popover = NSPopover()
         menuPresentationRefreshTrigger = MenuPresentationRefreshTrigger(appState: appState)
@@ -59,6 +71,7 @@ final class StatusBarController: NSObject {
         observeAppState()
         observeDayChanges()
         observeKeyWindow()
+        observeAppInFront()
     }
 
     private func configureStatusItem() {
@@ -123,6 +136,22 @@ final class StatusBarController: NSObject {
         }
     }
 
+    private func observeAppInFront() {
+        appInFrontObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.followsAppInFront, self.popover.isShown,
+                      let app = NSWorkspace.shared.frontmostApplication,
+                      app != .current, app.activationPolicy == .regular
+                else { return }
+                self.appToReturnTo = app
+            }
+        }
+    }
+
     /// The popover is above every other window, which only matters once it is
     /// pinned: Settings, or a question TaskMenu asks, would open under it. The
     /// one in use joins the popover's level, and goes back when another window
@@ -171,7 +200,8 @@ final class StatusBarController: NSObject {
     /// The middle of the icon, and the room for the popover's content on its
     /// screen: less the popover's arrow and border.
     private func popoverSurroundings() -> (anchorX: CGFloat, screen: NSRect)? {
-        guard let window = statusItem.button?.window, let screen = window.screen else { return nil }
+        let standIn = iconStandIn.flatMap { $0.isVisible ? $0 : nil }
+        guard let window = standIn ?? statusItem.button?.window, let screen = window.screen else { return nil }
         var room = screen.visibleFrame.insetBy(dx: Self.popoverMargin, dy: 0)
         room.origin.y += Self.popoverMargin
         room.size.height -= Self.popoverMargin + Self.popoverArrowHeight
@@ -186,11 +216,6 @@ final class StatusBarController: NSObject {
         appState: appState,
         onRequestClose: { [weak self] in
             self?.closePopoverUnlessPinned()
-        },
-        onOpenInWindow: { [weak self] in
-            // The popover closes as the window takes over.
-            self?.closePopover()
-            self?.onOpenInWindow()
         }
     )
 
@@ -237,13 +262,50 @@ final class StatusBarController: NSObject {
         )
         closedFromMenuBar = false
         iconPressBegan = -.infinity
-        switch PopoverPresentationDecision.iconClick(
+        perform(iconClick(closedByThisClick: closedByThisClick), from: button)
+    }
+
+    /// The global shortcut: the same as a click on the icon, from any app, and
+    /// it pins the popover it opens and unpins the one it closes.
+    func togglePopoverFromAnyApp() {
+        guard let button = statusItem.button else { return }
+        let click = iconClick(closedByThisClick: false)
+        guard click.opensPopover else {
+            activatesOnOpening = false
+            perform(click, from: button)
+            setPinned(false)
+            return
+        }
+        setPinned(true)
+        let appInFront = NSWorkspace.shared.frontmostApplication
+        // While another app is active, its windows keep the keyboard.
+        activatesOnOpening = true
+        perform(click, from: button)
+        // Last: bringing the popover here from another desktop closes it first.
+        // Ours in front while the popover is still closing: keep the one
+        // remembered.
+        if appInFront != .current { appToReturnTo = appInFront }
+        followsAppInFront = true
+    }
+
+    /// The sign-in screen ignores the pin, so the shortcut leaves it alone.
+    private func setPinned(_ isPinned: Bool) {
+        guard appState.isSignedIn, appState.isPopoverPinned != isPinned else { return }
+        appState.isPopoverPinned = isPinned
+    }
+
+    private func iconClick(closedByThisClick: Bool) -> PopoverPresentationDecision.IconClick {
+        PopoverPresentationDecision.iconClick(
             isShown: popover.isShown,
             isClosing: isPopoverClosing,
             reopensWhenClosed: reopensWhenClosed,
             closedByThisClick: closedByThisClick,
             isOnAnotherDesktop: isPopoverOnAnotherDesktop
-        ) {
+        )
+    }
+
+    private func perform(_ click: PopoverPresentationDecision.IconClick, from button: NSStatusBarButton) {
+        switch click {
         case .open: presentPopover(from: button)
         case .bringHere: bringPopoverHere(from: button)
         case .close:
@@ -252,6 +314,31 @@ final class StatusBarController: NSObject {
         case .reopenOnceClosed: reopenOnceClosed()
         case .stayClosed: reopensWhenClosed = false
         }
+    }
+
+    /// Another window of TaskMenu takes over from the popover.
+    func forgetAppInFront() {
+        appToReturnTo = nil
+    }
+
+    /// The app clicked in takes over a moment after the click, and with Reduce
+    /// Motion the popover has closed before that. Some clicks, such as one on
+    /// another menu bar icon, may bring no app forward, so the keyboard still
+    /// has to go back.
+    private func returnToAppInFrontUnlessClickedAppTakesOver() {
+        Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(500))
+            guard let self, !self.popover.isShown else { return }
+            self.returnToAppInFront()
+        }
+    }
+
+    /// Unless the user has gone to another app meanwhile.
+    private func returnToAppInFront() {
+        defer { appToReturnTo = nil }
+        guard let appToReturnTo, NSApp.isActive, !appToReturnTo.isTerminated else { return }
+        NSApp.yieldActivation(to: appToReturnTo)
+        appToReturnTo.activate(from: .current)
     }
 
     /// On any screen: each has its own copy of the icon.
@@ -288,10 +375,54 @@ final class StatusBarController: NSObject {
     private func presentPopover(from button: NSStatusBarButton) {
         isClosingForIconClick = false
         reopensWhenClosed = false
+        if activatesOnOpening {
+            // Not while the popover is still on another desktop: macOS would
+            // go there.
+            activatesOnOpening = false
+            NSApp.activate(ignoringOtherApps: true)
+        }
+        let anchor = standInForHiddenIcon(button) ?? button
         taskViewController.fitToScreen()
-        popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+        popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .minY)
         setStatusItemHighlighted(true)
         startOutsideClickMonitoring()
+    }
+
+    /// An empty window where the icon would be; nil while the icon is visible.
+    private func standInForHiddenIcon(_ button: NSStatusBarButton) -> NSView? {
+        guard let iconWindow = button.window, let screen = iconWindow.screen ?? NSScreen.main ?? NSScreen.screens.first,
+              let frame = PopoverPlacement.standInFrame(
+                iconFrame: iconWindow.frame,
+                isIconOnAScreen: iconWindow.screen != nil,
+                isIconVisible: iconWindow.occlusionState.contains(.visible),
+                screenFrame: screen.frame,
+                visibleFrame: screen.visibleFrame,
+                popoverWidth: max(popover.contentSize.width, TaskMenuMetrics.popoverWidth) + 2 * Self.popoverMargin
+              )
+        else {
+            iconStandIn?.orderOut(nil)
+            return nil
+        }
+        let window = iconStandIn ?? makeIconStandIn()
+        iconStandIn = window
+        window.level = iconWindow.level
+        window.setFrame(frame, display: true)
+        window.orderFrontRegardless()
+        return window.contentView
+    }
+
+    private func makeIconStandIn() -> NSWindow {
+        let window = NSWindow(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.isOpaque = false
+        window.backgroundColor = .clear
+        window.hasShadow = false
+        window.ignoresMouseEvents = true
+        window.isExcludedFromWindowsMenu = true
+        window.setAccessibilityElement(false)
+        // Another app may be in full screen.
+        window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+        return window
     }
 
     /// Idempotent: presents the popover if it is not already visible. Used by
@@ -338,9 +469,12 @@ final class StatusBarController: NSObject {
             outsideClickMonitors.append(localMonitor)
         }
 
-        if let globalMonitor = NSEvent.addGlobalMonitorForEvents(matching: eventMask, handler: { [weak self] _ in
+        if let globalMonitor = NSEvent.addGlobalMonitorForEvents(matching: eventMask, handler: { [weak self] event in
             MainActor.assumeIsolated {
-                self?.closePopoverIfClickIsOutside(eventWindow: nil)
+                guard PopoverClickHandling.isInAnotherApp(windowNumber: event.windowNumber) else { return }
+                // A right-click or Control-click.
+                let opensMenu = event.type == .rightMouseDown || event.modifierFlags.contains(.control)
+                self?.closePopoverIfClickIsOutside(eventWindow: nil, opensMenu: opensMenu)
             }
         }) {
             outsideClickMonitors.append(globalMonitor)
@@ -355,7 +489,7 @@ final class StatusBarController: NSObject {
     }
 
     /// `eventWindow` is nil for a click in another app (the global monitor).
-    private func closePopoverIfClickIsOutside(eventWindow: NSWindow?) {
+    private func closePopoverIfClickIsOutside(eventWindow: NSWindow?, opensMenu: Bool = false) {
         guard !isPinned else { return }
         if let content = popoverContentFrame, PopoverClickHandling.justMissesAnEdge(NSEvent.mouseLocation, of: content) {
             lastEdgeMiss = ProcessInfo.processInfo.systemUptime
@@ -369,6 +503,15 @@ final class StatusBarController: NSObject {
             return
         }
 
+        if opensMenu {
+            // Giving the keyboard back would close the menu.
+            forgetAppInFront()
+        } else if eventWindow == nil {
+            closesForAnotherApp = true
+        } else {
+            // Another window of TaskMenu, such as Settings.
+            forgetAppInFront()
+        }
         closePopoverFromOutsideClick()
     }
 
@@ -401,7 +544,7 @@ final class StatusBarController: NSObject {
     /// other, where the screen has room for both.
     func moveOutFromUnderPinnedPopover(_ window: NSWindow) {
         guard isPinned, popover.isShown, let content = popoverContentFrame,
-              let screen = window.screen, screen == statusItem.button?.window?.screen
+              let screen = window.screen, screen == taskViewController.view.window?.screen
         else { return }
         window.setFrameOrigin(PopoverPinning.origin(of: window.frame, beside: content, in: screen.visibleFrame))
     }
@@ -470,10 +613,21 @@ extension StatusBarController: NSPopoverDelegate {
 
     func popoverDidClose(_ notification: Notification) {
         isPopoverClosing = false
+        iconStandIn?.orderOut(nil)
         raiseKeyWindowOverPinnedPopover()
         stopOutsideClickMonitoring()
         setStatusItemHighlighted(false)
-        guard reopensWhenClosed else { return }
+        let closedForAnotherApp = closesForAnotherApp
+        closesForAnotherApp = false
+        guard reopensWhenClosed else {
+            followsAppInFront = false
+            if closedForAnotherApp {
+                returnToAppInFrontUnlessClickedAppTakesOver()
+            } else {
+                returnToAppInFront()
+            }
+            return
+        }
         // Once AppKit is done closing.
         RunLoop.main.perform { [weak self] in
             MainActor.assumeIsolated {
@@ -520,6 +674,14 @@ enum PopoverPresentationDecision {
 
     enum IconClick: Equatable {
         case open, close, bringHere, reopenOnceClosed, stayClosed
+
+        /// Whether the popover is open here afterwards.
+        var opensPopover: Bool {
+            switch self {
+            case .open, .bringHere, .reopenOnceClosed: true
+            case .close, .stayClosed: false
+            }
+        }
     }
 
     /// Whether the popover closed for the very press this click belongs to,
@@ -554,6 +716,31 @@ enum PopoverPresentationDecision {
     }
 }
 
+/// Where the popover goes while its icon can't be seen.
+enum PopoverPlacement {
+    /// The frame to open the popover from instead of the icon, in screen
+    /// coordinates; nil while the icon is visible. In a hidden menu bar the
+    /// icon keeps its place. An icon left out of a full menu bar has none, so
+    /// the popover goes to the right end, where menu bar icons are.
+    /// `popoverWidth` includes the popover's border.
+    static func standInFrame(
+        iconFrame: NSRect,
+        isIconOnAScreen: Bool,
+        isIconVisible: Bool,
+        screenFrame: NSRect,
+        visibleFrame: NSRect,
+        popoverWidth: CGFloat
+    ) -> NSRect? {
+        if isIconOnAScreen { return isIconVisible ? nil : iconFrame }
+        return NSRect(
+            x: max(visibleFrame.maxX - popoverWidth / 2, visibleFrame.midX) - iconFrame.width / 2,
+            y: min(visibleFrame.maxY, screenFrame.maxY - iconFrame.height),
+            width: iconFrame.width,
+            height: iconFrame.height
+        )
+    }
+}
+
 /// What the pin in the popover's header changes.
 enum PopoverPinning {
     /// The sign-in screen has no pin to turn off, so it ignores a remembered
@@ -583,8 +770,6 @@ enum PopoverPinning {
         guard let popoverWindow, let keyWindow else { return nil }
         let window = keyWindow.sheetParent ?? keyWindow
         guard window !== popoverWindow, window.parent !== popoverWindow else { return nil }
-        // The task window has levels of its own, for Keep on Top.
-        if window.windowController is TaskWindowController { return nil }
         return window
     }
 
@@ -629,6 +814,15 @@ enum PopoverClickHandling {
             height: content.height + edgeMargin
         )
         return NSMouseInRect(pointer, reach, false) && !NSMouseInRect(pointer, content, false)
+    }
+
+    /// Whether a click the global monitor reports really is in another app.
+    /// Once TaskMenu has given the keyboard back to the app in front, macOS
+    /// reports clicks in our own windows there too, after the local monitor
+    /// has already judged them.
+    @MainActor
+    static func isInAnotherApp(windowNumber: Int) -> Bool {
+        NSApp.window(withWindowNumber: windowNumber) == nil
     }
 
     static func shouldClosePopover(

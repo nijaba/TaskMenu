@@ -3,7 +3,7 @@ import XCTest
 @testable import TaskMenu
 
 /// Opening the task editor never narrows the pane it opens in: the pane, and
-/// the editor pushed over it, keep the full width the window or popover gives
+/// the editor pushed over it, keep the full width the popover gives
 /// that pane. A filling editor is narrower than the popover's fixed one, and
 /// the root stack's `.width` alignment alone let the pane shrink to it,
 /// leaving a blank strip on the left and pushing two lists sideways.
@@ -11,27 +11,26 @@ import XCTest
 final class EditorPaneWidthTests: XCTestCase {
     private var isolated: IsolatedDefaults!
     private var windows: [NSWindow] = []
-    private var controllers: [TaskWindowController] = []
 
     override func setUp() async throws {
         isolated = IsolatedDefaults()
     }
 
     override func tearDown() async throws {
-        controllers.forEach { $0.window?.orderOut(nil) }
-        controllers = []
         windows.forEach { $0.orderOut(nil) }
         windows = []
         isolated.tearDown()
         isolated = nil
     }
 
-    private func makeWindow(state: AppState, size: NSSize) async -> TaskWindowController {
-        let controller = TaskWindowController(appState: state, frameAutosaveName: nil, contentSize: size)
-        controllers.append(controller)
-        controller.show()
-        await settle(controller.window)
-        return controller
+    private func showPopover(_ state: AppState) async -> (content: TaskPopoverViewController, window: NSWindow) {
+        let popover = TaskPopoverViewController(appState: state, onRequestClose: {})
+        let host = NSWindow(contentViewController: popover)
+        windows.append(host)
+        popover.loadViewIfNeeded()
+        host.setContentSize(popover.preferredContentSize)
+        await settle(host)
+        return (popover, host)
     }
 
     private func settle(_ window: NSWindow?) async {
@@ -58,16 +57,6 @@ final class EditorPaneWidthTests: XCTestCase {
         view.convert(view.bounds, to: nil)
     }
 
-    /// Two lists and no editor pane: an opened task slides over its own list.
-    private static let twoListsWithoutEditor = WindowPaneLayout(root: .split(WindowPaneSplit(
-        axis: .horizontal,
-        children: [
-            .leaf(WindowPaneLeaf(paneID: .primary, role: .list)),
-            .leaf(WindowPaneLeaf(paneID: .secondary, role: .list))
-        ],
-        fractions: [0.5, 0.5]
-    )))
-
     private func firstOpenTask(in pane: TaskListPane, state: AppState) throws -> TaskItem {
         try XCTUnwrap(state.rootTasks(in: pane).first { !$0.isCompleted }, "the pane has an open task")
     }
@@ -82,15 +71,14 @@ final class EditorPaneWidthTests: XCTestCase {
         XCTAssertEqual(editor.width, width, accuracy: 0.5, "editor width", file: file, line: line)
     }
 
-    func testTheEditorFillsACompactWindow() async throws {
+    func testTheEditorFillsAWiderPopover() async throws {
         let state = await WindowTestSupport.makeSignedInState(userDefaults: isolated.defaults)
-        let controller = await makeWindow(state: state, size: NSSize(width: 520, height: 560))
-        XCTAssertEqual(controller.layoutTier, .compact)
-        let content = try XCTUnwrap(controller.window?.contentViewController)
+        state.setPopoverSize(CGSize(width: 520, height: 560), sideBySide: false)
+        let (content, window) = await showPopover(state)
         let list = try XCTUnwrap(WindowTestSupport.listControllers(in: content).first)
 
         list.presentTaskDetail(for: try firstOpenTask(in: state.primaryPane, state: state))
-        await settleSlide(of: list, in: controller.window)
+        await settleSlide(of: list, in: window)
 
         try assertEditorFills(list, x: 0, width: 520)
     }
@@ -98,17 +86,16 @@ final class EditorPaneWidthTests: XCTestCase {
     func testTheEditorInTheRightListStaysInTheRightHalf() async throws {
         let state = await WindowTestSupport.makeSignedInState(userDefaults: isolated.defaults)
         state.sideBySideListsEnabled = true
-        state.windowPaneLayout = Self.twoListsWithoutEditor
+        state.setPopoverSize(CGSize(width: 901, height: 560), sideBySide: true)
         await WindowTestSupport.settle()
-        let controller = await makeWindow(state: state, size: NSSize(width: 901, height: 560))
-        let content = try XCTUnwrap(controller.window?.contentViewController)
+        let (content, window) = await showPopover(state)
         let lists = WindowTestSupport.listControllers(in: content)
         XCTAssertEqual(lists.count, 2)
         let left = try XCTUnwrap(lists.first)
         let right = try XCTUnwrap(lists.last)
 
         right.presentTaskDetail(for: try firstOpenTask(in: state.secondaryPane, state: state))
-        await settleSlide(of: right, in: controller.window)
+        await settleSlide(of: right, in: window)
 
         XCTAssertEqual(frameInWindow(left.view).minX, 0, accuracy: 0.5)
         XCTAssertEqual(frameInWindow(left.view).width, 450, accuracy: 0.5)
@@ -118,16 +105,15 @@ final class EditorPaneWidthTests: XCTestCase {
     func testTheEditorInTheLeftListStaysInTheLeftHalf() async throws {
         let state = await WindowTestSupport.makeSignedInState(userDefaults: isolated.defaults)
         state.sideBySideListsEnabled = true
-        state.windowPaneLayout = Self.twoListsWithoutEditor
+        state.setPopoverSize(CGSize(width: 901, height: 560), sideBySide: true)
         await WindowTestSupport.settle()
-        let controller = await makeWindow(state: state, size: NSSize(width: 901, height: 560))
-        let content = try XCTUnwrap(controller.window?.contentViewController)
+        let (content, window) = await showPopover(state)
         let lists = WindowTestSupport.listControllers(in: content)
         let left = try XCTUnwrap(lists.first)
         let right = try XCTUnwrap(lists.last)
 
         left.presentTaskDetail(for: try firstOpenTask(in: state.primaryPane, state: state))
-        await settleSlide(of: left, in: controller.window)
+        await settleSlide(of: left, in: window)
 
         try assertEditorFills(left, x: 0, width: 450)
         XCTAssertEqual(frameInWindow(right.view).minX, 451, accuracy: 0.5)
@@ -136,11 +122,7 @@ final class EditorPaneWidthTests: XCTestCase {
 
     func testTheEditorFillsThePopover() async throws {
         let state = await WindowTestSupport.makeSignedInState(userDefaults: isolated.defaults)
-        let popover = TaskPopoverViewController(appState: state, host: .popover, onRequestClose: {})
-        let host = NSWindow(contentViewController: popover)
-        windows.append(host)
-        popover.loadViewIfNeeded()
-        await settle(host)
+        let (popover, host) = await showPopover(state)
         let list = try XCTUnwrap(WindowTestSupport.listControllers(in: popover).first)
 
         list.presentTaskDetail(for: try firstOpenTask(in: state.primaryPane, state: state))

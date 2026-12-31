@@ -186,16 +186,16 @@ private final class GeneralSettingsViewController: SettingsPaneViewController {
     override func makeSections() -> [NSView] {
         let recorder = ShortcutRecorderButton(
             shortcut: appState.globalShortcut,
-            accessibilityLabel: "Window shortcut"
+            accessibilityLabel: "Keyboard shortcut"
         )
         recorder.onChange = { [appState] in appState.setGlobalShortcut($0) }
-        let shortcutRow = SettingsRowView(title: "Window shortcut", control: recorder)
+        let shortcutRow = SettingsRowView(title: "Keyboard shortcut", control: recorder)
         // A refused combination (macOS's own, or another app's) leaves the
         // previous one and says why under the title.
         onRefresh { [appState] in
             if recorder.shortcut != appState.globalShortcut { recorder.shortcut = appState.globalShortcut }
             shortcutRow.detailText = appState.globalShortcutRefusal?.message
-                ?? "Shows and hides the TaskMenu window from any app."
+                ?? "Opens and pins TaskMenu from any app, or closes it."
             shortcutRow.detailColor = appState.globalShortcutRefusal == nil ? .secondaryLabelColor : .systemRed
         }
 

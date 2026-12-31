@@ -63,23 +63,6 @@ enum TaskMenuApp {
         fflush(stdout)
     }
 
-    /// `--window-size WxH`: open the resizable window at that content size.
-    static func windowSize(arguments: [String]) -> NSSize? {
-        guard let flagIndex = arguments.firstIndex(of: "--window-size"),
-              arguments.indices.contains(flagIndex + 1)
-        else {
-            return nil
-        }
-        let parts = arguments[flagIndex + 1].split(separator: "x", omittingEmptySubsequences: false)
-        guard parts.count == 2,
-              let width = Double(parts[0]), let height = Double(parts[1]),
-              width > 0, height > 0
-        else {
-            return nil
-        }
-        return NSSize(width: width, height: height)
-    }
-
     /// `--select <n>`: start with the first n open tasks selected.
     static func initialSelectionCount(arguments: [String]) -> Int? {
         guard let flagIndex = arguments.firstIndex(of: "--select"),
@@ -328,10 +311,10 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
         // bootstrap (or demo entry) below picks the second pane's list.
         if arguments.contains("--side-by-side") {
             state.sideBySideListsEnabled = true
-            // The window's panes too: two lists, then the editor.
+            // The popover's panes too: two lists, then the editor.
             state.windowPaneLayout = .initial(sideBySide: true)
         }
-        // `--panes column` starts the window with two lists stacked beside
+        // `--panes column` starts the panes with two lists stacked beside
         // the editor, `--panes lists` with two lists and no editor pane.
         if let flagIndex = arguments.firstIndex(of: "--panes"),
            arguments.indices.contains(flagIndex + 1) {
@@ -356,7 +339,7 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
         if arguments.contains("--popover-panes") {
             state.popoverShowsPanes = true
         }
-        // `--text-size <percent>` (e.g. 150) starts the window at that text
+        // `--text-size <percent>` (e.g. 150) starts at that text
         // size, snapped to the nearest step, for screenshots.
         if let flagIndex = arguments.firstIndex(of: "--text-size"),
            arguments.indices.contains(flagIndex + 1),
@@ -466,8 +449,6 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
 
     private var statusBarController: StatusBarController?
     private var testingWindowController: TestingWindowController?
-    /// The resizable window, created the first time it is opened.
-    private var taskWindowController: TaskWindowController?
     private var settingsWindowController: SettingsWindowController?
     private let metricKitService = MetricKitService()
 
@@ -526,14 +507,12 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
 
     private func openReminder(_ identifier: String) {
         guard let statusBarController else { return }
-        let window = taskWindowController.flatMap { $0.isShown ? $0 : nil }
-        let presenter: any ReminderTaskPresenting = window ?? statusBarController
         Task { @MainActor [appState] in
             await ReminderClickRouter.route(
                 identifier: identifier,
                 activate: { NSApp.activate(ignoringOtherApps: true) },
                 appState: appState,
-                presenter: presenter
+                presenter: statusBarController
             )
         }
     }
@@ -609,16 +588,14 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
         switch uiMode {
         case .menuBar:
             metricKitService.start()
-            statusBarController = StatusBarController(appState: appState) { [weak self] in
-                self?.showTaskWindow()
-            }
+            statusBarController = StatusBarController(appState: appState)
             appState.keepShownTasksFresh { [weak self] in
-                self?.statusBarController?.popoverWindow != nil || self?.taskWindowController?.isOnScreen == true
+                self?.statusBarController?.popoverWindow != nil
             }
             // Before launching ends, or a click that launched the app is lost.
             UNUserNotificationCenter.current().delegate = reminderClickDelegate
             appState.activateGlobalShortcut { [weak self] in
-                self?.toggleTaskWindow()
+                self?.statusBarController?.togglePopoverFromAnyApp()
             }
             #if DIRECT_DOWNLOAD_BUILD
             // Creating the service starts Sparkle's daily check.
@@ -632,20 +609,10 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
             if CommandLine.arguments.contains("--dark") {
                 NSApp.appearance = NSAppearance(named: .darkAqua)
             }
-            if let size = TaskMenuApp.windowSize(arguments: CommandLine.arguments) {
-                // Only the resizable window, at the requested size; closing
-                // it quits, as closing the testing window does.
-                let controller = makeTaskWindowController(contentSize: size)
-                controller.onClose = { NSApplication.shared.terminate(nil) }
-                controller.show()
-                return
-            }
             testingWindowController = TestingWindowController(
                 appState: appState,
                 networkToggle: Self.testingWindowNetworkToggle
-            ) { [weak self] in
-                self?.showTaskWindow()
-            }
+            )
             testingWindowController?.showWindow(nil)
             NSApp.activate(ignoringOtherApps: true)
             // `--settings` opens Settings beside the window, so its states
@@ -697,35 +664,8 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
         return nil
     }
 
-    /// "…" > Open in Window in the popover.
-    func showTaskWindow() {
-        (taskWindowController ?? makeTaskWindowController(contentSize: nil)).show()
-    }
-
-    /// The global shortcut.
-    func toggleTaskWindow() {
-        (taskWindowController ?? makeTaskWindowController(contentSize: nil)).toggleVisibility()
-    }
-
-    /// `--testing-window` keeps the frame out of user defaults, like the
-    /// rest of its state.
-    private func makeTaskWindowController(contentSize: NSSize?) -> TaskWindowController {
-        let controller = TaskWindowController(
-            appState: appState,
-            frameAutosaveName: TaskMenuApp.currentUIMode == .testingWindow
-                ? nil
-                : TaskWindowController.defaultFrameAutosaveName,
-            contentSize: contentSize,
-            // The menu bar app joins the Dock while the window is up;
-            // `--testing-window` is a regular app throughout.
-            activationPolicy: TaskMenuApp.currentUIMode == .menuBar ? NSApp : nil,
-            frontWindowProvider: SystemFrontAppWindowProvider()
-        )
-        taskWindowController = controller
-        return controller
-    }
-
     @objc func showSettingsWindow(_ sender: Any?) {
+        statusBarController?.forgetAppInFront()
         if settingsWindowController == nil {
             // The testing window must not register the temporary build as a
             // real login item.

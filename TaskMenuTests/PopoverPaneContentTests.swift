@@ -2,38 +2,38 @@ import AppKit
 import XCTest
 @testable import TaskMenu
 
-/// The resizable window's panes on screen: split, close, the editor pane
-/// following the selection, role changes, the stored layout, and the one
-/// list shown when the window is too small for the layout.
+/// What the popover's panes show: split, close, the editor pane following the
+/// selection, role changes and the stored layout. `PopoverPanesTests` has the
+/// popover's size and the panes that hide.
 @MainActor
-final class WindowPanesWindowTests: XCTestCase {
+final class PopoverPaneContentTests: XCTestCase {
     private var isolated: IsolatedDefaults!
-    private var controllers: [TaskWindowController] = []
+    private var windows: [NSWindow] = []
 
     override func setUp() async throws {
         isolated = IsolatedDefaults()
     }
 
     override func tearDown() async throws {
-        controllers.forEach { $0.window?.orderOut(nil) }
-        controllers = []
+        windows.forEach { $0.orderOut(nil) }
+        windows = []
         isolated.tearDown()
         isolated = nil
     }
 
-    private func showWindow(state: AppState, size: NSSize) async throws -> NSViewController {
-        let controller = TaskWindowController(
-            appState: state,
-            frameAutosaveName: nil,
-            contentSize: NSSize(width: 320, height: 480)
-        )
-        controllers.append(controller)
-        controller.show()
-        controller.window?.setContentSize(size)
-        controller.window?.layoutIfNeeded()
+    private func showPanes(state: AppState, size: NSSize) async throws -> NSViewController {
+        state.setPopoverPanesSize(size)
+        state.popoverShowsPanes = true
+        let popover = TaskPopoverViewController(appState: state, onRequestClose: {})
+        let window = NSWindow(contentViewController: popover)
+        window.isReleasedWhenClosed = false
+        windows.append(window)
         await WindowTestSupport.settle()
-        controller.window?.layoutIfNeeded()
-        return try XCTUnwrap(controller.window?.contentViewController)
+        window.setContentSize(popover.preferredContentSize)
+        window.layoutIfNeeded()
+        await WindowTestSupport.settle()
+        XCTAssertEqual(popover.preferredContentSize, size)
+        return popover
     }
 
     private func editorPane(in content: NSViewController) -> WindowEditorPaneViewController? {
@@ -48,7 +48,7 @@ final class WindowPanesWindowTests: XCTestCase {
 
     func testSplitRightAddsAListPaneOnTheNextList() async throws {
         let state = await WindowTestSupport.makeSignedInState(userDefaults: isolated.defaults)
-        let content = try await showWindow(state: state, size: NSSize(width: 1000, height: 600))
+        let content = try await showPanes(state: state, size: NSSize(width: 1000, height: 600))
         XCTAssertEqual(WindowTestSupport.listControllers(in: content).count, 1)
 
         let newID = try XCTUnwrap(state.splitWindowPane(.primary, toward: .right))
@@ -65,7 +65,7 @@ final class WindowPanesWindowTests: XCTestCase {
 
     func testClosingAPaneRemovesItAndForgetsItsList() async throws {
         let state = await WindowTestSupport.makeSignedInState(userDefaults: isolated.defaults)
-        let content = try await showWindow(state: state, size: NSSize(width: 1000, height: 600))
+        let content = try await showPanes(state: state, size: NSSize(width: 1000, height: 600))
         let newID = try XCTUnwrap(state.splitWindowPane(.primary, toward: .down))
         await settle(content)
         XCTAssertEqual(WindowTestSupport.listControllers(in: content).count, 2)
@@ -79,7 +79,7 @@ final class WindowPanesWindowTests: XCTestCase {
 
     func testSelectingATaskShowsItInTheEditorPane() async throws {
         let state = await WindowTestSupport.makeSignedInState(userDefaults: isolated.defaults)
-        let content = try await showWindow(state: state, size: NSSize(width: 800, height: 600))
+        let content = try await showPanes(state: state, size: NSSize(width: 800, height: 600))
         let list = try XCTUnwrap(WindowTestSupport.listControllers(in: content).first)
         let editor = try XCTUnwrap(editorPane(in: content))
         XCTAssertNil(editor.taskID)
@@ -96,7 +96,7 @@ final class WindowPanesWindowTests: XCTestCase {
     /// adds no header of its own under it.
     func testTheEditorPaneHeaderHoldsTheEditorControls() async throws {
         let state = await WindowTestSupport.makeSignedInState(userDefaults: isolated.defaults)
-        let content = try await showWindow(state: state, size: NSSize(width: 800, height: 600))
+        let content = try await showPanes(state: state, size: NSSize(width: 800, height: 600))
         let list = try XCTUnwrap(WindowTestSupport.listControllers(in: content).first)
         let editor = try XCTUnwrap(editorPane(in: content))
         let paneHeader = try XCTUnwrap(editor.view.firstDescendant(of: WindowEditorPaneHeaderView.self))
@@ -125,7 +125,7 @@ final class WindowPanesWindowTests: XCTestCase {
         state.splitWindowPane(.primary, toward: .right)
         XCTAssertTrue(state.setWindowPaneRole(WindowPaneLayout.editorPaneID, to: .list))
         XCTAssertNil(state.windowPaneLayout.editorLeaf)
-        let content = try await showWindow(state: state, size: NSSize(width: 1000, height: 600))
+        let content = try await showPanes(state: state, size: NSSize(width: 1000, height: 600))
         XCTAssertNil(editorPane(in: content))
         let lists = WindowTestSupport.listControllers(in: content)
         XCTAssertEqual(lists.count, 3)
@@ -141,23 +141,49 @@ final class WindowPanesWindowTests: XCTestCase {
         XCTAssertEqual(restored.windowPaneLayout.leaves.first?.paneID, newID)
     }
 
-    func testATooSmallWindowShowsOnlyTheActiveList() async throws {
+    func testPickingAnotherListSavesTheEditorToItsOwnList() async throws {
         let state = await WindowTestSupport.makeSignedInState(userDefaults: isolated.defaults)
-        let newID = try XCTUnwrap(state.splitWindowPane(.primary, toward: .right))
-        let content = try await showWindow(state: state, size: NSSize(width: 500, height: 500))
-        let lists = WindowTestSupport.listControllers(in: content)
-        XCTAssertEqual(lists.map(\.paneID), [newID], "the pane used last")
-        XCTAssertNil(editorPane(in: content))
-
-        content.view.window?.setContentSize(NSSize(width: 1000, height: 600))
+        let otherListID = try XCTUnwrap(state.taskLists.last?.id)
+        let firstListID = try XCTUnwrap(state.primaryPane.selectedListId)
+        let content = try await showPanes(state: state, size: NSSize(width: 800, height: 600))
+        let list = try XCTUnwrap(WindowTestSupport.listControllers(in: content).first)
+        let editor = try XCTUnwrap(editorPane(in: content))
+        let edited = try XCTUnwrap(state.tasks.first { !$0.isCompleted && $0.parent == nil })
+        list.selectTasks(withIDs: [edited.id])
         await settle(content)
-        XCTAssertEqual(WindowTestSupport.listControllers(in: content).count, 2, "the layout comes back")
-        XCTAssertNotNil(editorPane(in: content))
+        editor.detail?.titleField.stringValue = "Typed, then another list"
+
+        await state.selectList(otherListID)
+        await settle(content)
+        XCTAssertNil(state.errorMessage)
+        await state.selectList(firstListID)
+        XCTAssertEqual(state.tasks.first { $0.id == edited.id }?.title, "Typed, then another list")
+    }
+
+    /// Someone with two lists side by side starts with list | list | editor.
+    func testSideBySideBecomesTwoListPanesAndTheEditor() async throws {
+        isolated.defaults.set(true, forKey: Constants.UserDefaults.sideBySideListsEnabledKey)
+        let state = await WindowTestSupport.makeSignedInState(userDefaults: isolated.defaults)
+        XCTAssertEqual(state.windowPaneLayout.leaves.map(\.role), [.list, .list, .editor])
+    }
+
+    func testNotesPreviewsFollowEachPanesWidth() async throws {
+        let state = await WindowTestSupport.makeSignedInState(userDefaults: isolated.defaults)
+        state.windowPaneLayout = WindowPaneLayout(root: .split(WindowPaneSplit(
+            axis: .horizontal,
+            children: [
+                .leaf(WindowPaneLeaf(paneID: .primary, role: .list)),
+                .leaf(WindowPaneLeaf(paneID: .secondary, role: .list))
+            ],
+            fractions: [0.5, 0.5]
+        )))
+        let content = try await showPanes(state: state, size: NSSize(width: 1201, height: 500))
+        XCTAssertEqual(WindowTestSupport.listControllers(in: content).map(\.notesPreviewLineLimit), [3, 3])
     }
 
     func testThePaneMenuOffersSplitMoveRoleAndClose() async throws {
         let state = await WindowTestSupport.makeSignedInState(userDefaults: isolated.defaults)
-        let content = try await showWindow(state: state, size: NSSize(width: 1000, height: 600))
+        let content = try await showPanes(state: state, size: NSSize(width: 1000, height: 600))
         let list = try XCTUnwrap(WindowTestSupport.listControllers(in: content).first)
         let titles = list.windowMenuExtraItems().map(\.title)
         for title in ["Text Size", "Split Right", "Split Down", "Move Pane", "Show as Editor", "Close Pane"] {

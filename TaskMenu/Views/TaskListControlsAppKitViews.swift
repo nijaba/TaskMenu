@@ -46,9 +46,8 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
     }
     /// The two-column layout button was pressed.
     var onToggleSideBySide: (() -> Void)?
-    /// Whether the popover is pinned open. nil, without a pin button, in the
-    /// resizable window, which stays open anyway.
-    var isPinned: Bool? {
+    /// Whether the popover is pinned open.
+    var isPinned = false {
         didSet { updatePinButton() }
     }
     /// The pin button was pressed.
@@ -136,7 +135,6 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
         weight: .medium,
         accessibilityDescription: "Keep open"
     )
-    private var pinButtonContainer: NSView?
     private let overflowButton = TaskMenuActionButton(
         symbolName: "ellipsis",
         pointSize: 15,
@@ -190,7 +188,6 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
         lastSelectedListID = selectedListID
         lastSelectedViewID = selectedViewID
         self.paneAccount = paneAccount
-        lastListTitle = listTitle
         let selectedTitle = taskLists.first { $0.id == selectedListID }?.title
         self.canRenameList = canRenameList
         self.canDeleteList = canDeleteList
@@ -261,10 +258,8 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
         stack.spacing = 4
         addSubview(stack)
         stack.translatesAutoresizingMaskIntoConstraints = false
-        let top = stack.topAnchor.constraint(equalTo: topAnchor, constant: Self.fullInsets.top)
-        let bottom = bottomAnchor.constraint(equalTo: stack.bottomAnchor, constant: Self.fullInsets.bottom)
-        stackTopConstraint = top
-        stackBottomConstraint = bottom
+        let top = stack.topAnchor.constraint(equalTo: topAnchor, constant: 9)
+        let bottom = bottomAnchor.constraint(equalTo: stack.bottomAnchor, constant: 8)
         NSLayoutConstraint.activate([
             top,
             bottom,
@@ -299,29 +294,14 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
         stack.addArrangedSubview(accountBadgeView)
         stack.addArrangedSubview(listSwitcherContainer)
 
-        openTaskCountLabel.identifier = NSUserInterfaceItemIdentifier("openTaskCount")
-        openTaskCountLabel.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
-        openTaskCountLabel.textColor = .secondaryLabelColor
-        openTaskCountLabel.setAccessibilityLabel("Open tasks")
-        openTaskCountLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
-        openTaskCountLabel.setContentHuggingPriority(.required, for: .horizontal)
-        openTaskCountLabel.isHidden = true
-        stack.addArrangedSubview(openTaskCountLabel)
-
         stack.addArrangedSubview(TaskMenuAppKit.spacer())
         let layoutButtonContainer = headerIconContainer(layoutButton)
         layoutButtonContainer.identifier = NSUserInterfaceItemIdentifier("layoutButtonContainer")
         self.layoutButtonContainer = layoutButtonContainer
-        fullLayoutOnlyViews = [
-            refreshControlContainer(),
-            layoutButtonContainer,
-            headerIconContainer(sortButton)
-        ]
-        fullLayoutOnlyViews.forEach(stack.addArrangedSubview)
-        let pinButtonContainer = headerIconContainer(pinButton)
-        pinButtonContainer.identifier = NSUserInterfaceItemIdentifier("pinButtonContainer")
-        self.pinButtonContainer = pinButtonContainer
-        stack.addArrangedSubview(pinButtonContainer)
+        stack.addArrangedSubview(refreshControlContainer())
+        stack.addArrangedSubview(layoutButtonContainer)
+        stack.addArrangedSubview(headerIconContainer(sortButton))
+        stack.addArrangedSubview(headerIconContainer(pinButton))
         stack.addArrangedSubview(headerIconContainer(overflowButton))
 
         refreshButton.onPress = { [weak self] in
@@ -362,8 +342,7 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
     }
 
     private func updatePinButton() {
-        pinButtonContainer?.isHidden = isPinned == nil
-        let isOn = isPinned == true
+        let isOn = isPinned
         pinButton.state = isOn ? .on : .off
         pinButton.image = TaskMenuAppKit.symbol(
             isOn ? "pin.fill" : "pin",
@@ -653,7 +632,7 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
         NSAttributedString(
             string: listTitle,
             attributes: [
-                .font: NSFont.systemFont(ofSize: isTiny ? 12 : 14),
+                .font: NSFont.systemFont(ofSize: 14),
                 .foregroundColor: NSColor.labelColor
             ]
         )
@@ -760,69 +739,20 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sortButton.bounds.height + 4), in: sortButton)
     }
 
-    /// Builds the "…" menu. Kept separate from `showOverflowMenu()` so tests can
-    /// inspect the items without popping a tracking menu.
-    /// The window entry at the top of the "…" menu.
-    enum WindowMenuItem: Equatable {
-        case none
-        /// In the popover: opens the resizable window.
-        case openInWindow
-        /// In the window: the Keep on Top setting, checked when on.
-        case keepOnTop(Bool)
-    }
-
-    var windowMenuItem: WindowMenuItem = .none
-    /// The two-lists button. The resizable window hides it: its panes come
+    /// The two-lists button. Panes hide it: they come
     /// from the "…" menu instead.
     var showsLayoutButton = true {
-        didSet { layoutButtonContainer?.isHidden = isTiny || !showsLayoutButton }
+        didSet { layoutButtonContainer?.isHidden = !showsLayoutButton }
     }
     private var layoutButtonContainer: NSView?
-    /// In the window's pane layout: a drag that starts on the header's empty
+    /// In a pane layout: a drag that starts on the header's empty
     /// space picks the pane up, to dock it beside another one.
     var onBeginPaneDrag: ((NSEvent) -> Void)?
     private var paneDragStart: NSPoint?
-    var onOpenInWindow: (() -> Void)?
-    var onToggleKeepOnTop: (() -> Void)?
-    /// Text Size, Show Panes (popover only) and the pane commands.
+    /// Text Size, Show Panes and the pane commands.
     var windowMenuExtraItems: (() -> [NSMenuItem])?
     /// Bulk items for the current multi-selection, listed first in "…".
     var selectionMenuItems: (() -> [NSMenuItem])?
-    /// Tiny tier of the window: the list name, the open-task count and "…"
-    /// only. Refresh, sort and the two-list button come back when it grows.
-    var isTiny = false {
-        didSet {
-            guard isTiny != oldValue else { return }
-            updateTinyLayout()
-        }
-    }
-    var openTaskCount = 0 {
-        didSet { openTaskCountLabel.stringValue = "\(openTaskCount)" }
-    }
-    private let openTaskCountLabel = NSTextField(labelWithString: "0")
-    /// Header controls the tiny tier hides.
-    private var fullLayoutOnlyViews: [NSView] = []
-
-    private static let fullInsets = (top: CGFloat(9), bottom: CGFloat(8))
-    /// Tiny: about 29 pt tall instead of 41.
-    private static let tinyInsets = (top: CGFloat(3), bottom: CGFloat(2))
-    private var stackTopConstraint: NSLayoutConstraint?
-    private var stackBottomConstraint: NSLayoutConstraint?
-    private var lastListTitle = ""
-
-    private func updateTinyLayout() {
-        fullLayoutOnlyViews.forEach { $0.isHidden = isTiny }
-        layoutButtonContainer?.isHidden = isTiny || !showsLayoutButton
-        openTaskCountLabel.isHidden = !isTiny
-        openTaskCountLabel.font = .monospacedDigitSystemFont(ofSize: isTiny ? 11 : 12, weight: .medium)
-        let insets = isTiny ? Self.tinyInsets : Self.fullInsets
-        stackTopConstraint?.constant = insets.top
-        stackBottomConstraint?.constant = insets.bottom
-        listPopup.controlSize = isTiny ? .small : .regular
-        listPopup.font = .systemFont(ofSize: isTiny ? 12 : 14)
-        listPopup.attributedTitle = headerTitle(listTitle: lastListTitle)
-    }
-
     // MARK: - Pane dragging
 
     override func mouseDown(with event: NSEvent) {
@@ -849,6 +779,8 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
         super.mouseUp(with: event)
     }
 
+    /// Builds the "…" menu. Kept separate from `showOverflowMenu()` so tests can
+    /// inspect the items without popping a tracking menu.
     func overflowMenu() -> NSMenu {
         let menu = NSMenu()
         menu.autoenablesItems = false
@@ -868,23 +800,9 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
             menu.addItem(.separator())
         }
 
-        switch windowMenuItem {
-        case .none:
-            break
-        case .openInWindow:
-            menu.addItem(ClosureMenuItem(title: "Open in Window") { [weak self] in
-                self?.onOpenInWindow?()
-            })
-        case let .keepOnTop(isOn):
-            let item = ClosureMenuItem(title: "Keep on Top") { [weak self] in
-                self?.onToggleKeepOnTop?()
-            }
-            item.state = isOn ? .on : .off
-            menu.addItem(item)
-        }
         let extras = windowMenuExtraItems?() ?? []
         extras.forEach(menu.addItem)
-        if windowMenuItem != .none || !extras.isEmpty {
+        if !extras.isEmpty {
             menu.addItem(.separator())
         }
 

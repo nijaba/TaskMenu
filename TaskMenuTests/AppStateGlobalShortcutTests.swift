@@ -3,7 +3,7 @@ import Carbon.HIToolbox
 import XCTest
 @testable import TaskMenu
 
-/// The global show/hide-window shortcut on `AppState`: its default, saving
+/// The global shortcut on `AppState`: its default, saving
 /// and clearing, re-registration on change, and the "unavailable" path when
 /// the system refuses a combination. Also the window's Keep on Top setting.
 @MainActor

@@ -2,7 +2,7 @@ import AppKit
 import XCTest
 @testable import TaskMenu
 
-/// The wide tier: the list on the left and the open task beside it, following
+/// A wide popover: the list on the left and the open task beside it, following
 /// the selection. With no task open the list has the whole width. Switching
 /// tasks keeps what was typed.
 @MainActor
@@ -28,7 +28,6 @@ final class WideEditorTests: XCTestCase {
             onOpenSettings: {},
             onRequestClose: {}
         )
-        list.isInResizableWindow = true
         list.showsEditorBeside = true
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 700, height: 500),
