@@ -1,12 +1,12 @@
-From a93c54ae14604cfcb9368e7ad0119e00d33f36ce Mon Sep 17 00:00:00 2001
+From 21543ed1c252163e1a96d9c85adc5d7f41a4db18 Mon Sep 17 00:00:00 2001
 From: nijaba <noreply@anthropic.com>
 Date: Thu, 31 Dec 2026 00:20:08 +0000
 Subject: [PATCH] WIP global shortcut
 
 ---
- CHANGELOG.md                                  |   2 +-
+ CHANGELOG.md                                  |   5 +-
  README.md                                     |   1 +
- TaskMenu/Models/AppState.swift                |  68 +++++
+ TaskMenu/Models/AppState.swift                |  69 +++++
  TaskMenu/Models/GlobalShortcut+AppKit.swift   |  66 +++++
  TaskMenu/Models/GlobalShortcut.swift          |  64 +++++
  TaskMenu/Models/README.md                     |   2 +
@@ -16,17 +16,16 @@ Subject: [PATCH] WIP global shortcut
  TaskMenu/Services/README.md                   |   1 +
  TaskMenu/Services/SystemShortcutService.swift |  54 ++++
  TaskMenu/StatusBarController.swift            |  42 ++-
- TaskMenu/TaskMenuApp.swift                    |  14 +-
+ TaskMenu/TaskMenuApp.swift                    |  10 +
  TaskMenu/Utilities/Constants.swift            |   2 +
  TaskMenu/Views/README.md                      |   3 +-
- TaskMenu/Views/SettingsFormViews.swift        |   5 +
  TaskMenu/Views/SettingsPanes.swift            |  30 ++-
  TaskMenu/Views/ShortcutRecorderButton.swift   | 114 ++++++++
  TaskMenuTests/GlobalShortcutTests.swift       |  90 +++++++
  TaskMenuTests/README.md                       |   1 +
  .../SettingsGlobalShortcutTests.swift         | 255 ++++++++++++++++++
  project.yml                                   |   4 +-
- 22 files changed, 903 insertions(+), 9 deletions(-)
+ 21 files changed, 897 insertions(+), 10 deletions(-)
  create mode 100644 TaskMenu/Models/GlobalShortcut+AppKit.swift
  create mode 100644 TaskMenu/Models/GlobalShortcut.swift
  create mode 100644 TaskMenu/Services/GlobalHotKeyService.swift
@@ -37,18 +36,20 @@ Subject: [PATCH] WIP global shortcut
  create mode 100644 TaskMenuTests/SettingsGlobalShortcutTests.swift
 
 diff --git a/CHANGELOG.md b/CHANGELOG.md
-index 3402a07..3eb5f90 100644
+index 364941e..8e1397d 100644
 --- a/CHANGELOG.md
 +++ b/CHANGELOG.md
-@@ -2,7 +2,6 @@
+@@ -1,9 +1,5 @@
+ # Changelog
  
- ## TODO
- 
+-## TODO
+-
 -- Global keyboard shortcut (Cmd+Shift+T)
- - Multiple Google accounts
- 
+-
  ## Unreleased
-@@ -11,6 +10,7 @@
+ 
+ ### Added
+@@ -11,6 +7,7 @@
  - **Resizable popover** — drag the sides, the bottom or a bottom corner to make it bigger. It stays under its icon and remembers its size, with a width of its own for two lists side by side. The lists and the task editor use the new width. Reset in Settings > Tasks brings the usual size back.
  - **Support TaskMenu** — a window for leaving a tip, in the "…" menu and in Settings › About. The Mac App Store version now has tips too, as three one-time In-App Purchases. The direct download and Homebrew versions open Buy Me a Coffee. Tips unlock nothing. After 50 completed tasks and two weeks, a card under the list mentions it once and never returns after you answer. The count stays on your Mac.
  - **Text size** — make the text of your task lists and the task editor bigger or smaller, from 80% to 150%, with ⌘+, ⌘− and ⌘0 or in Settings > Tasks. It is remembered, and the widget keeps its own size.
@@ -69,10 +70,10 @@ index 17f01e8..6425fad 100644
  - Demo mode with sample lists, available before signing in
  - Works offline: your saved lists and tasks open without a connection, and your edits wait in a queue until it returns
 diff --git a/TaskMenu/Models/AppState.swift b/TaskMenu/Models/AppState.swift
-index ce34bb7..98cae71 100644
+index 5d5450d..6853b99 100644
 --- a/TaskMenu/Models/AppState.swift
 +++ b/TaskMenu/Models/AppState.swift
-@@ -633,6 +633,65 @@ final class AppState {
+@@ -634,6 +634,66 @@ final class AppState {
          }
      }
  
@@ -119,6 +120,7 @@ index ce34bb7..98cae71 100644
 +    func setGlobalShortcutPaused(_ isPaused: Bool) {
 +        if isPaused {
 +            globalHotKeys?.unregister()
++            globalShortcutRefusal = nil
 +        } else {
 +            registerSavedGlobalShortcut()
 +        }
@@ -138,7 +140,7 @@ index ce34bb7..98cae71 100644
      /// Account-wide count for the current `menuBarCounterMode`: 0 when signed
      /// out or Off. Reads each visible pane's live `tasks` for the list it
      /// shows and `taskCacheByListID` for every other known list, so local
-@@ -856,6 +915,9 @@ final class AppState {
+@@ -877,6 +937,9 @@ final class AppState {
      @ObservationIgnored private var takenWidgetCompletions: [UUID: String] = [:]
      /// Reports network path changes; nil means "always online".
      private let networkMonitor: (any NetworkPathMonitoring)?
@@ -148,7 +150,7 @@ index ce34bb7..98cae71 100644
      /// The one-time thank-you card. Demo mode neither counts toward it nor
      /// shows it.
      private let supportCard: SupportCard
-@@ -899,6 +961,8 @@ final class AppState {
+@@ -920,6 +983,8 @@ final class AppState {
          pendingEditStore: any PendingEditStoring = NoOpPendingEditStore(),
          widgetPendingCompletions: any TaskWidgetPendingCompletionStoring = NoOpTaskWidgetPendingCompletionStore(),
          networkMonitor: (any NetworkPathMonitoring)? = nil,
@@ -156,8 +158,8 @@ index ce34bb7..98cae71 100644
 +        systemShortcuts: (any SystemShortcutChecking)? = nil,
          menuBarCountRefreshInterval: Duration = .seconds(5 * 60),
          currentAppVersion: String = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.0",
-         currentBuildCommit: String? = Bundle.main.infoDictionary?["GITCommitHash"] as? String
-@@ -916,6 +980,8 @@ final class AppState {
+         currentBuildCommit: String? = Bundle.main.infoDictionary?["GITCommitHash"] as? String,
+@@ -943,6 +1008,8 @@ final class AppState {
          self.pendingEditStore = pendingEditStore
          self.widgetPendingCompletions = widgetPendingCompletions
          self.networkMonitor = networkMonitor
@@ -166,7 +168,7 @@ index ce34bb7..98cae71 100644
          self.supportCard = SupportCard(userDefaults: userDefaults)
          self.menuBarCountRefreshInterval = menuBarCountRefreshInterval
          self.currentAppVersion = currentAppVersion
-@@ -937,6 +1003,8 @@ final class AppState {
+@@ -964,6 +1031,8 @@ final class AppState {
          }
          self.menuBarCounterMode = userDefaults.string(forKey: Constants.UserDefaults.menuBarCounterModeKey)
              .flatMap(MenuBarCounterMode.init(rawValue:)) ?? .off
@@ -318,18 +320,18 @@ index 0000000..90b451c
 +    }
 +}
 diff --git a/TaskMenu/Models/README.md b/TaskMenu/Models/README.md
-index 57a2cee..147eb9c 100644
+index 787b7c7..7345d0f 100644
 --- a/TaskMenu/Models/README.md
 +++ b/TaskMenu/Models/README.md
-@@ -11,6 +11,7 @@ Models hold the app's main state container and Google Tasks data shapes. Keep th
- - `TaskItem.swift` - Google Task model, completion helpers, parent/subtask fields, Google due-date conversion, and paged task-list response model.
+@@ -12,6 +12,7 @@ Models hold the app's main state container and Google Tasks data shapes. Keep th
  - `TaskList.swift` - Google Task List model and collection response model.
+ - `GoogleAccountSession.swift` - `GoogleAccountSession` (one account's sign-in and Tasks client inside `AppState`) and `SignedInAccount` (the same account as views see it).
  - `MenuBarCounter.swift` - `MenuBarCounterMode` (Off / Open tasks / Scheduled today) and the pure `pendingTaskCount(in:mode:now:calendar:)` used for the menu-bar counter.
 +- `GlobalShortcut.swift` - the keys that open and close the popover from any app (key code, modifiers, label), and why one was refused. Foundation only. `GlobalShortcut+AppKit.swift`, Mac only, has the AppKit and Carbon modifiers and `ShortcutRecorderInput.interpret`, what a key press means while recording.
  - `SupportCard.swift` - when the one-time thank-you card shows: 50 completed tasks and 14 days since the first popover opening, both counted from the first version with the card and kept only in `UserDefaults`. It appears only as the popover opens, and never again once answered or after a tip. `AppState` keeps demo mode out of it.
  - `TipJar.swift` - state of the App Store version's tips (prices, purchase, messages) over the `TipSelling` protocol. Not compiled under `DIRECT_DOWNLOAD_BUILD`.
  - `PendingEditQueue.swift` - the offline edit queue: `PendingEdit` (create list, create task, update with before/after, delete, move, and `complete`: a status-only completion from the widget for a task the app had not loaded), `PendingEditQueue` (FIFO with coalescing, `local-` temporary ids, `replaceTaskID`/`replaceListID` once Google assigns real ids, `rebase` after this device writes a task, `insert(_:at:)` for an edit whose direct request failed after newer edits were queued, `rebaseUpdates` so later updates keep only what they changed, `markSendAttempted` and the saved `sendAttempted` flag on an edit about to be sent, `knownIDs` (what Google already had when a create was first sent), `noteServerError` with its limit of 3 tries over an hour; `enqueue(_:id:sending:attempted:)` never merges into or drops the edit in flight or one already sent, keeps updates on either side of a move of the task, or of its parent to another list, apart, sends a delete that replaces queued moves to the list Google still has the task in, drops with a deleted parent the new subtasks that are under it by then (one moved out stays), keeps the app's own copy, not the widget's newer one, as the base of a delete that replaces a widget completion, and returns Google's copy when the changes cancel out), `PendingEditConflict` (changed elsewhere, deleted elsewhere, failed) with its Review wording, and `PendingEditSyncProgress`. Lives outside `AppState.swift`, depending only on `TaskItem`, so the `TaskMenuWidget` extension target can reuse the exact same Google-position ordering (see `TaskMenu/WidgetSupport/README.md` and its `TaskWidgetProjection`) without pulling in `AppState`.
-@@ -44,6 +45,7 @@ Models hold the app's main state container and Google Tasks data shapes. Keep th
+@@ -46,6 +47,7 @@ Models hold the app's main state container and Google Tasks data shapes. Keep th
  - `currentBuildCommit` and `currentAppVersionDisplay` are display-only; the latter renders `1.3.0 (a1b2c3d)`, or `(dev)` when the build carries no commit stamp.
  - `enterDemoMode()`/`exitDemoMode()` swap the injected `api` between the account-backed client and `DemoTasksAPI`, leaving `authService` untouched. `signOut()` and `disconnectGoogleAccount()` route to `exitDemoMode()` while demo mode is active, so neither discards real credentials. Guard any new account-facing work with `!isDemoMode`.
  - Menu-bar counter: `menuBarCounterMode` is persisted under `Constants.UserDefaults.menuBarCounterModeKey`. `menuBarPendingCount` sums every known list from `taskCacheByListID`, with each visible pane's list read from that pane's live `tasks`, so `commitTaskChange` keeps it current. `refreshMenuBarCounts(includingSelectedList:)` is the only path allowed to fetch lists no visible pane shows; it runs off the visible load path (no `isLoading`, no `errorMessage`, no pane `taskLoadRequestID` bump, no `handleError`, so a background 401 never signs the user out), captures `taskStateGeneration` per list and discards stale snapshots, fetches sequentially, and only replaces a shown list's pane `tasks` on a periodic tick when every pane showing it was already showing it when the request started and no newer foreground load exists. The loop (`menuBarCountRefreshInterval`, 5 minutes; injectable for tests) starts from `loadTaskLists` or from enabling the setting and stops from the Off setting and `clearSignedInState()`. Only one sweep runs at a time: the slot is owned by a sweep ID, so a sweep cancelled by Off/sign-out cannot free the slot of the replacement that started before it unwound (`isMenuBarCountRefreshLoopRunning` / `isMenuBarCountSweepInFlight` are test probes). Do not add error UI or notification syncing to that path, and never mark `taskCacheByListID` `@ObservationIgnored` (the status item observes it through `menuBarPendingCount`).
@@ -338,7 +340,7 @@ index 57a2cee..147eb9c 100644
  - Widget publishing: `commitTaskChange(to:_:)` and `cacheFetchedTasks(_:for:requestStartedAt:)` each publish the affected list's tasks through `publishListToWidget(_:tasks:requestStartedAt:)`; `loadTaskLists()` (sign-in/bootstrap, an authoritative refresh, and the missing-list 404 recovery's re-fetch) and `createTaskList(title:in:)` publish the list catalog through `publishCatalogToWidget()`; `setSelectedList(_:in:)` publishes the primary pane's selection (never the secondary's) as `defaultListID` through `publishDefaultListIDToWidget(_:)`; and `clearSignedInState()` (sign-out, disconnect, demo exit) clears the shared snapshot unconditionally. Every publish site but the clear routes through a wrapper that skips demo mode, so sample data can never reach a production publisher; `requestStartedAt` is the network request's start time for a fetch (captured before the `await`) or "now" for a local commit, matching `TaskWidgetSnapshotStore.replaceList`'s stale-write contract.
  
 diff --git a/TaskMenu/README.md b/TaskMenu/README.md
-index 9aaaaf9..d15cfb8 100644
+index 1d092ce..da1ae2a 100644
 --- a/TaskMenu/README.md
 +++ b/TaskMenu/README.md
 @@ -5,7 +5,7 @@ This folder is the macOS application target. Launches install an `NSStatusItem`,
@@ -455,13 +457,13 @@ index 0000000..5ae9b69
 +    func isReservedBySystem(_ shortcut: GlobalShortcut) -> Bool
 +}
 diff --git a/TaskMenu/Services/README.md b/TaskMenu/Services/README.md
-index 55de8ab..4f89de5 100644
+index 2bef73f..90d78e2 100644
 --- a/TaskMenu/Services/README.md
 +++ b/TaskMenu/Services/README.md
-@@ -13,6 +13,7 @@ Services isolate external systems and side effects from views. Keep protocols na
- - `KeychainMigration.swift` - one-time coordinator that copies OAuth Keychain items from the app's legacy default location to the shared access group, with explicit per-key states (`KeychainItemMigrationState`) rather than logic buried in query construction. Verifies each shared write by reading it back before deleting the legacy copy; shared copies always win when both exist. Not part of the `TaskMenuWidget` target — migration is exclusively the containing app's responsibility.
- - `GoogleAccountStore.swift` - the signed-in accounts and where each one's tokens live, in one Keychain location: adding, removing, reordering, the default, identifying the first slot's account, and clearing one account's credentials. Foundation-only, shared to `TaskMenuWidget`. See "Several Accounts" below.
+@@ -15,6 +15,7 @@ Services isolate external systems and side effects from views. Keep protocols na
  - `LaunchAtLoginService.swift` - `LaunchAtLoginServicing`, the main-actor protocol Settings uses for the "Launch at login" switch (status, register, unregister, open Login Items settings), and `SystemLaunchAtLoginService`, the production `SMAppService.mainApp` implementation. `SettingsWindowController` takes it as an init parameter; the `--testing-window` launch injects an in-memory fake from `TaskMenuApp.swift` so the temporary build is never registered as a real login item.
+ - `GoogleAccountProvider.swift` - `GoogleAccountProviding`, where `AppState` gets its accounts from, and `KeychainGoogleAccountProvider`.
+ - `AccountRoutingTasksAPI.swift` - the Tasks client over all accounts, and `AccountSignInError`.
 +- `GlobalShortcutServices.swift` - the two protocols behind the global shortcut, `GlobalHotKeyRegistering` and `SystemShortcutChecking`. Mac only: `GlobalHotKeyService.swift` registers it with Carbon's `RegisterEventHotKey`, which needs no permission in the sandbox, and `SystemShortcutService.swift` reads the shortcuts macOS itself uses. An app's own menu shortcuts can't be detected.
  - `DemoTasksAPI.swift` - `actor` in-memory sample data (Today/Work/Personal) backing demo mode; no network, no credentials, and mutations are discarded when the demo ends; `createTaskList` appends an in-memory list that lasts for the demo session, `renameTaskList`/`deleteTaskList` change or drop one, and `moveTask` honors `destinationListId` by moving the task tree between its in-memory lists (`tasksMovingTaskTree`), first among the destination's root tasks. Seeded positions use Google's 20-digit zero-padded format, and `createTask` mirrors the real API by storing the new task first among its siblings with the group renumbered (`tasksWithCreatedTask(_:in:)`), so demo mode reproduces the stale-position ordering the live account shows. Seeded tasks carry varied `updated` times, and `createTask`/`updateTask` stamp `updated` with the current time like the real API, so "Last modified" reorders the sample lists and moves an edited task to the top.
  - `SoftwareUpdateService.swift` - Sparkle updater for the direct download: readiness and the automatic-check setting for Settings, carrying over the old update-check choice, and bringing an update found in the background to the front. The whole file is behind `#if DIRECT_DOWNLOAD_BUILD`.
@@ -601,33 +603,29 @@ index ffe49a7..d566400 100644
          RunLoop.main.perform { [weak self] in
              MainActor.assumeIsolated {
 diff --git a/TaskMenu/TaskMenuApp.swift b/TaskMenu/TaskMenuApp.swift
-index 0603d2d..005d49c 100644
+index df04f6d..5dc3f85 100644
 --- a/TaskMenu/TaskMenuApp.swift
 +++ b/TaskMenu/TaskMenuApp.swift
-@@ -125,7 +125,9 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
-             taskCacheStore: FileTaskCacheStore(),
+@@ -139,6 +139,8 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
              pendingEditStore: FilePendingEditStore(),
              widgetPendingCompletions: TaskWidgetPendingCompletionStore(),
--            networkMonitor: SystemNetworkPathMonitor()
-+            networkMonitor: SystemNetworkPathMonitor(),
+             networkMonitor: SystemNetworkPathMonitor(),
 +            globalHotKeys: CarbonGlobalHotKeyService(),
-+            systemShortcuts: CarbonSystemShortcuts()
++            systemShortcuts: CarbonSystemShortcuts(),
+             accountProvider: KeychainGoogleAccountProvider()
          )
      }()
- 
-@@ -211,7 +213,10 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
-             pendingEditStore: hasOtherAccountEdits
+@@ -235,6 +237,9 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
                  ? OtherAccountTestingWindowEditStore() as any PendingEditStoring
                  : NoOpPendingEditStore(),
--            networkMonitor: queueNetwork
-+            networkMonitor: queueNetwork,
+             networkMonitor: queueNetwork,
 +            // Settings refuses the Mac's own shortcuts here too; nothing
 +            // recorded in the testing window is ever registered.
-+            systemShortcuts: CarbonSystemShortcuts()
++            systemShortcuts: CarbonSystemShortcuts(),
+             accountProvider: accountProvider
          )
          if let queueAPI, let queueNetwork {
-             testingWindowNetworkToggle = TestingWindowNetworkToggle(api: queueAPI, monitor: queueNetwork)
-@@ -477,6 +482,9 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
+@@ -501,6 +506,9 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
              _ = tipJar
              #endif
              statusBarController = StatusBarController(appState: appState)
@@ -637,7 +635,7 @@ index 0603d2d..005d49c 100644
              #if DIRECT_DOWNLOAD_BUILD
              // Creating the service starts Sparkle's daily check.
              _ = SoftwareUpdateService.shared
-@@ -517,6 +525,7 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
+@@ -541,6 +549,7 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
      }
  
      @objc func showSettingsWindow(_ sender: Any?) {
@@ -645,7 +643,7 @@ index 0603d2d..005d49c 100644
          if settingsWindowController == nil {
              // The testing window must not register the temporary build as a
              // real login item.
-@@ -533,6 +542,7 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
+@@ -557,6 +566,7 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
  
      /// The Support window, from the "…" menu, the thank-you card or Settings.
      @objc func showSupportWindow(_ sender: Any?) {
@@ -667,10 +665,10 @@ index 722c684..c3f6621 100644
          static let sideBySideListsEnabledKey = "sideBySideListsEnabled"
          /// The popover's size as dragged, width and height: with one list, and
 diff --git a/TaskMenu/Views/README.md b/TaskMenu/Views/README.md
-index d526d6b..96238fd 100644
+index a59e8dc..f976f14 100644
 --- a/TaskMenu/Views/README.md
 +++ b/TaskMenu/Views/README.md
-@@ -20,10 +20,11 @@ Views render the AppKit menu-bar popover and settings UI. Keep business behavior
+@@ -21,11 +21,12 @@ Views render the AppKit menu-bar popover and settings UI. Keep business behavior
  - `TaskLinkText.swift` - clickable links: the task-list title's attributed string (link color, underline, and a `.taskLinkURL` attribute per link from `taskTextLinks(in:)` in `TaskPresentation.swift`), `TaskTitleLinkLabel` (link hit areas and pointing-hand cursor rects), and `.link` marking for the editor's notes text view, re-applied on every edit. Stored titles and notes stay plain text. The outline view (`TaskListOutlineView` in `TaskListContentAppKitView.swift`) tracks a plain press on a title link itself: releasing in place opens the link on mouse-up without selecting the row, dragging past `TaskTitleLinkPress.dragThreshold` hands the press back to `NSOutlineView` so the row drag still starts, and the extra clicks of a double-click are swallowed so the editor does not open. Modified clicks and clicks elsewhere keep the row behavior. `taskTextLinks(in:appResolver:)` shares one `NSDataDetector`. App links (#35) are kept only for the schemes in `TaskAppLinkResolver.allowedSchemes` (`claude`, `slack`, `zoommtg`, `msteams`, `notion`, `obsidian`, `things`, `linear`, `figma`, `vscode`, `message`), written with their scheme, and only when the resolver names an app that opens them (`TaskAppLinkResolver.system` asks `NSWorkspace.urlForApplication(toOpen:)` once per scheme per launch; tests inject a fake). An app link carries a `.taskLinkToolTip` ("Open in Claude") that `TaskTitleLinkLabel` swaps in for its `rowToolTip` while the pointer is over the link, and the notes view gets the same text as a `.toolTip` attribute. Every click goes through `TaskLinkOpener` (`linkOpener` on `TaskListContentView` and `TaskDetailAppKitViewController`, used for title clicks, the row's VoiceOver actions and the notes view's `clickedOnLink`): web and mail links open at once, and any other scheme first asks through `AppState.alerts` with `TaskAppLinkConfirmation.alert` ("Open this link in Claude?", the full URL, Cancel first). The notes ask only after the click has been handled (`openAfterCurrentEvent(_:)`), so the text view cannot take focus back from the card. Its `appResolver` also finds the app links in titles and notes; tests inject a recording opener so nothing really opens.
  - `TestingWindowController.swift` - opt-in testing-mode window that hosts the popover UI outside the status item, with an opaque title bar that names the test copy (its bundle name). With `--offline-queue` it adds a Go Online / Go Offline title-bar button that flips the fake network.
  - `SettingsView.swift` - `SettingsWindowController` and its toolbar tabs (`NSTabViewController`, one tab per `SettingsPane`). The window is titled after the pane, is as tall as the pane's rows, cannot be minimized or resized, and reopens on the last pane. `showSettings()` calls `prepareToShow()` (rows and profile refreshed) before showing and activating; tests call `prepareToShow()` and `select(_:)` directly. ⌘W reaches `closeSettingsWindow(_:)` through the File menu only while Settings is key.
@@ -679,28 +677,13 @@ index d526d6b..96238fd 100644
  - `SupportWindowController.swift` - the "Support TaskMenu" window, opened from the "…" menu, the thank-you card and Settings › About through `TaskMenuAppDelegate.showSupportWindow(_:)`. Buy Me a Coffee under `DIRECT_DOWNLOAD_BUILD`, `TipJar` tips otherwise.
  - `SupportCardView.swift` - the thank-you card, between the list and the add-task field of the primary pane.
  - `SettingsFormViews.swift` - the grouped-form look (sections, rows, detail text, switch, pop-up, push and link buttons), with metrics measured from SwiftUI's `.formStyle(.grouped)`.
+ - `SettingsAccountsListView.swift` - the rows of Settings > Account with several accounts, reordered by dragging, and the "…" button with each account's actions.
 +- `ShortcutRecorderButton.swift` - the button that records the global shortcut in Settings > General. Recording ends when the button loses the keyboard, its pane or its window.
  - General's Updates section (the automatic check switch and Check Now, both `SoftwareUpdateService`) exists only under `DIRECT_DOWNLOAD_BUILD`. `APP_STORE_BUILD` says in About that the Mac App Store delivers updates. Keep both projects building.
  - Discord is an About-row link in both variants; "Support TaskMenu" holds only the button that opens the Support window.
  - `MenuBarWindowGlassSupport.swift` - macOS 26 Liquid Glass window-background support.
-diff --git a/TaskMenu/Views/SettingsFormViews.swift b/TaskMenu/Views/SettingsFormViews.swift
-index ecef515..d354cab 100644
---- a/TaskMenu/Views/SettingsFormViews.swift
-+++ b/TaskMenu/Views/SettingsFormViews.swift
-@@ -157,6 +157,11 @@ final class SettingsRowView: NSView {
-         }
-     }
- 
-+    /// Red while the detail says what went wrong.
-+    var isDetailAnError = false {
-+        didSet { detail.textColor = isDetailAnError ? .systemRed : .secondaryLabelColor }
-+    }
-+
-     var showsSeparator: Bool {
-         get { !separator.isHidden }
-         set { separator.isHidden = !newValue }
 diff --git a/TaskMenu/Views/SettingsPanes.swift b/TaskMenu/Views/SettingsPanes.swift
-index e43cf2c..6014099 100644
+index cb89eb0..81ffaeb 100644
 --- a/TaskMenu/Views/SettingsPanes.swift
 +++ b/TaskMenu/Views/SettingsPanes.swift
 @@ -165,7 +165,8 @@ private final class GeneralSettingsViewController: SettingsPaneViewController {
@@ -964,10 +947,10 @@ index 0000000..a8e8a0b
 +    }
 +}
 diff --git a/TaskMenuTests/README.md b/TaskMenuTests/README.md
-index f67b7ae..b496abc 100644
+index ec26ac7..8adce49 100644
 --- a/TaskMenuTests/README.md
 +++ b/TaskMenuTests/README.md
-@@ -72,6 +72,7 @@ Unit tests cover model behavior, app state, services, pure view helpers, and app
+@@ -74,6 +74,7 @@ Unit tests cover model behavior, app state, services, pure view helpers, and app
  - `StatusBarControllerPopoverTests.swift` - `PopoverPresentationDecision.shouldPresent`, the pure idempotency guard behind `StatusBarController.showPopover()` (the widget deep-link entry point): presents when not already shown, does nothing when already shown so a second call never toggles the popover closed. Also what an icon click does while the popover is open, closed or still closing (`iconClick`), and which click closed it (`clickClosedIt`). `StatusBarController` itself keeps its `NSStatusItem`/`NSPopover` private and is not constructed live in this suite; see the file's header comment.
  - `TaskMenuMainMenuTests.swift` - main-menu structure and ordering, first-responder selectors and nil targets, key-equivalent resolution for every shortcut, autoenabling, responder-chain resolution of ⌘N/⌘F from a focused text field, and the unconditional launch install. Never performs a real `copy:` — that would clobber the developer's clipboard.
  - `SettingsLaunchAtLoginTests.swift` - the pure launch-at-login status decision (`requiresApproval` notice) behind the Settings toggle, and (`SettingsLaunchAtLoginSwitchTests`) the switch reading and driving an injected `LaunchAtLoginServicing` recording fake instead of `SMAppService`.
