@@ -1,0 +1,61 @@
+From b89a30f77b1956f3a21d380d1731b4f8ecd07d64 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 31 Dec 2026 02:46:51 +0000
+Subject: [PATCH] fixup! Open and close the popover from any app with a
+ keyboard shortcut (#67)
+
+---
+ TaskMenu/StatusBarController.swift | 16 +++++++++++-----
+ 1 file changed, 11 insertions(+), 5 deletions(-)
+
+diff --git a/TaskMenu/StatusBarController.swift b/TaskMenu/StatusBarController.swift
+index 1095eb4..eb63676 100644
+--- a/TaskMenu/StatusBarController.swift
++++ b/TaskMenu/StatusBarController.swift
+@@ -232,8 +232,9 @@ final class StatusBarController: NSObject {
+     }
+ 
+     /// The app clicked in takes over a moment after the click, and with Reduce
+-    /// Motion the popover has closed before that. Some clicks, such as a
+-    /// right-click, bring no app forward, so the keyboard still has to go back.
++    /// Motion the popover has closed before that. Some clicks, such as one on
++    /// another menu bar icon, may bring no app forward, so the keyboard still
++    /// has to go back.
+     private func returnToAppInFrontUnlessClickedAppTakesOver() {
+         Task { [weak self] in
+             try? await Task.sleep(for: .milliseconds(500))
+@@ -355,7 +356,9 @@ final class StatusBarController: NSObject {
+         if let globalMonitor = NSEvent.addGlobalMonitorForEvents(matching: eventMask, handler: { [weak self] event in
+             MainActor.assumeIsolated {
+                 guard PopoverClickHandling.isInAnotherApp(windowNumber: event.windowNumber) else { return }
+-                self?.closePopoverIfClickIsOutside(eventWindow: nil)
++                // A right-click or Control-click.
++                let opensMenu = event.type == .rightMouseDown || event.modifierFlags.contains(.control)
++                self?.closePopoverIfClickIsOutside(eventWindow: nil, opensMenu: opensMenu)
+             }
+         }) {
+             outsideClickMonitors.append(globalMonitor)
+@@ -370,7 +373,7 @@ final class StatusBarController: NSObject {
+     }
+ 
+     /// `eventWindow` is nil for a click in another app (the global monitor).
+-    private func closePopoverIfClickIsOutside(eventWindow: NSWindow?) {
++    private func closePopoverIfClickIsOutside(eventWindow: NSWindow?, opensMenu: Bool = false) {
+         if let content = popoverContentFrame, PopoverClickHandling.justMissesAnEdge(NSEvent.mouseLocation, of: content) {
+             lastEdgeMiss = ProcessInfo.processInfo.systemUptime
+             return
+@@ -383,7 +386,10 @@ final class StatusBarController: NSObject {
+             return
+         }
+ 
+-        if eventWindow == nil {
++        if opensMenu {
++            // Giving the keyboard back would close the menu.
++            forgetAppInFront()
++        } else if eventWindow == nil {
+             closesForAnotherApp = true
+         } else {
+             // Another window of TaskMenu, such as Settings.
+-- 
+2.43.0
+
