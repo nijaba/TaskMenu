@@ -3277,8 +3277,11 @@ final class AppState {
         else { return }
         // In a view only the task's own list is reordered.
         let tasks = pane.selectedViewID == nil ? pane.tasks : self.tasks(in: listId)
-        guard [newParentID, previousTaskID].allSatisfy({ id in id == nil || tasks.contains { $0.id == id } }),
-              let reordered = tasksReorderedAfterMove(
+        if pane.selectedViewID != nil {
+            let ids = Set(tasks.map(\.id))
+            guard [newParentID, previousTaskID].compactMap(\.self).allSatisfy(ids.contains) else { return }
+        }
+        guard let reordered = tasksReorderedAfterMove(
                 tasks,
                 movedTaskID: task.id,
                 newParentID: newParentID,
