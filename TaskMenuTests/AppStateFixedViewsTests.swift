@@ -530,4 +530,120 @@ final class AppStateFixedViewsTests: SeveralAccountsTestCase {
         let chosen = await state.addTask(title: "Later", dueDate: dayAfter)
         XCTAssertEqual(chosen?.dueDate.map { Calendar.current.isDate($0, inSameDayAs: dayAfter) }, true, "the chosen date wins")
     }
+
+    // MARK: - Several tasks at once
+
+    /// Everything shown is in line with Google once the queue is empty.
+    private func finish(_ state: AppState) async {
+        await state.waitForPendingEditSync()
+        XCTAssertEqual(state.pendingEditCount, 0)
+        XCTAssertTrue(state.pendingEditConflicts.isEmpty)
+        for (server, lists) in [(api, ["list1", "list2"]), (secondAPI, ["list3"])] {
+            for listID in lists {
+                let google = await server?.serverTasks(in: listID) ?? []
+                XCTAssertEqual(
+                    Set(google.map { "\($0.id) \($0.isCompleted)" }),
+                    Set(state.tasks(in: listID).map { "\($0.id) \($0.isCompleted)" }), listID
+                )
+            }
+        }
+    }
+
+    func testSeveralTasksOfAViewAreCompletedInTheirOwnLists() async throws {
+        let state = await showing(.today)
+        await state.setTasksCompleted(true, state.rootTasks)
+        XCTAssertEqual(rows(state), [])
+        await finish(state)
+        let first = await api.writes, second = await secondAPI.writes
+        XCTAssertEqual(first, ["update late late completed", "update child child completed", "update today today completed"])
+        XCTAssertEqual(second, ["update other today other today completed"])
+    }
+
+    /// Scheduled shows neither the parent nor its undated subtask.
+    func testASubtaskTheViewHidesIsCompletedAndDeletedWithItsParent() async throws {
+        await api.changeElsewhere("parent", in: "list2") { $0.dueDate = Date() }
+        var state = await showing(.scheduled)
+        await state.setTasksCompleted(true, [try task("parent", in: state), try task("late", in: state)])
+        XCTAssertEqual(state.tasks(in: "list2").filter(\.isCompleted).map(\.id).sorted(), ["child", "late", "parent", "plain child"])
+        await finish(state)
+
+        await state.selectView(FixedView.completed.id)
+        await state.deleteTasks([try task("parent", in: state), try task("done", in: state)])
+        await finish(state)
+        XCTAssertEqual(state.tasks(in: "list2").map(\.id), ["late"])
+        XCTAssertEqual(state.tasks(in: "list1").map(\.id).sorted(), ["today", "undated"])
+        state = await showing(.all)
+        XCTAssertFalse(state.tasks.contains { $0.id == "parent" })
+    }
+
+    func testSeveralTasksOfAViewAreDeletedFromEveryAccount() async throws {
+        let state = await showing(.today)
+        await state.deleteTasks(state.rootTasks)
+        XCTAssertEqual(rows(state), [])
+        await finish(state)
+        let left = await secondAPI.serverTasks(in: "list3").map(\.id)
+        XCTAssertEqual(left, ["later"])
+    }
+
+    func testSeveralTasksMoveOnlyWithinOneAccount() async throws {
+        let state = await showing(.today)
+        let pane = state.primaryPane
+        let late = try task("late", in: state), today = try task("today", in: state)
+        let child = try task("child", in: state), other = try task("other today", in: state)
+        XCTAssertEqual(state.moveDestinationLists(for: [late, today, child], in: pane).map(\.id), ["list1", "list2"])
+        XCTAssertEqual(state.moveDestinationLists(for: [late, child], in: pane).map(\.id), ["list1"])
+        XCTAssertEqual(state.moveDestinationLists(for: [late, other], in: pane).map(\.id), [], "two accounts")
+        XCTAssertEqual(state.moveDestinationLists(for: [child], in: pane).map(\.id), [], "subtasks stay")
+
+        await state.moveTasks([late, today, child, other], toList: "list1")
+        await finish(state)
+        let writes = await api.writes, others = await secondAPI.writes
+        XCTAssertEqual(writes, ["move late to list1"])
+        XCTAssertEqual(others, [])
+    }
+
+    func testSeveralTasksOfAViewWaitOffline() async throws {
+        let state = await showing(.today)
+        await api.setOffline(true)
+        await secondAPI.setOffline(true)
+        monitor.send(false)
+        await state.setTasksCompleted(true, [try task("late", in: state), try task("other today", in: state)])
+        await state.deleteTasks([try task("today", in: state)])
+        await secondAPI.setOffline(false)
+        await goOnline(state)
+        await finish(state)
+    }
+
+    // MARK: - The check while the popover is open
+
+    func testAViewsListsAreCheckedEveryFiveMinutes() async throws {
+        let clock = TestClock()
+        let state = makeAccountsState(currentDate: { clock.now })
+        await state.loadTaskLists()
+        await state.selectView(FixedView.today.id)
+        await waitUntil { !state.isLoading }
+        await secondAPI.changeElsewhere("other today", in: "list3") { $0.isCompleted = true }
+        func count() async -> Int { await api.fetches.count + (await secondAPI.fetches.count) }
+        let before = await count()
+
+        for _ in 0..<4 {
+            clock.now += 60
+            await state.refreshShownQuietly()
+        }
+        let recent = await count()
+        XCTAssertEqual(recent, before, "each list was fetched in the last five minutes")
+
+        clock.now += 70
+        await state.refreshShownQuietly()
+        let after = await count()
+        XCTAssertEqual(after, before + 3, "each list once")
+        XCTAssertEqual(rows(state), ["late", "today", "child"], "the change elsewhere shows")
+        await state.refreshShownQuietly()
+        let again = await count()
+        XCTAssertEqual(again, after)
+    }
+}
+
+private final class TestClock: @unchecked Sendable {
+    var now = Date()
 }
