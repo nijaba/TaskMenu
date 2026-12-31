@@ -95,6 +95,18 @@ final class StatusBarControllerPopoverTests: XCTestCase {
     }
 
     @MainActor
+    func testTheSignInScreenIgnoresThePin() throws {
+        let state = AppState(api: nil, userDefaults: try makeDefaults())
+        state.isPopoverPinned = true
+        XCTAssertFalse(PopoverPinning.isPinned(state))
+
+        state.isSignedIn = true
+        XCTAssertTrue(PopoverPinning.isPinned(state))
+        state.isPopoverPinned = false
+        XCTAssertFalse(PopoverPinning.isPinned(state))
+    }
+
+    @MainActor
     func testTheHeadersPinTurnsItOnAndOff() async throws {
         let state = AppState(api: nil, userDefaults: try makeDefaults())
         let list = makeList(state)
