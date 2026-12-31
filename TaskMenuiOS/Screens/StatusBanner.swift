@@ -43,7 +43,7 @@ struct StatusBanner: View {
         .foregroundStyle(color)
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
-        .background(color.opacity(0.14), in: .rect(cornerRadius: 14))
+        .background((color == .red ? color : .orange).opacity(0.14), in: .rect(cornerRadius: 14))
     }
 }
 
