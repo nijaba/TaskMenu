@@ -45,6 +45,9 @@ struct WidgetTestingAPI: TasksAPIProtocol {
     func listTasks(listId: String, showCompleted: Bool, showHidden: Bool) async throws -> [TaskItem] {
         try checkConnection()
         guard let list = store.read().lists.first(where: { $0.id == listId }) else { throw Self.notFound }
+        // The app is still writing its samples: an answer without tasks would
+        // be saved over them.
+        guard list.refreshedAt != nil else { throw APIError.networkError(URLError(.notConnectedToInternet)) }
         return list.tasks.map(Self.item)
     }
 

@@ -111,7 +111,7 @@ final class IOSWidgetTests: XCTestCase {
     private func seedSnapshot() throws {
         try store.write(TaskWidgetSnapshot(
             generatedAt: Date(), authentication: .signedIn, defaultListID: "work",
-            lists: [TaskWidgetListSnapshot(id: "work", title: "Work", tasks: [
+            lists: [TaskWidgetListSnapshot(id: "work", title: "Work", refreshedAt: .distantPast, tasks: [
                 TaskWidgetTaskSnapshot(id: "report", title: "Report"),
                 TaskWidgetTaskSnapshot(id: "chart", title: "Chart", parent: "report"),
             ])]
@@ -126,6 +126,18 @@ final class IOSWidgetTests: XCTestCase {
         )
         XCTAssertEqual(outcome.result, .success)
         XCTAssertEqual(store.read().lists.first?.tasks, [])
+    }
+
+    func testAWidgetTooEarlyForTheSamplesLeavesThemToTheApp() async throws {
+        try store.write(TaskWidgetSnapshot(
+            generatedAt: Date(), authentication: .signedIn, defaultListID: "work",
+            lists: [TaskWidgetListSnapshot(id: "work", title: "Work", tasks: [])]
+        ))
+        _ = await TaskWidgetTimelineLoader.loadLive(
+            listID: "work", listTitle: nil, sortOrder: .myOrder, rowBudget: 3, store: store,
+            keychain: WidgetTestingKeychain(), api: WidgetTestingAPI(store: store, isOffline: false)
+        )
+        XCTAssertNil(store.read().lists.first?.refreshedAt, "still for the app to fill")
     }
 
     func testWithoutAConnectionASampleTickWaitsForTheApp() async throws {
