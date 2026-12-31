@@ -1,0 +1,583 @@
+From a6bb05f5f34d651c822a40a9b9fd88e80e948dbf Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 31 Dec 2026 08:15:52 +0000
+Subject: [PATCH] Let the popover be pinned open
+
+With the pin in its header on, clicking elsewhere, Escape, Settings and
+the icon's right-click menu leave the popover open. The icon still
+closes it, and brings it over from another desktop in one click.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01WBAus1Z6seXScex15QtWfo
+---
+ CHANGELOG.md                                  |   2 +
+ TaskMenu/Models/AppState.swift                |   9 ++
+ TaskMenu/README.md                            |   2 +-
+ TaskMenu/StatusBarController.swift            | 116 ++++++++++++++++--
+ TaskMenu/TaskMenuApp.swift                    |   6 +
+ TaskMenu/Utilities/Constants.swift            |   2 +
+ TaskMenu/Views/README.md                      |   2 +-
+ .../Views/TaskListAppKitViewController.swift  |   8 ++
+ .../Views/TaskListControlsAppKitViews.swift   |  34 +++++
+ TaskMenuTests/README.md                       |   2 +-
+ .../StatusBarControllerPopoverTests.swift     |  91 +++++++++++++-
+ 11 files changed, 256 insertions(+), 18 deletions(-)
+
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 9202854..5c9bcdb 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -9,6 +9,7 @@
+ ### Added
+ - **Several Google accounts** — add accounts in Settings > Account and see all their lists in one picker, grouped by account, or side by side. New lists go to the account you choose, and the menu bar count and reminders cover every account. Change the order, choose the default account, which is the one the widget shows, or remove one account and keep the others. If one account has to sign in again, only its lists are hidden. Changes made offline are kept for each account. Tasks can't be moved between accounts, because Google doesn't allow it.
+ - **Resizable popover** — drag the sides, the bottom or a bottom corner to make it bigger. It stays under its icon and remembers its size, with a width of its own for two lists side by side. The lists and the task editor use the new width. Reset in Settings > Tasks brings the usual size back.
++- **Pin the popover open** — with the pin in its header on, the popover stays under its icon when you click in another app or open Settings or Support, until you turn the pin off. Clicking the icon still closes and opens it, and TaskMenu remembers the pin.
+ - **Support TaskMenu** — a window for leaving a tip, in the "…" menu and in Settings › About. The Mac App Store version now has tips too, as three one-time In-App Purchases. The direct download and Homebrew versions open Buy Me a Coffee. Tips unlock nothing. After 50 completed tasks and two weeks, a card under the list mentions it once and never returns after you answer. The count stays on your Mac.
+ - **Text size** — make the text of your task lists and the task editor bigger or smaller, from 80% to 150%, with ⌘+, ⌘− and ⌘0 or in Settings > Tasks. It is remembered, and the widget keeps its own size.
+ - **Longer notes previews** — a wider list shows more of a task's notes under its title: up to two lines from 400 points, up to three from 560. At the usual size it stays one line.
+@@ -17,6 +18,7 @@
+ ### Changed
+ - **Shorter "…" menu** — it now has only Settings, Support TaskMenu and Quit. To leave your account, use Disconnect in Settings > Account. To leave the demo, use Exit Demo at the top of the list.
+ - Sign-ins are now stored per account. You stay signed in.
++- When the popover is open on another desktop, one click on the icon brings it to this one.
+ 
+ ### Fixed
+ - Signing out while TaskMenu is still asking Google for your account's email no longer leaves that email in the Keychain.
+diff --git a/TaskMenu/Models/AppState.swift b/TaskMenu/Models/AppState.swift
+index 113b22f..72de6c9 100644
+--- a/TaskMenu/Models/AppState.swift
++++ b/TaskMenu/Models/AppState.swift
+@@ -395,6 +395,14 @@ final class AppState {
+     }
+ 
+     /// Uses a solid popover surface for easier reading over other windows.
++    /// The pin in the popover's header: a pinned popover stays open under its
++    /// icon when something else is clicked. Persisted; off by default.
++    var isPopoverPinned: Bool {
++        didSet {
++            userDefaults.set(isPopoverPinned, forKey: Constants.UserDefaults.popoverPinnedKey)
++        }
++    }
++
+     var reduceTransparency: Bool {
+         didSet {
+             userDefaults.set(reduceTransparency, forKey: Constants.UserDefaults.reduceTransparencyKey)
+@@ -978,6 +986,7 @@ final class AppState {
+             userDefaults.object(forKey: Self.popoverSizeKey(sideBySide: $0)) != nil
+         }
+         self.reduceTransparency = userDefaults.bool(forKey: Constants.UserDefaults.reduceTransparencyKey)
++        self.isPopoverPinned = userDefaults.bool(forKey: Constants.UserDefaults.popoverPinnedKey)
+         self.notesPreviewEnabled = userDefaults.object(
+             forKey: Constants.UserDefaults.notesPreviewEnabledKey
+         ) as? Bool ?? true
+diff --git a/TaskMenu/README.md b/TaskMenu/README.md
+index 1d092ce..2b700d0 100644
+--- a/TaskMenu/README.md
++++ b/TaskMenu/README.md
+@@ -5,7 +5,7 @@ This folder is the macOS application target. Launches install an `NSStatusItem`,
+ ## Files
+ 
+ - `TaskMenuApp.swift` - `@main`, app delegate wiring, UI mode selection, MetricKit startup, signed-in bootstrap, settings window ownership, cold-start "Get URL" Apple Event registration/buffering for widget deep links, and the running-app Darwin-notification listener that reconciles state after a widget completion.
+-- `StatusBarController.swift` - AppKit status item, popover presentation (including the idempotent `showPopover()` widget deep links present through), right-click menu (Settings, Quit), outside-click closing, menu-open refresh trigger, and the pending-task count title next to the icon (driven by `AppState.menuBarPendingCount` through the Observation glue; icon only when the count is 0, the setting is Off, or the app is signed out). `MenuBarCounterPresentation` is the pure title/imagePosition/length helper.
++- `StatusBarController.swift` - AppKit status item, popover presentation (including the idempotent `showPopover()` widget deep links present through), right-click menu (Settings, Quit), outside-click closing, the header's pin (`PopoverPinning`: a pinned popover only closes for the icon or quitting, and Settings and Support open beside it), menu-open refresh trigger, and the pending-task count title next to the icon (driven by `AppState.menuBarPendingCount` through the Observation glue; icon only when the count is 0, the setting is Off, or the app is signed out). `MenuBarCounterPresentation` is the pure title/imagePosition/length helper.
+ - `TaskWidgetDeepLinkRouting.swift` - pure widget deep-link routing: `TaskWidgetDeepLinkRouter` (the routing decision — activate, sign-in gate, bootstrap, select list, present popover — against the small `DeepLinkAppStateRouting`/`DeepLinkPopoverPresenting` protocols `AppState`/`StatusBarController` conform to) and `DeepLinkColdStartBuffer` (holds at most one pending link until the app is ready). No `NSAppleEventManager`, AppKit event plumbing, or live status item — unit-testable with fakes.
+ - `TaskMenuMainMenu.swift` - `NSApplication.mainMenu` factory (application/File/Edit menus) and its install helper.
+ - `Models/` - `@MainActor` app state and Google Tasks data models.
+diff --git a/TaskMenu/StatusBarController.swift b/TaskMenu/StatusBarController.swift
+index ffe49a7..ca7e857 100644
+--- a/TaskMenu/StatusBarController.swift
++++ b/TaskMenu/StatusBarController.swift
+@@ -13,6 +13,7 @@ final class StatusBarController: NSObject {
+     private let menuPresentationRefreshTrigger: MenuPresentationRefreshTrigger
+     private let appState: AppState
+     private let appStateObserver = TaskMenuAppStateObserver()
++    private let pinObserver = TaskMenuAppStateObserver()
+     /// Lives for the process, like the controller itself; a `deinit` that
+     /// removes it would need main-actor access the compiler will not grant.
+     private var dayChangeObserver: (any NSObjectProtocol)?
+@@ -112,12 +113,18 @@ final class StatusBarController: NSObject {
+     }
+ 
+     private func configurePopover(appState: AppState) {
+-        popover.behavior = .transient
++        popover.behavior = PopoverPinning.behavior(isPinned: isPinned)
++        // Also while it is open: unpinned, the next click elsewhere closes it.
++        pinObserver.observe {
++            _ = PopoverPinning.isPinned(appState)
++        } onChange: { [popover] in
++            popover.behavior = PopoverPinning.behavior(isPinned: PopoverPinning.isPinned(appState))
++        }
+         popover.delegate = self
+         let controller = TaskPopoverViewController(
+             appState: appState,
+             onRequestClose: { [weak self] in
+-                self?.closePopover()
++                self?.closePopoverUnlessPinned()
+             }
+         )
+         controller.resizeSurroundings = { [weak self] in self?.popoverSurroundings() }
+@@ -184,9 +191,11 @@ final class StatusBarController: NSObject {
+             isShown: popover.isShown,
+             isClosing: isPopoverClosing,
+             reopensWhenClosed: reopensWhenClosed,
+-            closedByThisClick: closedByThisClick
++            closedByThisClick: closedByThisClick,
++            isOnAnotherDesktop: isPopoverOnAnotherDesktop
+         ) {
+         case .open: presentPopover(from: button)
++        case .bringHere: bringPopoverHere(from: button)
+         case .close:
+             isClosingForIconClick = true
+             closePopover()
+@@ -204,6 +213,23 @@ final class StatusBarController: NSObject {
+         return pointer.y >= screen.frame.maxY - barHeight
+     }
+ 
++    /// A popover stays on the desktop, or beside the full-screen app, where it
++    /// was opened.
++    private var isPopoverOnAnotherDesktop: Bool {
++        popover.isShown && taskViewController?.view.window?.isOnActiveSpace == false
++    }
++
++    /// Closes the popover where nobody sees it and opens it on this desktop.
++    private func bringPopoverHere(from button: NSStatusBarButton) {
++        isClosingForIconClick = true
++        closePopover()
++        if popover.isShown {
++            reopenOnceClosed()
++        } else {
++            presentPopover(from: button)
++        }
++    }
++
+     private func reopenOnceClosed() {
+         reopensWhenClosed = true
+         setStatusItemHighlighted(true)
+@@ -231,14 +257,17 @@ final class StatusBarController: NSObject {
+             reopenOnceClosed()
+             return
+         }
+-        guard PopoverPresentationDecision.shouldPresent(isPopoverAlreadyShown: popover.isShown),
+-              let button = statusItem.button
+-        else { return }
++        guard let button = statusItem.button else { return }
++        if isPopoverOnAnotherDesktop {
++            bringPopoverHere(from: button)
++            return
++        }
++        guard PopoverPresentationDecision.shouldPresent(isPopoverAlreadyShown: popover.isShown) else { return }
+         presentPopover(from: button)
+     }
+ 
+     private func showContextMenu(from button: NSStatusBarButton) {
+-        closePopover()
++        closePopoverUnlessPinned()
+ 
+         statusItem.menu = contextMenu
+         button.performClick(nil)
+@@ -277,6 +306,7 @@ final class StatusBarController: NSObject {
+ 
+     /// `eventWindow` is nil for a click in another app (the global monitor).
+     private func closePopoverIfClickIsOutside(eventWindow: NSWindow?) {
++        guard !isPinned else { return }
+         if let content = popoverContentFrame, PopoverClickHandling.justMissesAnEdge(NSEvent.mouseLocation, of: content) {
+             lastEdgeMiss = ProcessInfo.processInfo.systemUptime
+             return
+@@ -308,6 +338,24 @@ final class StatusBarController: NSObject {
+         return window.convertToScreen(view.convert(view.bounds, to: nil))
+     }
+ 
++    private var isPinned: Bool { PopoverPinning.isPinned(appState) }
++
++    /// Opening Settings, Escape and the icon's right-click menu leave a pinned
++    /// popover open. Clicking the icon closes it, pinned or not.
++    private func closePopoverUnlessPinned() {
++        guard !isPinned else { return }
++        closePopover()
++    }
++
++    /// A pinned popover stays above other windows, so one that opens under it
++    /// moves to its side.
++    func moveOutFromUnderPinnedPopover(_ window: NSWindow) {
++        guard isPinned, popover.isShown, let content = popoverContentFrame,
++              let screen = window.screen, screen == statusItem.button?.window?.screen
++        else { return }
++        window.setFrameOrigin(PopoverPinning.origin(of: window.frame, beside: content, in: screen.visibleFrame))
++    }
++
+     private func closePopover() {
+         reopensWhenClosed = false
+         isClosingPopover = true
+@@ -322,7 +370,7 @@ final class StatusBarController: NSObject {
+     }
+ 
+     @objc private func openSettings() {
+-        closePopover()
++        closePopoverUnlessPinned()
+         NSApp.activate(ignoringOtherApps: true)
+         NSApp.sendAction(#selector(TaskMenuAppDelegate.showSettingsWindow(_:)), to: NSApp.delegate, from: nil)
+     }
+@@ -338,7 +386,11 @@ extension StatusBarController: NSPopoverDelegate {
+     /// A `.transient` popover also closes on its own, right after the press
+     /// the monitors saw. One that just missed an edge leaves it open.
+     func popoverShouldClose(_ popover: NSPopover) -> Bool {
+-        isClosingPopover || ProcessInfo.processInfo.systemUptime - lastEdgeMiss > 0.5
++        PopoverPinning.shouldClose(
++            isPinned: isPinned,
++            isClosingItself: isClosingPopover,
++            justMissedAnEdge: ProcessInfo.processInfo.systemUptime - lastEdgeMiss <= 0.5
++        )
+     }
+ 
+     func popoverDidShow(_ notification: Notification) {
+@@ -403,7 +455,7 @@ enum PopoverPresentationDecision {
+     }
+ 
+     enum IconClick: Equatable {
+-        case open, close, reopenOnceClosed, stayClosed
++        case open, close, bringHere, reopenOnceClosed, stayClosed
+     }
+ 
+     /// Whether the popover closed for the very press this click belongs to,
+@@ -422,16 +474,54 @@ enum PopoverPresentationDecision {
+     /// and counts as shown until that ends: a click meanwhile reopens it, and
+     /// one more takes that back. `closedByThisClick` is when the popover
+     /// closed by itself as the button went down, which is all the click is
+-    /// for, however long the button is held.
++    /// for, however long the button is held. One open on another desktop
++    /// comes to this one.
+     static func iconClick(
+         isShown: Bool,
+         isClosing: Bool,
+         reopensWhenClosed: Bool,
+-        closedByThisClick: Bool
++        closedByThisClick: Bool,
++        isOnAnotherDesktop: Bool
+     ) -> IconClick {
+         if closedByThisClick { return .stayClosed }
+         if isClosing { return reopensWhenClosed ? .stayClosed : .reopenOnceClosed }
+-        return isShown ? .close : .open
++        guard isShown else { return .open }
++        return isOnAnotherDesktop ? .bringHere : .close
++    }
++}
++
++/// What the pin in the popover's header changes.
++enum PopoverPinning {
++    /// The sign-in screen has no pin to turn off, so it ignores a remembered
++    /// one. The demo counts as signed in.
++    @MainActor
++    static func isPinned(_ appState: AppState) -> Bool {
++        appState.isPopoverPinned && appState.isSignedIn
++    }
++
++    /// macOS closes a transient popover on the next click elsewhere. A pinned
++    /// one only closes when TaskMenu says so.
++    static func behavior(isPinned: Bool) -> NSPopover.Behavior {
++        isPinned ? .applicationDefined : .transient
++    }
++
++    /// Whether a closing goes ahead. `isClosingItself` is for one TaskMenu
++    /// asked for, such as a click on the icon, which nothing refuses.
++    static func shouldClose(isPinned: Bool, isClosingItself: Bool, justMissedAnEdge: Bool) -> Bool {
++        isClosingItself || (!isPinned && !justMissedAnEdge)
++    }
++
++    /// Where `window` goes so that `popover` does not cover it: where it is if
++    /// they don't touch, else to the side with more room, and never off
++    /// `screen`. All in screen coordinates.
++    static func origin(of window: NSRect, beside popover: NSRect, in screen: NSRect) -> NSPoint {
++        guard window.intersects(popover) else { return window.origin }
++        let gap: CGFloat = 12
++        let isMoreRoomOnTheLeft = popover.minX - screen.minX >= screen.maxX - popover.maxX
++        let x = isMoreRoomOnTheLeft
++            ? max(popover.minX - gap - window.width, screen.minX)
++            : min(popover.maxX + gap, screen.maxX - window.width)
++        return NSPoint(x: x, y: window.minY)
+     }
+ }
+ 
+diff --git a/TaskMenu/TaskMenuApp.swift b/TaskMenu/TaskMenuApp.swift
+index df04f6d..e5158c8 100644
+--- a/TaskMenu/TaskMenuApp.swift
++++ b/TaskMenu/TaskMenuApp.swift
+@@ -553,6 +553,9 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
+         }
+ 
+         settingsWindowController?.showSettings()
++        if let window = settingsWindowController?.window {
++            statusBarController?.moveOutFromUnderPinnedPopover(window)
++        }
+     }
+ 
+     /// The Support window, from the "…" menu, the thank-you card or Settings.
+@@ -566,6 +569,9 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
+         }
+ 
+         supportWindowController?.showSupport()
++        if let window = supportWindowController?.window {
++            statusBarController?.moveOutFromUnderPinnedPopover(window)
++        }
+     }
+ }
+ 
+diff --git a/TaskMenu/Utilities/Constants.swift b/TaskMenu/Utilities/Constants.swift
+index 722c684..056ee3f 100644
+--- a/TaskMenu/Utilities/Constants.swift
++++ b/TaskMenu/Utilities/Constants.swift
+@@ -56,6 +56,8 @@ enum Constants {
+         /// with two side by side.
+         static let popoverSizeKey = "popoverSize"
+         static let sideBySidePopoverSizeKey = "sideBySidePopoverSize"
++        /// The popover stays open until it is unpinned.
++        static let popoverPinnedKey = "popoverPinned"
+         static let notesPreviewEnabledKey = "notesPreviewEnabled"
+         static let markdownNotesEnabledKey = "markdownNotesEnabled"
+         /// Text size of the task lists and editor, a scale of the normal size.
+diff --git a/TaskMenu/Views/README.md b/TaskMenu/Views/README.md
+index fe7d3f5..e823299 100644
+--- a/TaskMenu/Views/README.md
++++ b/TaskMenu/Views/README.md
+@@ -7,7 +7,7 @@ Views render the AppKit menu-bar popover and settings UI. Keep business behavior
+ - `AppKitTaskUIHelpers.swift` - shared AppKit controls, SF Symbol helpers, layout pinning, hover handling, opt-in pointing-hand cursor, menu actions, and Observation glue.
+ - `TaskPopoverViewController.swift` - signed-out (Sign in with Google / Explore the Demo / Quit), initial-loading, signed-in task list, top demo banner, bottom error strip, the offline edit queue strip under it (message, determinate progress bar while syncing, Review button that walks the conflicts in `NSAlert`s), popover sizing, settings handoff, and popover surface styling (a native opaque background when `AppState.reduceTransparency` is enabled, updated in place). Renders one `TaskListAppKitViewController` per visible pane; with two, in a row separated by a 1-pt `NSBox` hairline (`makePaneRow`), at `TaskMenuMetrics.sideBySidePopoverWidth` (641) instead of `popoverWidth` (320); the banner and error strip stay in the root stack and span the row. The signed-in mode carries `isDemo` and `isSideBySide`, so toggling either re-renders, and the stored width constraint follows `preferredContentSize`.
+ - `TaskListAppKitViewController.swift` - one task-list pane, instantiated per pane with a `TaskListPane`: everything it renders comes from that pane (`pane.tasks`, `pane.searchText`, `pane.isLoading`, `appState.selectedList(in:)`, …), its observation closure tracks `pane.*` rather than the primary forwarders, and every mutation passes `in: pane` (`from: pane` for cross-list moves). Only the primary pane focuses quick-add on appear, unless a task is open: then its editor gets the keyboard back, caret included (`focusWhenHidden`) (and opens the `--capture task` detail); ⌘N/⌘F reach the pane that owns the focused control through the responder chain. It coordinates task-list/detail with an animated push/pop slide between the list page and the edit screen (driven by `constraint.animator().constant` on a layer-backed container; `allowsImplicitAnimation` plus a plain `constant` assignment does not animate here and renders as an instant jump), list picker routing, search bar wiring, local list disclosure state, and `AppState` mutation wiring. The container clips to its bounds, so with two panes a slide never draws over the other one. List to editor and editor to subtask editor share one slide (`slide(push:front:back:)`: blocked while running, skipped under Reduce Motion; its animation runs through the replaceable `runDetailSlide` so tests can end a slide on demand); an editor's dismissal only closes it while it is still the open one (one asked for during a slide waits in `pendingDismissals` and runs when the slide ends, re-checking that its editor is still open), and focus moves into the shown editor so Escape reaches it. When the editor closes with focus inside it, focus returns (after the slide) to what had it on the list page before the push, else the rows (`TaskListContentView.rowsFocusView`), else quick add, so ⌘N/⌘F and the arrow keys work again without a click; focus that moved elsewhere meanwhile is left alone.
+-- `TaskListControlsAppKitViews.swift` - list picker (ending in "New List…", "Rename List…" and "Delete List…") and the inline field that replaces it while naming a new list or renaming the current one, refresh spinner, two-column layout toggle beside Refresh (driven by `isSideBySideEnabled`/`onToggleSideBySide`, with a filled accent icon when enabled), sort button, overflow menu (`overflowMenu()` is the testable factory behind the popup), search bar, and quick-add field AppKit views. Both text-entry views expose `focusField()` for the ⌘N/⌘F menu shortcuts.
++- `TaskListControlsAppKitViews.swift` - list picker (ending in "New List…", "Rename List…" and "Delete List…") and the inline field that replaces it while naming a new list or renaming the current one, refresh spinner, two-column layout toggle beside Refresh (driven by `isSideBySideEnabled`/`onToggleSideBySide`, with a filled accent icon when enabled), sort button, the pin (`isPinned`/`onTogglePin`), overflow menu (`overflowMenu()` is the testable factory behind the popup), search bar, and quick-add field AppKit views. Both text-entry views expose `focusField()` for the ⌘N/⌘F menu shortcuts.
+ - `TaskListPickerSection.swift` - the list picker's groups, one per account, and its "New List in …" items.
+ - `TaskListManagementPresentation.swift` - titles of the list picker's Rename and Delete items, the default list's note, and the delete question (`deleteAlert(for:)`) with its counts, kept free of AppKit for tests.
+ - `TaskListContentAppKitView.swift` - task-list empty states, outline view, active/completed sections, subtask display, and row context menus. `render(appState:pane:…)` renders the given pane (the primary when nil), reading that pane's tasks, filter, disclosure state, and loading flag. Renders through a keyed per-parent diff over stable outline nodes so task mutations animate (slide/fade rows, animated disclosures); list switches, search keystrokes, sort and Reverse order changes, turning notes previews on or off, and empty-state swaps fall back to a plain reload (`lastRenderWasAnimated` records which path the last render took, for tests), and Reduce Motion downgrades slides to fades. Task rows with notes show a grey one-line preview under the title (dimmed further on completed tasks, full notes in the tooltip) and are taller by `TaskRowNotesPreviewLayout.rowHeight(previewLines:)`; a kept row whose notes change reloads and has its height re-read.
+diff --git a/TaskMenu/Views/TaskListAppKitViewController.swift b/TaskMenu/Views/TaskListAppKitViewController.swift
+index eafeb70..6832e48 100644
+--- a/TaskMenu/Views/TaskListAppKitViewController.swift
++++ b/TaskMenu/Views/TaskListAppKitViewController.swift
+@@ -42,6 +42,9 @@ final class TaskListAppKitViewController: NSViewController {
+     var isRefreshButtonEnabled: Bool { headerView.isRefreshEnabled }
+     var completionTogglesEnabled: [Bool] { contentView.completionTogglesEnabled }
+     func canOpenTasks() -> Bool { contentView.canOpenTasks }
++    /// The header's pin, for tests.
++    var isPinShownOn: Bool { headerView.isPinned }
++    func pressPin() { headerView.pressPin() }
+     /// Presses the header's Refresh button, as a click would.
+     func pressRefreshButton() { headerView.pressRefresh() }
+     /// The list picker's menu as it would pop up now.
+@@ -236,6 +239,9 @@ final class TaskListAppKitViewController: NSViewController {
+         headerView.onToggleSideBySide = { [appState] in
+             appState.sideBySideListsEnabled.toggle()
+         }
++        headerView.onTogglePin = { [appState] in
++            appState.isPopoverPinned.toggle()
++        }
+         headerView.onBeginNewList = { [weak self] in
+             self?.openNewListComposer()
+         }
+@@ -920,6 +926,7 @@ final class TaskListAppKitViewController: NSViewController {
+         }
+         let selectedListID = pane.selectedListId
+         headerView.isSideBySideEnabled = appState.sideBySideListsEnabled
++        headerView.isPinned = appState.isPopoverPinned
+         headerView.render(
+             listTitle: listTitle,
+             taskLists: appState.taskLists,
+@@ -988,6 +995,7 @@ final class TaskListAppKitViewController: NSViewController {
+             _ = pane.sortOrder
+             _ = pane.isSortReversed
+             _ = appState.sideBySideListsEnabled
++            _ = appState.isPopoverPinned
+             _ = appState.notesPreviewEnabled
+             _ = appState.markdownNotesEnabled
+             _ = appState.taskTextScale
+diff --git a/TaskMenu/Views/TaskListControlsAppKitViews.swift b/TaskMenu/Views/TaskListControlsAppKitViews.swift
+index 4d52064..48ba6a8 100644
+--- a/TaskMenu/Views/TaskListControlsAppKitViews.swift
++++ b/TaskMenu/Views/TaskListControlsAppKitViews.swift
+@@ -38,6 +38,12 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
+     }
+     /// The two-column layout button was pressed.
+     var onToggleSideBySide: (() -> Void)?
++    /// Whether the popover is pinned open.
++    var isPinned = false {
++        didSet { updatePinButton() }
++    }
++    /// The pin button was pressed.
++    var onTogglePin: (() -> Void)?
+     /// Current sort, reflected as the checkmark in the sort button's menu.
+     private var sortOrder: TaskSortOrder = .myOrder
+     /// Current reverse flag, reflected as the "Reverse order" checkmark.
+@@ -104,6 +110,12 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
+         weight: .medium,
+         accessibilityDescription: "Two lists side by side"
+     )
++    private let pinButton = TaskMenuActionButton(
++        symbolName: "pin",
++        pointSize: 13,
++        weight: .medium,
++        accessibilityDescription: "Keep open"
++    )
+     private let overflowButton = TaskMenuActionButton(
+         symbolName: "ellipsis",
+         pointSize: 15,
+@@ -251,6 +263,7 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
+         stack.addArrangedSubview(refreshControlContainer())
+         stack.addArrangedSubview(headerIconContainer(layoutButton))
+         stack.addArrangedSubview(headerIconContainer(sortButton))
++        stack.addArrangedSubview(headerIconContainer(pinButton))
+         stack.addArrangedSubview(headerIconContainer(overflowButton))
+ 
+         refreshButton.onPress = { [weak self] in
+@@ -263,6 +276,12 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
+         layoutButton.onPress = { [weak self] in
+             self?.onToggleSideBySide?()
+         }
++        pinButton.setButtonType(.pushOnPushOff)
++        pinButton.setAccessibilityLabel("Keep open")
++        updatePinButton()
++        pinButton.onPress = { [weak self] in
++            self?.onTogglePin?()
++        }
+         sortButton.setAccessibilityLabel("Sort tasks")
+         sortButton.onPress = { [weak self] in
+             self?.showSortMenu()
+@@ -284,6 +303,21 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
+         layoutButton.toolTip = isSideBySideEnabled ? "Show one list" : "Show two lists side by side"
+     }
+ 
++    private func updatePinButton() {
++        pinButton.state = isPinned ? .on : .off
++        pinButton.image = TaskMenuAppKit.symbol(
++            isPinned ? "pin.fill" : "pin",
++            pointSize: 13,
++            weight: .medium,
++            accessibilityDescription: "Keep open"
++        )
++        pinButton.contentTintColor = isPinned ? .controlAccentColor : .secondaryLabelColor
++        pinButton.toolTip = isPinned ? "Close when you click elsewhere" : "Keep open"
++    }
++
++    /// Presses the pin, as a click would. For tests.
++    func pressPin() { pinButton.performClick(nil) }
++
+     /// Tints the sort button whenever the list is not in plain My order, so a
+     /// reordered list is recognizable without opening the menu, and names the
+     /// current sort in its tooltip.
+diff --git a/TaskMenuTests/README.md b/TaskMenuTests/README.md
+index b342230..5ee12e7 100644
+--- a/TaskMenuTests/README.md
++++ b/TaskMenuTests/README.md
+@@ -71,7 +71,7 @@ Unit tests cover model behavior, app state, services, pure view helpers, and app
+ - `TaskMenuActionButtonTests.swift` - pointing-hand cursor opt-in on `TaskMenuActionButton` (cursor tracking areas and `cursorUpdate` behavior).
+ - `MetricKitPayloadStoreTests.swift` - local payload persistence.
+ - `TaskMenuAppTests.swift` - app/app-delegate construction seams, and launch UI mode parsing.
+-- `StatusBarControllerPopoverTests.swift` - `PopoverPresentationDecision.shouldPresent`, the pure idempotency guard behind `StatusBarController.showPopover()` (the widget deep-link entry point): presents when not already shown, does nothing when already shown so a second call never toggles the popover closed. Also what an icon click does while the popover is open, closed or still closing (`iconClick`), and which click closed it (`clickClosedIt`). `StatusBarController` itself keeps its `NSStatusItem`/`NSPopover` private and is not constructed live in this suite; see the file's header comment.
++- `StatusBarControllerPopoverTests.swift` - the popover's pin, and `PopoverPresentationDecision.shouldPresent`, the pure idempotency guard behind `StatusBarController.showPopover()` (the widget deep-link entry point): presents when not already shown, does nothing when already shown so a second call never toggles the popover closed. Also what an icon click does while the popover is open, closed or still closing (`iconClick`), and which click closed it (`clickClosedIt`). `StatusBarController` itself keeps its `NSStatusItem`/`NSPopover` private and is not constructed live in this suite; see the file's header comment.
+ - `TaskMenuMainMenuTests.swift` - main-menu structure and ordering, first-responder selectors and nil targets, key-equivalent resolution for every shortcut, autoenabling, responder-chain resolution of ⌘N/⌘F from a focused text field, and the unconditional launch install. Never performs a real `copy:` — that would clobber the developer's clipboard.
+ - `SettingsLaunchAtLoginTests.swift` - the pure launch-at-login status decision (`requiresApproval` notice) behind the Settings toggle, and (`SettingsLaunchAtLoginSwitchTests`) the switch reading and driving an injected `LaunchAtLoginServicing` recording fake instead of `SMAppService`.
+ - `SettingsVersionRowTests.swift` - the version in Settings › About, covering the `Version <version> (<commit>)` text and the `dev` fallback for unstamped builds.
+diff --git a/TaskMenuTests/StatusBarControllerPopoverTests.swift b/TaskMenuTests/StatusBarControllerPopoverTests.swift
+index 88e14f7..daaf846 100644
+--- a/TaskMenuTests/StatusBarControllerPopoverTests.swift
++++ b/TaskMenuTests/StatusBarControllerPopoverTests.swift
+@@ -57,11 +57,98 @@ final class StatusBarControllerPopoverTests: XCTestCase {
+         ), "never closed")
+     }
+ 
++    func testAnIconClickBringsThePopoverFromAnotherDesktop() {
++        XCTAssertEqual(click(isShown: true, isOnAnotherDesktop: true), .bringHere)
++        XCTAssertEqual(click(isShown: true, isClosing: true, isOnAnotherDesktop: true), .reopenOnceClosed)
++    }
++
++    // MARK: - Pinning
++
++    func testAPinnedPopoverIsClosedOnlyByTaskMenu() {
++        XCTAssertEqual(PopoverPinning.behavior(isPinned: false), .transient)
++        XCTAssertEqual(PopoverPinning.behavior(isPinned: true), .applicationDefined)
++
++        XCTAssertTrue(PopoverPinning.shouldClose(isPinned: false, isClosingItself: false, justMissedAnEdge: false))
++        XCTAssertFalse(PopoverPinning.shouldClose(isPinned: false, isClosingItself: false, justMissedAnEdge: true))
++        XCTAssertFalse(PopoverPinning.shouldClose(isPinned: true, isClosingItself: false, justMissedAnEdge: false))
++        XCTAssertTrue(PopoverPinning.shouldClose(isPinned: true, isClosingItself: true, justMissedAnEdge: true))
++    }
++
++    func testSettingsOpensBesideAPinnedPopover() {
++        let screen = NSRect(x: 0, y: 0, width: 1280, height: 770)
++        let settings = NSRect(x: 390, y: 300, width: 500, height: 330)
++        func x(_ popover: NSRect) -> CGFloat {
++            let origin = PopoverPinning.origin(of: settings, beside: popover, in: screen)
++            XCTAssertEqual(origin.y, settings.minY)
++            return origin.x
++        }
++
++        XCTAssertEqual(x(NSRect(x: 900, y: 280, width: 320, height: 480)), 390, "not touching")
++        XCTAssertEqual(x(NSRect(x: 626, y: 280, width: 640, height: 480)), 114, "to its left")
++        XCTAssertEqual(x(NSRect(x: 100, y: 280, width: 320, height: 480)), 432, "to its right")
++        XCTAssertEqual(x(NSRect(x: 400, y: 280, width: 860, height: 480)), 0, "no room: at the screen's edge")
++    }
++
++    @MainActor
++    func testThePinIsOffAtFirstAndRemembered() throws {
++        let defaults = try makeDefaults()
++        let state = AppState(api: nil, userDefaults: defaults)
++        XCTAssertFalse(state.isPopoverPinned)
++
++        state.isPopoverPinned = true
++        XCTAssertTrue(AppState(api: nil, userDefaults: defaults).isPopoverPinned)
++    }
++
++    @MainActor
++    func testTheSignInScreenIgnoresThePin() throws {
++        let state = AppState(api: nil, userDefaults: try makeDefaults())
++        state.isPopoverPinned = true
++        XCTAssertFalse(PopoverPinning.isPinned(state))
++
++        state.isSignedIn = true
++        XCTAssertTrue(PopoverPinning.isPinned(state))
++        state.isPopoverPinned = false
++        XCTAssertFalse(PopoverPinning.isPinned(state))
++    }
++
++    @MainActor
++    func testTheHeadersPinTurnsItOnAndOff() async throws {
++        let state = AppState(api: nil, userDefaults: try makeDefaults())
++        let list = makeList(state)
++        XCTAssertFalse(list.isPinShownOn)
++
++        list.pressPin()
++        XCTAssertTrue(state.isPopoverPinned)
++        for _ in 0..<20 where !list.isPinShownOn { await Task.yield() }
++        XCTAssertTrue(list.isPinShownOn)
++
++        list.pressPin()
++        XCTAssertFalse(state.isPopoverPinned)
++    }
++
++    @MainActor
++    private func makeList(_ state: AppState) -> TaskListAppKitViewController {
++        let list = TaskListAppKitViewController(
++            appState: state, pane: state.primaryPane, onOpenSettings: {}, onRequestClose: {}
++        )
++        _ = list.view
++        return list
++    }
++
++    private func makeDefaults() throws -> UserDefaults {
++        let name = "dev.crazytan.TaskMenu.tests.pin.\(UUID().uuidString)"
++        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
++        addTeardownBlock { UserDefaults.standard.removePersistentDomain(forName: name) }
++        return defaults
++    }
++
+     private func click(
+-        isShown: Bool, isClosing: Bool = false, reopensWhenClosed: Bool = false, closedByThisClick: Bool = false
++        isShown: Bool, isClosing: Bool = false, reopensWhenClosed: Bool = false, closedByThisClick: Bool = false,
++        isOnAnotherDesktop: Bool = false
+     ) -> PopoverPresentationDecision.IconClick {
+         PopoverPresentationDecision.iconClick(
+-            isShown: isShown, isClosing: isClosing, reopensWhenClosed: reopensWhenClosed, closedByThisClick: closedByThisClick
++            isShown: isShown, isClosing: isClosing, reopensWhenClosed: reopensWhenClosed, closedByThisClick: closedByThisClick,
++            isOnAnotherDesktop: isOnAnotherDesktop
+         )
+     }
+ }
+-- 
+2.43.0
+
