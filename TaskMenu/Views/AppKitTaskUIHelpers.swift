@@ -15,6 +15,15 @@ enum TaskMenuMetrics {
     static func minimumPopoverSize(sideBySide: Bool) -> NSSize {
         NSSize(width: sideBySide ? sideBySidePopoverWidth : popoverWidth, height: signedInPopoverHeight)
     }
+    /// Room for the panes and every strip that can show around them, and
+    /// never smaller than with one list.
+    static func minimumPopoverSize(panes: WindowPaneLayout) -> NSSize {
+        let strips = errorStripHeight + syncStripHeight + demoBannerHeight
+        return NSSize(
+            width: max(CGFloat(panes.minimumSize.width), popoverWidth),
+            height: max(CGFloat(panes.minimumSize.height) + strips, signedInPopoverHeight)
+        )
+    }
     static let signedOutPopoverHeight: CGFloat = 324
     static let loadingPopoverHeight: CGFloat = 180
     static let errorStripHeight: CGFloat = 34

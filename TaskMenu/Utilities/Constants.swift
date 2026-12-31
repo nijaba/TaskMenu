@@ -56,10 +56,13 @@ enum Constants {
         /// Sparkle's own key for its daily check, in the direct download.
         static let sparkleAutomaticChecksKey = "SUEnableAutomaticChecks"
         static let sideBySideListsEnabledKey = "sideBySideListsEnabled"
-        /// The popover's size as dragged, width and height: with one list, and
-        /// with two side by side.
+        /// The popover's size as dragged, width and height: with one list, with
+        /// two side by side, and with panes.
         static let popoverSizeKey = "popoverSize"
         static let sideBySidePopoverSizeKey = "sideBySidePopoverSize"
+        static let popoverPanesSizeKey = "popoverPanesSize"
+        /// The popover shows the panes of `windowPaneLayoutKey`.
+        static let popoverShowsPanesKey = "popoverShowsPanes"
         /// The popover stays open until it is unpinned.
         static let popoverPinnedKey = "popoverPinned"
         /// Resizable window floats above other windows.
@@ -68,7 +71,7 @@ enum Constants {
         static let windowEditorFractionKey = "windowEditorFraction"
         /// Text size of the resizable window, a scale of the normal size.
         static let windowTextScaleKey = "windowTextScale"
-        /// The resizable window's panes (`WindowPaneLayout`), JSON.
+        /// The panes of the resizable window and the popover (`WindowPaneLayout`), JSON.
         static let windowPaneLayoutKey = "windowPaneLayout"
         /// Global show/hide-window shortcut, JSON; an explicit nil means none.
         static let globalShortcutKey = "globalShortcut"
