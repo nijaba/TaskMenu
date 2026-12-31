@@ -15,6 +15,8 @@ struct MainView: View {
     @State private var showsSettings: Bool
     /// `--list` of the testing mode, until the lists are there.
     @State private var requestedListID: String?
+    /// `--task`, until its list is there.
+    @State private var requestedTaskID: String?
     @State private var openTask = OpenTask()
     @State private var picks = TaskPicks()
     /// The list on the right, where two are shown.
@@ -38,6 +40,7 @@ struct MainView: View {
         self.state = state
         _showsSettings = State(initialValue: options.opensSettings)
         _requestedListID = State(initialValue: options.listID)
+        _requestedTaskID = State(initialValue: options.taskID)
         _requestedSecondListID = State(initialValue: options.secondListID)
     }
 
@@ -104,7 +107,10 @@ struct MainView: View {
         // The list on screen can go away (deleted elsewhere, account removed);
         // `AppState` then moves to another one.
         .onChange(of: shown, initial: true) { followSelection() }
-        .onChange(of: state.primaryPane.tasks) { followSelectedTask() }
+        .onChange(of: state.primaryPane.tasks) {
+            followSelectedTask()
+            openRequestedTask()
+        }
         .onChange(of: selectedTaskID.flatMap { state.openTask($0, in: state.primaryPane)?.task.id }) { followSelectedTask() }
         .onChange(of: state.taskLists, initial: true) { openRequestedLists() }
     }
@@ -297,6 +303,14 @@ struct MainView: View {
             requestedListID = nil
             selection = .list(id)
         }
+        openRequestedTask()
+    }
+
+    private func openRequestedTask() {
+        guard let id = requestedTaskID, requestedListID == nil,
+              state.openTask(id, in: state.primaryPane) != nil else { return }
+        requestedTaskID = nil
+        selectedTaskID = id
     }
 }
 
