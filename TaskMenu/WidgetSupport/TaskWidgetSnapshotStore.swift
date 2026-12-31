@@ -104,11 +104,35 @@ struct TaskWidgetSnapshotStore: Sendable {
         }
     }
 
+    /// Gives stored lists the titles in `titlesByID` (a list renamed in the
+    /// app or on the web), leaving their tasks and refresh times alone so a
+    /// rename never counts as fresher content. Lists not stored are ignored.
+    /// Writes nothing when every title already matches.
+    func retitleLists(_ titlesByID: [String: String]) throws {
+        let needsChange = read().lists.contains { list in
+            titlesByID[list.id].map { $0 != list.title } ?? false
+        }
+        guard needsChange else { return }
+        try coordinatedMutate { snapshot in
+            for index in snapshot.lists.indices {
+                if let title = titlesByID[snapshot.lists[index].id] {
+                    snapshot.lists[index].title = title
+                }
+            }
+            snapshot.generatedAt = Date()
+        }
+    }
+
     func setDefaultListID(_ id: String?) throws {
         try coordinatedMutate { snapshot in
             snapshot.defaultListID = id
             snapshot.generatedAt = Date()
         }
+    }
+
+    func setAccountKey(_ key: String?) throws {
+        guard read().accountKey != key else { return }
+        try coordinatedMutate { $0.accountKey = key }
     }
 
     func setAuthentication(_ state: TaskWidgetAuthenticationState) throws {
@@ -138,8 +162,17 @@ struct TaskWidgetSnapshotStore: Sendable {
     ///
     /// Returns whether the write was accepted. Throws only for I/O/container
     /// failures, never for a stale rejection.
+    ///
+    /// Tasks with a widget completion still waiting to reach Google (see
+    /// `TaskWidgetPendingCompletionStore`) are left out of `list`, so a fetch
+    /// that still has them open does not bring them back.
     @discardableResult
     func replaceList(_ list: TaskWidgetListSnapshot, requestStartedAt: Date) throws -> Bool {
+        var list = list
+        let waiting = pendingCompletions.pendingTaskIDs(inList: list.id)
+        if !waiting.isEmpty {
+            list.tasks.removeAll { waiting.contains($0.id) }
+        }
         var accepted = false
         try coordinatedMutate { snapshot in
             if let index = snapshot.lists.firstIndex(where: { $0.id == list.id }) {
@@ -147,6 +180,11 @@ struct TaskWidgetSnapshotStore: Sendable {
                 if let storedTimestamp, storedTimestamp > requestStartedAt {
                     accepted = false
                     return
+                }
+                var list = list
+                // A write that does not know the account keeps the stored one.
+                if list.accountID == nil {
+                    list.accountID = snapshot.lists[index].accountID
                 }
                 snapshot.lists[index] = list
             } else {
@@ -156,6 +194,61 @@ struct TaskWidgetSnapshotStore: Sendable {
             snapshot.generatedAt = Date()
         }
         return accepted
+    }
+
+    /// Records which account each stored list belongs to.
+    func setAccountIDs(_ accountIDsByListID: [String: String]) throws {
+        try coordinatedMutate { snapshot in
+            for index in snapshot.lists.indices {
+                if let accountID = accountIDsByListID[snapshot.lists[index].id] {
+                    snapshot.lists[index].accountID = accountID
+                }
+            }
+        }
+    }
+
+    /// Replaces the accounts' colors and icons; empty clears them.
+    func setAccountLooks(_ looks: [TaskWidgetAccountLook]) throws {
+        try coordinatedMutate { snapshot in
+            snapshot.accountLooks = looks.isEmpty ? nil : looks
+        }
+    }
+
+    /// Replaces the saved views widgets can show.
+    func setViews(_ views: [TaskWidgetViewSnapshot]) throws {
+        try coordinatedMutate { snapshot in
+            snapshot.views = views.isEmpty ? nil : views
+        }
+    }
+
+    /// Drops one account's lists; a list saved without an account belongs
+    /// to `defaultAccountID`.
+    func removeLists(ofAccount accountID: String, defaultAccountID: String?) throws {
+        try coordinatedMutate { snapshot in
+            snapshot.lists.removeAll { ($0.accountID ?? defaultAccountID) == accountID }
+            snapshot.generatedAt = Date()
+        }
+    }
+
+    /// Removes tasks from one stored list without touching its refresh
+    /// times: a widget completion queued while offline, hidden until Google
+    /// gets it. Returns whether anything was removed.
+    @discardableResult
+    func removeTasks(_ taskIDs: Set<String>, fromList listID: String) throws -> Bool {
+        var removed = false
+        try coordinatedMutate { snapshot in
+            guard let index = snapshot.lists.firstIndex(where: { $0.id == listID }) else { return }
+            let before = snapshot.lists[index].tasks.count
+            snapshot.lists[index].tasks.removeAll { taskIDs.contains($0.id) }
+            removed = snapshot.lists[index].tasks.count != before
+            if removed { snapshot.generatedAt = Date() }
+        }
+        return removed
+    }
+
+    /// The widget's pending-completion file, in the same container.
+    var pendingCompletions: TaskWidgetPendingCompletionStore {
+        TaskWidgetPendingCompletionStore(directoryURL: directoryURL)
     }
 
     // MARK: Coordinated I/O primitives

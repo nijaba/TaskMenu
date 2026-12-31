@@ -26,6 +26,21 @@ final class TaskWidgetDeepLinkTests: XCTestCase {
         XCTAssertEqual(TaskWidgetDeepLink.parse(url), .list(id: "abc123"))
     }
 
+    func testATaskLinkKeepsItsListOrView() throws {
+        for source in [TaskWidgetSource.list("list/1&x=2"), .view("7B0F8B9E-5F3C-4F43-9B62-0E7C2E3B6A11")] {
+            let url = try XCTUnwrap(TaskWidgetDeepLink.url(forTaskID: "task?1", in: source))
+            XCTAssertEqual(TaskWidgetDeepLink.parse(url), .task(id: "task?1", in: source))
+        }
+    }
+
+    func testRejectsATaskLinkWithoutAValidSource() throws {
+        for query in ["id=a", "id=a&in=", "id=a&in=other:b", "id=a&in=list:", "in=list:b", "id=a&in=list:b&in=list:c"] {
+            let url = try XCTUnwrap(URL(string: "taskmenu://widget/task?\(query)"))
+            XCTAssertNil(TaskWidgetDeepLink.parse(url), query)
+        }
+        XCTAssertNil(TaskWidgetDeepLink.url(forTaskID: "", in: .list("l")))
+    }
+
     func testRejectsWrongScheme() throws {
         let url = try XCTUnwrap(URL(string: "https://widget/list?id=abc123"))
         XCTAssertNil(TaskWidgetDeepLink.parse(url))

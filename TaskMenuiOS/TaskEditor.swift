@@ -1,0 +1,173 @@
+import Foundation
+
+/// The fields of one task while they are being edited. Saves only what the
+/// user changed, against the task as it is by then, so a refresh or a tick
+/// made meanwhile is kept.
+@MainActor
+@Observable
+final class TaskEditor {
+    let listID: String
+    var title: String
+    var notes: String
+    var dueDate: Date?
+    var deadline: Date?
+    /// The task the fields were last in step with.
+    private(set) var original: TaskItem
+    /// `original`'s due date as put in `dueDate`. A due date is a day, so
+    /// after a change of time zone the same one reads as another moment.
+    private var originalDueDate: Date?
+    private var originalDeadline: Date?
+
+    init(task: TaskItem, listID: String) {
+        self.listID = listID
+        original = task
+        title = task.title
+        notes = task.notes ?? ""
+        dueDate = task.dueDate
+        originalDueDate = task.dueDate
+        deadline = task.deadlineDate
+        originalDeadline = task.deadlineDate
+    }
+
+    var hasNotes: Bool { notes.contains { !$0.isWhitespace } }
+
+    private var trimmedTitle: String { title.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    /// Takes over what a refresh brought, except in fields being edited.
+    func follow(_ task: TaskItem) {
+        // A space just typed after the title stays while the title does.
+        if trimmedTitle == original.title, task.title != original.title { title = task.title }
+        if notes == original.notes ?? "" { notes = task.notes ?? "" }
+        if dueDate == originalDueDate {
+            dueDate = task.dueDate
+            originalDueDate = task.dueDate
+        }
+        if deadline == originalDeadline {
+            deadline = task.deadlineDate
+            originalDeadline = task.deadlineDate
+        }
+        original = task
+    }
+
+    /// `task` with the user's changes; nil when there are none. An emptied
+    /// title is not saved.
+    func changed(_ task: TaskItem) -> TaskItem? {
+        var result = task
+        if !trimmedTitle.isEmpty, trimmedTitle != original.title { result.title = trimmedTitle }
+        if notes != original.notes ?? "" { result.notes = notes.isEmpty ? nil : notes }
+        if dueDate != originalDueDate { result.dueDate = dueDate }
+        if TaskDetailDeadline.isChanged(from: originalDeadline, to: deadline) { result.deadlineDate = deadline }
+        return PendingEditQueue.hasSameFields(result, task) ? nil : result
+    }
+
+    /// Saves the changes, if any. They are safe when this returns, see
+    /// `AppState.saveEdit`.
+    func save(in state: AppState) {
+        let (live, listID) = state.locateTask(original.id, lastListID: listID)
+        guard let updated = changed(live ?? original) else { return }
+        state.saveEdit(before: live ?? original, after: updated, listID: listID)
+        original = updated
+        originalDueDate = dueDate
+        originalDeadline = deadline
+    }
+
+    /// Ticks or unticks the checklist box at `location` in the notes, and saves.
+    func toggleCheckbox(at location: Int, in state: AppState) {
+        guard let toggled = MarkdownEditing.toggleCheckbox(in: notes, boxLocation: location) else { return }
+        notes = toggled
+        save(in: state)
+    }
+
+    /// Saves a new subtask of the task, unless it is blank.
+    func addSubtask(_ title: String, in state: AppState) {
+        let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty else { return }
+        let (live, listID) = state.locateTask(original.id, lastListID: listID)
+        state.saveNewTask(title: title, parentID: live?.id ?? original.id, listID: listID, isLast: true)
+    }
+}
+
+/// What the open task's screen shows and has not saved yet. Kept outside the
+/// screen, which is built anew when the device turns.
+@MainActor
+@Observable
+final class TaskDraft {
+    let editor: TaskEditor
+    var newSubtask = ""
+    /// The notes as typed instead of formatted.
+    var editsNotes: Bool
+    fileprivate(set) var isClosed = false
+
+    init(task: TaskItem, listID: String) {
+        editor = TaskEditor(task: task, listID: listID)
+        // Notes open formatted, a task without any ready to type.
+        editsNotes = !editor.hasNotes
+    }
+
+    func save(in state: AppState) {
+        editor.save(in: state)
+        editor.addSubtask(newSubtask, in: state)
+        newSubtask = ""
+    }
+}
+
+/// The draft of the open task. Other screens save it before they move or
+/// delete tasks, or sign out.
+@MainActor
+final class OpenTask {
+    private var drafts: [String: TaskDraft] = [:]
+
+    /// The same one until `close`. `id` is the first ID the task had.
+    func draft(_ id: String, task: TaskItem, listID: String) -> TaskDraft {
+        if let draft = drafts[id] { return draft }
+        let draft = TaskDraft(task: task, listID: listID)
+        drafts[id] = draft
+        return draft
+    }
+
+    func save(in state: AppState) {
+        for draft in drafts.values { draft.save(in: state) }
+    }
+
+    /// Saves and forgets a task whose screen was left.
+    func close(_ id: String, in state: AppState) {
+        guard let draft = drafts.removeValue(forKey: id) else { return }
+        draft.isClosed = true
+        draft.save(in: state)
+    }
+
+    /// Saves and forgets every task but those open now.
+    func close(allBut ids: Set<String>, in state: AppState) {
+        let closed = drafts.filter { !ids.contains($0.key) }
+        drafts = drafts.filter { ids.contains($0.key) }
+        for draft in closed.values {
+            draft.isClosed = true
+            draft.save(in: state)
+        }
+    }
+}
+
+extension AppState {
+    /// A task by its ID, also when that is the temporary one it had before
+    /// Google created it.
+    func currentTask(_ id: String, inList listID: String) -> TaskItem? {
+        let id = syncedTaskIDs[id] ?? id
+        return tasks(in: syncedListIDs[listID] ?? listID).first { $0.id == id }
+    }
+
+    /// A task and its list, also after it moved to another one. The task is
+    /// nil once it is gone.
+    func locateTask(_ id: String, lastListID: String) -> (task: TaskItem?, listID: String) {
+        let lastListID = syncedListIDs[lastListID] ?? lastListID
+        for listID in [lastListID] + taskLists.map(\.id) {
+            if let task = currentTask(id, inList: listID) { return (task, listID) }
+        }
+        return (nil, lastListID)
+    }
+
+    /// The ID a task had first, so its screen stays the same one when Google
+    /// gives the task its real ID.
+    func firstID(ofTask id: String) -> String {
+        syncedTaskIDs.first { $0.value == id }?.key ?? id
+    }
+}

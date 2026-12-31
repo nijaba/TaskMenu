@@ -10,21 +10,28 @@ security boundary and invariants agents must preserve.
 
 - `TaskWidgetConstants.swift` - widget kind, snapshot file name, deep-link
   scheme, Darwin change-notification name, and current schema version.
+- `TaskWidgetSavedViews.swift` - views for the widget, saved ones and the fixed ones it knows by itself (`TaskWidgetSnapshot.view(withID:)`): `TaskWidgetViewSnapshot`/`TaskWidgetViewMember` (a view's definition only: id, name, members by account ID, filter text, sort, reversed; no emails, short names or task data), `TaskWidgetSource` ("view:<id>"/"list:<id>"), `TaskWidgetSourceCatalog` (the Show menu: views, then each account's lists in account order; the default keeps an older widget's list), `TaskWidgetViewLists`, and `TaskWidgetTimelineLoader.viewContent`/`loadLiveView` (resolve with `SavedView.resolve`, merge open tasks, filter by title like the app's search, sort with `SavedViewSorting` through `TaskWidgetProjection.projectView`; fetch each list with its own account, saved tasks for the rest, a rejected account signed out as a list widget does).
 - `TaskWidgetSnapshot.swift` - versioned, minimized DTOs written to the App
   Group container: `TaskWidgetSnapshot`, `TaskWidgetAuthenticationState`,
-  `TaskWidgetListSnapshot`, `TaskWidgetTaskSnapshot`.
+  `TaskWidgetListSnapshot`, `TaskWidgetTaskSnapshot`, and
+  `TaskWidgetAccountLook` (each account's color and icon for the header,
+  published by `AppState` only with two or more accounts; never an email or
+  short name; `accountLook(for:)` finds one).
 - `TaskWidgetSnapshotStore.swift` - `NSFileCoordinator`-coordinated,
   atomic-replace reads/writes of the snapshot file, including the
   stale-write-protected `replaceList(_:requestStartedAt:)`.
 - `TaskWidgetProjection.swift` - open-task filtering, root ordering (reusing
-  `tasksSorted(_:by:calendar:)`), direct-subtask flattening/indentation, row
-  budgets, and `+N more` remainder counting.
-- `TaskWidgetDeepLink.swift` - strict `taskmenu://widget/list?id=...`
-  construction and parsing only. It has no side effects and does not touch
+  `tasksSorted(_:by:reversed:calendar:)`), direct-subtask flattening/indentation, row
+  budgets, and `+N more` remainder counting; `TaskWidgetColumns` breaks a list in two columns and
+  `TaskWidgetArrangements` picks the few layouts the view measures, to stay within the extension's memory limit.
+- `TaskWidgetDeepLink.swift` - strict `taskmenu://widget/list?id=...`,
+  `taskmenu://widget/view?id=...` and, for the iOS widget's rows,
+  `taskmenu://widget/task?id=...&in=<source>` construction and parsing only (the Mac app ignores task links). It has no side effects and does not touch
   `AppState`, `StatusBarController`, or `NSAppleEventManager` — app-side
   routing is owned elsewhere (see `AGENTS.md`'s target-membership notes).
 - `TaskWidgetChangeSignal.swift` - Darwin notification wrapper used after a
-  widget-originated mutation so a running TaskMenu process can reconcile.
+  widget-originated mutation so a running TaskMenu process can reconcile;
+  `changes()` is the stream the iOS app listens to.
 - `TaskWidgetSnapshotPublisher.swift` - `TaskWidgetSnapshotPublishing`, the
   narrow protocol `AppState` depends on to keep the shared snapshot current,
   plus `NoOpTaskWidgetSnapshotPublisher` (test/default-safe) and
@@ -59,6 +66,7 @@ security boundary and invariants agents must preserve.
   to the cached fallback. `minimize(_:)` is the single place that turns
   fetched `TaskItem`s into open-only `TaskWidgetTaskSnapshot`s, shared with
   `TaskWidgetCompletionCoordinator`'s post-completion refetch below.
+- `TaskWidgetAccounts.swift` - `TaskWidgetAccountEntry` (account ID + email) and `TaskWidgetAccounts`: the widget's account choices from the shared Keychain's account index (emails read from each account's profile item, never written to the snapshot), `resolve(configuredAccountID:listID:snapshot:keychain:)` (a chosen account, `.removed` when TaskMenu no longer has it, else the list's account, else the default account or a pending sign-in), and `handleRejection(accountID:keychain:store:)` (expires only that account's tokens and drops its lists; clears the whole snapshot when no account is left signed in).
 - `TaskWidgetListCatalog.swift` - `TaskWidgetListCatalogEntry` (id + title)
   and the pure decision logic behind the widget configuration's list
   picker: `entries(for:in:)` (only ids that still exist, in the order
@@ -67,9 +75,38 @@ security boundary and invariants agents must preserve.
   the first list, else `nil`). Reads the shared snapshot only — never a live
   Google fetch, and never a fabricated list when the snapshot is missing or
   empty.
+- `TaskWidgetNetworkCheck.swift` - whether there is a network at all, asked
+  before the widget completes a task or loads a timeline. Offline, both use the
+  shared files at once: a request over a connection still open from before
+  takes about 7 seconds to fail.
+- `TaskWidgetReplacedBuild.swift` - Mac only: `TaskWidgetBuild` (the version
+  and build in an Info.plist) and `TaskWidgetReplacementGuard`, which quits
+  the widget's process at its next refresh once another build of TaskMenu is
+  installed, except while a tick is being saved. macOS would keep the old
+  process and refuse all it draws.
+- `TaskWidgetPendingCompletionStore.swift` - `TaskWidgetPendingCompletion`
+  (list id, the minimized task as the widget saw it, including Google's
+  `updated` stamp, when it was queued, the list's account ID and the account key), the
+  `TaskWidgetPendingCompletionStoring` protocol `AppState` depends on (`read()`,
+  `remove(ids:)`), its no-op default,
+  and `TaskWidgetPendingCompletionStore`: the coordinated, atomically
+  replaced `widget-pending-completions.v1.json` in the App Group, where the
+  widget leaves completions it could not send while offline. The app's own
+  offline queue lives in its sandbox, out of the widget's reach, so this
+  file is the hand-off: the app copies the entries into its queue, and
+  removes each one only when Google has the completion or it was given up.
+  Until then the task stays hidden in the widget. The account ID
+  (or, for a sign-in whose ID is not known yet, `TaskWidgetAccountKey`, a
+  hash of its email kept in the snapshot) keeps a completion from reaching
+  another account (it waits for its own, or for the user to delete it); the
+  address itself is not in the App Group. Also owns `isOfflineError(_:)`, the same "worth queuing" rule as
+  the app's queue. `TaskWidgetSnapshotStore.replaceList` leaves out tasks
+  still waiting here, and `TaskWidgetTimelineLoader` leaves them out of the
+  live fetch it draws, as `loadLiveView` does for a saved view, so neither the widget nor the app's publish shows them
+  again before Google has them.
 - `TaskWidgetCompletionCoordinator.swift` - `TaskWidgetCompletionResult`
-  (`success` / `partialFailure` / `transientFailure` / `authFailure` /
-  `taskNotInList`) and `TaskWidgetCompletionOutcome` (that result plus
+  (`success` / `partialFailure` / `transientFailure` / `queued` /
+  `authFailure` / `taskNotInList`) and `TaskWidgetCompletionOutcome` (that result plus
   `sharedStateChanged: Bool`, the only signal `CompleteTaskIntent` may use
   to decide whether to call `WidgetCenter.reloadTimelines`/post the Darwin
   change signal — never `result` alone, since a `.partialFailure`'s refetch
@@ -80,7 +117,16 @@ security boundary and invariants agents must preserve.
   see `taskNotInList`), completes the task, then bounded-sequentially
   completes every open direct child, and always attempts the authoritative
   refetch/publish regardless of child outcome so the shared cache never
-  claims a completion Google did not record.
+  claims a completion Google did not record. When Google can't be reached
+  (`isOfflineError`), or the task still has the app's `local-` temporary
+  id, it saves the task and its open direct children to the pending-
+  completion file, hides them with `TaskWidgetSnapshotStore.removeTasks`,
+  and returns `.queued` with `sharedStateChanged == true` so the intent
+  posts the change signal and the running app takes them into its queue.
+  A child the connection drops on after its parent completed is queued the
+  same way. A completion Google accepted also removes an earlier entry for
+  the same task. An auth failure never clears the pending file; only the
+  app's sign-out does.
 
 ## Target Membership
 
@@ -102,10 +148,10 @@ Consequences:
 - Every type here must be `Codable` (where persisted) and `Sendable`, and
   must compile clean under `SWIFT_STRICT_CONCURRENCY: complete`.
 - Keep dependencies limited to Foundation, plus the specific existing files
-  the CONTRACT allow-lists for the widget target: the models `TaskItem`,
-  `TaskList`, `TaskSortOrder`, `TaskOrdering`, `DateFormatting`,
+  the CONTRACT allow-lists for the widget target: the models `GoogleAccountList`,
+  `TaskItem`, `TaskList`, `TaskSortOrder`, `TaskOrdering`, `DateFormatting`,
   `SharedConstants`, and — now that the Slice 2 token-provider refactor has
-  landed — the services `KeychainService.swift` (`KeychainServiceProtocol`),
+  landed — the services `GoogleAccountStore.swift`, `KeychainService.swift` (`KeychainServiceProtocol`),
   `TasksAPIProtocol.swift` (`TasksAPIProtocol`, `APIError`),
   `GoogleTasksAPI.swift`, `AccessTokenProviding.swift`,
   `GoogleTokenRefresher.swift`, and `WidgetGoogleAccessTokenProvider.swift`.
@@ -145,7 +191,7 @@ Consequences:
   `requestStartedAt` predates the stored list's last refresh, so a slow
   request that started before a widget completion cannot overwrite it just
   by finishing later. Whole-snapshot writes (`write(_:)`, `clear()`,
-  `pruneLists(keeping:)`, `setDefaultListID(_:)`,
+  `pruneLists(keeping:)`, `retitleLists(_:)`, `setDefaultListID(_:)`,
   `setAuthentication(_:)`) do not carry that protection and should only be
   used for catalog-level/sign-out changes, not per-list task refreshes.
 - Never log serialized snapshot contents. Metadata-only logging (operation

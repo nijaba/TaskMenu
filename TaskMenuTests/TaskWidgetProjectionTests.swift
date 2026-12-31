@@ -10,9 +10,12 @@ final class TaskWidgetProjectionTests: XCTestCase {
         parent: String? = nil,
         status: TaskItem.TaskStatus = .needsAction,
         due: String? = nil,
-        position: String? = nil
+        position: String? = nil,
+        updated: String? = nil
     ) -> TaskWidgetTaskSnapshot {
-        TaskWidgetTaskSnapshot(id: id, title: "Task \(id)", status: status, due: due, parent: parent, position: position)
+        TaskWidgetTaskSnapshot(
+            id: id, title: "Task \(id)", status: status, due: due, parent: parent, position: position, updated: updated
+        )
     }
 
     private func wireString(daysFromNow offset: Int, now: Date, calendar: Calendar) -> String {
@@ -72,6 +75,51 @@ final class TaskWidgetProjectionTests: XCTestCase {
         XCTAssertEqual(result.rows.map(\.task.id), ["overdue", "today", "undated"])
     }
 
+    func testLastModifiedOrderMatchesAppAndHonoursReverse() {
+        let older = makeTask(id: "older", position: "0", updated: "2026-03-01T10:00:00.000Z")
+        let newer = makeTask(id: "newer", position: "1", updated: "2026-03-02T10:00:00.000Z")
+        let never = makeTask(id: "never", position: "2")
+
+        let normal = TaskWidgetProjection.project(tasks: [older, newer, never], sortOrder: .lastModified, rowBudget: 10)
+        XCTAssertEqual(normal.rows.map(\.task.id), ["newer", "older", "never"])
+
+        let reversed = TaskWidgetProjection.project(
+            tasks: [older, newer, never], sortOrder: .lastModified, sortReversed: true, rowBudget: 10
+        )
+        XCTAssertEqual(reversed.rows.map(\.task.id), ["older", "newer", "never"])
+    }
+
+    func testReversedMyOrderKeepsSubtasksUnderTheirParent() {
+        let first = makeTask(id: "first", position: "1")
+        let firstChild = makeTask(id: "first-child", parent: "first", position: "1")
+        let second = makeTask(id: "second", position: "2")
+
+        let result = TaskWidgetProjection.project(
+            tasks: [first, firstChild, second], sortOrder: .myOrder, sortReversed: true, rowBudget: 10
+        )
+
+        XCTAssertEqual(result.rows.map(\.task.id), ["second", "first", "first-child"])
+    }
+
+    func testMinimizeKeepsUpdatedTimestamp() {
+        let task = TaskItem(
+            id: "t", title: "T", notes: "private", status: .needsAction, due: nil,
+            selfLink: nil, parent: nil, position: "1", updated: "2026-03-02T10:00:00.000Z"
+        )
+
+        XCTAssertEqual(TaskWidgetTimelineLoader.minimize([task]).first?.updated, "2026-03-02T10:00:00.000Z")
+    }
+
+    /// Snapshots written before `updated` existed must still decode.
+    func testTaskSnapshotDecodesWithoutUpdated() throws {
+        let json = Data(#"{"id":"t","title":"T","status":"needsAction","position":"1"}"#.utf8)
+
+        let snapshot = try JSONDecoder().decode(TaskWidgetTaskSnapshot.self, from: json)
+
+        XCTAssertNil(snapshot.updated)
+        XCTAssertEqual(snapshot.position, "1")
+    }
+
     // MARK: Subtask placement and orphan policy
 
     func testSubtasksFollowParentImmediatelyInGoogleOrderRegardlessOfSortOrder() {
@@ -112,6 +160,135 @@ final class TaskWidgetProjectionTests: XCTestCase {
         XCTAssertEqual(TaskWidgetProjectionConstants.smallRowBudget, 3)
         XCTAssertEqual(TaskWidgetProjectionConstants.mediumRowBudget, 6)
         XCTAssertEqual(TaskWidgetProjectionConstants.largeRowBudget, 10)
+        XCTAssertEqual(TaskWidgetProjectionConstants.extraLargeRowBudget, 24)
+        XCTAssertEqual(TaskWidgetProjectionConstants.extraLargePairedRowBudget, 12)
+        XCTAssertEqual(TaskWidgetProjectionConstants.extraLargePortraitRowBudget, 24)
+    }
+
+    // MARK: Two columns
+
+    /// "r" a task, "s" a subtask; capital letters have a due date.
+    private func columnRows(_ pattern: String) -> [TaskWidgetProjectedRow] {
+        pattern.enumerated().map { index, kind in
+            TaskWidgetProjectedRow(
+                task: makeTask(id: "\(index)", position: "\(index)"),
+                isSubtask: kind.lowercased() == "s",
+                dueTreatment: kind.isUppercase ? .dueToday : .undated
+            )
+        }
+    }
+
+    private func firstColumn(_ pattern: String, hasFooter: Bool = false) -> Int {
+        TaskWidgetColumns.firstColumnCount(of: columnRows(pattern), hasFooter: hasFooter)
+    }
+
+    func testColumnsAreEvenAndTheFirstIsTheLongerOne() {
+        XCTAssertEqual(firstColumn("rrrrrr"), 3)
+        XCTAssertEqual(firstColumn("rrrrr"), 3)
+        XCTAssertEqual(firstColumn("RRrrr"), 2, "rows with a due date are taller")
+    }
+
+    func testMoreCountsAsPartOfTheSecondColumn() {
+        XCTAssertEqual(firstColumn("rrRR"), 2)
+        XCTAssertEqual(firstColumn("rrRR", hasFooter: true), 3)
+    }
+
+    func testColumnsKeepATaskWithItsSubtasks() {
+        XCTAssertEqual(firstColumn("rrrssr"), 2)
+    }
+
+    func testColumnsSplitAGroupTooTallForOne() {
+        XCTAssertEqual(firstColumn("rsssssssss"), 5)
+    }
+
+    func testColumnsOfHardlyAnyRows() {
+        XCTAssertEqual(firstColumn(""), 0)
+        XCTAssertEqual(firstColumn("r"), 1)
+        XCTAssertEqual(firstColumn("rs"), 1)
+    }
+
+    // MARK: Layouts the view measures
+
+    private func arrangements(
+        _ pattern: String, remainder: Int = 0, stale: Bool = false, twoColumns: Bool = false, height: Double
+    ) -> [TaskWidgetArrangement] {
+        TaskWidgetArrangements.candidates(
+            rows: columnRows(pattern), remainderCount: remainder, showsLastUpdated: stale,
+            allowsTwoColumns: twoColumns, rowSpacing: 8, height: height
+        )
+    }
+
+    /// Every layout costs the extension memory for each of its rows, and iOS
+    /// ends it above about 30 MB: the widget then keeps its old picture. One
+    /// layout per row count built 156 rows for two full lists, 48 MB.
+    func testTheWidestWidgetsBuildFewRows() {
+        let paired = String(repeating: "Rr", count: TaskWidgetProjectionConstants.extraLargePairedRowBudget / 2)
+        let single = String(repeating: "Rr", count: TaskWidgetProjectionConstants.extraLargeRowBudget / 2)
+        for height in stride(from: 100.0, through: 900, by: 25) {
+            let two = 2 * arrangements(paired, remainder: 5, height: height).map(\.visibleCount).reduce(0, +)
+            XCTAssertLessThanOrEqual(two, 72, "\(height)")
+            let one = arrangements(single, remainder: 5, twoColumns: true, height: height)
+            XCTAssertLessThanOrEqual(one.map(\.visibleCount).reduce(0, +), 72, "\(height)")
+        }
+    }
+
+    func testLayoutsGoFromTheMostRowsThatMayFitToNone() {
+        // Header 26, rows of 21.5 with 8 between, "+N more" 21.
+        XCTAssertEqual(arrangements("rrrrrrrrrrrr", height: 200).map(\.visibleCount), [6, 5, 4, 0])
+        XCTAssertEqual(arrangements("rrr", height: 200).map(\.visibleCount), [3, 2, 1, 0])
+        XCTAssertEqual(arrangements("rrr", height: 10).map(\.visibleCount), [0])
+        XCTAssertEqual(arrangements("", height: 200).map(\.visibleCount), [0])
+    }
+
+    /// The estimates may be off by a point or so per row: with the real
+    /// heights of either system, the best layout must be among those measured.
+    func testTheBestLayoutIsAlwaysMeasured() {
+        for (undated, dated, header, spacing) in [(21.0, 32.5, 19.5, 8.0), (21.0, 32.5, 24.0, 8.0), (22.0, 33.0, 19.0, 4.0), (22.0, 33.0, 23.0, 4.0)] {
+            for pattern in ["r", "R", "Rr", "rrR"].map({ String(repeating: $0, count: 24 / $0.count) }) {
+                let rows = columnRows(pattern)
+                func height(_ count: Int) -> Double {
+                    let tall = rows.prefix(count).map { $0.dueTreatment == .undated ? undated : dated }.reduce(0, +)
+                    return header + 6 + tall + spacing * Double(count - 1) + (count < rows.count ? 6 + 14.5 : 0)
+                }
+                for available in stride(from: 60.0, through: 900, by: 1) {
+                    let best = (1...rows.count).last { height($0) <= available } ?? 0
+                    let measured = TaskWidgetArrangements.candidates(
+                        rows: rows, remainderCount: 0, showsLastUpdated: false,
+                        allowsTwoColumns: false, rowSpacing: spacing, height: available
+                    )
+                    XCTAssertTrue(measured.contains { $0.visibleCount == best }, "\(pattern) \(available): \(best) not in \(measured)")
+                }
+            }
+        }
+    }
+
+    func testDueDatesAndTheFooterLeaveRoomForFewerRows() {
+        XCTAssertEqual(arrangements("RRRRRRRRRRRR", height: 200).first?.visibleCount, 4)
+        XCTAssertEqual(arrangements("rrrrrr", height: 180).first?.visibleCount, 6)
+        XCTAssertEqual(arrangements("rrrrrr", remainder: 1, stale: true, height: 180).first?.visibleCount, 4)
+    }
+
+    /// The iPhone's medium size, 134 points high: three tasks, and the count
+    /// in the header instead of "+N more".
+    func testAWidgetWithoutTheMoreLineHasRoomForATask() {
+        func most(showsRemainder: Bool) -> Int? {
+            TaskWidgetArrangements.candidates(
+                rows: columnRows("RRRR"), remainderCount: 0, showsLastUpdated: false, allowsTwoColumns: false,
+                rowSpacing: 4, height: 134 - TaskWidgetArrangements.tolerance, showsRemainder: showsRemainder
+            ).first?.visibleCount
+        }
+        XCTAssertEqual(most(showsRemainder: false), 3)
+        XCTAssertEqual(most(showsRemainder: true), 2)
+    }
+
+    func testTwoColumnsOnlyOnceTheRowsDoNotFitInOne() {
+        XCTAssertEqual(
+            arrangements("rrrr", twoColumns: true, height: 300).first, TaskWidgetArrangement(visibleCount: 4)
+        )
+        XCTAssertEqual(
+            arrangements("rrrrrrrrrrrr", twoColumns: true, height: 200).first,
+            TaskWidgetArrangement(visibleCount: 12, firstColumnCount: 6)
+        )
     }
 
     func testRowBudgetTruncatesMidSubtaskGroupAndReportsRemainder() {

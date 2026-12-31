@@ -1,57 +1,82 @@
-import Foundation
+import AppKit
 
-enum TaskRowSection {
-    case active
-    case completed
-}
+/// Sizes of the notes preview under a task row's title.
+enum TaskRowNotesPreviewLayout {
+    /// A row without a preview, unchanged from before previews existed.
+    static let baseRowHeight: CGFloat = 34
+    /// One line of the 11.5 pt preview text.
+    static let lineHeight: CGFloat = 14
+    /// The preview tucks this far up under the title's line box so the two
+    /// read as one block.
+    static let titleOverlap: CGFloat = 3
+    static let fontSize: CGFloat = 11.5
 
-func completedTasksForFinalSection(_ tasks: [TaskItem]) -> [TaskItem] {
-    let taskByID = Dictionary(uniqueKeysWithValues: tasks.map { ($0.id, $0) })
-    let completedRoots = tasksSortedByGooglePosition(tasks.filter { task in
-        task.isCompleted && (task.parent == nil || task.parent.flatMap { taskByID[$0] } == nil)
-    })
-    var orderedTasks: [TaskItem] = []
+    static var font: NSFont { font(scale: 1) }
 
-    // Walk all children of completed roots, including incomplete ones, so an
-    // orphaned incomplete subtask of a completed parent still renders somewhere.
-    func appendCompletedTaskTree(from task: TaskItem) {
-        orderedTasks.append(task)
-        let children = tasksSortedByGooglePosition(tasks.filter { child in
-            child.parent == task.id
-        })
-        for child in children {
-            appendCompletedTaskTree(from: child)
-        }
+    /// The preview font at the window's text size.
+    static func font(scale: CGFloat) -> NSFont { .systemFont(ofSize: fontSize * scale) }
+
+    /// Preview lines the row shows: none without notes (or when `maxLines` is
+    /// 0, previews off), otherwise as many as the text needs at
+    /// `availableWidth`, capped at `maxLines`. Without a width it is
+    /// `maxLines`. Completed tasks keep theirs, dimmed.
+    @MainActor
+    static func lineCount(
+        for task: TaskItem,
+        maxLines: Int,
+        availableWidth: CGFloat? = nil,
+        scale: CGFloat = 1,
+        markdown: Bool = false
+    ) -> Int {
+        guard maxLines > 0, taskHasNotesPreview(task) else { return 0 }
+        // With Markdown on, the preview is the marker-free text (#42), and
+        // notes made only of markers (a rule, an empty code block) have none.
+        let markdownPreview = markdown
+            ? task.notes.flatMap { MarkdownNotesRenderer.preview($0, font: font(scale: scale), color: .secondaryLabelColor)?.string }
+            : nil
+        if markdown, markdownPreview == nil { return 0 }
+        guard maxLines > 1, let availableWidth, availableWidth > 0,
+              let preview = markdownPreview ?? taskNotesPreview(for: task)
+        else { return maxLines }
+        let font = font(scale: scale)
+        let bounds = (preview as NSString).boundingRect(
+            with: NSSize(width: availableWidth, height: .greatestFiniteMagnitude),
+            options: [.usesLineFragmentOrigin, .usesFontLeading],
+            attributes: [.font: font]
+        )
+        let fontLineHeight = NSLayoutManager().defaultLineHeight(for: font)
+        guard fontLineHeight > 0 else { return maxLines }
+        let needed = Int((bounds.height / fontLineHeight).rounded(.up))
+        return min(max(needed, 1), maxLines)
     }
 
-    for task in completedRoots {
-        appendCompletedTaskTree(from: task)
-    }
-    return orderedTasks
-}
-
-func completedSubtasksForOpenParent(_ parentID: String, tasks: [TaskItem]) -> [TaskItem] {
-    tasksSortedByGooglePosition(tasks.filter { task in
-        task.parent == parentID && task.isCompleted
-    })
-}
-
-func subtasksWithCompletedLast(_ subtasks: [TaskItem]) -> [TaskItem] {
-    subtasks.filter { !$0.isCompleted } + subtasks.filter(\.isCompleted)
-}
-
-func searchResultCountText(_ count: Int) -> String {
-    count == 1 ? "1 result" : "\(count) results"
-}
-
-func taskNotesPreview(for task: TaskItem) -> String? {
-    guard let notes = task.notes?.trimmingCharacters(in: .whitespacesAndNewlines),
-          !notes.isEmpty
-    else {
-        return nil
+    /// Width the preview text gets in a row at `indentLevel` of a list
+    /// `rowWidth` wide: everything right of the completion circle.
+    static func textWidth(
+        rowWidth: CGFloat,
+        leadingInset: CGFloat,
+        trailingInset: CGFloat,
+        scale: CGFloat = 1
+    ) -> CGFloat {
+        // Only the completion circle's slot grows with the text size.
+        let leadingOffset = textLeadingOffset + completionSlotWidth * (scale - 1)
+        return rowWidth - leadingInset - leadingOffset - trailingInset - textFieldPadding
     }
 
-    return notes
+    /// The completion circle's slot inside `textLeadingOffset`.
+    static let completionSlotWidth: CGFloat = 26
+
+    /// The label's own inset on both sides of its text.
+    static let textFieldPadding: CGFloat = 4
+
+    /// Disclosure slot, its spacing, the completion circle and its spacing.
+    static let textLeadingOffset: CGFloat = 18 + 4 + 26 + 9
+
+    static func rowHeight(previewLines: Int, scale: CGFloat = 1) -> CGFloat {
+        let base = (baseRowHeight * scale).rounded()
+        guard previewLines > 0 else { return base }
+        return (base + (CGFloat(previewLines) * lineHeight - titleOverlap) * scale).rounded()
+    }
 }
 
 struct TaskDetailDueDateState {
@@ -59,9 +84,13 @@ struct TaskDetailDueDateState {
     var selection: Date
 
     init(task: TaskItem, defaultDate: @autoclosure () -> Date = Date()) {
-        if let dueDate = task.dueDate {
+        self.init(date: task.dueDate, defaultDate: defaultDate())
+    }
+
+    init(date: Date?, defaultDate: @autoclosure () -> Date = Date()) {
+        if let date {
             isEnabled = true
-            selection = dueDate
+            selection = date
         } else {
             isEnabled = false
             selection = defaultDate()
@@ -86,40 +115,5 @@ struct TaskDetailDueDateState {
             updatedTask.clearDueDate()
         }
         return updatedTask
-    }
-}
-
-struct TaskListTaskEntry {
-    let task: TaskItem
-    let indentLevel: Int
-    let section: TaskRowSection
-}
-
-/// Pure read helpers over one pane's tasks and filter (the primary pane when
-/// `pane` is nil).
-@MainActor
-enum TaskListPresentation {
-    static func displayRootTasks(from appState: AppState, pane: TaskListPane? = nil) -> [TaskItem] {
-        let pane = pane ?? appState.primaryPane
-        return pane.isSearching ? appState.searchFilteredRootTasks(in: pane) : appState.rootTasks(in: pane)
-    }
-
-    static func incompleteRootTasks(from appState: AppState, pane: TaskListPane? = nil) -> [TaskItem] {
-        displayRootTasks(from: appState, pane: pane).filter { !$0.isCompleted }
-    }
-
-    /// Task set used to build the final completed section; search-filtered while searching.
-    static func completedSectionSourceTasks(from appState: AppState, pane: TaskListPane? = nil) -> [TaskItem] {
-        let pane = pane ?? appState.primaryPane
-        return pane.isSearching ? appState.searchFilteredTasks(in: pane) : pane.tasks
-    }
-
-    /// Children shown under an open parent. While searching, matching subtasks
-    /// (complete and incomplete) appear inline for context.
-    static func displaySubtasks(of taskID: String, from appState: AppState, pane: TaskListPane? = nil) -> [TaskItem] {
-        let pane = pane ?? appState.primaryPane
-        return pane.isSearching
-            ? appState.searchFilteredSubtasks(of: taskID, in: pane)
-            : appState.subtasks(of: taskID, in: pane)
     }
 }

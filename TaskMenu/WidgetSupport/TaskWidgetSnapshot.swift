@@ -18,6 +18,13 @@ struct TaskWidgetSnapshot: Codable, Sendable, Equatable {
     var authentication: TaskWidgetAuthenticationState
     var defaultListID: String?
     var lists: [TaskWidgetListSnapshot]
+    var accountLooks: [TaskWidgetAccountLook]? = nil
+    /// Saved views a widget can show; nil in snapshots written before them.
+    var views: [TaskWidgetViewSnapshot]? = nil
+    /// Names a sign-in whose account ID is not known yet (`TaskWidgetAccountKey`),
+    /// copied to completions that have to wait. Nil once the lists carry an
+    /// `accountID`, or with no email known.
+    var accountKey: String?
 
     init(
         schemaVersion: Int = TaskWidgetConstants.currentSchemaVersion,
@@ -69,19 +76,25 @@ struct TaskWidgetListSnapshot: Codable, Sendable, Equatable, Identifiable {
     /// that started earlier can be rejected even if it completes later.
     var refreshStartedAt: Date?
     var tasks: [TaskWidgetTaskSnapshot]
+    /// The Google account (stable ID, never the email) the list belongs to.
+    /// `nil` in snapshots written before several accounts, read as the
+    /// default account's.
+    var accountID: String?
 
     init(
         id: String,
         title: String,
         refreshedAt: Date? = nil,
         refreshStartedAt: Date? = nil,
-        tasks: [TaskWidgetTaskSnapshot] = []
+        tasks: [TaskWidgetTaskSnapshot] = [],
+        accountID: String? = nil
     ) {
         self.id = id
         self.title = title
         self.refreshedAt = refreshedAt
         self.refreshStartedAt = refreshStartedAt
         self.tasks = tasks
+        self.accountID = accountID
     }
 }
 
@@ -98,6 +111,9 @@ struct TaskWidgetTaskSnapshot: Codable, Sendable, Equatable, Identifiable {
     var due: String?
     var parent: String?
     var position: String?
+    /// Google's `updated` timestamp (RFC 3339), read only by the Last modified
+    /// sort. Optional so snapshots written before it existed still decode.
+    var updated: String?
 
     init(
         id: String,
@@ -105,7 +121,8 @@ struct TaskWidgetTaskSnapshot: Codable, Sendable, Equatable, Identifiable {
         status: TaskItem.TaskStatus = .needsAction,
         due: String? = nil,
         parent: String? = nil,
-        position: String? = nil
+        position: String? = nil,
+        updated: String? = nil
     ) {
         self.id = id
         self.title = title
@@ -113,5 +130,53 @@ struct TaskWidgetTaskSnapshot: Codable, Sendable, Equatable, Identifiable {
         self.due = due
         self.parent = parent
         self.position = position
+        self.updated = updated
+    }
+}
+
+/// One account's color and icon for the widget header, published only when
+/// TaskMenu has two or more accounts. Never the account's email or short
+/// name.
+struct TaskWidgetAccountLook: Codable, Sendable, Equatable {
+    var accountID: String
+    /// "#RRGGBB".
+    var colorHex: String
+    /// An SF Symbol name from `AccountIcon.presets`.
+    var iconName: String
+
+    /// 0...1 components of `colorHex`; nil when it is not "#RRGGBB".
+    var rgb: (red: Double, green: Double, blue: Double)? {
+        let digits = colorHex.hasPrefix("#") ? colorHex.dropFirst() : Substring(colorHex)
+        guard digits.count == 6, let value = UInt32(digits, radix: 16) else { return nil }
+        return (
+            red: Double((value >> 16) & 0xFF) / 255,
+            green: Double((value >> 8) & 0xFF) / 255,
+            blue: Double(value & 0xFF) / 255
+        )
+    }
+}
+
+extension TaskWidgetSnapshot {
+    /// The look of `accountID`, when TaskMenu published one.
+    func accountLook(for accountID: String?) -> TaskWidgetAccountLook? {
+        guard let accountID else { return nil }
+        return accountLooks?.first { $0.accountID == accountID }
+    }
+}
+
+extension TaskWidgetTaskSnapshot {
+    /// The task as far as the widget knows it: no notes.
+    func taskItem(id: String) -> TaskItem {
+        TaskItem(
+            id: id,
+            title: title,
+            notes: nil,
+            status: status,
+            due: due,
+            selfLink: nil,
+            parent: parent,
+            position: position,
+            updated: updated
+        )
     }
 }

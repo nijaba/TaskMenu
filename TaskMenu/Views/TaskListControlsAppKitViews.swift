@@ -1,18 +1,43 @@
 import AppKit
 
 @MainActor
-final class TaskListHeaderView: NSView {
+final class TaskListHeaderView: NSView, NSMenuDelegate {
     var onSelectList: ((String) -> Void)?
     var onOpenSettings: (() -> Void)?
     var onRefresh: (() -> Void)?
     var onSignOut: (() -> Void)?
     var onSelectSortOrder: ((TaskSortOrder) -> Void)?
+    /// A saved view was chosen from the picker.
+    var onSelectView: ((UUID) -> Void)?
+    /// "New View…" was chosen from the picker.
+    var onBeginNewView: (() -> Void)?
+    /// "Edit View…" / "Delete View…" in the "…" menu while showing a view.
+    var onEditView: (() -> Void)?
+    var onDeleteView: (() -> Void)?
+    /// The sort menu while showing a view.
+    var onSelectViewSort: ((SavedViewSort) -> Void)?
+    var onToggleViewShowsCompleted: (() -> Void)?
+    var onToggleViewSortReversed: (() -> Void)?
+    /// "Reverse order" was chosen; the receiver flips the pane's reverse flag.
+    var onToggleSortReversed: (() -> Void)?
     /// "New List…" was chosen from the list picker.
     var onBeginNewList: (() -> Void)?
+    /// The account of the "New List…" item last chosen; nil with one
+    /// account.
+    private(set) var newListAccountID: String?
     /// Enter in the inline new-list field with a trimmed, non-empty title.
     var onCommitNewList: ((String) -> Void)?
     /// Escape or an empty Enter in the inline new-list field.
     var onCancelNewList: (() -> Void)?
+    /// "Rename List…" was chosen from the list picker.
+    var onBeginRenameList: (() -> Void)?
+    /// Enter in the rename field with a trimmed title that differs from the
+    /// list's current one.
+    var onCommitRenameList: ((String) -> Void)?
+    /// Escape, or Enter with a blank or unchanged title, in the rename field.
+    var onCancelRenameList: (() -> Void)?
+    /// "Delete List…" was chosen from the list picker.
+    var onRequestDeleteList: (() -> Void)?
     /// Retitles the sign-out item, which leaves the demo instead.
     var isDemoMode = false
     /// Selected state of the two-column layout button.
@@ -21,8 +46,23 @@ final class TaskListHeaderView: NSView {
     }
     /// The two-column layout button was pressed.
     var onToggleSideBySide: (() -> Void)?
+    #if DEBUG
+    /// Checkmark of the debug-only "Force Offline" item.
+    var isForcingOffline = false
+    /// "Force Offline" was chosen from the "…" menu.
+    var onToggleForceOffline: (() -> Void)?
+    #endif
     /// Current sort, reflected as the checkmark in the sort button's menu.
     private var sortOrder: TaskSortOrder = .myOrder
+    /// The shown view's sort and completed switch; nil while showing a list.
+    private var viewSort: SavedViewSort?
+    private var viewShowsCompleted = true
+    private var viewSortReversed = false
+    /// Each saved view's menu item, matched by identity.
+    private var viewIDsByItem: [ObjectIdentifier: UUID] = [:]
+    private var lastSelectedViewID: UUID?
+    /// Current reverse flag, reflected as the "Reverse order" checkmark.
+    private var isSortReversed = false
 
     private let listPopup = NSPopUpButton(frame: .zero, pullsDown: false)
     /// Hosts both the list picker and the inline new-list field so hiding one
@@ -31,16 +71,39 @@ final class TaskListHeaderView: NSView {
     private let listSwitcherContainer = NSView()
     private let newListContainer = NSView()
     private let newListField = TaskMenuTextField(placeholder: "List name")
+    /// The picker's items that act instead of switching lists.
     private weak var newListMenuItem: NSMenuItem?
+    private weak var renameListMenuItem: NSMenuItem?
+    private weak var deleteListMenuItem: NSMenuItem?
     /// Active while composing: asks for more width than the header has at a
     /// priority just above the picker's hugging, so the field grows to fill
     /// what the buttons leave instead of hugging the hidden picker's title.
     private var newListExpandConstraint: NSLayoutConstraint?
+    /// What the inline field is for: naming a new list, or renaming the one
+    /// shown.
+    private enum ComposerMode: Equatable {
+        case none
+        case newList
+        case rename(listID: String, originalTitle: String)
+
+        /// Whether `other` is the same edit, though perhaps of a list that
+        /// got another title meanwhile.
+        func isSameEdit(as other: ComposerMode) -> Bool {
+            if case let .rename(listID, _) = self, case let .rename(otherListID, _) = other {
+                return listID == otherListID
+            }
+            return self == other
+        }
+    }
+
     /// Last rendered composer state; visibility and the field's text only
     /// change on transitions so background re-renders never clear typing.
-    private var isComposingNewList = false
-    /// Selected list from the last render, restored after "New List…" moves
-    /// the popup's selection onto itself.
+    private var composerMode = ComposerMode.none
+    private var canRenameList = true
+    private var canDeleteList = false
+    private var isDefaultList = false
+    /// Selected list from the last render, restored after "New List…",
+    /// "Rename List…" or "Delete List…" moves the popup's selection onto itself.
     private var lastSelectedListID: String?
     private let refreshButton = TaskMenuActionButton(
         symbolName: "arrow.clockwise",
@@ -69,6 +132,8 @@ final class TaskListHeaderView: NSView {
     private let refreshSpinner = NSProgressIndicator()
     private var refreshSpinnerStopTask: Task<Void, Never>?
     private var representedListIDs: [Int: String] = [:]
+    /// Each "New List…" item's account ("" for the single-account item).
+    private var newListAccountIDs: [ObjectIdentifier: String] = [:]
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -85,24 +150,78 @@ final class TaskListHeaderView: NSView {
         taskLists: [TaskList],
         selectedListID: String?,
         sortOrder: TaskSortOrder,
+        isSortReversed: Bool = false,
         isLoading: Bool,
-        isComposingNewList: Bool = false
+        isComposingNewList: Bool = false,
+        accounts: [AccountSummary] = [],
+        pendingListIDs: Set<String> = [],
+        viewSort: SavedViewSort? = nil,
+        viewShowsCompleted: Bool = true,
+        viewSortReversed: Bool = false,
+        savedViews: [SavedView] = [],
+        selectedViewID: UUID? = nil,
+        offersSavedViews: Bool = false,
+        paneAccount: AccountSummary? = nil,
+        isRenamingList: Bool = false,
+        canRenameList: Bool = true,
+        canDeleteList: Bool = false,
+        isDefaultList: Bool = false
     ) {
         self.sortOrder = sortOrder
+        self.viewSort = viewSort
+        self.viewShowsCompleted = viewShowsCompleted
+        self.viewSortReversed = viewSortReversed
+        self.isSortReversed = isSortReversed
+        updateSortButton()
         lastSelectedListID = selectedListID
-        rebuildListMenu(taskLists: taskLists, selectedListID: selectedListID)
+        lastSelectedViewID = selectedViewID
+        self.paneAccount = paneAccount
+        lastListTitle = listTitle
+        let selectedTitle = taskLists.first { $0.id == selectedListID }?.title
+        self.canRenameList = canRenameList
+        self.canDeleteList = canDeleteList
+        self.isDefaultList = isDefaultList
+        rebuildListMenu(
+            taskLists: taskLists, accounts: accounts, selectedListID: selectedListID, pendingListIDs: pendingListIDs,
+            savedViews: offersSavedViews ? savedViews : nil, selectedViewID: selectedViewID
+        )
         listPopup.attributedTitle = headerTitle(listTitle: listTitle)
-        // The menu always ends with "New List…", so the picker stays usable
+        renderAccountBadge()
+        // The menu always offers "New List…", so the picker stays usable
         // with one list, or none.
         listPopup.isEnabled = true
-        if isComposingNewList != self.isComposingNewList {
-            self.isComposingNewList = isComposingNewList
-            listPopup.isHidden = isComposingNewList
-            newListContainer.isHidden = !isComposingNewList
-            newListExpandConstraint?.isActive = isComposingNewList
-            newListField.stringValue = ""
-            if isComposingNewList {
-                focusNewListField()
+        let mode: ComposerMode = if isRenamingList, let selectedListID, let selectedTitle {
+            .rename(listID: selectedListID, originalTitle: selectedTitle)
+        } else if isComposingNewList {
+            .newList
+        } else {
+            .none
+        }
+        if mode.isSameEdit(as: composerMode) {
+            // Renamed elsewhere (the other pane) meanwhile: follow the new
+            // title only while nothing was typed.
+            if case let .rename(_, newTitle) = mode,
+               case let .rename(_, oldTitle) = composerMode,
+               newTitle != oldTitle,
+               newListField.stringValue == oldTitle {
+                newListField.stringValue = newTitle
+            }
+            composerMode = mode
+        } else {
+            composerMode = mode
+            let isComposing = mode != .none
+            listPopup.isHidden = isComposing
+            newListContainer.isHidden = !isComposing
+            newListExpandConstraint?.isActive = isComposing
+            if case let .rename(_, originalTitle) = mode {
+                newListField.stringValue = originalTitle
+                newListField.setAccessibilityLabel("List name")
+            } else {
+                newListField.stringValue = ""
+                newListField.setAccessibilityLabel("New list name")
+            }
+            if isComposing {
+                focusNewListField(selectingAll: mode != .newList)
             }
         }
         refreshButton.isEnabled = !isLoading
@@ -113,6 +232,12 @@ final class TaskListHeaderView: NSView {
         }
     }
 
+    var isRefreshEnabled: Bool { refreshButton.isEnabled }
+    /// For tests: the list picker's menu, as it would pop up now.
+    var listPickerMenu: NSMenu? { listPopup.menu }
+    /// For tests: what a click on the Refresh button does.
+    func pressRefresh() { refreshButton.onPress?() }
+
     private func setup() {
         translatesAutoresizingMaskIntoConstraints = false
 
@@ -121,11 +246,17 @@ final class TaskListHeaderView: NSView {
         stack.alignment = .centerY
         stack.spacing = 4
         addSubview(stack)
-        TaskMenuAppKit.pin(
-            stack,
-            to: self,
-            insets: NSEdgeInsets(top: 9, left: 10, bottom: 8, right: 10)
-        )
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        let top = stack.topAnchor.constraint(equalTo: topAnchor, constant: Self.fullInsets.top)
+        let bottom = bottomAnchor.constraint(equalTo: stack.bottomAnchor, constant: Self.fullInsets.bottom)
+        stackTopConstraint = top
+        stackBottomConstraint = bottom
+        NSLayoutConstraint.activate([
+            top,
+            bottom,
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
+            trailingAnchor.constraint(equalTo: stack.trailingAnchor, constant: 10)
+        ])
 
         listPopup.isBordered = false
         listPopup.font = .systemFont(ofSize: 14)
@@ -147,12 +278,32 @@ final class TaskListHeaderView: NSView {
         expand.priority = .defaultLow + 10
         newListExpandConstraint = expand
         setupNewListComposer()
+        accountBadgeView.translatesAutoresizingMaskIntoConstraints = false
+        accountBadgeView.identifier = Self.accountBadgeIdentifier
+        accountBadgeView.isHidden = true
+        accountBadgeView.setContentHuggingPriority(.required, for: .horizontal)
+        stack.addArrangedSubview(accountBadgeView)
         stack.addArrangedSubview(listSwitcherContainer)
 
+        openTaskCountLabel.identifier = NSUserInterfaceItemIdentifier("openTaskCount")
+        openTaskCountLabel.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
+        openTaskCountLabel.textColor = .secondaryLabelColor
+        openTaskCountLabel.setAccessibilityLabel("Open tasks")
+        openTaskCountLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+        openTaskCountLabel.setContentHuggingPriority(.required, for: .horizontal)
+        openTaskCountLabel.isHidden = true
+        stack.addArrangedSubview(openTaskCountLabel)
+
         stack.addArrangedSubview(TaskMenuAppKit.spacer())
-        stack.addArrangedSubview(refreshControlContainer())
-        stack.addArrangedSubview(headerIconContainer(layoutButton))
-        stack.addArrangedSubview(headerIconContainer(sortButton))
+        let layoutButtonContainer = headerIconContainer(layoutButton)
+        layoutButtonContainer.identifier = NSUserInterfaceItemIdentifier("layoutButtonContainer")
+        self.layoutButtonContainer = layoutButtonContainer
+        fullLayoutOnlyViews = [
+            refreshControlContainer(),
+            layoutButtonContainer,
+            headerIconContainer(sortButton)
+        ]
+        fullLayoutOnlyViews.forEach(stack.addArrangedSubview)
         stack.addArrangedSubview(headerIconContainer(overflowButton))
 
         refreshButton.onPress = { [weak self] in
@@ -165,6 +316,7 @@ final class TaskListHeaderView: NSView {
         layoutButton.onPress = { [weak self] in
             self?.onToggleSideBySide?()
         }
+        sortButton.setAccessibilityLabel("Sort tasks")
         sortButton.onPress = { [weak self] in
             self?.showSortMenu()
         }
@@ -185,6 +337,18 @@ final class TaskListHeaderView: NSView {
         layoutButton.toolTip = isSideBySideEnabled ? "Show one list" : "Show two lists side by side"
     }
 
+    /// Tints the sort button whenever the list is not in plain My order, so a
+    /// reordered list is recognizable without opening the menu, and names the
+    /// current sort in its tooltip.
+    private func updateSortButton() {
+        let isDefault = sortOrder == .myOrder && !isSortReversed
+        // nil keeps the same tint as the neighbouring header buttons.
+        sortButton.contentTintColor = isDefault ? nil : .controlAccentColor
+        sortButton.toolTip = isSortReversed
+            ? "Sorted by \(sortOrder.displayName), reversed"
+            : "Sorted by \(sortOrder.displayName)"
+    }
+
     /// The inline field that replaces the picker while a list is being named.
     /// It sits inside `listSwitcherContainer` at a fixed height so the header
     /// keeps the picker's height whichever of the two is showing.
@@ -202,7 +366,7 @@ final class TaskListHeaderView: NSView {
             self?.commitNewList()
         }
         newListField.onEscape = { [weak self] in
-            self?.onCancelNewList?()
+            self?.cancelComposer()
         }
         newListContainer.addSubview(newListField)
         TaskMenuAppKit.pin(
@@ -229,7 +393,7 @@ final class TaskListHeaderView: NSView {
     /// appearance changes so light/dark switches don't leave stale colors.
     private func applyBackgroundColors() {
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            newListContainer.layer?.borderColor = NSColor.separatorColor.withAlphaComponent(0.7).cgColor
+            newListContainer.layer?.borderColor = NSColor.separatorColor.cgColor
             newListContainer.layer?.backgroundColor = NSColor.textBackgroundColor.withAlphaComponent(0.62).cgColor
         }
     }
@@ -237,65 +401,218 @@ final class TaskListHeaderView: NSView {
     /// Deferred so the field is in the window before it claims first responder.
     /// Re-entering an active editing session would select the existing text,
     /// and a composer closed again before this runs must not take focus while
-    /// hidden.
-    private func focusNewListField() {
+    /// hidden. A rename starts with the whole title selected, so typing
+    /// replaces it.
+    private func focusNewListField(selectingAll: Bool) {
         DispatchQueue.main.async { [weak self] in
-            guard let self, self.isComposingNewList, let window = self.window else { return }
+            guard let self, self.composerMode != .none, let window = self.window else { return }
             if let editor = self.newListField.currentEditor(), window.firstResponder === editor {
                 return
             }
             window.makeFirstResponder(self.newListField)
+            if selectingAll {
+                self.newListField.currentEditor()?.selectAll(nil)
+            } else {
+                // Typing goes after anything already there.
+                let end = self.newListField.stringValue.utf16.count
+                self.newListField.currentEditor()?.selectedRange = NSRange(location: end, length: 0)
+            }
         }
     }
 
+    /// Enter in the inline field. A blank title, or a rename that keeps the
+    /// current one, cancels instead.
     private func commitNewList() {
         let title = newListField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !title.isEmpty else {
+        switch composerMode {
+        case .none:
+            return
+        case .newList:
+            guard !title.isEmpty else {
+                onCancelNewList?()
+                return
+            }
+            onCommitNewList?(title)
+        case let .rename(_, originalTitle):
+            guard !title.isEmpty, title != originalTitle else {
+                onCancelRenameList?()
+                return
+            }
+            onCommitRenameList?(title)
+        }
+    }
+
+    private func cancelComposer() {
+        switch composerMode {
+        case .none:
+            return
+        case .newList:
             onCancelNewList?()
+        case .rename:
+            onCancelRenameList?()
+        }
+    }
+
+    /// Builds the picker from `TaskListPicker.entries`: today's flat menu
+    /// with one account, lists grouped under each account's email with two
+    /// or more.
+    /// The account of the shown list, with two or more accounts.
+    private var paneAccount: AccountSummary?
+    /// Before the list name: the account's color, with two or more accounts.
+    private let accountBadgeView = NSImageView()
+    static let accountBadgeIdentifier = NSUserInterfaceItemIdentifier("paneAccountBadge")
+
+    private func renderAccountBadge() {
+        guard let paneAccount else {
+            accountBadgeView.isHidden = true
+            accountBadgeView.toolTip = nil
+            listPopup.toolTip = "Switch task list"
             return
         }
-        onCommitNewList?(title)
+        let name = paneAccount.shortName.map { "\($0) (\(paneAccount.email ?? ""))" } ?? paneAccount.displayName
+        accountBadgeView.image = AccountBadge.icon(paneAccount.iconName, colorHex: paneAccount.colorHex, pointSize: 12)
+        accountBadgeView.isHidden = false
+        accountBadgeView.toolTip = name
+        accountBadgeView.setAccessibilityLabel("Account \(paneAccount.displayName)")
+        listPopup.toolTip = name
     }
 
     private func rebuildListMenu(
         taskLists: [TaskList],
-        selectedListID: String?
+        accounts: [AccountSummary],
+        selectedListID: String?,
+        pendingListIDs: Set<String>,
+        savedViews: [SavedView]?,
+        selectedViewID: UUID?
     ) {
         representedListIDs = [:]
+        viewIDsByItem = [:]
+        newListAccountIDs = [:]
+        newListMenuItem = nil
         let menu = NSMenu()
         menu.autoenablesItems = false
+        menu.delegate = self
 
-        for list in taskLists {
-            let item = NSMenuItem(title: list.title, action: nil, keyEquivalent: "")
-            item.target = self
-            item.action = #selector(listMenuItemSelected(_:))
-            item.state = list.id == selectedListID ? .on : .off
-            item.representedObject = list.id
-            menu.addItem(item)
+        for entry in TaskListPicker.entries(taskLists: taskLists, accounts: accounts, savedViews: savedViews) {
+            switch entry {
+            case .header(let title, let toolTip, let colorHex, let iconName):
+                let item = NSMenuItem.sectionHeader(title: title)
+                item.toolTip = toolTip
+                item.image = AccountBadge.icon(iconName, colorHex: colorHex, pointSize: 11)
+                item.alwaysShowsImage()
+                menu.addItem(item)
+            case .list(let id, let title):
+                let item = NSMenuItem(title: title, action: #selector(listMenuItemSelected(_:)), keyEquivalent: "")
+                item.target = self
+                item.state = id == selectedListID ? .on : .off
+                item.representedObject = id
+                // Indented under its account's header.
+                item.indentationLevel = accounts.count > 1 ? 1 : 0
+                if pendingListIDs.contains(id) {
+                    // Created offline; Google has not created it yet.
+                    item.image = NSImage(
+                        systemSymbolName: PendingEditPresentation.pendingMarkerSymbol,
+                        accessibilityDescription: PendingEditPresentation.pendingMarkerLabel
+                    )
+                    item.alwaysShowsImage()
+                    item.toolTip = PendingEditPresentation.pendingMarkerLabel
+                }
+                menu.addItem(item)
+            case .separator:
+                menu.addItem(.separator())
+            case .newList(let accountID, let title):
+                // `representedObject` stays nil so `listSelectionChanged(_:)`
+                // never treats it as a list; it is matched by identity.
+                let item = NSMenuItem(title: title, action: #selector(newListMenuItemSelected(_:)), keyEquivalent: "")
+                item.target = self
+                item.isEnabled = true
+                menu.addItem(item)
+                newListAccountIDs[ObjectIdentifier(item)] = accountID ?? ""
+                if newListMenuItem == nil {
+                    newListMenuItem = item
+                }
+            case .view(let id, let title):
+                let item = NSMenuItem(title: title, action: #selector(viewMenuItemSelected(_:)), keyEquivalent: "")
+                item.target = self
+                item.state = id == selectedViewID ? .on : .off
+                item.indentationLevel = 1
+                item.image = TaskMenuAppKit.symbol("square.stack", pointSize: 12)
+                item.alwaysShowsImage()
+                viewIDsByItem[ObjectIdentifier(item)] = id
+                menu.addItem(item)
+            case .newView(let title):
+                let item = NSMenuItem(title: title, action: #selector(newViewMenuItemSelected(_:)), keyEquivalent: "")
+                item.target = self
+                item.indentationLevel = 1
+                menu.addItem(item)
+                viewIDsByItem[ObjectIdentifier(item)] = Self.newViewMarker
+            }
         }
-
-        if !taskLists.isEmpty {
-            menu.addItem(.separator())
+        // For the list shown; a view has its own items in the "…" menu.
+        if selectedViewID == nil, taskLists.contains(where: { $0.id == selectedListID }) {
+            addListActions(to: menu)
         }
-        // `representedObject` stays nil so `listSelectionChanged(_:)` never
-        // treats it as a list; it is matched by identity instead.
-        let newListItem = NSMenuItem(title: "New List…", action: #selector(newListMenuItemSelected(_:)), keyEquivalent: "")
-        newListItem.target = self
-        newListItem.isEnabled = true
-        menu.addItem(newListItem)
-        newListMenuItem = newListItem
 
         listPopup.menu = menu
-        if let selectedIndex = taskLists.firstIndex(where: { $0.id == selectedListID }) {
+        if let selectedViewID,
+           let selectedIndex = menu.items.firstIndex(where: { viewIDsByItem[ObjectIdentifier($0)] == selectedViewID }) {
+            listPopup.selectItem(at: selectedIndex)
+        } else if let selectedIndex = menu.items.firstIndex(where: { ($0.representedObject as? String) == selectedListID }) {
             listPopup.selectItem(at: selectedIndex)
         }
+    }
+
+    /// Open tasks of a list or a saved view for the picker; nil for one that
+    /// is not loaded yet.
+    var openTaskCountOfList: ((String) -> Int?)?
+    var openTaskCountOfView: ((UUID) -> Int?)?
+
+    /// Counted as the picker opens, so it needs no redraw when tasks change.
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        for item in menu.items {
+            let count: Int? = if let viewID = viewIDsByItem[ObjectIdentifier(item)] {
+                openTaskCountOfView?(viewID)
+            } else if let listID = item.representedObject as? String {
+                openTaskCountOfList?(listID)
+            } else {
+                nil
+            }
+            item.badge = count.flatMap { $0 > 0 ? NSMenuItemBadge(count: $0) : nil }
+        }
+    }
+
+    /// Rename and Delete act on the list shown.
+    private func addListActions(to menu: NSMenu) {
+        let renameItem = NSMenuItem(
+            title: TaskListManagementPresentation.renameMenuTitle,
+            action: #selector(renameListMenuItemSelected(_:)),
+            keyEquivalent: ""
+        )
+        renameItem.target = self
+        // Off while the list is read-only (saved tasks shown offline).
+        renameItem.isEnabled = canRenameList
+        menu.addItem(renameItem)
+        renameListMenuItem = renameItem
+
+        let deleteItem = NSMenuItem(
+            title: TaskListManagementPresentation.deleteMenuTitle,
+            action: #selector(deleteListMenuItemSelected(_:)),
+            keyEquivalent: ""
+        )
+        deleteItem.target = self
+        deleteItem.isEnabled = canDeleteList && !isDefaultList
+        if isDefaultList {
+            deleteItem.subtitle = TaskListManagementPresentation.defaultListDeleteNote
+        }
+        menu.addItem(deleteItem)
+        deleteListMenuItem = deleteItem
     }
 
     private func headerTitle(listTitle: String) -> NSAttributedString {
         NSAttributedString(
             string: listTitle,
             attributes: [
-                .font: NSFont.systemFont(ofSize: 14),
+                .font: NSFont.systemFont(ofSize: isTiny ? 12 : 14),
                 .foregroundColor: NSColor.labelColor
             ]
         )
@@ -359,6 +676,28 @@ final class TaskListHeaderView: NSView {
     func sortMenu() -> NSMenu {
         let menu = NSMenu()
         menu.autoenablesItems = false
+        if let viewSort {
+            // A view's sort and completed switch are saved with the view.
+            for sort in SavedViewSort.allCases {
+                let item = ClosureMenuItem(title: sort.displayName) { [weak self] in
+                    self?.onSelectViewSort?(sort)
+                }
+                item.state = sort == viewSort ? .on : .off
+                menu.addItem(item)
+            }
+            menu.addItem(.separator())
+            let reverse = ClosureMenuItem(title: "Reverse order") { [weak self] in
+                self?.onToggleViewSortReversed?()
+            }
+            reverse.state = viewSortReversed ? .on : .off
+            menu.addItem(reverse)
+            let completed = ClosureMenuItem(title: "Show Completed Tasks") { [weak self] in
+                self?.onToggleViewShowsCompleted?()
+            }
+            completed.state = viewShowsCompleted ? .on : .off
+            menu.addItem(completed)
+            return menu
+        }
         for order in TaskSortOrder.allCases {
             let item = ClosureMenuItem(title: order.displayName) { [weak self] in
                 self?.onSelectSortOrder?(order)
@@ -366,6 +705,12 @@ final class TaskListHeaderView: NSView {
             item.state = order == sortOrder ? .on : .off
             menu.addItem(item)
         }
+        menu.addItem(.separator())
+        let reverseItem = ClosureMenuItem(title: "Reverse order") { [weak self] in
+            self?.onToggleSortReversed?()
+        }
+        reverseItem.state = isSortReversed ? .on : .off
+        menu.addItem(reverseItem)
         return menu
     }
 
@@ -376,9 +721,132 @@ final class TaskListHeaderView: NSView {
 
     /// Builds the "…" menu. Kept separate from `showOverflowMenu()` so tests can
     /// inspect the items without popping a tracking menu.
+    /// The window entry at the top of the "…" menu.
+    enum WindowMenuItem: Equatable {
+        case none
+        /// In the popover: opens the resizable window.
+        case openInWindow
+        /// In the window: the Keep on Top setting, checked when on.
+        case keepOnTop(Bool)
+    }
+
+    var windowMenuItem: WindowMenuItem = .none
+    /// The two-lists button. The resizable window hides it: its panes come
+    /// from the "…" menu instead.
+    var showsLayoutButton = true {
+        didSet { layoutButtonContainer?.isHidden = isTiny || !showsLayoutButton }
+    }
+    private var layoutButtonContainer: NSView?
+    /// In the window's pane layout: a drag that starts on the header's empty
+    /// space picks the pane up, to dock it beside another one.
+    var onBeginPaneDrag: ((NSEvent) -> Void)?
+    private var paneDragStart: NSPoint?
+    var onOpenInWindow: (() -> Void)?
+    var onToggleKeepOnTop: (() -> Void)?
+    /// In the window: Text Size and the pane commands, listed after Keep on Top.
+    var windowMenuExtraItems: (() -> [NSMenuItem])?
+    /// Bulk items for the current multi-selection, listed first in "…".
+    var selectionMenuItems: (() -> [NSMenuItem])?
+    /// Tiny tier of the window: the list name, the open-task count and "…"
+    /// only. Refresh, sort and the two-list button come back when it grows.
+    var isTiny = false {
+        didSet {
+            guard isTiny != oldValue else { return }
+            updateTinyLayout()
+        }
+    }
+    var openTaskCount = 0 {
+        didSet { openTaskCountLabel.stringValue = "\(openTaskCount)" }
+    }
+    private let openTaskCountLabel = NSTextField(labelWithString: "0")
+    /// Header controls the tiny tier hides.
+    private var fullLayoutOnlyViews: [NSView] = []
+
+    private static let fullInsets = (top: CGFloat(9), bottom: CGFloat(8))
+    /// Tiny: about 29 pt tall instead of 41.
+    private static let tinyInsets = (top: CGFloat(3), bottom: CGFloat(2))
+    private var stackTopConstraint: NSLayoutConstraint?
+    private var stackBottomConstraint: NSLayoutConstraint?
+    private var lastListTitle = ""
+
+    private func updateTinyLayout() {
+        fullLayoutOnlyViews.forEach { $0.isHidden = isTiny }
+        layoutButtonContainer?.isHidden = isTiny || !showsLayoutButton
+        openTaskCountLabel.isHidden = !isTiny
+        openTaskCountLabel.font = .monospacedDigitSystemFont(ofSize: isTiny ? 11 : 12, weight: .medium)
+        let insets = isTiny ? Self.tinyInsets : Self.fullInsets
+        stackTopConstraint?.constant = insets.top
+        stackBottomConstraint?.constant = insets.bottom
+        listPopup.controlSize = isTiny ? .small : .regular
+        listPopup.font = .systemFont(ofSize: isTiny ? 12 : 14)
+        listPopup.attributedTitle = headerTitle(listTitle: lastListTitle)
+    }
+
+    // MARK: - Pane dragging
+
+    override func mouseDown(with event: NSEvent) {
+        guard onBeginPaneDrag != nil else {
+            super.mouseDown(with: event)
+            return
+        }
+        paneDragStart = event.locationInWindow
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard let start = paneDragStart, let onBeginPaneDrag else {
+            super.mouseDragged(with: event)
+            return
+        }
+        let location = event.locationInWindow
+        guard abs(location.x - start.x) > 4 || abs(location.y - start.y) > 4 else { return }
+        paneDragStart = nil
+        onBeginPaneDrag(event)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        paneDragStart = nil
+        super.mouseUp(with: event)
+    }
+
     func overflowMenu() -> NSMenu {
         let menu = NSMenu()
         menu.autoenablesItems = false
+
+        if viewSort != nil {
+            menu.addItem(ClosureMenuItem(title: "Edit View…") { [weak self] in
+                self?.onEditView?()
+            })
+            menu.addItem(ClosureMenuItem(title: "Delete View…") { [weak self] in
+                self?.onDeleteView?()
+            })
+            menu.addItem(.separator())
+        }
+        let selectionItems = selectionMenuItems?() ?? []
+        if !selectionItems.isEmpty {
+            selectionItems.forEach(menu.addItem)
+            menu.addItem(.separator())
+        }
+
+        switch windowMenuItem {
+        case .none:
+            break
+        case .openInWindow:
+            menu.addItem(ClosureMenuItem(title: "Open in Window") { [weak self] in
+                self?.onOpenInWindow?()
+            })
+            menu.addItem(.separator())
+        case let .keepOnTop(isOn):
+            let item = ClosureMenuItem(title: "Keep on Top") { [weak self] in
+                self?.onToggleKeepOnTop?()
+            }
+            item.state = isOn ? .on : .off
+            menu.addItem(item)
+            let extras = windowMenuExtraItems?() ?? []
+            if !extras.isEmpty {
+                extras.forEach(menu.addItem)
+            }
+            menu.addItem(.separator())
+        }
 
         menu.addItem(ClosureMenuItem(title: "Settings…") { [weak self] in
             self?.onOpenSettings?()
@@ -386,6 +854,15 @@ final class TaskListHeaderView: NSView {
         menu.addItem(ClosureMenuItem(title: isDemoMode ? "Exit demo" : "Sign out") { [weak self] in
             self?.onSignOut?()
         })
+        #if DEBUG
+        if !isDemoMode {
+            let forceOffline = ClosureMenuItem(title: "Force Offline") { [weak self] in
+                self?.onToggleForceOffline?()
+            }
+            forceOffline.state = isForcingOffline ? .on : .off
+            menu.addItem(forceOffline)
+        }
+        #endif
         menu.addItem(ClosureMenuItem(title: "Quit") {
             NSApplication.shared.terminate(nil)
         })
@@ -397,13 +874,51 @@ final class TaskListHeaderView: NSView {
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: overflowButton.bounds.height + 4), in: overflowButton)
     }
 
+    /// Marks "New View…" among `viewIDsByItem`.
+    private static let newViewMarker = UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0))
+
+    @objc private func viewMenuItemSelected(_ sender: NSMenuItem) {
+        guard let id = viewIDsByItem[ObjectIdentifier(sender)], id != Self.newViewMarker else { return }
+        onSelectView?(id)
+    }
+
+    @objc private func newViewMenuItemSelected(_ sender: NSMenuItem) {
+        restoreSelectionAfterMenuAction()
+        onBeginNewView?()
+    }
+
+    private func restoreSelectionAfterMenuAction() {
+        if let lastSelectedViewID,
+           let index = listPopup.itemArray.firstIndex(where: { viewIDsByItem[ObjectIdentifier($0)] == lastSelectedViewID }) {
+            listPopup.selectItem(at: index)
+        } else if let lastSelectedListID,
+           let index = listPopup.itemArray.firstIndex(where: { ($0.representedObject as? String) == lastSelectedListID }) {
+            listPopup.selectItem(at: index)
+        }
+    }
+
     @objc private func listSelectionChanged(_ sender: NSPopUpButton) {
-        if let listID = sender.selectedItem?.representedObject as? String {
+        if let selectedItem = sender.selectedItem, let id = viewIDsByItem[ObjectIdentifier(selectedItem)] {
+            // Views and "New View…" are handled by their own item actions;
+            // AppKit may send both, and both paths are idempotent upstream.
+            if id == Self.newViewMarker {
+                restoreSelectionAfterMenuAction()
+                onBeginNewView?()
+            } else {
+                onSelectView?(id)
+            }
+        } else if let listID = sender.selectedItem?.representedObject as? String {
             onSelectList?(listID)
-        } else if let selectedItem = sender.selectedItem, selectedItem === newListMenuItem {
+        } else if let selectedItem = sender.selectedItem {
             // AppKit may dispatch through the item's action, the popup's
             // action, or both; the controller side is idempotent.
-            beginNewList()
+            if let accountID = newListAccountIDs[ObjectIdentifier(selectedItem)] {
+                beginNewList(accountID: accountID.isEmpty ? nil : accountID)
+            } else if selectedItem === renameListMenuItem {
+                beginRenameList()
+            } else if selectedItem === deleteListMenuItem {
+                requestDeleteList()
+            }
         }
     }
 
@@ -413,127 +928,42 @@ final class TaskListHeaderView: NSView {
     }
 
     @objc private func newListMenuItemSelected(_ sender: NSMenuItem) {
-        beginNewList()
+        let accountID = newListAccountIDs[ObjectIdentifier(sender)] ?? ""
+        beginNewList(accountID: accountID.isEmpty ? nil : accountID)
     }
 
-    private func beginNewList() {
-        // The popup just moved its selection to "New List…"; put it back on
-        // the current list so nothing flashes when the picker returns.
+    @objc private func renameListMenuItemSelected(_ sender: NSMenuItem) {
+        beginRenameList()
+    }
+
+    @objc private func deleteListMenuItemSelected(_ sender: NSMenuItem) {
+        requestDeleteList()
+    }
+
+    private func beginNewList(accountID: String?) {
+        restoreSelectedList()
+        newListAccountID = accountID
+        onBeginNewList?()
+    }
+
+    private func beginRenameList() {
+        restoreSelectedList()
+        onBeginRenameList?()
+    }
+
+    private func requestDeleteList() {
+        restoreSelectedList()
+        onRequestDeleteList?()
+    }
+
+    /// The popup just moved its selection to an action item; put it back on
+    /// the current list so the picker keeps naming it.
+    private func restoreSelectedList() {
         if let lastSelectedListID,
            let index = listPopup.itemArray.firstIndex(where: { ($0.representedObject as? String) == lastSelectedListID }) {
             listPopup.selectItem(at: index)
         } else {
             listPopup.select(nil)
-        }
-        onBeginNewList?()
-    }
-}
-
-@MainActor
-final class TaskQuickAddView: NSView {
-    var onCommit: ((String) -> Void)?
-    var onEscapeWithEmptyField: (() -> Void)?
-
-    private let container = NSView()
-    private let field = TaskMenuTextField(placeholder: "")
-
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
-        setup()
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-
-    func render(listTitle: String) {
-        field.placeholderString = "Add a task to \(listTitle)"
-    }
-
-    func focusField() {
-        DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
-            self.window?.makeFirstResponder(self.field)
-        }
-    }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        applyBackgroundColors()
-    }
-
-    /// Layer colors are resolved CGColors; reapply them when the effective
-    /// appearance changes so light/dark switches don't leave stale colors.
-    private func applyBackgroundColors() {
-        effectiveAppearance.performAsCurrentDrawingAppearance {
-            layer?.backgroundColor = NSColor.windowBackgroundColor.withAlphaComponent(0.28).cgColor
-            container.layer?.borderColor = NSColor.separatorColor.withAlphaComponent(0.7).cgColor
-            container.layer?.backgroundColor = NSColor.textBackgroundColor.withAlphaComponent(0.62).cgColor
-        }
-    }
-
-    private func setup() {
-        translatesAutoresizingMaskIntoConstraints = false
-        wantsLayer = true
-
-        container.wantsLayer = true
-        container.layer?.cornerRadius = 7
-        container.layer?.borderWidth = 1
-        container.translatesAutoresizingMaskIntoConstraints = false
-        applyBackgroundColors()
-
-        let stack = NSStackView()
-        stack.orientation = .horizontal
-        stack.alignment = .centerY
-        stack.spacing = 7
-        container.addSubview(stack)
-        TaskMenuAppKit.pin(
-            stack,
-            to: container,
-            insets: NSEdgeInsets(top: 5, left: 9, bottom: 5, right: 8)
-        )
-
-        let plus = NSImageView(image: TaskMenuAppKit.symbol("plus", pointSize: 12, weight: .medium) ?? NSImage())
-        plus.contentTintColor = .tertiaryLabelColor
-        plus.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            plus.widthAnchor.constraint(equalToConstant: 12),
-            plus.heightAnchor.constraint(equalToConstant: 12)
-        ])
-        stack.addArrangedSubview(plus)
-
-        field.font = .systemFont(ofSize: 13)
-        field.setAccessibilityLabel("Add a task")
-        field.onCommit = { [weak self] _ in
-            self?.commit()
-        }
-        field.onEscape = { [weak self] in
-            self?.handleEscape()
-        }
-        stack.addArrangedSubview(field)
-
-        addSubview(container)
-        TaskMenuAppKit.pin(
-            container,
-            to: self,
-            insets: NSEdgeInsets(top: 9, left: 10, bottom: 9, right: 10)
-        )
-    }
-
-    private func commit() {
-        let title = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !title.isEmpty else { return }
-        field.stringValue = ""
-        onCommit?(title)
-        focusField()
-    }
-
-    private func handleEscape() {
-        if field.stringValue.isEmpty {
-            onEscapeWithEmptyField?()
-        } else {
-            field.stringValue = ""
         }
     }
 }
@@ -594,7 +1024,7 @@ final class TaskSearchBarView: NSView {
     /// appearance changes so light/dark switches don't leave stale colors.
     private func applyBackgroundColors() {
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            container.layer?.borderColor = NSColor.separatorColor.withAlphaComponent(0.7).cgColor
+            container.layer?.borderColor = NSColor.separatorColor.cgColor
             container.layer?.backgroundColor = NSColor.textBackgroundColor.withAlphaComponent(0.62).cgColor
         }
     }

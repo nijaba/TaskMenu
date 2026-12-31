@@ -166,6 +166,85 @@ final class GoogleAuthServiceTests: XCTestCase {
         XCTAssertNil(try keychain.read(key: Constants.Keychain.accountProfileKey))
     }
 
+    // MARK: - Signing out while Google is still answering
+
+    /// Signs out after Google got `work`'s request and before its answer.
+    private func signOutBeforeTheAnswer(
+        _ json: String,
+        status: Int = 200,
+        to work: @escaping @MainActor (GoogleAuthService) async -> Void
+    ) async -> GoogleAuthService {
+        let started = expectation(description: "request sent")
+        let answer = DispatchSemaphore(value: 0)
+        MockURLProtocol.requestHandler = { request in
+            started.fulfill()
+            _ = answer.wait(timeout: .now() + 10)
+            let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!
+            return (response, Data(json.utf8))
+        }
+        let auth = GoogleAuthService(keychain: keychain, session: MockURLProtocol.mockSession())
+        XCTAssertTrue(auth.isSignedIn)
+        let request = Task { await work(auth) }
+        await fulfillment(of: [started], timeout: 10)
+
+        auth.signOut()
+        answer.signal()
+        await request.value
+        return auth
+    }
+
+    private func seedTokens(for location: GoogleCredentialLocation = .pending, expiresIn seconds: TimeInterval) throws {
+        for (key, value) in [
+            (Constants.Keychain.refreshTokenKey, "refresh"),
+            (Constants.Keychain.accessTokenKey, "access"),
+            (Constants.Keychain.expirationKey, String(Date().addingTimeInterval(seconds).timeIntervalSince1970))
+        ] {
+            try keychain.save(key: GoogleAccountKeychain.key(key, for: location), string: value)
+        }
+    }
+
+    private func assertNoCredentialsLeft(file: StaticString = #filePath, line: UInt = #line) {
+        let left = keychain.snapshot().keys.filter { key in
+            GoogleAccountKeychain.credentialKeys.contains { key == $0 || key.hasPrefix("\($0).") }
+        }
+        XCTAssertEqual(left.sorted(), [], file: file, line: line)
+    }
+
+    func testSigningOutDuringTheProfileRequestLeavesNothingBehind() async throws {
+        try seedTokens(expiresIn: 3600)
+        let auth = await signOutBeforeTheAnswer(#"{"email":"tan@example.com","sub":"111"}"#) {
+            await $0.refreshAccountProfile()
+        }
+        XCTAssertNil(auth.accountProfile)
+        assertNoCredentialsLeft()
+        XCTAssertNil(try keychain.read(key: "accounts"))
+    }
+
+    func testSigningOutAnAccountDuringTheProfileRequestLeavesNothingBehind() async throws {
+        try GoogleAccountKeychain(keychain: keychain)
+            .writeIndex(GoogleAccountIndex(accountIDs: ["111"], defaultAccountID: "111"))
+        try seedTokens(for: .account("111"), expiresIn: 3600)
+        let auth = await signOutBeforeTheAnswer(#"{"email":"tan@example.com","sub":"111"}"#) {
+            await $0.refreshAccountProfile()
+        }
+        XCTAssertNil(auth.accountProfile)
+        assertNoCredentialsLeft()
+    }
+
+    func testSigningOutDuringATokenRefreshLeavesNothingBehind() async throws {
+        try seedTokens(expiresIn: -60)
+        let auth = await signOutBeforeTheAnswer(#"{"access_token":"new","expires_in":3600,"token_type":"Bearer"}"#) {
+            do {
+                _ = try await $0.validAccessToken()
+                XCTFail("Expected APIError.unauthorized")
+            } catch {
+                guard case APIError.unauthorized = error else { return XCTFail("\(error)") }
+            }
+        }
+        XCTAssertFalse(auth.isSignedIn)
+        assertNoCredentialsLeft()
+    }
+
     // MARK: - Legacy Keychain / Migration Integration
 
     func testSignOutAlsoClearsInjectedLegacyKeychain() throws {

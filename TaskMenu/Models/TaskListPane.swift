@@ -1,14 +1,31 @@
 import Foundation
 import Observation
 
-enum TaskListPaneID: String, Sendable {
-    case primary
-    case secondary
+/// Names a task-list pane. The popover's two panes are `primary` and
+/// `secondary`; the resizable window adds more as the user splits it
+/// (`WindowPaneLayout`), each with an id of its own.
+struct TaskListPaneID: RawRepresentable, Hashable, Codable, Sendable, CustomStringConvertible {
+    let rawValue: String
+
+    init(rawValue: String) {
+        self.rawValue = rawValue
+    }
+
+    static let primary = TaskListPaneID(rawValue: "primary")
+    static let secondary = TaskListPaneID(rawValue: "secondary")
+
+    /// A new window pane's id.
+    static func makeWindowPaneID() -> TaskListPaneID {
+        TaskListPaneID(rawValue: "pane-\(UUID().uuidString.prefix(8).lowercased())")
+    }
+
+    var description: String { rawValue }
 }
 
 /// Per-pane task-list state: the list a pane shows, that list's tasks as the
 /// pane sees them, its filter text, and its disclosure state. `AppState` owns
-/// exactly two (`primaryPane`, `secondaryPane`) and is the only mutation path
+/// `primaryPane` and `secondaryPane`, plus one per extra list pane of the
+/// resizable window (`AppState.listPane(for:)`), and is the only mutation path
 /// for `selectedListId`/`tasks`; views may write `searchText` and the
 /// disclosure state directly, as they did on `AppState` before.
 @MainActor
@@ -16,6 +33,11 @@ enum TaskListPaneID: String, Sendable {
 final class TaskListPane: Identifiable {
     let id: TaskListPaneID
     var selectedListId: String?
+    /// The saved view this pane shows instead of a list; `selectedListId`
+    /// is nil then. `AppState` is the only mutation path.
+    var selectedViewID: UUID?
+    /// While showing a view: the list each shown task belongs to.
+    var viewListIDByTaskID: [String: String] = [:]
     var tasks: [TaskItem] = []
     var searchText: String = ""
     var collapsedTaskIDs: Set<String> = []
@@ -23,6 +45,10 @@ final class TaskListPane: Identifiable {
     /// and the completed section always keep Google order. `AppState` is the
     /// only mutation path (`setSortOrder(_:in:)`), which persists it.
     var sortOrder: TaskSortOrder = .myOrder
+    /// Whether `sortOrder` runs backwards. Kept per pane next to `sortOrder`
+    /// and, like it, only mutated (and persisted) by `AppState`
+    /// (`setSortReversed(_:in:)`).
+    var isSortReversed = false
     /// True while a task load for this pane is in flight; drives this pane's
     /// header spinner and empty-state spinner only.
     var isLoading = false

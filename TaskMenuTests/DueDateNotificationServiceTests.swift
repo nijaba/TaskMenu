@@ -17,7 +17,7 @@ final class DueDateNotificationServiceTests: XCTestCase {
         XCTAssertEqual(addedRequests.count, 1)
         XCTAssertEqual(addedRequests[0].identifier, DueDateNotificationService.identifier(forTaskID: "task1", listID: "list1"))
         XCTAssertEqual(addedRequests[0].title, "File taxes")
-        XCTAssertEqual(addedRequests[0].body, "Due in Work")
+        XCTAssertEqual(addedRequests[0].body, "Scheduled today in Work")
         XCTAssertEqual(
             addedRequests[0].trigger,
             .calendar(DateComponents(calendar: calendar, timeZone: calendar.timeZone, year: 2026, month: 3, day: 11, hour: 9, minute: 0, second: 0))
@@ -56,7 +56,7 @@ final class DueDateNotificationServiceTests: XCTestCase {
 
         let addedRequests = await center.addedRequests()
         XCTAssertEqual(addedRequests.count, 1)
-        XCTAssertEqual(addedRequests[0].body, "Due today")
+        XCTAssertEqual(addedRequests[0].body, "Scheduled today")
         XCTAssertEqual(addedRequests[0].trigger, .timeInterval(1))
     }
 
@@ -211,7 +211,7 @@ final class DueDateNotificationServiceTests: XCTestCase {
         )
 
         // Post-9AM sync after the user dismissed the delivered notification
-        // (empty delivered list) must not fire a second "Due today".
+        // (empty delivered list) must not fire a second "Scheduled today".
         let laterNow = DateFormatting.parseRFC3339("2026-03-10T10:00:00.000Z")!
         let secondCenter = TestUserNotificationCenterClient(authorizationStatus: .authorized)
         let secondService = DueDateNotificationService(center: secondCenter, calendar: calendar, now: { laterNow }, defaults: defaults)
@@ -601,6 +601,93 @@ final class DueDateNotificationServiceTests: XCTestCase {
         )
     }
 
+    func testRemoveNotificationsForListRemovesOnlyThatListsReminders() async {
+        let deleted = [
+            DueDateNotificationService.identifier(forTaskID: "a", listID: "list1"),
+            DueDateNotificationService.identifier(forTaskID: "b", listID: "list1"),
+            DueDateNotificationService.identifier(forTaskID: "f", listID: "list1", accountID: "account")
+        ]
+        let kept = DueDateNotificationService.identifier(forTaskID: "c", listID: "list10")
+        let deliveredDeleted = DueDateNotificationService.identifier(forTaskID: "d", listID: "list1")
+        let deliveredKept = DueDateNotificationService.identifier(forTaskID: "e", listID: "list2")
+        let center = TestUserNotificationCenterClient(
+            authorizationStatus: .authorized,
+            pendingRequests: (deleted + [kept]).map { PendingNotificationRequestData(identifier: $0, trigger: nil) },
+            deliveredIdentifiers: [deliveredDeleted, deliveredKept]
+        )
+        let service = DueDateNotificationService(center: center, defaults: makeDefaults())
+
+        await service.removeNotifications(forListID: "list1")
+
+        let removedPending = await center.removedPendingIdentifiers()
+        let removedDelivered = await center.removedDeliveredIdentifiers()
+        XCTAssertEqual(Set(removedPending), Set(deleted), "a list id that only shares a prefix (list10) is kept")
+        XCTAssertEqual(removedDelivered, [deliveredDeleted])
+        let remaining = await center.pendingRequests().map(\.identifier)
+        XCTAssertEqual(remaining, [kept])
+    }
+
+    func testRemoveNotificationsForAccountRemovesOnlyThatAccountsReminders() async {
+        let deleted = DueDateNotificationService.identifier(forTaskID: "a", listID: "l", accountID: "1")
+        let kept = DueDateNotificationService.identifier(forTaskID: "a", listID: "l", accountID: "12")
+        let center = TestUserNotificationCenterClient(
+            authorizationStatus: .authorized,
+            pendingRequests: [deleted, kept].map { PendingNotificationRequestData(identifier: $0, trigger: nil) }
+        )
+        let service = DueDateNotificationService(center: center, defaults: makeDefaults())
+
+        await service.removeNotifications(forAccountID: "1")
+
+        let remaining = await center.pendingRequests().map(\.identifier)
+        XCTAssertEqual(remaining, [kept])
+    }
+
+    /// A task created offline keeps one reminder once it has its real ID.
+    func testARealIDDoesNotRemindTwice() async throws {
+        let calendar = Calendar.current
+        let noon = try XCTUnwrap(calendar.date(bySettingHour: 12, minute: 0, second: 0, of: Date()))
+        let list = TaskList(id: "list1", title: "Home", selfLink: nil, updated: nil, accountID: "1")
+        let center = TestUserNotificationCenterClient(authorizationStatus: .authorized)
+        let service = DueDateNotificationService(
+            center: center, calendar: calendar, now: { noon }, defaults: makeDefaults()
+        )
+        func tasks(_ prefix: String) -> [TaskItem] {
+            [0, 1].map { days in
+                makeTask(id: "\(prefix)-\(days)", title: "t", due: dueString(daysAfter: noon, days: days, calendar: calendar))
+            }
+        }
+        func identifier(_ taskID: String) -> String {
+            DueDateNotificationService.identifier(forTaskID: taskID, listID: "list1", accountID: "1")
+        }
+        await service.syncNotifications(for: tasks("local"), in: list, accountName: nil)
+        // Today's came at once.
+        await center.removePendingNotificationRequests(withIdentifiers: [identifier("local-0")])
+
+        await service.replaceID("local-0", with: "real-0")
+        await service.replaceID("local-1", with: "real-1")
+        await service.syncNotifications(for: tasks("real"), in: list, accountName: nil)
+
+        let pending = await center.pendingRequests().map(\.identifier)
+        XCTAssertEqual(pending, [identifier("real-1")])
+        let added = await center.addedRequests().map(\.identifier)
+        XCTAssertFalse(added.contains(identifier("real-0")))
+    }
+
+    /// A new iPhone set up from a backup has the record but not the requests.
+    func testAFutureReminderThatIsGoneIsScheduledAgain() async throws {
+        let list = TaskList(id: "list1", title: "Home", selfLink: nil, updated: nil)
+        let task = makeTask(id: "a", title: "t", due: dueString(daysAfter: Date(), days: 2, calendar: .current))
+        let center = TestUserNotificationCenterClient(authorizationStatus: .authorized)
+        let service = DueDateNotificationService(center: center, defaults: makeDefaults())
+        await service.syncNotifications(for: [task], in: list, accountName: nil)
+        await center.removeAllPendingNotificationRequests()
+
+        await service.syncNotifications(for: [task], in: list, accountName: nil)
+
+        let pending = await center.pendingRequests().count
+        XCTAssertEqual(pending, 1)
+    }
+
     private func makeDefaults(function: String = #function) -> UserDefaults {
         let suiteName = "DueDateNotificationServiceTests.\(function).\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suiteName)!
@@ -804,5 +891,100 @@ private actor TestUserNotificationCenterClient: UserNotificationCenterClientProt
 
     func requestAuthorizationCallCount() -> Int {
         requestAuthorizationCallCountStorage
+    }
+}
+
+// MARK: - Accounts
+
+extension DueDateNotificationServiceTests {
+    private var accountID: String { AccountTestData.accountB }
+
+    private func accountList() -> TaskList {
+        var list = TaskList(id: "list1", title: "Work", selfLink: nil, updated: nil)
+        list.accountID = accountID
+        return list
+    }
+
+    func testIdentifiersIncludeTheAccount() {
+        XCTAssertEqual(
+            DueDateNotificationService.identifier(forTaskID: "task1", listID: "list1", accountID: accountID),
+            "\(Constants.Notifications.dueDateIdentifierPrefix).\(accountID).list1.task1"
+        )
+        XCTAssertEqual(
+            DueDateNotificationService.identifier(forTaskID: "task1", listID: "list1", accountID: nil),
+            DueDateNotificationService.identifier(forTaskID: "task1", listID: "list1")
+        )
+    }
+
+    func testSyncUsesAccountIdentifiersAndNamesTheAccountWhenAsked() async {
+        let center = TestUserNotificationCenterClient(authorizationStatus: .authorized)
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        let now = DateFormatting.parseRFC3339("2026-03-10T08:00:00.000Z")!
+        let service = DueDateNotificationService(center: center, calendar: calendar, now: { now }, defaults: makeDefaults())
+        let task = makeTask(id: "task1", title: "File taxes", due: "2026-03-11T00:00:00.000Z")
+
+        await service.syncNotifications(for: [task], in: accountList(), accountName: AccountTestData.emailB)
+
+        let added = await center.addedRequests()
+        XCTAssertEqual(added.map(\.identifier), [
+            DueDateNotificationService.identifier(forTaskID: "task1", listID: "list1", accountID: accountID),
+        ])
+        XCTAssertEqual(added.first?.body, "Scheduled today in Work (\(AccountTestData.emailB))")
+    }
+
+    func testSyncReplacesAReminderScheduledBeforeAccounts() async {
+        let legacyID = DueDateNotificationService.identifier(forTaskID: "task1", listID: "list1")
+        let center = TestUserNotificationCenterClient(
+            authorizationStatus: .authorized,
+            pendingRequests: [PendingNotificationRequestData(identifier: legacyID, trigger: .timeInterval(60))]
+        )
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        let now = DateFormatting.parseRFC3339("2026-03-10T08:00:00.000Z")!
+        let service = DueDateNotificationService(center: center, calendar: calendar, now: { now }, defaults: makeDefaults())
+        let task = makeTask(id: "task1", title: "File taxes", due: "2026-03-11T00:00:00.000Z")
+
+        await service.syncNotifications(for: [task], in: accountList(), accountName: nil)
+
+        let pending = await center.pendingRequests().map(\.identifier)
+        XCTAssertEqual(pending, [
+            DueDateNotificationService.identifier(forTaskID: "task1", listID: "list1", accountID: accountID),
+        ])
+        let addedBody = await center.addedRequests().first?.body
+        XCTAssertEqual(addedBody, "Scheduled today in Work")
+    }
+
+    func testAReminderDeliveredBeforeAccountsIsNotFiredAgain() async {
+        let legacyID = DueDateNotificationService.identifier(forTaskID: "task1", listID: "list1")
+        let center = TestUserNotificationCenterClient(authorizationStatus: .authorized, deliveredIdentifiers: [legacyID])
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        let now = DateFormatting.parseRFC3339("2026-03-10T12:00:00.000Z")!
+        let service = DueDateNotificationService(center: center, calendar: calendar, now: { now }, defaults: makeDefaults())
+        let task = makeTask(id: "task1", title: "Pay rent", due: "2026-03-10T00:00:00.000Z")
+
+        await service.syncNotifications(for: [task], in: accountList(), accountName: nil)
+
+        let added = await center.addedRequests()
+        XCTAssertTrue(added.isEmpty)
+    }
+
+    func testRemovingTasksRemovesBothIdentifierForms() async {
+        let legacyID = DueDateNotificationService.identifier(forTaskID: "task1", listID: "list1")
+        let accountIDForm = DueDateNotificationService.identifier(forTaskID: "task1", listID: "list1", accountID: accountID)
+        let center = TestUserNotificationCenterClient(
+            authorizationStatus: .authorized,
+            pendingRequests: [
+                PendingNotificationRequestData(identifier: legacyID, trigger: .timeInterval(60)),
+                PendingNotificationRequestData(identifier: accountIDForm, trigger: .timeInterval(60)),
+            ]
+        )
+        let service = DueDateNotificationService(center: center, defaults: makeDefaults())
+
+        await service.removeNotifications(forTaskIDs: ["task1"], inListID: "list1")
+
+        let pending = await center.pendingRequests()
+        XCTAssertTrue(pending.isEmpty)
     }
 }

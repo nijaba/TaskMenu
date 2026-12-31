@@ -1,4 +1,8 @@
+#if os(macOS)
 import AppKit
+#else
+import UIKit
+#endif
 import AuthenticationServices
 import CryptoKit
 import Foundation
@@ -35,19 +39,6 @@ enum GoogleAuthError: LocalizedError, Sendable {
         case .missingTasksPermission:
             return "Google Tasks access was not granted. Please sign in again and allow access to your tasks."
         }
-    }
-}
-
-struct GoogleAccountProfile: Codable, Equatable, Sendable {
-    var email: String?
-
-    var displayEmail: String? {
-        return trimmedNonEmpty(email)
-    }
-
-    private func trimmedNonEmpty(_ value: String?) -> String? {
-        let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed?.isEmpty == false ? trimmed : nil
     }
 }
 
@@ -174,8 +165,17 @@ final class GoogleAuthService: Sendable {
     /// The app's pre-widget storage location, only the file-based login
     /// keychain (no data-protection queries). Used as the migration source and,
     /// defensively, cleared alongside `keychain` on sign-out so an old
-    /// token can never resurrect a session.
-    private let legacyKeychain: any KeychainServiceProtocol
+    /// token can never resurrect a session. Nil where there is none (iOS).
+    private let legacyKeychain: (any KeychainServiceProtocol)?
+    /// Per-account items and the account index in `keychain`.
+    private let accounts: GoogleAccountKeychain
+    private let accountMigration: any AccountKeychainMigrating
+    private let now: @Sendable () -> Date
+    /// Which keys the current sign-in is read from and written to.
+    private var credentialLocation: GoogleCredentialLocation = .pending
+    /// Earliest time to retry a failed account-ID lookup.
+    private var nextAccountIDLookup: Date?
+    private var isLookingUpAccountID = false
     private let session: URLSession
     private let webAuthenticator: any WebAuthenticating
     // Credential-free launches (including --testing-window) never refresh
@@ -193,6 +193,13 @@ final class GoogleAuthService: Sendable {
         refreshToken != nil
     }
 
+    /// The default account's stable Google ID, or `nil` while the sign-in
+    /// is still stored under the unqualified keys.
+    var accountID: String? {
+        guard case .account(let accountID) = credentialLocation else { return nil }
+        return accountID
+    }
+
     var isTokenExpired: Bool {
         guard let expiration = tokenExpiration else { return true }
         return Date() >= expiration
@@ -204,18 +211,28 @@ final class GoogleAuthService: Sendable {
     ///     uses the file-based login keychain when no group is resolved.
     ///   - legacyKeychain: The app's legacy (pre-widget) storage location,
     ///     used as the one-time migration source and cleared on sign-out.
+    ///     Nil, the default on iOS, skips both.
     ///   - migration: Override for tests. Defaults to a real
     ///     `KeychainMigration`, gated to a safe no-op whenever
     ///     `SharedConstants.keychainAccessGroup` is unresolved.
+    ///   - accountMigration: Override for tests. Defaults to a real
+    ///     `AccountKeychainMigration` on `keychain`, run after `migration`.
+    ///   - now: The clock for the account-ID lookup backoff.
     init(
         keychain: any KeychainServiceProtocol = KeychainService(accessGroup: SharedConstants.keychainAccessGroup),
-        legacyKeychain: any KeychainServiceProtocol = KeychainService(),
+        legacyKeychain: (any KeychainServiceProtocol)? = KeychainService.legacyLoginKeychain,
         migration: (any KeychainMigrationCoordinating)? = nil,
-        session: URLSession = .shared,
-        webAuthenticator: (any WebAuthenticating)? = nil
+        accountMigration: (any AccountKeychainMigrating)? = nil,
+        session: URLSession = .googleAPI,
+        webAuthenticator: (any WebAuthenticating)? = nil,
+        now: @escaping @Sendable () -> Date = { Date() },
+        startingLocation: GoogleCredentialLocation? = nil
     ) {
         self.keychain = keychain
         self.legacyKeychain = legacyKeychain
+        self.accounts = GoogleAccountKeychain(keychain: keychain)
+        self.accountMigration = accountMigration ?? AccountKeychainMigration(keychain: keychain)
+        self.now = now
         self.session = session
         self.webAuthenticator = webAuthenticator ?? ASWebAuthenticationSessionAuthenticator()
 
@@ -223,14 +240,21 @@ final class GoogleAuthService: Sendable {
             legacyKeychain: legacyKeychain,
             sharedKeychain: SharedConstants.keychainAccessGroup != nil ? keychain : nil
         )
-        migrationCoordinator.migrateIfNeeded()
-
+        if let startingLocation {
+            // One account among several, or an account being added: the
+            // app's main sign-in already ran the migrations.
+            credentialLocation = startingLocation
+        } else {
+            migrationCoordinator.migrateIfNeeded()
+            self.accountMigration.migrateIfNeeded()
+            credentialLocation = accounts.activeLocation()
+        }
         loadTokens()
     }
 
     // MARK: - Sign In
 
-    func signIn() async throws {
+    func signIn(selectAccount: Bool = false) async throws {
         let codeVerifier = try generateCodeVerifier()
         let codeChallenge = generateCodeChallenge(from: codeVerifier)
         let state = try generateState()
@@ -247,7 +271,9 @@ final class GoogleAuthService: Sendable {
             URLQueryItem(name: "code_challenge", value: codeChallenge),
             URLQueryItem(name: "code_challenge_method", value: "S256"),
             URLQueryItem(name: "access_type", value: "offline"),
-            URLQueryItem(name: "prompt", value: "consent"),
+            // `select_account` shows Google's account chooser (Add Account);
+            // `consent` is what returns a refresh token every time.
+            URLQueryItem(name: "prompt", value: selectAccount ? "consent select_account" : "consent"),
             URLQueryItem(name: "state", value: state),
             URLQueryItem(name: "nonce", value: nonce),
         ]
@@ -292,21 +318,62 @@ final class GoogleAuthService: Sendable {
         return revocationSucceeded
     }
 
-    func signOut() {
+    /// Google refused the refresh token. A sign-in not yet tied to an
+    /// account is signed out as before. An account keeps its index entry and
+    /// profile, so it can be listed as needing to sign in again, and loses
+    /// only its tokens.
+    private func expireCredentials() {
+        guard case .account = credentialLocation else {
+            signOut()
+            return
+        }
+        accessToken = nil
+        refreshToken = nil
+        tokenExpiration = nil
+        for baseKey in [
+            Constants.Keychain.accessTokenKey,
+            Constants.Keychain.refreshTokenKey,
+            Constants.Keychain.expirationKey,
+        ] {
+            try? keychain.delete(key: credentialKey(baseKey))
+        }
+    }
+
+    /// Signs this account out. `includingPendingSignIn` also clears the
+    /// unqualified items when this service is on an account: the app's
+    /// global Sign Out does, so a leftover cannot sign it back in. One
+    /// account's removal does not, since a pending sign-in may belong to an
+    /// account being added.
+    func signOut(includingPendingSignIn: Bool = false) {
         accessToken = nil
         refreshToken = nil
         tokenExpiration = nil
         accountProfile = nil
-        // Clear both locations so a legacy copy that migration has not yet
-        // reached (or a shared copy from a partially-signed-in state)
-        // cannot resurrect the session.
-        try? keychain.deleteAll()
-        try? legacyKeychain.deleteAll()
+        // Clear this account only (other accounts and the index entries of
+        // other accounts stay), plus the legacy location, so a copy that a
+        // migration has not yet reached cannot resurrect the session.
+        try? accounts.clear(credentialLocation)
+        if includingPendingSignIn {
+            try? accounts.clear(.pending)
+        }
+        // By name, not `deleteAll()`: in unsigned builds this is the location
+        // the other accounts are in too.
+        if let legacyKeychain {
+            try? GoogleAccountStore(keychain: legacyKeychain).clearCredentials(in: .first)
+        }
+        credentialLocation = .pending
+        nextAccountIDLookup = nil
     }
 
     // MARK: - Token Management
 
     func validAccessToken() async throws -> String {
+        let token = try await currentAccessToken()
+        await completeAccountIDIfNeeded(accessToken: token)
+        return token
+    }
+
+    private func currentAccessToken() async throws -> String {
         if let token = accessToken, !isTokenExpired {
             return token
         }
@@ -334,11 +401,56 @@ final class GoogleAuthService: Sendable {
         return token
     }
 
+    /// A sign-in saved before multiple accounts has a profile without an
+    /// account ID, so its items stay under the unqualified keys. Fetch the
+    /// ID from userinfo once, then let `AccountKeychainMigration` finish.
+    /// A failure never affects the token; it is retried after five minutes.
+    /// Sign-ins without any stored profile are completed by the next
+    /// `refreshAccountProfile()` instead.
+    private func completeAccountIDIfNeeded(accessToken: String) async {
+        guard credentialLocation == .pending,
+              !isLookingUpAccountID,
+              let profile = accountProfile, profile.sub == nil
+        else { return }
+        if let nextAccountIDLookup, now() < nextAccountIDLookup { return }
+
+        isLookingUpAccountID = true
+        defer { isLookingUpAccountID = false }
+        do {
+            let fetched = try await fetchAccountProfile(accessToken: accessToken)
+            guard credentialLocation == .pending, isSignedIn, self.accessToken == accessToken else { return }
+            accountProfile = fetched
+            saveAccountProfile()
+            finishAccountMigration()
+            if credentialLocation == .pending {
+                nextAccountIDLookup = now().addingTimeInterval(Self.accountIDLookupBackoff)
+            }
+        } catch {
+            nextAccountIDLookup = now().addingTimeInterval(Self.accountIDLookupBackoff)
+            logger.error("Failed to look up the Google account ID: \(error.localizedDescription)")
+        }
+    }
+
+    static let accountIDLookupBackoff: TimeInterval = 5 * 60
+
+    /// Moves a pending sign-in under its account once its profile carries
+    /// the account ID, and switches reads and writes there.
+    private func finishAccountMigration() {
+        guard credentialLocation == .pending, isSignedIn, accountProfile?.sub != nil else { return }
+        if case .migrated(let accountID) = accountMigration.migrateIfNeeded() {
+            credentialLocation = .account(accountID)
+        }
+    }
+
     func refreshAccountProfile() async {
         do {
-            let token = try await validAccessToken()
-            accountProfile = try await fetchAccountProfile(accessToken: token)
+            let token = try await currentAccessToken()
+            let profile = try await fetchAccountProfile(accessToken: token)
+            // Signed out meanwhile: saving it would put the account back.
+            guard accessToken == token else { return }
+            accountProfile = profile
             saveAccountProfile()
+            finishAccountMigration()
         } catch {
             logger.error("Failed to load Google account profile: \(error.localizedDescription)")
         }
@@ -373,6 +485,14 @@ final class GoogleAuthService: Sendable {
             throw GoogleAuthError.missingTasksPermission
         }
 
+        // A new sign-in is stored under the unqualified keys until its
+        // profile names the account; never under whichever account was
+        // active before.
+        if credentialLocation != .pending {
+            credentialLocation = .pending
+            refreshToken = nil
+            accountProfile = nil
+        }
         accessToken = tokenResponse.accessToken
         refreshToken = tokenResponse.refreshToken ?? refreshToken
         tokenExpiration = Date().addingTimeInterval(TimeInterval(tokenResponse.expiresIn))
@@ -383,6 +503,9 @@ final class GoogleAuthService: Sendable {
     private func refreshAccessToken(refreshToken: String) async throws {
         do {
             let result = try await tokenRefresher.refresh(refreshToken: refreshToken)
+            // Signed out meanwhile, perhaps with a new sign-in since: this
+            // answer is about the old one. Callers use what is there now.
+            guard self.refreshToken == refreshToken else { return }
             accessToken = result.accessToken
             // Google omits the refresh token on most refreshes; keep the
             // existing one stored in that case.
@@ -390,7 +513,8 @@ final class GoogleAuthService: Sendable {
             tokenExpiration = result.expiration
             saveTokens()
         } catch GoogleTokenRefresherError.definitiveRejection {
-            signOut()
+            guard self.refreshToken == refreshToken else { return }
+            expireCredentials()
             throw APIError.unauthorized
         } catch GoogleTokenRefresherError.transient(let apiError) {
             // Transient failures (5xx, 429, undecodable bodies, network) must not destroy the stored refresh token.
@@ -478,18 +602,22 @@ final class GoogleAuthService: Sendable {
         return message
     }
 
+    private func credentialKey(_ baseKey: String) -> String {
+        GoogleAccountKeychain.key(baseKey, for: credentialLocation)
+    }
+
     private func saveTokens() {
         do {
             if let accessToken, !accessToken.isEmpty {
-                try keychain.save(key: Constants.Keychain.accessTokenKey, string: accessToken)
+                try keychain.save(key: credentialKey(Constants.Keychain.accessTokenKey), string: accessToken)
             } else {
-                try keychain.delete(key: Constants.Keychain.accessTokenKey)
+                try keychain.delete(key: credentialKey(Constants.Keychain.accessTokenKey))
             }
             if let refreshToken {
-                try keychain.save(key: Constants.Keychain.refreshTokenKey, string: refreshToken)
+                try keychain.save(key: credentialKey(Constants.Keychain.refreshTokenKey), string: refreshToken)
             }
             if let expiration = tokenExpiration {
-                try keychain.save(key: Constants.Keychain.expirationKey, string: String(expiration.timeIntervalSince1970))
+                try keychain.save(key: credentialKey(Constants.Keychain.expirationKey), string: String(expiration.timeIntervalSince1970))
             }
         } catch {
             logger.error("Failed to save tokens to keychain: \(error.localizedDescription)")
@@ -500,9 +628,9 @@ final class GoogleAuthService: Sendable {
         do {
             if let accountProfile {
                 let data = try JSONEncoder().encode(accountProfile)
-                try keychain.save(key: Constants.Keychain.accountProfileKey, data: data)
+                try keychain.save(key: credentialKey(Constants.Keychain.accountProfileKey), data: data)
             } else {
-                try keychain.delete(key: Constants.Keychain.accountProfileKey)
+                try keychain.delete(key: credentialKey(Constants.Keychain.accountProfileKey))
             }
         } catch {
             logger.error("Failed to save Google account profile to keychain: \(error.localizedDescription)")
@@ -511,10 +639,10 @@ final class GoogleAuthService: Sendable {
 
     private func loadTokens() {
         do {
-            let storedAccessToken = try keychain.readString(key: Constants.Keychain.accessTokenKey)
+            let storedAccessToken = try keychain.readString(key: credentialKey(Constants.Keychain.accessTokenKey))
             accessToken = (storedAccessToken?.isEmpty == true) ? nil : storedAccessToken
-            refreshToken = try keychain.readString(key: Constants.Keychain.refreshTokenKey)
-            if let expStr = try keychain.readString(key: Constants.Keychain.expirationKey),
+            refreshToken = try keychain.readString(key: credentialKey(Constants.Keychain.refreshTokenKey))
+            if let expStr = try keychain.readString(key: credentialKey(Constants.Keychain.expirationKey)),
                let interval = Double(expStr) {
                 tokenExpiration = Date(timeIntervalSince1970: interval)
             }
@@ -529,8 +657,10 @@ final class GoogleAuthService: Sendable {
 
     private func loadAccountProfile() {
         do {
-            guard let data = try keychain.read(key: Constants.Keychain.accountProfileKey) else {
-                accountProfile = nil
+            guard let data = try keychain.read(key: credentialKey(Constants.Keychain.accountProfileKey)) else {
+                accountProfile = accountID.flatMap { id in
+                    accounts.email(of: id).map { GoogleAccountProfile(email: $0, sub: id) }
+                }
                 return
             }
             accountProfile = try JSONDecoder().decode(GoogleAccountProfile.self, from: data)
@@ -577,13 +707,14 @@ extension GoogleAuthService: AccessTokenProviding {}
 /// than in `GoogleTasksAPI.swift` — which is shared with `TaskMenuWidget` —
 /// so that file never references the app-only `GoogleAuthService` type.
 extension GoogleTasksAPI {
-    init(authService: GoogleAuthService, session: URLSession = .shared, baseURL: String = SharedConstants.googleTasksBaseURL) {
+    init(authService: GoogleAuthService, session: URLSession = .googleAPI, baseURL: String = SharedConstants.googleTasksBaseURL) {
         self.init(tokenProvider: authService, session: session, baseURL: baseURL)
     }
 }
 
 @MainActor
 private final class AuthenticationPresentationContextProvider: NSObject, ASWebAuthenticationPresentationContextProviding {
+    #if os(macOS)
     private var fallbackWindow: NSWindow?
 
     func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
@@ -604,6 +735,15 @@ private final class AuthenticationPresentationContextProvider: NSObject, ASWebAu
         fallbackWindow = window
         return window
     }
+    #else
+    func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
+        // The set is unordered: with two iPad windows, take the active one.
+        let all = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let scenes = all.filter { $0.activationState == .foregroundActive }
+            + all.filter { $0.activationState != .foregroundActive }
+        return scenes.compactMap(\.keyWindow).first ?? scenes.first.map(UIWindow.init(windowScene:)) ?? UIWindow()
+    }
+    #endif
 }
 
 private func webAuthenticationError(from error: Error) -> Error {

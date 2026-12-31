@@ -23,10 +23,8 @@ enum Constants {
     static let googleRevocationURL = "https://oauth2.googleapis.com/revoke"
     static let googleUserInfoURL = "https://openidconnect.googleapis.com/v1/userinfo"
     static let googleTasksBaseURL = SharedConstants.googleTasksBaseURL
-    // Guideline 2.4.5(vii): not compiled into Mac App Store builds.
-    #if !APP_STORE_BUILD
-    static let githubLatestReleaseURL = "https://api.github.com/repos/crazytan/TaskMenu/releases/latest"
-    #endif
+    static let supportURL = URL(string: "https://taskmenu.crazytan.dev/support")!
+    static let privacyURL = URL(string: "https://taskmenu.crazytan.dev/privacy")!
     static let googleTasksScope = SharedConstants.googleTasksScope
     static let googleAuthScopes = [
         "openid",
@@ -46,19 +44,51 @@ enum Constants {
 
     enum UserDefaults {
         static let dueDateNotificationsEnabledKey = "dueDateNotificationsEnabled"
-        static let automaticUpdateChecksEnabledKey = "automaticUpdateChecksEnabled"
-        static let lastUpdateCheckDateKey = "lastUpdateCheckDate"
-        static let lastAlertedUpdateVersionKey = "lastAlertedUpdateVersion"
         /// Primary pane's sort order. Named without a pane prefix because it
         /// predates panes, so an existing preference keeps working.
         static let taskSortOrderKey = "taskSortOrder"
         static let secondaryTaskSortOrderKey = "secondaryTaskSortOrder"
+        /// Whether each pane's sort runs backwards.
+        static let taskSortReversedKey = "taskSortReversed"
+        static let secondaryTaskSortReversedKey = "secondaryTaskSortReversed"
         static let menuBarCounterModeKey = "menuBarCounterMode"
         static let reduceTransparencyKey = "reduceTransparency"
+        /// Sparkle's own key for its daily check, in the direct download.
+        static let sparkleAutomaticChecksKey = "SUEnableAutomaticChecks"
         static let sideBySideListsEnabledKey = "sideBySideListsEnabled"
+        /// The popover's size as dragged, width and height: with one list, and
+        /// with two side by side.
+        static let popoverSizeKey = "popoverSize"
+        static let sideBySidePopoverSizeKey = "sideBySidePopoverSize"
+        /// Resizable window floats above other windows.
+        static let windowKeepsOnTopKey = "windowKeepsOnTop"
+        /// Share of a wide window's width the task editor beside the list takes.
+        static let windowEditorFractionKey = "windowEditorFraction"
+        /// Text size of the resizable window, a scale of the normal size.
+        static let windowTextScaleKey = "windowTextScale"
+        /// The resizable window's panes (`WindowPaneLayout`), JSON.
+        static let windowPaneLayoutKey = "windowPaneLayout"
+        /// Global show/hide-window shortcut, JSON; an explicit nil means none.
+        static let globalShortcutKey = "globalShortcut"
+        /// Task rows show a preview of the notes.
+        static let notesPreviewEnabledKey = "notesPreviewEnabled"
+        static let markdownNotesEnabledKey = "markdownNotesEnabled"
         /// Last list each pane showed, restored on launch when it still exists.
         static let primarySelectedListIdKey = "primarySelectedListId"
         static let secondarySelectedListIdKey = "secondarySelectedListId"
+        /// Saved combined views (settings only), JSON.
+        static let savedViewsKey = "savedViews"
+        static let newTaskListIDKey = "newTaskListID"
+        /// Each account's color and short name, keyed by account ID.
+        static let accountAppearancesKey = "accountAppearances"
+        /// The settings sync's account, list and last synced values, JSON;
+        /// absent while it is off.
+        static let settingsSyncKey = "settingsSync"
+        /// Why the settings sync turned itself off, until it is turned on.
+        static let settingsSyncNoteKey = "settingsSyncNote"
+        /// False on a new device until its user has the settings sync on or
+        /// declined it; true where TaskMenu was used before.
+        static let settingsSyncDecidedKey = "settingsSyncDecided"
     }
 
     enum Notifications {
