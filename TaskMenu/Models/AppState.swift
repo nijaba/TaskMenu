@@ -476,6 +476,7 @@ final class AppState {
     /// with one list or with two; `resetPopoverSizes()` undoes both.
     private(set) var hasCustomPopoverSize: Bool
 
+    #if os(macOS)
     /// The size the popover was dragged to: a width of its own for one list
     /// and for two side by side, and one height for both. nil at its usual
     /// size. The popover fits it to the screen.
@@ -518,6 +519,7 @@ final class AppState {
             userDefaults.set([Double(size.width), Double(size.height)], forKey: key)
         }
     }
+    #endif
 
     private static func popoverSizeKey(sideBySide: Bool) -> String {
         sideBySide ? Constants.UserDefaults.sideBySidePopoverSizeKey : Constants.UserDefaults.popoverSizeKey
@@ -1953,15 +1955,6 @@ final class AppState {
             handleUnsavedEdit(error, [create], request: request)
             return nil
         }
-    }
-
-    /// Completes or reopens `task`, or does nothing when it is that way
-    /// already, for example because Google refused the change being undone.
-    func setTask(_ task: TaskItem, completed: Bool, in pane: TaskListPane? = nil) async {
-        let taskID = currentTaskID(task.id)
-        let current = (pane ?? primaryPane).tasks.first { $0.id == taskID } ?? task
-        guard current.isCompleted != completed else { return }
-        await toggleTask(task, in: pane)
     }
 
     func toggleTask(_ task: TaskItem, in pane: TaskListPane? = nil) async {
