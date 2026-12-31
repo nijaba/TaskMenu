@@ -70,6 +70,7 @@
 
 ### Fixed
 
+- **The Extra Large widget no longer shows an empty list.** With some lists of 16 to 22 tasks it had only its title and “+22 more”.
 - **A task Google refuses comes back in its own list.** If you had switched lists in the meantime, it appeared in the add field of the other list, and Return added it there. It now waits until you go back.
 - **Undo keeps working in the add field** after adding a task with notes.
 - **The date chosen while adding a task stays right overnight.** “Tomorrow” becomes “Today” the next day, and closing the menu bar panel also closes the calendar of the add field.
