@@ -1,0 +1,75 @@
+From ec67a976fee4613da04649ca9f931b6aee1281a0 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 31 Dec 2026 02:12:04 +0000
+Subject: [PATCH] fixup! Open and close the popover from any app with a
+ keyboard shortcut (#67)
+
+---
+ TaskMenu/StatusBarController.swift | 29 ++++++++++++++++++++++++++---
+ 1 file changed, 26 insertions(+), 3 deletions(-)
+
+diff --git a/TaskMenu/StatusBarController.swift b/TaskMenu/StatusBarController.swift
+index 1d77351..a4b9a9d 100644
+--- a/TaskMenu/StatusBarController.swift
++++ b/TaskMenu/StatusBarController.swift
+@@ -38,6 +38,8 @@ final class StatusBarController: NSObject {
+     /// The app in front when the shortcut opened the popover. It gets the
+     /// keyboard back once the popover has closed.
+     private var appToReturnTo: NSRunningApplication?
++    /// The popover is closing for a click in another app.
++    private var closesForAnotherApp = false
+     /// When a press last landed just outside an edge, in system uptime.
+     private var lastEdgeMiss: TimeInterval = -.infinity
+ 
+@@ -224,6 +226,17 @@ final class StatusBarController: NSObject {
+         appToReturnTo = nil
+     }
+ 
++    /// The app clicked in takes over a moment after the click, and with Reduce
++    /// Motion the popover has closed before that. Some clicks, such as a
++    /// right-click, bring no app forward, so the keyboard still has to go back.
++    private func returnToAppInFrontUnlessClickedAppTakesOver() {
++        Task { [weak self] in
++            try? await Task.sleep(for: .milliseconds(500))
++            guard let self, !self.popover.isShown else { return }
++            self.returnToAppInFront()
++        }
++    }
++
+     /// Unless the user has gone to another app meanwhile.
+     private func returnToAppInFront() {
+         defer { appToReturnTo = nil }
+@@ -327,8 +340,12 @@ final class StatusBarController: NSObject {
+             return
+         }
+ 
+-        // The click was in another window of TaskMenu, such as Settings.
+-        if eventWindow != nil { forgetAppInFront() }
++        if eventWindow == nil {
++            closesForAnotherApp = true
++        } else {
++            // Another window of TaskMenu, such as Settings.
++            forgetAppInFront()
++        }
+         closePopoverFromOutsideClick()
+     }
+ 
+@@ -397,8 +414,14 @@ extension StatusBarController: NSPopoverDelegate {
+         isPopoverClosing = false
+         stopOutsideClickMonitoring()
+         setStatusItemHighlighted(false)
++        let closedForAnotherApp = closesForAnotherApp
++        closesForAnotherApp = false
+         guard reopensWhenClosed else {
+-            returnToAppInFront()
++            if closedForAnotherApp {
++                returnToAppInFrontUnlessClickedAppTakesOver()
++            } else {
++                returnToAppInFront()
++            }
+             return
+         }
+         // Once AppKit is done closing.
+-- 
+2.43.0
+
