@@ -44,6 +44,7 @@ It signs in with Google, shows the lists of every account and the tasks of one l
 - `NotesField` is a `UITextView`, because SwiftUI's fields tell the selection only from iOS 18 on. It grows with its text and does not scroll, so it scrolls the form to the cursor itself.
 - Web and mail links open from the formatted notes. App links (`slack://…`) stay text: iOS tells only which apps the Info.plist names in advance are installed.
 - Being offline is a state here, not an error: `AppState` also puts a lost connection in `errorMessage`, and `isConnectionError` tells it apart.
+- The list on screen is fetched again every minute, as in the Mac's popover (`keepShownTasksFresh`).
 - Reminders cover every list, on screen or not (`remindsAboutEveryList`). iOS asks to allow them only while the app is on screen.
 - The background refresh signs nobody out by itself. When Google refused the sign-in there and iOS ended the app since, `AppState.finishLostSignIn()` signs out on the next launch, so that no reminders stay. After a restart iOS can launch the app before the first unlock, when the Keychain is locked; `checkSignIn` in `TaskMenuiOSApp` then builds the state again once the app is on screen.
 - Pull to refresh runs its load in a separate task (`AppState.refreshEverything()`), because SwiftUI cancels its own when the view redraws.
