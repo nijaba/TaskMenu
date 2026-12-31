@@ -11,10 +11,12 @@
 - **Resizable popover** — drag the sides, the bottom or a bottom corner to make it bigger. It stays under its icon and remembers its size, with a width of its own for two lists side by side. The lists and the task editor use the new width. Reset in Settings > Tasks brings the usual size back.
 - **Support TaskMenu** — a window for leaving a tip, in the "…" menu and in Settings › About. The Mac App Store version now has tips too, as three one-time In-App Purchases. The direct download and Homebrew versions open Buy Me a Coffee. Tips unlock nothing. After 50 completed tasks and two weeks, a card under the list mentions it once and never returns after you answer. The count stays on your Mac.
 - **Text size** — make the text of your task lists and the task editor bigger or smaller, from 80% to 150%, with ⌘+, ⌘− and ⌘0 or in Settings > Tasks. It is remembered, and the widget keeps its own size.
-- **Space and Delete in the list** — with a task selected with the arrow keys, Space marks it done, or not done, and Delete deletes it after asking. The next task is then selected.
+- **Select several tasks** — ⌘-click, ⇧-click or ⌘A in the list, then mark them all done, move them to another list or delete them, from the bar that shows at the bottom or with a right-click.
+- **Space and Delete in the list** — with tasks selected, Space marks them done, or not done, and Delete deletes them after asking. The next task is then selected.
 - **Longer notes previews** — a wider list shows more of a task's notes under its title: up to two lines from 400 points, up to three from 560. At the usual size it stays one line.
 
 ### Changed
+- Right-click > Delete on a task asks before deleting it, like the trash button in the editor.
 - **Shorter "…" menu** — it now has only Settings, Support TaskMenu and Quit. To leave your account, use Disconnect in Settings > Account. To leave the demo, use Exit Demo at the top of the list.
 - Sign-ins are now stored per account. You stay signed in.
 
