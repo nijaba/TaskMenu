@@ -22,7 +22,12 @@ struct RootView: View {
                 needsRefresh = true
                 BackgroundTime.finishRecentWork()
             }
+            if phase == .active { state.rebuildViews() }
             refreshIfNeeded()
+        }
+        // Midnight, or another time zone: Today has other tasks now.
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in
+            state.rebuildViews()
         }
         // A load the background interrupted may still be ending on return.
         .onChange(of: state.isLoading) { refreshIfNeeded() }
