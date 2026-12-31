@@ -259,7 +259,7 @@ final class SettingsSyncAppTests: SeveralAccountsTestCase {
         XCTAssertEqual(app.savedViews, [])
         await turnOn(app)
         let titles = await cloud.settingsTasks.map(\.title)
-        XCTAssertEqual(titles, ["Settings for all devices", "Settings for Macs"])
+        XCTAssertEqual(titles, ["About this list", "Settings for all devices", "Settings for Macs"])
     }
 
     // MARK: Settings
