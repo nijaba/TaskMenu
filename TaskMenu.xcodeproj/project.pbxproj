@@ -117,6 +117,7 @@
 		338EB4F17426D24DBC2BF521 /* SharedConstants.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2EC92EC50CF96DA6C9A71995 /* SharedConstants.swift */; };
 		3517112FD4D268EAFDF96073 /* GoogleTokenRefresher.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5963B6FA2ECEAE2AC87C21F1 /* GoogleTokenRefresher.swift */; };
 		375FDC0F76A0E47F49370100 /* WidgetGoogleAccessTokenProviderTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BBF4A0FF30874121047212F7 /* WidgetGoogleAccessTokenProviderTests.swift */; };
+		380BABA13AC8714868D6D92B /* PopoverPanesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9BCCB9F8DF6E868352EFA606 /* PopoverPanesTests.swift */; };
 		389A3E3D41BE49E34363D8E6 /* SystemNetworkPathMonitorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 818E5633CF834DD69348FEB6 /* SystemNetworkPathMonitorTests.swift */; };
 		390219BEC068238DAAA4B482 /* GoogleAccountStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3D40CFF6E0044BFFCDA96585 /* GoogleAccountStoreTests.swift */; };
 		396CA25847FD018D41EA20D3 /* OfflineEditTestSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 580EB7E2B4323E2701618775 /* OfflineEditTestSupport.swift */; };
@@ -836,6 +837,7 @@
 		9ACC7ECE27CA0021D60482AF /* AppStateFixedViewsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppStateFixedViewsTests.swift; sourceTree = "<group>"; };
 		9AD74F11B081D9EAEE6470E2 /* TaskWidgetSavedViewTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskWidgetSavedViewTests.swift; sourceTree = "<group>"; };
 		9B592C73BABFFDE27D8405F3 /* AppStateOfflineEditTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppStateOfflineEditTests.swift; sourceTree = "<group>"; };
+		9BCCB9F8DF6E868352EFA606 /* PopoverPanesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PopoverPanesTests.swift; sourceTree = "<group>"; };
 		9C0DB3189CC6045A5C0A230F /* TaskMenuAppTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskMenuAppTests.swift; sourceTree = "<group>"; };
 		9C7515EBBDBBB09388889928 /* AccountLookSections.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountLookSections.swift; sourceTree = "<group>"; };
 		9DC13D920D66E5E4FD3523F2 /* SoftwareUpdateService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SoftwareUpdateService.swift; sourceTree = "<group>"; };
@@ -1350,6 +1352,7 @@
 				422283FB4B2145D6C4BCCA83 /* PendingEditStoreTests.swift */,
 				7922DAD38A1247FC8802A5C0 /* PendingEditStripViewTests.swift */,
 				23F4E98DD803DBE92AE82B7B /* PendingMarkerTests.swift */,
+				9BCCB9F8DF6E868352EFA606 /* PopoverPanesTests.swift */,
 				D023963363E20CA586AC95F5 /* PopoverResizingTests.swift */,
 				E7D4162BF8680C2D3601DF79 /* ReminderClickTests.swift */,
 				858CBCC3AB50BD354357FABD /* SavedViewSortExtrasTests.swift */,
@@ -1930,6 +1933,7 @@
 				B37B5F5EE1FEA0A42601AD3B /* PendingEditStoreTests.swift in Sources */,
 				2D07067523B76604A11F1EDB /* PendingEditStripViewTests.swift in Sources */,
 				B5B5007480282BD72B03AE6F /* PendingMarkerTests.swift in Sources */,
+				380BABA13AC8714868D6D92B /* PopoverPanesTests.swift in Sources */,
 				BFF5351C610E3F3AED058CEE /* PopoverResizingTests.swift in Sources */,
 				78CF9AD93D65A3B19FC749C0 /* ReminderClickTests.swift in Sources */,
 				60BA390F9087F645D3AD21D5 /* SavedViewSortExtrasTests.swift in Sources */,
