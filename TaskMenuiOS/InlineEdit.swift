@@ -4,7 +4,8 @@ import Foundation
 /// above the keyboard change its other fields.
 @MainActor
 @Observable
-final class InlineEdit {
+final class InlineEdit: Identifiable {
+    let id = UUID()
     /// What the list showed when the typing began. The row belongs there.
     let shownIn: Selection?
     let isNew: Bool

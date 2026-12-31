@@ -285,10 +285,53 @@ final class IOSInlineEditTests: XCTestCase {
         XCTAssertTrue(view.field.isFirstResponder)
     }
 
+    /// The list keeps the views of a closed row for the next one.
+    func testEveryNewRowTakesTheKeyboard() async throws {
+        func titleField(in view: UIView) -> RowTitleFieldView? {
+            (view as? RowTitleFieldView).flatMap { $0.field.isFirstResponder ? $0 : nil }
+                ?? view.subviews.lazy.compactMap { titleField(in: $0) }.first
+        }
+        await start()
+        let shown = ShownList()
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = UIHostingController(rootView: ListHost(state: state, shown: shown))
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        for round in 1...3 {
+            shown.wantsNewTask = true
+            for _ in 0..<120 where titleField(in: window) == nil { try await Task.sleep(for: .milliseconds(25)) }
+            let row = try XCTUnwrap(titleField(in: window), "new row \(round) has no keyboard")
+            row.onClose()
+            for _ in 0..<120 where titleField(in: window) != nil { try await Task.sleep(for: .milliseconds(25)) }
+            XCTAssertNil(titleField(in: window))
+            // The row leaves with an animation.
+            try await Task.sleep(for: .milliseconds(500))
+        }
+    }
+
     func testPastedLinesBecomeOne() {
         let view = RowTitleFieldView(text: "")
         view.field.text = "Milk\nBread\n"
         view.textViewDidChange(view.field)
         XCTAssertEqual(view.field.text, "Milk Bread")
+    }
+}
+
+@MainActor
+@Observable
+private final class ShownList {
+    var wantsNewTask = false
+}
+
+/// The list as `MainView` shows it.
+private struct ListHost: View {
+    let state: AppState
+    @Bindable var shown: ShownList
+
+    var body: some View {
+        NavigationStack {
+            TaskListScreen(state: state, pane: state.primaryPane, wantsNewTask: $shown.wantsNewTask)
+        }
     }
 }
