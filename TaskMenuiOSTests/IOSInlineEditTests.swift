@@ -1,0 +1,280 @@
+import XCTest
+@testable import TaskMenu
+
+/// Typing a task in its row, and a new one in a row of its own.
+@MainActor
+final class IOSInlineEditTests: XCTestCase {
+    private var state: AppState!
+
+    private var pane: TaskListPane { state.primaryPane }
+
+    private func start(_ arguments: String...) async {
+        state = AppStateFactory.testing(LaunchOptions(arguments: ["TaskMenu", "--testing-window"] + arguments))
+        await state.refreshEverything()
+        await state.show(.list("seeded-list"), in: pane)
+    }
+
+    /// The open ones: completed subtasks stay below a new one.
+    private func subtaskTitles(of id: String) -> [String] {
+        TaskRows(state: state, pane: pane).active.filter { $0.task.parent == id && !$0.task.isCompleted }.map(\.task.title)
+    }
+
+    private func newEdit(under parentID: String? = nil) throws -> InlineEdit {
+        try XCTUnwrap(state.newInlineEdit(in: pane, parentID: parentID))
+    }
+
+    // MARK: - New tasks
+
+    func testReturnAddsOneAfterTheOtherAtTheEnd() async throws {
+        await start()
+        XCTAssertTrue(state.addsAtEnd(in: pane))
+        let edit = try newEdit()
+        for title in ["  First ", "Second"] {
+            edit.editor.title = title
+            XCTAssertTrue(edit.save(in: state, isLast: true))
+            XCTAssertEqual(edit.editor.title, "", "ready for the next one")
+        }
+        func lastTitles() -> [String] {
+            TaskRows(state: state, pane: pane).active.filter { $0.task.parent == nil }.suffix(2).map(\.task.title)
+        }
+        XCTAssertEqual(lastTitles(), ["First", "Second"])
+        await state.waitForPendingEditSync()
+        await state.refreshShownList(in: pane)
+        XCTAssertEqual(lastTitles(), ["First", "Second"], "Google has them there too")
+        XCTAssertNil(state.errorMessage)
+    }
+
+    func testAnEmptyRowAddsNothing() async throws {
+        await start()
+        let before = state.tasks
+        let edit = try newEdit()
+        edit.editor.title = " \n"
+        XCTAssertFalse(edit.save(in: state, isLast: true))
+        XCTAssertEqual(state.tasks, before)
+    }
+
+    func testAddsEveryDetail() async throws {
+        await start()
+        let edit = try newEdit()
+        let today = Calendar.current.startOfDay(for: Date())
+        let tomorrow = try XCTUnwrap(Calendar.current.date(byAdding: .day, value: 1, to: today))
+        edit.editor.title = "Everything"
+        edit.editor.notes = "Notes"
+        edit.editor.dueDate = today
+        edit.editor.deadline = tomorrow
+        XCTAssertTrue(edit.save(in: state, isLast: true))
+        XCTAssertNil(edit.editor.deadline, "the next one starts afresh")
+
+        await state.waitForPendingEditSync()
+        await state.refreshShownList(in: pane)
+        let task = try XCTUnwrap(state.tasks.first { $0.title == "Everything" })
+        XCTAssertEqual(task.notes, "Notes")
+        XCTAssertEqual(task.dueDate, today)
+        XCTAssertEqual(task.deadlineDate, tomorrow)
+        XCTAssertEqual(state.unsyncedChangeCount, 0)
+    }
+
+    func testSubtasksGoLast() async throws {
+        await start()
+        let before = subtaskTitles(of: "active-parent")
+        let edit = try newEdit(under: "active-parent")
+        for title in ["First", "Second"] {
+            edit.editor.title = title
+            edit.save(in: state, isLast: true)
+        }
+        XCTAssertEqual(subtaskTitles(of: "active-parent"), before + ["First", "Second"])
+        await state.waitForPendingEditSync()
+        await state.refreshShownList(in: pane)
+        XCTAssertEqual(subtaskTitles(of: "active-parent"), before + ["First", "Second"])
+    }
+
+    /// What is left in the row is added as it closes, by then maybe with
+    /// another list on screen.
+    func testGoesToItsOwnListAfterAnotherOneOpened() async throws {
+        await start()
+        let edit = try newEdit(under: "active-parent")
+        edit.editor.title = "Left in the row"
+        await state.show(.list("seeded-due-dates"), in: pane)
+        XCTAssertTrue(edit.save(in: state, isLast: true))
+        await state.waitForPendingEditSync()
+        await state.show(.list("seeded-list"), in: pane)
+        XCTAssertEqual(subtaskTitles(of: "active-parent").last, "Left in the row")
+    }
+
+    func testATaskWhoseParentIsGoneIsStillAdded() async throws {
+        await start()
+        let edit = try newEdit(under: "active-parent")
+        edit.editor.title = "On its own"
+        let parent = try XCTUnwrap(state.tasks.first { $0.id == "active-parent" })
+        await state.deleteTask(parent)
+        XCTAssertTrue(edit.save(in: state, isLast: true))
+        XCTAssertEqual(state.tasks.first { $0.title == "On its own" }.map { $0.parent == nil }, true)
+    }
+
+    func testChangingTheListLeavesTheParent() async throws {
+        await start()
+        let edit = try newEdit(under: "active-parent")
+        edit.setList("seeded-empty")
+        XCTAssertNil(edit.parentID)
+        edit.editor.title = "Elsewhere"
+        edit.save(in: state, isLast: true)
+        XCTAssertEqual(state.tasks(in: "seeded-empty").map(\.title), ["Elsewhere"])
+    }
+
+    func testAddsOffline() async throws {
+        await start("--offline")
+        let edit = try newEdit()
+        edit.editor.title = "On the train"
+        XCTAssertTrue(edit.save(in: state, isLast: true))
+        let task = try XCTUnwrap(state.tasks.first { $0.title == "On the train" })
+        XCTAssertTrue(state.isPending(taskID: task.id))
+    }
+
+    /// Demo mode has no queue and nothing to send.
+    func testAddsAndEditsInTheDemo() async throws {
+        state = AppStateFactory.testing(LaunchOptions(isTesting: true, isDemo: true))
+        for _ in 0..<200 where state.tasks.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        let edit = try newEdit()
+        let today = Calendar.current.startOfDay(for: Date())
+        edit.editor.title = "Try it"
+        edit.editor.deadline = today
+        XCTAssertTrue(edit.save(in: state, isLast: true))
+        for _ in 0..<200 where !state.tasks.contains(where: { $0.title == "Try it" }) {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let added = try XCTUnwrap(state.tasks.first { $0.title == "Try it" })
+        XCTAssertEqual(added.deadlineDate, today)
+
+        let listID = try XCTUnwrap(pane.selectedListId)
+        let editor = TaskEditor(task: added, listID: listID)
+        editor.deadline = nil
+        editor.save(in: state)
+        XCTAssertNil(state.currentTask(added.id, inList: listID)?.deadline)
+        XCTAssertEqual(state.pendingEditCount, 0)
+    }
+
+    /// "New Task" on the lists screen.
+    func testANewTaskGoesToTheDefaultList() async {
+        await start("--accounts", "2")
+        await state.show(.list("work-team"), in: pane)
+        XCTAssertEqual(state.newTaskList?.id, "seeded-list")
+    }
+
+    func testOnlyAListInItsOwnOrderKeepsANewTaskLast() async {
+        await start()
+        XCTAssertNotNil(state.parentForNewLastRow(in: pane))
+        state.setSortReversed(true, in: pane)
+        XCTAssertFalse(state.addsAtEnd(in: pane))
+        state.setSortReversed(false, in: pane)
+        state.setSortOrder(.dueDate, in: pane)
+        XCTAssertFalse(state.addsAtEnd(in: pane))
+        XCTAssertNil(state.parentForNewLastRow(in: pane))
+    }
+
+    // MARK: - Existing tasks
+
+    func testSavesTheTitleTypedInARow() async throws {
+        await start()
+        let task = try XCTUnwrap(state.tasks.first { $0.id == "active-standalone" })
+        let edit = InlineEdit(task: task, listID: "seeded-list", shownIn: state.selection(in: pane))
+        XCTAssertTrue(edit.edits(task.id, in: state))
+        edit.editor.title = "Renamed"
+        XCTAssertEqual(edit.shown(task).title, "Renamed")
+        XCTAssertFalse(edit.save(in: state, isLast: false), "nothing was added")
+        XCTAssertEqual(state.tasks.first { $0.id == task.id }?.title, "Renamed")
+    }
+
+    // MARK: - The rows
+
+    func testTheNewRowIsLastOrUnderItsParent() async throws {
+        await start()
+        let entries = TaskRows(state: state, pane: pane).active
+        func ids(_ newRow: TaskListRow.NewRow?) -> [String] { TaskListRow.rows(entries, newRow: newRow).map(\.id) }
+        XCTAssertEqual(ids(nil), entries.map(\.task.id))
+        XCTAssertEqual(ids(.init()).last, TaskListRow.newTaskID)
+        let under = ids(.init(parentID: "active-parent"))
+        let lastChild = try XCTUnwrap(
+            entries.last { $0.task.parent == "active-parent" && !$0.task.isCompleted }?.task.id
+        )
+        let place = try XCTUnwrap(under.firstIndex(of: TaskListRow.newTaskID))
+        XCTAssertEqual(under[place - 1], lastChild)
+        XCTAssertEqual(TaskListRow.rows([], newRow: .init()).map(\.id), [TaskListRow.newTaskID])
+    }
+
+    /// Return leaves the keyboard on an empty field, without a moment in
+    /// which nothing has it: that would lose what is typed next.
+    func testReturnKeepsTheKeyboardOnAnEmptyField() throws {
+        let view = RowTitleFieldView(text: "")
+        var typed = ""
+        var added: [String] = []
+        var closes = 0
+        view.onChange = { typed = $0 }
+        view.onReturn = {
+            guard !typed.isEmpty else { return false }
+            added.append(typed)
+            typed = ""
+            return true
+        }
+        view.onClose = { closes += 1 }
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 300, height: 100)
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        view.frame = CGRect(x: 0, y: 0, width: 300, height: 30)
+        window.addSubview(view)
+        XCTAssertTrue(view.field.isFirstResponder)
+
+        func pressReturn(_ field: UITextView) -> Bool {
+            view.textView(field, shouldChangeTextIn: field.selectedRange, replacementText: "\n")
+        }
+        for title in ["First", "Second", "Third"] {
+            let field = view.field
+            field.insertText(title)
+            XCTAssertFalse(pressReturn(field))
+            XCTAssertTrue(view.field.isFirstResponder)
+            XCTAssertEqual(view.field.text, "")
+            XCTAssertFalse(view.field.isHidden)
+            XCTAssertTrue(field.isHidden)
+        }
+        XCTAssertEqual(added, ["First", "Second", "Third"])
+        XCTAssertEqual(closes, 0)
+        XCTAssertFalse(pressReturn(view.field))
+        XCTAssertEqual(closes, 1, "Return in the empty field closes it")
+    }
+
+    /// In a long list the keyboard is refused at first. Here another field
+    /// refuses to let go of it.
+    func testARowRefusedTheKeyboardAsksAgain() async throws {
+        final class Holder: NSObject, UITextFieldDelegate {
+            var letsGo = false
+            func textFieldShouldEndEditing(_ textField: UITextField) -> Bool { letsGo }
+        }
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 300, height: 100)
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        let holder = Holder()
+        let other = UITextField(frame: CGRect(x: 0, y: 50, width: 300, height: 30))
+        other.delegate = holder
+        window.addSubview(other)
+        XCTAssertTrue(other.becomeFirstResponder())
+
+        let view = RowTitleFieldView(text: "")
+        view.frame = CGRect(x: 0, y: 0, width: 300, height: 30)
+        window.addSubview(view)
+        XCTAssertFalse(view.field.isFirstResponder)
+
+        holder.letsGo = true
+        for _ in 0..<40 where !view.field.isFirstResponder { try await Task.sleep(for: .milliseconds(25)) }
+        XCTAssertTrue(view.field.isFirstResponder)
+    }
+
+    func testPastedLinesBecomeOne() {
+        let view = RowTitleFieldView(text: "")
+        view.field.text = "Milk\nBread\n"
+        view.textViewDidChange(view.field)
+        XCTAssertEqual(view.field.text, "Milk Bread")
+    }
+}

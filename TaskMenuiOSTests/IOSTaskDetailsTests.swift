@@ -88,6 +88,37 @@ final class IOSTaskDetailsTests: XCTestCase {
         XCTAssertTrue(TaskDraft(task: try task("active-standalone"), listID: listID).editsNotes)
     }
 
+    // MARK: - Subtasks and new tasks
+
+    func testABlankSubtaskIsNotAdded() async throws {
+        let editor = TaskEditor(task: try task("active-standalone"), listID: listID)
+        editor.addSubtask("  ", in: state)
+        editor.addSubtask(" Pack ", in: state)
+        editor.addSubtask("Lock up", in: state)
+        XCTAssertEqual(state.subtasks(of: "active-standalone").map(\.title), ["Pack", "Lock up"])
+        await state.waitForPendingEditSync()
+        XCTAssertEqual(state.subtasks(of: "active-standalone").map(\.title), ["Pack", "Lock up"])
+    }
+
+    /// The info button of a new row opens the task it just added, which stays
+    /// the open one when Google gives it its real ID.
+    func testANewRowOpensAsTheTaskItAdded() async throws {
+        let edit = try XCTUnwrap(state.newInlineEdit(in: state.primaryPane))
+        XCTAssertFalse(edit.hasTitle)
+        edit.editor.title = "Typed"
+        XCTAssertTrue(edit.hasTitle)
+        var added: TaskItem?
+        edit.save(in: state, isLast: true) { added = $0 }
+        let id = try XCTUnwrap(added?.id)
+        XCTAssertEqual(state.openTask(id, in: state.primaryPane)?.task.title, "Typed")
+
+        await state.waitForPendingEditSync()
+        let opened = try XCTUnwrap(state.openTask(id, in: state.primaryPane))
+        XCTAssertNotEqual(opened.task.id, id)
+        XCTAssertEqual(state.firstID(ofTask: opened.task.id), id)
+        XCTAssertEqual(opened.listID, listID)
+    }
+
     // MARK: - Ticking, then typing
 
     /// The box is saved at once. What is typed after it starts from there, so

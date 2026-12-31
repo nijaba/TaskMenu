@@ -7,7 +7,7 @@
 ## Unreleased
 
 ### Added
-- **TaskMenu for iPhone and iPad** — a first version, not released yet: sign in with Google, see the lists of all your accounts, tick tasks and search a list. It opens on the tasks it saved last when there's no connection.
+- **TaskMenu for iPhone and iPad** — a first version, not released yet: sign in with Google, see the lists of all your accounts, tick tasks and search a list. Add and rename tasks right in the list, with a date, deadline and notes; swipe to indent or delete; sort, drag and move them to another list. Details shows everything about a task, with its subtasks and its notes formatted as Markdown: tap a checkbox to tick it, or the notes to type, with format buttons above the keyboard. Links open with a tap. It opens on the tasks it saved last when there's no connection. A line under the title says when Google can't be reached and how old the tasks are, and Review settles a change that clashes with one made elsewhere. Tasks with a scheduled date get a reminder at 9:00 that day, from every list, and tapping it opens the task. When iOS allows it, the app refreshes in the background, so tasks added elsewhere get their reminder too.
 - **Several Google accounts** — add accounts in Settings > Account and see all their lists in one picker, grouped by account, or side by side. New lists go to the account you choose, and the menu bar count and reminders cover every account. Change the order, choose the default account, which is the one the widget shows, or remove one account and keep the others. If one account has to sign in again, only its lists are hidden. Changes made offline are kept for each account. Tasks can't be moved between accounts, because Google doesn't allow it.
 - **Reminders for every list** — with scheduled task notifications on, reminders now come from every list, not only the lists on screen. With the menu bar count off, TaskMenu checks the lists every 15 minutes for them. Clicking a reminder opens its task.
 - **Resizable popover** — drag the sides, the bottom or a bottom corner to make it bigger. It stays under its icon and remembers its size, with a width of its own for two lists side by side. The lists and the task editor use the new width. Reset in Settings > Tasks brings the usual size back.
@@ -23,6 +23,7 @@
 - Sign-ins are now stored per account. You stay signed in.
 
 ### Fixed
+- A task added offline gets only one reminder. It could remind twice once Google had the task.
 - Signing out while TaskMenu is still asking Google for your account's email no longer leaves that email in the Keychain.
 - Google's answers, with your tasks in them, are no longer kept in a system cache that signing out didn't empty. Copies left by earlier versions are deleted when TaskMenu starts.
 - The widget has the display name the Mac App Store requires. The App Store build of 1.9.0 already includes this.

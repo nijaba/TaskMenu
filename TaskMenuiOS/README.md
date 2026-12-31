@@ -2,23 +2,30 @@
 
 The iOS app target, in SwiftUI. It has only screens and launch code: `AppState`, the Google sign-in, the Tasks API and the ordering rules are the Mac app's files, shared through the `SharedCode` template in `project.yml`.
 
-It signs in with Google, shows the lists of every account and the tasks of one list, ticks tasks, searches a list, and has the basic settings. Adding and editing tasks are not in it yet.
+It signs in with Google, shows the lists of every account and the tasks of one list, ticks, adds, edits, sorts, moves and deletes tasks, searches a list, and has the basic settings. Details shows one task. A line says when Google can't be reached, Review settles conflicts, and reminders come for every list.
 
 ## Files
 
 - `TaskMenuiOSApp.swift` - `@main`; picks the live or the testing `AppState` and starts MetricKit.
 - `AppStateFactory.swift` - builds that `AppState`. Live uses the Keychain and Google, and saves the lists (`FileTaskCacheStore`) and the changes that have not reached Google (`FilePendingEditStore`). Testing is in memory, apart from a throwaway task cache.
 - `BackgroundTime.swift` - the few extra seconds iOS gives after leaving the app, to send what was just ticked.
+- `BackgroundRefresh.swift` - the refresh iOS allows now and then while the app is not on screen: sends what waits, fetches every list, updates the reminders.
+- `Reminders.swift` - what a reminder does while the app is open, and when it is tapped.
+- `StatusNote.swift` - what the line under the title says, and the two versions the Review sheet shows.
 - `LaunchOptions.swift` - the testing switches below.
 - `Selection.swift` - what the task side shows.
-- `OpenRequests.swift` - a list to open that was asked for outside the screens; `MainView` opens it once the lists are there.
+- `OpenRequests.swift` - a list, or a task of it, to open that was asked for outside the screens, such as by a tapped reminder; `MainView` opens it once the lists are there and no other task is open.
 - `ListSections.swift` - lists grouped by account.
 - `TaskRows.swift` - the rows of a task list, folding, and what an empty one says.
+- `TaskListRow.swift` - a row among the open tasks: a task, or the new one being typed, and its place.
+- `InlineEdit.swift` - the row being typed in: an existing task, or a new one with its list, parent, dates and notes.
+- `TaskEditor.swift` - the fields of one task while they are edited and how they are saved, and the lookups of a task that may have moved or got its real ID meanwhile.
 - `OpenTask.swift` - the open task's draft and when it is saved.
 - `TaskLinks.swift` - web and email addresses in titles and plain notes, found by the Mac's `taskTextLinks`. In the list a tap on one opens it (`TaskRowText.linksTitle`); the open task lists its title's links in rows of their own.
 - `MarkdownText.swift` - Markdown notes as SwiftUI text: the blocks of the formatted view and the preview line, on the shared parser and preview rules.
+- `TaskDragging.swift` - `taskDropDestination`: a drop in the flat list of rows as a parent and a sibling.
 - `TickPause.swift` - keeps the rows of the task list still for half a second after a tap on a circle; a second tap in that time undoes the first.
-- `Screens/` - `RootView` (sign-in or main, refresh on launch and on return from the background, the question about another account's unsent edits), `SignInView`, `MainView` (lists and tasks side by side, or one after the other on iPhone), `HomeScreen` (each account's lists), `TaskListScreen` (rows, search, Completed), `TaskRowView` (circle, title, details below, fold arrow), `TaskDetailScreen` (Details: title, notes, dates, list, subtasks), `MarkdownNotesView` (the formatted notes with their checkboxes), `NotesField` (the notes as typed, with the format buttons above the keyboard), `StatusBanner` (the line for a lost connection, an error or a conflict), `SettingsScreen` (accounts, notifications, notes in lists, Markdown, sign out).
+- `Screens/` - `RootView` (sign-in or main, refresh on launch and on return from the background, the question about another account's unsent edits), `SignInView`, `MainView` (lists and tasks side by side, or one after the other on iPhone), `HomeScreen` (each account's lists, New Task), `TaskListScreen` (rows, typing in place, swipes, row menu, dragging, search, Completed), `TaskRowView` (circle, title, details below, fold arrow), `RowTitleField` (the title being typed), `EditBar` (the buttons above the keyboard), `DueDateMenu` (date and deadline), `ListMenu` (sort, Show completed, rename, delete), `DeleteConfirmation` (the question before a task is deleted), `TaskDetailScreen` (Details: title, notes, dates, list, subtasks), `MarkdownNotesView` (the formatted notes with their checkboxes), `NotesField` (the notes as typed, with the format buttons above the keyboard), `StatusBanner` (being offline, an error, or a conflict and its Review sheet), `SettingsScreen` (accounts, notifications, notes in lists, Markdown, background refresh, sign out).
 - `Info.plist`, `TaskMenuiOS.entitlements` - generated by XcodeGen from `project.yml`; edit them there.
 
 ## Notes
@@ -26,20 +33,29 @@ It signs in with Google, shows the lists of every account and the tasks of one l
 - The rows take the date from the Mac's `TaskRowDateLabel`: when one changes, look at the other.
 - One window only, since `AppState` has one selected list.
 - `MainView.selection` is separate from `AppState`'s selected list: on iPhone it is nil while the lists show. It is kept in `UserDefaults` (`lastShownList`), so that the next launch opens the same place.
-- Details is a sheet on iPhone and a popover at the row on iPad (`presentationCompactAdaptation(.sheet)`).
-- `TaskDetailScreen` has no Cancel. `OpenTask` saves on Done, when the task is closed and when the app leaves the foreground, through `AppState.saveEdit`, so the change is on disk at once. It changes only the fields the user changed, on top of the task as it is by then. A subtask title still in the field is added too. Anything that moves or deletes tasks, or opens Settings, first calls `OpenTask.save`.
+- A task is added and renamed in its row. Return in a new row adds the task and starts the next one; in an existing row it saves and closes. An empty Return or a tap elsewhere closes the row, and what is still typed is saved. The row belongs to the list it was opened in, also after another list opens. While it is open rows can't be dragged.
+- `RowTitleField` is UIKit, because SwiftUI's fields let go of the keyboard at Return and lose what is typed right after.
+- `TaskEditor` changes only the fields the user changed, on top of the task as it is by then, in whichever list it is by then. It saves through `AppState.saveEdit`, so the change is on disk at once and a refusal waits for review.
+- New tasks go last, and in a list that ends with a task the new row can be indented under it. Google puts new tasks first, so `AppState.saveNewTask` queues the creation and a move. Under another sort, and in the demo, the task shows where the sort or Google puts it.
+- A swipe alone changes nothing: its button has to be tapped, and Delete asks. To the right are Indent and Outdent, to the left Details and Delete.
+- Details is a sheet on iPhone and a popover at the row on iPad (`presentationCompactAdaptation(.sheet)`). It opens from a swipe, the row menu, or the info button of the row being typed in.
+- `TaskDetailScreen` has no Cancel. `OpenTask` saves on Done, when the task is closed and when the app leaves the foreground, through `AppState.saveEdit`, so the change is on disk at once. A subtask title still in the field is added too. Anything that moves or deletes tasks, or opens Settings, first calls `OpenTask.save`.
 - Notes open formatted, a tap on them starts the typing, and a task without notes opens ready to type. Ticking a checklist box saves at once. With "Format notes as Markdown" off there is only the plain field, without format buttons.
 - `NotesField` is a `UITextView`, because SwiftUI's fields tell the selection only from iOS 18 on. It grows with its text and does not scroll, so it scrolls the form to the cursor itself.
 - Web and mail links open from the formatted notes. App links (`slack://…`) stay text: iOS tells only which apps the Info.plist names in advance are installed.
+- Being offline is a state here, not an error: `AppState` also puts a lost connection in `errorMessage`, and `isConnectionError` tells it apart.
+- Reminders cover every list, on screen or not (`remindsAboutEveryList`). iOS asks to allow them only while the app is on screen.
+- The background refresh signs nobody out by itself. When Google refused the sign-in there and iOS ended the app since, `AppState.finishLostSignIn()` signs out on the next launch, so that no reminders stay. After a restart iOS can launch the app before the first unlock, when the Keychain is locked; `checkSignIn` in `TaskMenuiOSApp` then builds the state again once the app is on screen.
 - Pull to refresh runs its load in a separate task (`AppState.refreshEverything()`), because SwiftUI cancels its own when the view redraws.
 - `APP_STORE_BUILD` is defined, since iOS apps update only through the App Store or TestFlight.
 - The bundle ID is `TASKMENU_IOS_BUNDLE_ID`; set your own in `Config.xcconfig` to run on a device. The Google sign-in needs the OAuth client in `Config.xcconfig`, as on the Mac.
 
 ## Testing Switches
 
-Pass `--testing-window` for made-up data (the Mac's fakes in `TaskMenu/Testing/`): no Google, no Keychain, no notifications. The others work only with it:
+Pass `--testing-window` for made-up data (the Mac's fakes in `TaskMenu/Testing/`): no Google, no Keychain, and no notifications unless asked. The others work only with it:
 
 - `--signed-out`, `--demo`, `--offline` - the sign-in screen, the demo, the saved tasks without a connection.
+- `--conflict` - a change to review; `--reminders` - real notifications for the made-up tasks.
 - `--accounts 2` - two accounts; `--expired-account` - the second has to sign in again.
 - `--list <id>` - opens that list; `--task <id>` - opens a task of it, such as `markdown-task` in `seeded-list`; `--settings` - opens Settings.
 

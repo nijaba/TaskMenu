@@ -13,6 +13,8 @@ struct MainView: View {
     @State private var selectedTaskID: String?
     @State private var openTask = OpenTask()
     @State private var showsSettings: Bool
+    /// New Task on the lists screen: the list starts with a row to type in.
+    @State private var wantsNewTask = false
     /// `--list` of the testing mode, until the lists are there.
     @State private var requestedListID: String?
     /// `--task`, until its list is there.
@@ -38,7 +40,10 @@ struct MainView: View {
 
     var body: some View {
         NavigationSplitView(preferredCompactColumn: $compactColumn) {
-            HomeScreen(state: state, selection: $selection, showsSettings: $showsSettings, isSidebar: !isStack)
+            HomeScreen(
+                state: state, selection: $selection, showsSettings: $showsSettings, isSidebar: !isStack,
+                addTask: addTask
+            )
         } detail: {
             tasks
         }
@@ -91,7 +96,10 @@ struct MainView: View {
     @ViewBuilder
     private var tasks: some View {
         if state.selection(in: pane) != nil {
-            TaskListScreen(state: state, pane: pane, openTask: openTask, selectedTaskID: $selectedTaskID)
+            TaskListScreen(
+                state: state, pane: pane, openTask: openTask,
+                selectedTaskID: $selectedTaskID, wantsNewTask: $wantsNewTask
+            )
         } else if !state.isOffline, state.isLoading || state.isShowingInitialTaskLoad {
             ProgressView()
         } else if state.taskLists.isEmpty, state.isOffline || state.errorMessage != nil {
@@ -113,6 +121,17 @@ struct MainView: View {
         // On iPhone the lists screen stays until a list is picked.
         guard !isStack || selection != nil else { return }
         selection = shown
+    }
+
+    /// Into the list for new tasks, ready to type.
+    private func addTask() {
+        guard let list = state.newTaskList else { return }
+        pane.searchText = ""
+        // At once, so that the row opens in this list and not in the last one.
+        state.selectListWithoutRefresh(list.id, in: pane)
+        selection = .list(list.id)
+        wantsNewTask = true
+        Task { await state.refreshTasks(in: pane) }
     }
 
     private func openRequestedList() {
@@ -140,16 +159,11 @@ struct MainView: View {
         selectedTaskID = id
     }
 
-    /// Waits for the lists, when the request launched the app, and for the
-    /// open task to close. A list that is gone by now opens nothing, a task
+    /// Waits for the lists, when the request launched the app, and until the
+    /// user closes the open task. A list that is gone by now opens nothing, a task
     /// that is gone just its list.
     private func openTarget() {
-        guard openRequests.target != nil, !state.taskLists.isEmpty else { return }
-        guard selectedTaskID == nil else {
-            selectedTaskID = nil
-            return
-        }
-        guard let target = openRequests.take() else { return }
+        guard selectedTaskID == nil, !state.taskLists.isEmpty, let target = openRequests.take() else { return }
         openTask.save(in: state)
         showsSettings = false
         // At once from the saved tasks. `AppState` goes first, so that
