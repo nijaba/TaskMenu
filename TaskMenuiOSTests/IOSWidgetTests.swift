@@ -135,7 +135,7 @@ final class IOSWidgetTests: XCTestCase {
         ))
         _ = await TaskWidgetTimelineLoader.loadLive(
             listID: "work", listTitle: nil, sortOrder: .myOrder, rowBudget: 3, store: store,
-            keychain: WidgetTestingKeychain(), api: WidgetTestingAPI(store: store, isOffline: false)
+            keychain: WidgetTestingKeychain(store: store), api: WidgetTestingAPI(store: store, isOffline: false)
         )
         XCTAssertNil(store.read().lists.first?.refreshedAt, "still for the app to fill")
     }
