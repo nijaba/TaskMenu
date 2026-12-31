@@ -1,10 +1,10 @@
 import Foundation
 
 /// Strict `taskmenu://widget/list?id=<percent-encoded google list id>` or
-/// `taskmenu://widget/view?id=<FixedView.id>` deep link. This
-/// type only builds and parses the URL; routing it into the popover
-/// (activating TaskMenu, bootstrapping lists, selecting, presenting `StatusBarController`) is app-only
-/// behavior owned elsewhere, not this file.
+/// `taskmenu://widget/view?id=<FixedView.id>` deep link. This type only builds
+/// and parses the URL; routing it into the popover (activating TaskMenu,
+/// bootstrapping lists, selecting, presenting `StatusBarController`) is
+/// app-only behavior owned elsewhere, not this file.
 enum TaskWidgetDeepLink: Sendable, Equatable {
     case list(id: String)
     case view(FixedView)
