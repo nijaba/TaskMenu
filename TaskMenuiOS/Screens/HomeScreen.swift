@@ -8,6 +8,8 @@ struct HomeScreen: View {
     @Binding var showsSettings: Bool
     /// Beside the tasks, which have the banner themselves.
     let isSidebar: Bool
+    /// Where a list opens a screen of its own.
+    let showsChevrons: Bool
     @State private var addsList = false
     @State private var newListTitle = ""
     @State private var newListAccountID: String?
@@ -73,7 +75,7 @@ struct HomeScreen: View {
             }
             Spacer(minLength: 0)
             if let count, count > 0 { Text(count, format: .number).foregroundStyle(.secondary) }
-            if !isSidebar {
+            if showsChevrons {
                 Image(systemName: "chevron.forward").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
             }
         }

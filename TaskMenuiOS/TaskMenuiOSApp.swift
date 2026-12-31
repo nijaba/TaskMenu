@@ -3,6 +3,7 @@ import SwiftUI
 @main
 struct TaskMenuiOSApp: App {
     @State private var state: AppState
+    @State private var keys = KeyCommands()
     private let options: LaunchOptions
     private let metricKitService: MetricKitService?
 
@@ -26,6 +27,8 @@ struct TaskMenuiOSApp: App {
     var body: some Scene {
         WindowGroup {
             RootView(state: state, options: options)
+                .environment(keys)
         }
+        .commands { TaskCommands(keys: keys) }
     }
 }

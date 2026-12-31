@@ -4708,9 +4708,9 @@ final class AppState {
     /// Temporary ids of tasks Google has created since, with their real ids.
     /// A copy taken before the swap (an open editor) still carries the
     /// temporary id; every task mutation maps it first (`currentTaskID`).
-    private var adoptedTaskIDs: [String: String] = [:]
+    private(set) var adoptedTaskIDs: [String: String] = [:]
     /// The same for lists.
-    private var adoptedListIDs: [String: String] = [:]
+    private(set) var adoptedListIDs: [String: String] = [:]
 
     /// The id Google knows `id` by: the real one once a task created offline
     /// has been sent.

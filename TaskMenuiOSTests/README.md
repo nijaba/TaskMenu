@@ -4,6 +4,9 @@ Tests of the iOS app target, run in a Simulator. Shared behavior is tested in `T
 
 - `IOSAppTests.swift` - launch switches, the testing states (accounts, demo, offline), lists by account, the rows of a list (folding, search, empty states) and their date label.
 - `IOSTickPauseTests.swift` - ticking: at once, the pause, undoing with subtasks, a refused change, leaving the list.
+- `IOSLayoutTests.swift` - which layout a window gets, the divider and the sidebar's room, and the layout waiting for open sheets.
+- `IOSTwoListsTests.swift` - two lists on iPad: each with its own list, search, sort and open task, and which one the keys go to.
+- `IOSPicksTests.swift` - selecting several tasks, the arrow keys, and which keys work when.
 - `IOSKeychainTests.swift` - a sign-in survives relaunches in the Simulator's real Keychain. Needs a signed test host, which the Simulator's default signing gives.
 
 The target also compiles `AppStateTaskCacheTests.swift` and the test doubles of `TaskMenuTests` listed in `project.yml`.

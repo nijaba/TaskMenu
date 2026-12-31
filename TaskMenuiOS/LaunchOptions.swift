@@ -19,6 +19,10 @@ struct LaunchOptions: Equatable {
     var opensSettings = false
     /// `--list <id>`: opens that seeded list once the lists have loaded.
     var listID: String?
+    /// `--side-by-side`: two lists on iPad.
+    var showsTwoLists = false
+    /// `--secondary-list <id>`: the list on the right.
+    var secondListID: String?
 
     static let unitTestHost = LaunchOptions(isTesting: true, isSignedOut: true)
 }
@@ -38,5 +42,7 @@ extension LaunchOptions {
         hasTwoAccounts = isSecondAccountExpired || value(of: "--accounts") == "2"
         opensSettings = arguments.contains("--settings")
         listID = value(of: "--list")
+        showsTwoLists = arguments.contains("--side-by-side")
+        secondListID = value(of: "--secondary-list")
     }
 }

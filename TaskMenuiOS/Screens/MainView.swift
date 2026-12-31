@@ -1,16 +1,34 @@
 import SwiftUI
 
-/// The lists and the tasks of one of them: side by side on iPad, one after the
-/// other on iPhone.
+/// The lists and the tasks of one of them, laid out as `MainLayout` says. A
+/// task's details open over them.
 struct MainView: View {
     let state: AppState
+    let options: LaunchOptions
     @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @Environment(\.scenePhase) private var scenePhase
     /// The highlighted list. Nil on iPhone while the lists screen shows.
     @State private var selection: Selection?
+    /// The task whose details are open.
+    @State private var selectedTaskID: String?
     @State private var showsSettings: Bool
     /// `--list` of the testing mode, until the lists are there.
     @State private var requestedListID: String?
+    @State private var openTask = OpenTask()
+    @State private var picks = TaskPicks()
+    /// The list on the right, where two are shown.
+    @State private var secondTaskID: String?
+    @State private var secondPicks = TaskPicks()
+    @State private var isSecondInUse = false
+    @State private var requestedSecondListID: String?
+    @State private var hold = LayoutHold()
+    @Environment(KeyCommands.self) private var keys: KeyCommands?
+    /// The layout on screen; nil until the first one is chosen.
+    @State private var heldLayout: MainLayout?
     @State private var compactColumn = NavigationSplitViewColumn.sidebar
+    @State private var windowSize = CGSize.zero
+    @State private var columnVisibility = NavigationSplitViewVisibility.automatic
     /// `selection` when the app was last used, for the next launch.
     @AppStorage("lastShownList") private var lastShown: String?
     /// Until the lists are there for the first time.
@@ -20,75 +38,305 @@ struct MainView: View {
         self.state = state
         _showsSettings = State(initialValue: options.opensSettings)
         _requestedListID = State(initialValue: options.listID)
+        _requestedSecondListID = State(initialValue: options.secondListID)
     }
 
-    private var pane: TaskListPane { state.primaryPane }
-
-    /// One screen at a time: iPhone, and a narrow iPad window.
-    private var isStack: Bool { sizeClass != .regular }
+    private var shown: Selection? { state.selection(in: state.primaryPane) }
 
     var body: some View {
-        NavigationSplitView(preferredCompactColumn: $compactColumn) {
-            HomeScreen(state: state, selection: $selection, showsSettings: $showsSettings, isSidebar: !isStack)
-        } detail: {
-            tasks
-        }
-        .sheet(isPresented: $showsSettings) { SettingsScreen(state: state) }
-        .onChange(of: selection) { previous, selection in
-            lastShown = selection?.stored
-            guard let selection else { return }
-            compactColumn = .detail
-            if selection != state.selection(in: pane) {
-                Task { await state.show(selection, in: pane) }
-            } else if previous == nil {
-                // Coming back to the same list: a search typed there is over.
-                pane.searchText = ""
+        // A container of its own: on a `Group` the modifiers below would go to
+        // each layout, and a change of layout would close the open task.
+        ZStack {
+            switch layout {
+            case .stack: stack
+            case .pair: pair
+            case .panes: panes
             }
         }
-        .onChange(of: compactColumn) { _, column in
-            if isStack, column == .sidebar { selection = nil }
+        .environment(hold)
+        .environment(\.windowWidth, windowSize.width)
+        .modifier(KeyInput(
+            keys: keys, isActive: takesKeys, showsList: showsList, showsTwoLists: showsTwoLists, perform: perform
+        ))
+        .modifier(FollowsOpenTask(state: state, pane: state.secondaryPane, taskID: $secondTaskID, picks: secondPicks))
+        .onChange(of: showsTwoLists) { isSecondInUse = false }
+        .onChange(of: state.adoptedTaskIDs) { picks.follow(state.adoptedTaskIDs) }
+        .onChange(of: shown) { picks.clear() }
+        // Without the keyboard, which would make a window look wide.
+        .background {
+            GeometryReader { proxy in
+                Color.clear.onChange(of: proxy.size, initial: true) { _, size in windowSize = size }
+            }
+            .ignoresSafeArea()
         }
-        .onChange(of: sizeClass) {
-            // The new stack opens on the screen that was in use.
-            compactColumn = selection != nil ? .detail : .sidebar
-            followSelection()
+        .onChange(of: hasRoomForSidebar, initial: true) { _, hasRoom in
+            columnVisibility = hasRoom ? .all : .detailOnly
+        }
+        .onChange(of: scenePhase) { _, phase in if phase != .active { openTask.save(in: state) } }
+        .onChange(of: fittingLayout, initial: true) { adoptLayout() }
+        .onChange(of: hold.isHeld) { adoptLayout() }
+        .onChange(of: compactColumn) { _, column in
+            if layout == .stack, column == .sidebar { selection = nil }
+        }
+        .onChange(of: openTaskIDs) { _, ids in openTask.close(allBut: ids, in: state) }
+        .onDisappear { openTask.close(allBut: [], in: state) }
+        .sheet(isPresented: $showsSettings) { SettingsScreen(state: state) }
+        // Signing out there counts what is not saved yet.
+        .onChange(of: showsSettings) { _, isShown in if isShown { openTask.save(in: state) } }
+        .onChange(of: selection) { previous, selection in
+            lastShown = selection?.stored
+            if selection == nil { picks.clear() }
+            guard let selection else {
+                if layout == .stack { selectedTaskID = nil }
+                return
+            }
+            if layout == .stack { compactColumn = .detail }
+            // It covers most of the list.
+            if layout == .panes, !hasRoomForSidebar { columnVisibility = .detailOnly }
+            guard selection != shown else {
+                // Coming back to the same list: a search typed there is over.
+                if previous == nil { state.primaryPane.searchText = "" }
+                return
+            }
+            selectedTaskID = nil
+            Task { await state.show(selection, in: state.primaryPane) }
         }
         // The list on screen can go away (deleted elsewhere, account removed);
         // `AppState` then moves to another one.
-        .onChange(of: state.selection(in: pane), initial: true) { followSelection() }
-        .onChange(of: state.taskLists, initial: true) { openRequestedList() }
+        .onChange(of: shown, initial: true) { followSelection() }
+        .onChange(of: state.primaryPane.tasks) { followSelectedTask() }
+        .onChange(of: selectedTaskID.flatMap { state.openTask($0, in: state.primaryPane)?.task.id }) { followSelectedTask() }
+        .onChange(of: state.taskLists, initial: true) { openRequestedLists() }
+    }
+
+    // MARK: - Layouts
+
+    /// Collapses to the home screen, which pushes the tasks.
+    private var stack: some View {
+        NavigationSplitView(preferredCompactColumn: $compactColumn) {
+            home
+        } detail: {
+            tasks()
+        }
+    }
+
+    /// iPhone on its side.
+    private var pair: some View {
+        GeometryReader { proxy in
+            HStack(spacing: 0) {
+                NavigationStack { home }
+                    .frame(width: proxy.size.width * 0.42)
+                Divider().ignoresSafeArea()
+                NavigationStack { tasks() }
+            }
+        }
+    }
+
+    private static let sidebarWidth: CGFloat = 320
+
+    private var hasRoomForSidebar: Bool {
+        MainLayout.hasRoomForSidebar(
+            in: windowSize, sidebarWidth: Self.sidebarWidth, listCount: showsTwoLists ? 2 : 1
+        )
+    }
+
+    private var panes: some View {
+        // The second list has its own bar only outside the split view: inside,
+        // the bars of both become one.
+        TaskPanes(
+            showsSecond: showsTwoLists,
+            sidebarWidth: hasRoomForSidebar && columnVisibility != .detailOnly ? Self.sidebarWidth : 0
+        ) {
+            NavigationSplitView(columnVisibility: $columnVisibility) {
+                home.navigationSplitViewColumnWidth(Self.sidebarWidth)
+            } detail: {
+                if showsTwoLists { listSide(isSecond: false) } else { tasks() }
+            }
+        } second: {
+            listSide(isSecond: true)
+        }
+    }
+
+    // MARK: - Two lists
+
+    private var hasRoomForTwoLists: Bool { layout == .panes && MainLayout.hasRoomForTwoLists(in: windowSize) }
+
+    /// In a window that got too narrow only the first shows, until there is
+    /// room again.
+    private var showsTwoLists: Bool {
+        hasRoomForTwoLists && state.sideBySideListsEnabled && !state.taskLists.isEmpty
+    }
+
+    private var twoListsSwitch: Binding<Bool>? {
+        guard hasRoomForTwoLists else { return nil }
+        return Binding { state.sideBySideListsEnabled } set: { state.sideBySideListsEnabled = $0 }
+    }
+
+    /// One of the two.
+    private func listSide(isSecond: Bool) -> some View {
+        NavigationStack { tasks(isSecond: isSecond) }
+            .background(TouchWatcher { if isSecondInUse != isSecond { useList(isSecond: isSecond) } })
+    }
+
+    private func choose(_ selection: Selection, isSecond: Bool) {
+        guard isSecond else { return self.selection = selection }
+        guard selection != state.selection(in: state.secondaryPane) else { return }
+        secondTaskID = nil
+        Task { await state.show(selection, in: state.secondaryPane) }
+    }
+
+    /// The first IDs of the tasks on screen.
+    private var openTaskIDs: Set<String> {
+        Set([selectedTaskID, showsTwoLists ? secondTaskID : nil].compactMap { $0.map(state.firstID(ofTask:)) })
+    }
+
+    /// The keys go there from now on.
+    private func useList(isSecond: Bool) {
+        let left = isSecond ? picks : secondPicks
+        if !left.isSelecting { left.clear() }
+        isSecondInUse = isSecond
+    }
+
+    private func perform(_ command: KeyCommand) {
+        switch command {
+        case .settings: showsSettings = true
+        case .leftList, .rightList:
+            let isSecond = command == .rightList
+            guard showsTwoLists, isSecond != isSecondInUse else { return }
+            useList(isSecond: isSecond)
+            // Shows which list has the keys now.
+            let entered = isSecond ? secondPicks : picks
+            if (isSecond ? secondTaskID : selectedTaskID) == nil { entered.wantsCursor = true }
+        default: break
+        }
+    }
+
+    private var home: some View {
+        HomeScreen(
+            state: state,
+            selection: $selection,
+            showsSettings: $showsSettings,
+            isSidebar: layout == .panes,
+            showsChevrons: layout == .stack
+        )
     }
 
     @ViewBuilder
-    private var tasks: some View {
+    private func tasks(isSecond: Bool = false) -> some View {
+        let pane = isSecond ? state.secondaryPane : state.primaryPane
         if state.selection(in: pane) != nil {
-            TaskListScreen(state: state, pane: pane)
+            TaskListScreen(
+                state: state, pane: pane, openTask: openTask, picks: isSecond ? secondPicks : picks,
+                selectedTaskID: isSecond ? $secondTaskID : $selectedTaskID,
+                takesKeys: !showsTwoLists || isSecond == isSecondInUse,
+                showsTwoLists: twoListsSwitch,
+                choose: showsTwoLists ? { choose($0, isSecond: isSecond) } : nil
+            )
         } else if !state.isOffline, state.isLoading || state.isShowingInitialTaskLoad {
             ProgressView()
         } else if state.taskLists.isEmpty, state.isOffline || state.errorMessage != nil {
-            // The sidebar, which says it too, is hidden on an upright iPad.
+            // The sidebar, which says it too, is hidden in portrait.
             CantLoadView(title: "Can't Load Your Lists") { await state.refreshEverything() }
         } else {
             ContentUnavailableView("No List Selected", systemImage: "list.bullet")
         }
     }
 
+    /// Not under a sheet or a question, which has keys of its own.
+    private var takesKeys: Bool { !showsSettings && !hold.isHeld }
+
+    private var showsList: Bool { shown != nil && (layout != .stack || selection != nil) }
+
+    private var fittingLayout: MainLayout { MainLayout(horizontal: sizeClass, vertical: verticalSizeClass) }
+
+    private var layout: MainLayout { heldLayout ?? fittingLayout }
+
+    private func adoptLayout() {
+        guard !hold.isHeld, heldLayout != fittingLayout else { return }
+        // The new stack opens on the screen that was in use.
+        compactColumn = selection != nil ? .detail : .sidebar
+        heldLayout = fittingLayout
+        followSelection()
+    }
+
+    // MARK: - Following the selection
+
     private func followSelection() {
-        let shown = state.selection(in: pane)
-        if isLaunching, let shown {
+        if isLaunching, shown != nil {
             isLaunching = false
-            // Back to where the last launch ended, unless that was the lists
-            // screen, or that list is gone and another one took its place.
-            if isStack, requestedListID == nil, lastShown == shown.stored { selection = shown }
+            reopenLastList()
         }
-        // On iPhone the lists screen stays until a list is picked.
-        guard !isStack || selection != nil else { return }
+        guard layout != .stack || selection != nil else { return }
         selection = shown
     }
 
-    private func openRequestedList() {
-        guard let id = requestedListID, state.taskLists.contains(where: { $0.id == id }) else { return }
-        requestedListID = nil
-        selection = .list(id)
+    /// Back to where the last launch ended, unless that was the lists screen,
+    /// or that list is gone and another one took its place. Only the stack can
+    /// also be on the lists screen; the other layouts always show a list.
+    private func reopenLastList() {
+        guard layout == .stack, selection == nil, requestedListID == nil,
+              let shown, lastShown == shown.stored else { return }
+        selection = shown
+        compactColumn = .detail
+    }
+
+    /// The open task got its real ID from Google, or is gone.
+    private func followSelectedTask() {
+        guard let id = selectedTaskID, shown != nil else { return }
+        let currentID = state.openTask(id, in: state.primaryPane)?.task.id
+        if currentID != id { selectedTaskID = currentID }
+    }
+
+    private func openRequestedLists() {
+        func isLoaded(_ id: String) -> Bool { state.taskLists.contains { $0.id == id } }
+        if let id = requestedSecondListID, isLoaded(id) {
+            requestedSecondListID = nil
+            choose(.list(id), isSecond: true)
+        }
+        if let id = requestedListID, isLoaded(id) {
+            requestedListID = nil
+            selection = .list(id)
+        }
+    }
+}
+
+/// Takes the keys while nothing covers the lists.
+private struct KeyInput: ViewModifier {
+    let keys: KeyCommands?
+    let isActive: Bool
+    let showsList: Bool
+    let showsTwoLists: Bool
+    let perform: (KeyCommand) -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .background { if let keys { KeyCatcher(keys: keys) } }
+            .onChange(of: isActive, initial: true) { keys?.isActive = isActive }
+            .onChange(of: showsList, initial: true) { keys?.showsList = showsList }
+            .onChange(of: showsTwoLists, initial: true) { keys?.showsTwoLists = showsTwoLists }
+            .onDisappear { keys?.isActive = false }
+            .onChange(of: keys?.pressCount) { keys?.take(where: \.isForMainScreen).forEach(perform) }
+    }
+}
+
+/// The open task of the second list got its real ID from Google, or is gone.
+private struct FollowsOpenTask: ViewModifier {
+    let state: AppState
+    let pane: TaskListPane
+    @Binding var taskID: String?
+    let picks: TaskPicks
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: pane.tasks) { follow() }
+            .onChange(of: taskID.flatMap { state.openTask($0, in: pane)?.task.id }) { follow() }
+            .onChange(of: state.adoptedTaskIDs) { picks.follow(state.adoptedTaskIDs) }
+            .onChange(of: state.selection(in: pane)) { picks.clear() }
+    }
+
+    private func follow() {
+        guard let id = taskID else { return }
+        let currentID = state.openTask(id, in: pane)?.task.id
+        if currentID != id { taskID = currentID }
     }
 }
