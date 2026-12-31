@@ -159,7 +159,9 @@ final class TaskPanes {
         if let root { widget.remove(root) }
         splits.forEach { $0.split.dismantle() }
         splits = []
-        let root = make(shown.root, path: [], hasStart: true, hasEnd: true)
+        // The panel has none, like the Mac's: it goes by its icon.
+        let hasButtons = !window.isPanel
+        let root = make(shown.root, path: [], hasStart: hasButtons, hasEnd: hasButtons)
         self.root = root
         widget.append(root)
     }

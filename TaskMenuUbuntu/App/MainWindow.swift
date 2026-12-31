@@ -142,10 +142,21 @@ final class MainWindow {
 
     /// The panel, by a click on the dock, the top bar or the empty desktop.
     func dismiss() {
-        if window.visible { close() }
+        if window.visible, !isPinned { close() }
     }
 
-    /// Hides the window in use, else shows it, as on the Mac.
+    /// The panel's pin keeps it open until the icon, the shortcut or a key
+    /// closes it. The page for signing in has no pin to turn off.
+    private var isPinned: Bool { isPanel && state.isPopoverPinned && state.isSignedIn }
+
+    /// Opens and pins the panel, else unpins and closes it, as on the Mac.
+    func togglePinned(token: String?) {
+        let opens = !window.visible
+        if state.isSignedIn, state.isPopoverPinned != opens { state.isPopoverPinned = opens }
+        if opens { present(token: token) } else { close() }
+    }
+
+    /// Hides the window in use, else shows it: without a panel.
     func toggleByShortcut(token: String?) {
         guard window.visible, window.isActive else { return present(token: token) }
         if desktop.isIconShown { close() } else { window.minimize() }
@@ -156,7 +167,7 @@ final class MainWindow {
     private func closeUnlessActive() {
         Task {
             try? await Task.sleep(for: .milliseconds(150))
-            guard window.visible, !hasFocus, !isDragged else { return }
+            guard window.visible, !hasFocus, !isDragged, !isPinned else { return }
             close()
         }
     }
@@ -240,7 +251,7 @@ final class MainWindow {
 
     /// Escape in one of its lists.
     func closePanel() -> Bool {
-        guard isPanel else { return false }
+        guard isPanel, !isPinned else { return false }
         close()
         return true
     }
@@ -494,10 +505,10 @@ final class MainWindow {
         menu.item("Quit", keys: "<Control>q") { [weak self] in self?.quitApp() }
     }
 
-    /// The panel closes for them, as on the Mac.
+    /// The panel closes for them unless it is pinned, as on the Mac.
     func openSettings(token: String? = nil) {
         guard !isPanel else {
-            close()
+            if !isPinned { close() }
             return desktop.openSettings(nil)
         }
         if let settings { return settings.window.present(token: token) }

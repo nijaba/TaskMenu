@@ -11,13 +11,15 @@ final class ListHeaderButtons {
     let refresh = Stack()
     let twoLists = Button(iconName: "view-dual-symbolic").cssClass(.flat)
     let sort = Button(iconName: "view-sort-descending-symbolic").cssClass(.flat)
+    /// For the panel: keeps it open.
+    let pin = Button(iconName: "view-pin-symbolic").cssClass(.flat)
     private let spinner = GtkSpinner()
     private var isLoading = false
     private var stopping: Task<Void, Never>?
 
     init(
         onRefresh: @escaping @MainActor () -> Void, onTwoLists: @escaping @MainActor () -> Void,
-        onSort: @escaping @MainActor (Widget) -> Void
+        onSort: @escaping @MainActor (Widget) -> Void, onPin: @escaping @MainActor () -> Void
     ) {
         let button = Button(iconName: "view-refresh-symbolic").cssClass(.flat)
         button.tooltipText = "Refresh (Ctrl+R)"
@@ -37,13 +39,17 @@ final class ListHeaderButtons {
         sort.onClicked { [weak sort] in
             if let sort { onSort(sort) }
         }
+        pin.setAccessibleLabel("Keep open")
+        pin.onClicked(onPin)
     }
 
-    func show(hasTwoLists: Bool, isLoading: Bool, sortTitle: String, isReversed: Bool, isOwnOrder: Bool) {
+    func show(hasTwoLists: Bool, isPinned: Bool, isLoading: Bool, sortTitle: String, isReversed: Bool, isOwnOrder: Bool) {
         self.isLoading = isLoading
         if isLoading { spin() } else { stopUnlessLoading() }
         twoLists.tooltipText = hasTwoLists ? "Show one list" : "Show two lists side by side"
         twoLists.setClass("accent", hasTwoLists)
+        pin.tooltipText = isPinned ? "Close when you click elsewhere" : "Keep open"
+        pin.setClass("accent", isPinned)
         // A view's own order is called "By list" already.
         let order = sortTitle.hasPrefix("By ") ? sortTitle.lowercased() : "by \(sortTitle)"
         sort.tooltipText = "Sorted \(order)\(isReversed ? ", reversed" : "")"

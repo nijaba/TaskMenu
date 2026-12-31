@@ -1,5 +1,5 @@
 // What TaskMenu needs from GNOME and an app cannot do itself on Wayland: the
-// icon in the top bar with the task panel under it, a window that stays on top,
+// icon in the top bar with the task panel under it, windows that stay on top,
 // and a shortcut that works in every app.
 //
 // The panel is a window of TaskMenu itself, and the app decides everything
@@ -75,8 +75,8 @@ export default class TaskMenuPanelExtension extends Extension {
     disable() {
         Gio.DBus.session.unown_name(this._nameId);
         global.display.disconnectObject(this);
-        this._focus?.disconnectObject(this);
-        this._focus = null;
+        this._watchFocus(null);
+        this._last = null;
         for (const [window, id] of this._windowSignals)
             window.disconnect(id);
         this._windowSignals = null;
@@ -254,7 +254,8 @@ export default class TaskMenuPanelExtension extends Extension {
 
     _clicked() {
         Main.overview.hide();
-        this._tell('Clicked');
+        if (!this._bringHere())
+            this._tell('Clicked');
     }
 
     _fillMenu() {
@@ -289,6 +290,7 @@ export default class TaskMenuPanelExtension extends Extension {
             if (this._button && this._isApps(window, this._app.panel)) {
                 this._opened(window);
                 this._place(window, window.get_frame_rect());
+                this._isPanelBehind = false;
                 window.make_above();
                 window.hide_from_window_list?.(); // since GNOME 49
                 window.activate(global.get_current_time());
@@ -316,17 +318,30 @@ export default class TaskMenuPanelExtension extends Extension {
             panelWidth, panelHeight);
     }
 
+    // A pinned panel stays on the workspace where it was opened, until it is
+    // asked for on another one.
+    _bringHere() {
+        const workspace = global.workspace_manager.get_active_workspace();
+        if (!this._panel || this._panel.located_on_workspace(workspace))
+            return false;
+        this._panel.change_workspace(workspace);
+        this._place(this._panel, this._panel.get_frame_rect());
+        this._panel.activate(global.get_current_time());
+        return true;
+    }
+
     // Until the panel closes: the app sees by the focus when another window is
     // clicked, but not a click on the dock, the top bar or the empty desktop.
     _opened(window) {
         this._closed();
         this._panel = window;
-        const last = global.display.focus_window;
         // Closed by itself, and not for another window: GNOME would give the
         // focus to the window on top, and not to the one in use before.
         window.connectObject(
             'unmanaging', () => {
-                if (last && window.has_focus() && global.get_window_actors().some(actor => actor.meta_window === last))
+                const last = this._last;
+                if (last && window.has_focus() && global.get_window_actors().some(actor => actor.meta_window === last) &&
+                    !last.minimized && last.located_on_workspace(global.workspace_manager.get_active_workspace()))
                     last.activate(global.get_current_time());
             },
             'unmanaged', () => this._closed(), this);
@@ -355,7 +370,7 @@ export default class TaskMenuPanelExtension extends Extension {
         return true;
     }
 
-    // MARK: - The window on top
+    // MARK: - The windows on top
 
     _keep(window) {
         if (!this._kept || this._kept.window || !this._isApps(window, this._kept.path))
@@ -382,33 +397,71 @@ export default class TaskMenuPanelExtension extends Extension {
     }
 
     _focusChanged() {
-        // Opening the panel must not bring the window along.
-        if (this._panel && global.display.focus_window === this._panel)
-            return;
-        this._focus?.disconnectObject(this);
-        this._focus = null;
         const focus = global.display.focus_window;
-        const window = this._kept?.window;
-        if (!window || !focus)
+        // Opening the panel must not bring the window along.
+        if (this._panel && focus === this._panel) {
+            this._stepPanel();
             return;
-        if (focus.get_pid() !== window.get_pid()) {
-            this._focus = focus;
-            focus.connectObject(
-                'size-changed', () => this._step(),
-                'unmanaged', () => (this._focus = null), this);
         }
+        this._watchFocus(focus);
+        if (focus)
+            this._last = focus;
         this._step();
+        this._stepPanel();
     }
 
-    // Behind the window in use while that is in full screen, else on top.
-    _step() {
-        const window = this._kept?.window;
+    // The window in use other than the panel, which may go in full screen.
+    _watchFocus(window) {
+        this._focus?.disconnect(this._focusSize);
+        this._focus?.disconnect(this._focusGone);
+        this._focus = window;
         if (!window)
             return;
-        const isBehind = !!this._focus?.is_fullscreen() && this._focus.get_monitor() === window.get_monitor();
+        this._focusSize = window.connect('size-changed', () => {
+            this._step();
+            this._stepPanel();
+        });
+        this._focusGone = window.connect('unmanaged', () => {
+            if (this._last === window)
+                this._last = null;
+            if (this._focus === window)
+                this._watchFocus(null);
+        });
+    }
+
+    _isUnderFullScreen(window) {
+        return !!this._focus?.is_fullscreen() && this._focus.get_monitor() === window.get_monitor();
+    }
+
+    // Behind another app's window in use while that is in full screen, else on
+    // top.
+    _step() {
+        const window = this._kept?.window;
+        if (!window || !this._focus)
+            return;
+        const isBehind = this._focus.get_pid() !== window.get_pid() && this._isUnderFullScreen(window);
         if (isBehind === this._kept.isBehind)
             return;
         this._kept.isBehind = isBehind;
+        this._stack(window, isBehind);
+    }
+
+    // A pinned panel also gives way to TaskMenu's other windows, such as
+    // Settings, while they are in use.
+    _stepPanel() {
+        const window = this._panel;
+        const focus = global.display.focus_window;
+        if (!window || !focus)
+            return;
+        const isOwn = focus === window || window.is_ancestor_of_transient(focus);
+        const isBehind = !isOwn && (focus.get_pid() === window.get_pid() || this._isUnderFullScreen(window));
+        if (isBehind === this._isPanelBehind)
+            return;
+        this._isPanelBehind = isBehind;
+        this._stack(window, isBehind);
+    }
+
+    _stack(window, isBehind) {
         if (isBehind) {
             window.unmake_above();
             this._focus.raise(); // unmake_above puts the window in front
@@ -498,6 +551,7 @@ export default class TaskMenuPanelExtension extends Extension {
         if (!this._shortcut || action !== this._shortcut.action)
             return;
         Main.overview.hide();
-        this._tell('ShortcutPressed', this._token(time));
+        if (!this._bringHere())
+            this._tell('ShortcutPressed', this._token(time));
     }
 }
