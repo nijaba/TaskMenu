@@ -1,0 +1,202 @@
+From 557b94caee69526daddc9e7f7ec2b23700cbf3c7 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 31 Dec 2026 02:22:17 +0000
+Subject: [PATCH] fixup! Open and close the popover from any app with a
+ keyboard shortcut (#67)
+
+---
+ TaskMenu/README.md                            |  2 +-
+ TaskMenu/StatusBarController.swift            | 73 ++++++++++++++++++-
+ TaskMenuTests/README.md                       |  2 +-
+ .../StatusBarControllerPopoverTests.swift     | 32 ++++++++
+ 4 files changed, 105 insertions(+), 4 deletions(-)
+
+diff --git a/TaskMenu/README.md b/TaskMenu/README.md
+index da1ae2a..bf7f56a 100644
+--- a/TaskMenu/README.md
++++ b/TaskMenu/README.md
+@@ -5,7 +5,7 @@ This folder is the macOS application target. Launches install an `NSStatusItem`,
+ ## Files
+ 
+ - `TaskMenuApp.swift` - `@main`, app delegate wiring, UI mode selection, MetricKit startup, signed-in bootstrap, settings window ownership, cold-start "Get URL" Apple Event registration/buffering for widget deep links, and the running-app Darwin-notification listener that reconciles state after a widget completion.
+-- `StatusBarController.swift` - AppKit status item, popover presentation (including the idempotent `showPopover()` widget deep links present through), the global shortcut (`togglePopoverFromAnyApp()`, which gives the keyboard back to the app in front once the popover has closed), right-click menu (Settings, Quit), outside-click closing, menu-open refresh trigger, and the pending-task count title next to the icon (driven by `AppState.menuBarPendingCount` through the Observation glue; icon only when the count is 0, the setting is Off, or the app is signed out). `MenuBarCounterPresentation` is the pure title/imagePosition/length helper.
++- `StatusBarController.swift` - AppKit status item, popover presentation (including the idempotent `showPopover()` widget deep links present through), the global shortcut (`togglePopoverFromAnyApp()`, which gives the keyboard back to the app in front once the popover has closed), an empty stand-in window for the popover while the icon can't be seen (`PopoverPlacement`), right-click menu (Settings, Quit), outside-click closing, menu-open refresh trigger, and the pending-task count title next to the icon (driven by `AppState.menuBarPendingCount` through the Observation glue; icon only when the count is 0, the setting is Off, or the app is signed out). `MenuBarCounterPresentation` is the pure title/imagePosition/length helper.
+ - `TaskWidgetDeepLinkRouting.swift` - pure widget deep-link routing: `TaskWidgetDeepLinkRouter` (the routing decision — activate, sign-in gate, bootstrap, select list, present popover — against the small `DeepLinkAppStateRouting`/`DeepLinkPopoverPresenting` protocols `AppState`/`StatusBarController` conform to) and `DeepLinkColdStartBuffer` (holds at most one pending link until the app is ready). No `NSAppleEventManager`, AppKit event plumbing, or live status item — unit-testable with fakes.
+ - `TaskMenuMainMenu.swift` - `NSApplication.mainMenu` factory (application/File/Edit menus) and its install helper.
+ - `Models/` - `@MainActor` app state and Google Tasks data models.
+diff --git a/TaskMenu/StatusBarController.swift b/TaskMenu/StatusBarController.swift
+index a4b9a9d..1095eb4 100644
+--- a/TaskMenu/StatusBarController.swift
++++ b/TaskMenu/StatusBarController.swift
+@@ -40,6 +40,10 @@ final class StatusBarController: NSObject {
+     private var appToReturnTo: NSRunningApplication?
+     /// The popover is closing for a click in another app.
+     private var closesForAnotherApp = false
++    /// Holds the popover while the icon can't be seen: macOS closes a popover
++    /// at once in a hidden menu bar, and puts it in a corner for an icon left
++    /// out of a full one.
++    private var iconStandIn: NSWindow?
+     /// When a press last landed just outside an edge, in system uptime.
+     private var lastEdgeMiss: TimeInterval = -.infinity
+ 
+@@ -135,7 +139,8 @@ final class StatusBarController: NSObject {
+     /// The middle of the icon, and the room for the popover's content on its
+     /// screen: less the popover's arrow and border.
+     private func popoverSurroundings() -> (anchorX: CGFloat, screen: NSRect)? {
+-        guard let window = statusItem.button?.window, let screen = window.screen else { return nil }
++        let standIn = iconStandIn.flatMap { $0.isVisible ? $0 : nil }
++        guard let window = standIn ?? statusItem.button?.window, let screen = window.screen else { return nil }
+         var room = screen.visibleFrame.insetBy(dx: Self.popoverMargin, dy: 0)
+         room.origin.y += Self.popoverMargin
+         room.size.height -= Self.popoverMargin + Self.popoverArrowHeight
+@@ -262,12 +267,50 @@ final class StatusBarController: NSObject {
+     private func presentPopover(from button: NSStatusBarButton) {
+         isClosingForIconClick = false
+         reopensWhenClosed = false
++        let anchor = standInForHiddenIcon(button) ?? button
+         taskViewController?.fitToScreen()
+-        popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
++        popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .minY)
+         setStatusItemHighlighted(true)
+         startOutsideClickMonitoring()
+     }
+ 
++    /// An empty window where the icon would be; nil while the icon is visible.
++    private func standInForHiddenIcon(_ button: NSStatusBarButton) -> NSView? {
++        guard let iconWindow = button.window, let screen = iconWindow.screen ?? NSScreen.main ?? NSScreen.screens.first,
++              let frame = PopoverPlacement.standInFrame(
++                iconFrame: iconWindow.frame,
++                isIconOnAScreen: iconWindow.screen != nil,
++                isIconVisible: iconWindow.occlusionState.contains(.visible),
++                screenFrame: screen.frame,
++                visibleFrame: screen.visibleFrame,
++                popoverWidth: max(popover.contentSize.width, TaskMenuMetrics.popoverWidth) + 2 * Self.popoverMargin
++              )
++        else {
++            iconStandIn?.orderOut(nil)
++            return nil
++        }
++        let window = iconStandIn ?? makeIconStandIn()
++        iconStandIn = window
++        window.level = iconWindow.level
++        window.setFrame(frame, display: true)
++        window.orderFrontRegardless()
++        return window.contentView
++    }
++
++    private func makeIconStandIn() -> NSWindow {
++        let window = NSWindow(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: false)
++        window.isReleasedWhenClosed = false
++        window.isOpaque = false
++        window.backgroundColor = .clear
++        window.hasShadow = false
++        window.ignoresMouseEvents = true
++        window.isExcludedFromWindowsMenu = true
++        window.setAccessibilityElement(false)
++        // Another app may be in full screen.
++        window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
++        return window
++    }
++
+     /// Idempotent: presents the popover if it is not already visible. Used by
+     /// widget deep-link routing (see `TaskWidgetDeepLinkRouter`), where a
+     /// second link arriving while the popover is already open must not
+@@ -412,6 +455,7 @@ extension StatusBarController: NSPopoverDelegate {
+ 
+     func popoverDidClose(_ notification: Notification) {
+         isPopoverClosing = false
++        iconStandIn?.orderOut(nil)
+         stopOutsideClickMonitoring()
+         setStatusItemHighlighted(false)
+         let closedForAnotherApp = closesForAnotherApp
+@@ -501,6 +545,31 @@ enum PopoverPresentationDecision {
+     }
+ }
+ 
++/// Where the popover goes while its icon can't be seen.
++enum PopoverPlacement {
++    /// The frame to open the popover from instead of the icon, in screen
++    /// coordinates; nil while the icon is visible. In a hidden menu bar the
++    /// icon keeps its place. An icon left out of a full menu bar has none, so
++    /// the popover goes to the right end, where menu bar icons are.
++    /// `popoverWidth` includes the popover's border.
++    static func standInFrame(
++        iconFrame: NSRect,
++        isIconOnAScreen: Bool,
++        isIconVisible: Bool,
++        screenFrame: NSRect,
++        visibleFrame: NSRect,
++        popoverWidth: CGFloat
++    ) -> NSRect? {
++        if isIconOnAScreen { return isIconVisible ? nil : iconFrame }
++        return NSRect(
++            x: max(visibleFrame.maxX - popoverWidth / 2, visibleFrame.midX) - iconFrame.width / 2,
++            y: min(visibleFrame.maxY, screenFrame.maxY - iconFrame.height),
++            width: iconFrame.width,
++            height: iconFrame.height
++        )
++    }
++}
++
+ enum StatusItemClickRouting {
+     /// Right-clicks and Control+left-clicks (the standard secondary-click
+     /// equivalent) open the context menu; plain left-clicks toggle the popover.
+diff --git a/TaskMenuTests/README.md b/TaskMenuTests/README.md
+index 768c906..eb563eb 100644
+--- a/TaskMenuTests/README.md
++++ b/TaskMenuTests/README.md
+@@ -71,7 +71,7 @@ Unit tests cover model behavior, app state, services, pure view helpers, and app
+ - `TaskMenuActionButtonTests.swift` - pointing-hand cursor opt-in on `TaskMenuActionButton` (cursor tracking areas and `cursorUpdate` behavior).
+ - `MetricKitPayloadStoreTests.swift` - local payload persistence.
+ - `TaskMenuAppTests.swift` - app/app-delegate construction seams, and launch UI mode parsing.
+-- `StatusBarControllerPopoverTests.swift` - `PopoverPresentationDecision.shouldPresent`, the pure idempotency guard behind `StatusBarController.showPopover()` (the widget deep-link entry point): presents when not already shown, does nothing when already shown so a second call never toggles the popover closed. Also what an icon click does while the popover is open, closed or still closing (`iconClick`), and which click closed it (`clickClosedIt`). `StatusBarController` itself keeps its `NSStatusItem`/`NSPopover` private and is not constructed live in this suite; see the file's header comment.
++- `StatusBarControllerPopoverTests.swift` - `PopoverPresentationDecision.shouldPresent`, the pure idempotency guard behind `StatusBarController.showPopover()` (the widget deep-link entry point): presents when not already shown, does nothing when already shown so a second call never toggles the popover closed. Also what an icon click does while the popover is open, closed or still closing (`iconClick`), which click closed it (`clickClosedIt`), and where the popover opens while the icon can't be seen (`PopoverPlacement`). `StatusBarController` itself keeps its `NSStatusItem`/`NSPopover` private and is not constructed live in this suite; see the file's header comment.
+ - `TaskMenuMainMenuTests.swift` - main-menu structure and ordering, first-responder selectors and nil targets, key-equivalent resolution for every shortcut, autoenabling, responder-chain resolution of ⌘N/⌘F from a focused text field, and the unconditional launch install. Never performs a real `copy:` — that would clobber the developer's clipboard.
+ - `SettingsLaunchAtLoginTests.swift` - the pure launch-at-login status decision (`requiresApproval` notice) behind the Settings toggle, and (`SettingsLaunchAtLoginSwitchTests`) the switch reading and driving an injected `LaunchAtLoginServicing` recording fake instead of `SMAppService`.
+ - `GlobalShortcutTests.swift` and `SettingsGlobalShortcutTests.swift` - the global shortcut: what can be recorded, macOS's own shortcuts, saving, removing and refusing, the Settings row, and the current shortcut staying off while recording. Only one test registers a real hot key, with keys nothing else uses.
+diff --git a/TaskMenuTests/StatusBarControllerPopoverTests.swift b/TaskMenuTests/StatusBarControllerPopoverTests.swift
+index 88e14f7..12aab08 100644
+--- a/TaskMenuTests/StatusBarControllerPopoverTests.swift
++++ b/TaskMenuTests/StatusBarControllerPopoverTests.swift
+@@ -57,6 +57,38 @@ final class StatusBarControllerPopoverTests: XCTestCase {
+         ), "never closed")
+     }
+ 
++    func testThePopoverOpensFromTheIconWhileItIsVisible() {
++        XCTAssertNil(standInFrame(icon: NSRect(x: 1012, y: 770, width: 38, height: 30), isVisible: true))
++    }
++
++    func testInAHiddenMenuBarThePopoverOpensWhereTheIconWouldBe() {
++        let icon = NSRect(x: 1012, y: 770, width: 38, height: 30)
++        XCTAssertEqual(standInFrame(icon: icon, isVisible: false), icon)
++    }
++
++    func testWithoutRoomForTheIconThePopoverOpensAtTheRightEndOfTheMenuBar() {
++        let icon = NSRect(x: 0, y: -30, width: 38, height: 30)
++        let expected = NSRect(x: 1280 - 173 - 19, y: 770, width: 38, height: 30)
++        XCTAssertEqual(standInFrame(icon: icon, isOnAScreen: false, isVisible: false), expected)
++        XCTAssertEqual(
++            standInFrame(icon: icon, isOnAScreen: false, isVisible: false, menuBarHeight: 0), expected,
++            "a menu bar that is hidden as well"
++        )
++    }
++
++    private func standInFrame(
++        icon: NSRect, isOnAScreen: Bool = true, isVisible: Bool, menuBarHeight: CGFloat = 30
++    ) -> NSRect? {
++        PopoverPlacement.standInFrame(
++            iconFrame: icon,
++            isIconOnAScreen: isOnAScreen,
++            isIconVisible: isVisible,
++            screenFrame: NSRect(x: 0, y: 0, width: 1280, height: 800),
++            visibleFrame: NSRect(x: 0, y: 0, width: 1280, height: 800 - menuBarHeight),
++            popoverWidth: 346
++        )
++    }
++
+     private func click(
+         isShown: Bool, isClosing: Bool = false, reopensWhenClosed: Bool = false, closedByThisClick: Bool = false
+     ) -> PopoverPresentationDecision.IconClick {
+-- 
+2.43.0
+
