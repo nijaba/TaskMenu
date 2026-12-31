@@ -11,9 +11,11 @@
 - **Resizable popover** — drag the sides, the bottom or a bottom corner to make it bigger. It stays under its icon and remembers its size, with a width of its own for two lists side by side. The lists and the task editor use the new width. Reset in Settings > Tasks brings the usual size back.
 - **Support TaskMenu** — a window for leaving a tip, in the "…" menu and in Settings › About. The Mac App Store version now has tips too, as three one-time In-App Purchases. The direct download and Homebrew versions open Buy Me a Coffee. Tips unlock nothing. After 50 completed tasks and two weeks, a card under the list mentions it once and never returns after you answer. The count stays on your Mac.
 - **Text size** — make the text of your task lists and the task editor bigger or smaller, from 80% to 150%, with ⌘+, ⌘− and ⌘0 or in Settings > Tasks. It is remembered, and the widget keeps its own size.
+- **Longer notes previews** — a wider list shows more of a task's notes under its title: up to two lines from 400 points, up to three from 560. At the usual size it stays one line.
 - **Open tasks per list** — the list picker shows how many open tasks each list has, subtasks included.
 
 ### Changed
+- **Shorter "…" menu** — it now has only Settings, Support TaskMenu and Quit. To leave your account, use Disconnect in Settings > Account. To leave the demo, use Exit Demo at the top of the list.
 - Sign-ins are now stored per account, in preparation for several Google accounts. Nothing changes on screen, and you stay signed in.
 
 ### Fixed
@@ -21,6 +23,11 @@
 - Google's answers, with your tasks in them, are no longer kept in a system cache that signing out didn't empty. Copies left by earlier versions are deleted when TaskMenu starts.
 - The widget has the display name the Mac App Store requires. The App Store build of 1.9.0 already includes this.
 - Signing out while TaskMenu is renewing its access to Google no longer leaves a token in the Keychain. The same goes for the widget.
+- Switching between one and two lists side by side keeps what you typed in the add-task fields, and any task you have open.
+- Dates and links are readable on a selected task: they turn white on the blue instead of staying red, orange or blue.
+- Making the popover wide and narrow again no longer shortens dates to a letter or two. A long title is cut off instead.
+- Clicking the menu bar icon again right after closing the popover opens it. That click used to be lost while the popover was still fading out.
+- Opening the popover again with a task open puts the keyboard back where it was in that task. Typing used to go into the hidden add-task field.
 
 ## v1.9.0 (2026-12-28)
 
