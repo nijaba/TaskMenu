@@ -4,8 +4,8 @@ import XCTest
 
 /// The resizable window's text size: the fixed steps, ⌘+ ⌘− ⌘0 on
 /// `AppState` (persisted, stopping at each end), rows and the editor that
-/// grow with it, the "…" menu's Text Size items, and a popover that keeps
-/// the normal size.
+/// grow with it, the "…" menu's Text Size items, and a popover that
+/// follows the same size.
 @MainActor
 final class WindowTextSizeTests: XCTestCase {
     private var isolated: IsolatedDefaults!
@@ -111,18 +111,20 @@ final class WindowTextSizeTests: XCTestCase {
         XCTAssertEqual(WindowTestSupport.listControllers(in: content).map(\.textScale), [1.3])
     }
 
-    func testThePopoverKeepsTheNormalSize() async throws {
+    func testThePopoverFollowsTheSameSize() async throws {
         let state = await WindowTestSupport.makeSignedInState(userDefaults: isolated.defaults)
         state.increaseWindowTextSize()
         let popover = TaskPopoverViewController(appState: state, host: .popover, onRequestClose: {})
         popover.loadViewIfNeeded()
         await WindowTestSupport.settle()
-        XCTAssertEqual(WindowTestSupport.listControllers(in: popover).map(\.textScale), [1])
+        XCTAssertEqual(WindowTestSupport.listControllers(in: popover).map(\.textScale), [1.15])
 
         let bigger = NSMenuItem(title: "Bigger", action: #selector(TaskPopoverViewController.increaseTextSize(_:)), keyEquivalent: "+")
-        XCTAssertFalse(popover.validateMenuItem(bigger))
+        XCTAssertTrue(popover.validateMenuItem(bigger))
         popover.increaseTextSize(nil)
-        XCTAssertEqual(state.windowTextScale, 1.15)
+        await WindowTestSupport.settle()
+        XCTAssertEqual(state.windowTextScale, 1.3)
+        XCTAssertEqual(WindowTestSupport.listControllers(in: popover).map(\.textScale), [1.3])
     }
 
     func testWindowMenuOffersTextSizeAfterKeepOnTop() async throws {

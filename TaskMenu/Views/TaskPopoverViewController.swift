@@ -287,6 +287,12 @@ final class TaskPopoverViewController: NSViewController {
             list.showsEditorBeside = lists.count == 1 && !isShowingWindowPanes
                 && popoverWidth >= TaskLayoutTier.wideMinimumWidth - slack
         }
+        // Panes report their own widths.
+        guard !isShowingWindowPanes, !lists.isEmpty else { return }
+        for list in lists {
+            let share = list.showsEditorBeside ? 1 - CGFloat(appState.windowEditorFraction) : 1 / CGFloat(lists.count)
+            list.notesPreviewLineLimit = Self.notesPreviewLines(forPopoverListWidth: popoverWidth * share)
+        }
     }
 
     private var listControllers: [TaskListAppKitViewController] {
@@ -541,6 +547,7 @@ final class TaskPopoverViewController: NSViewController {
             }
         )
         controller.alerts = alerts
+        controller.textScale = textScale
         switch host {
         case .popover:
             controller.onOpenInWindow = onOpenInWindow
@@ -557,7 +564,6 @@ final class TaskPopoverViewController: NSViewController {
         case .window:
             controller.isInResizableWindow = true
             controller.showsLayoutButton = false
-            controller.textScale = textScale
             controller.isTiny = layoutTier.isTiny
             controller.notesPreviewLineLimit = layoutTier.notesPreviewLines
             if pane.id == appState.windowPaneLayout.listLeaves.first?.paneID {
@@ -612,7 +618,6 @@ final class TaskPopoverViewController: NSViewController {
         if let editorLeaf = layout.editorLeaf {
             let editor = WindowEditorPaneViewController(appState: appState)
             editor.textScale = textScale
-            editor.offersTextSize = host == .window
             editor.paneMenuItems = { [weak self] in
                 self?.paneMenuItems(for: editorLeaf.paneID) ?? []
             }
@@ -701,6 +706,15 @@ final class TaskPopoverViewController: NSViewController {
     static func notesPreviewLines(forPaneWidth width: CGFloat) -> Int {
         switch width {
         case ..<320: 1
+        case ..<560: 2
+        default: 3
+        }
+    }
+
+    /// Notes preview lines in a popover without panes: one at its usual size.
+    static func notesPreviewLines(forPopoverListWidth width: CGFloat) -> Int {
+        switch width {
+        case ..<400: 1
         case ..<560: 2
         default: 3
         }
@@ -1338,25 +1352,20 @@ final class TaskPopoverViewController: NSViewController {
         onRequestClose()
     }
 
-    /// The window's text size; the popover keeps the normal size.
-    private var textScale: CGFloat {
-        host == .window ? CGFloat(appState.windowTextScale) : 1
-    }
+    /// One text size for the window and the popover.
+    private var textScale: CGFloat { CGFloat(appState.windowTextScale) }
 
     // MARK: - Text Size (View menu, ⌘+ ⌘− ⌘0)
 
     @objc func increaseTextSize(_ sender: Any?) {
-        guard host == .window else { return }
         appState.increaseWindowTextSize()
     }
 
     @objc func decreaseTextSize(_ sender: Any?) {
-        guard host == .window else { return }
         appState.decreaseWindowTextSize()
     }
 
     @objc func resetTextSize(_ sender: Any?) {
-        guard host == .window else { return }
         appState.resetWindowTextSize()
     }
 
@@ -1370,7 +1379,6 @@ final class TaskPopoverViewController: NSViewController {
     }
 
     private func observeTextScale() {
-        guard host == .window else { return }
         textScaleObserver.observe { [appState] in
             _ = appState.windowTextScale
         } onChange: { [weak self] in
@@ -1453,16 +1461,15 @@ final class TaskPopoverViewController: NSViewController {
 }
 
 extension TaskPopoverViewController: NSMenuItemValidation {
-    /// The text size commands work only in the resizable window, and each
-    /// greys out at its end of the range.
+    /// Each text size command greys out at its end of the range.
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         switch menuItem.action {
         case #selector(increaseTextSize(_:)):
-            return host == .window && appState.canIncreaseWindowTextSize
+            return appState.canIncreaseWindowTextSize
         case #selector(decreaseTextSize(_:)):
-            return host == .window && appState.canDecreaseWindowTextSize
+            return appState.canDecreaseWindowTextSize
         case #selector(resetTextSize(_:)):
-            return host == .window && !appState.isWindowTextSizeDefault
+            return !appState.isWindowTextSizeDefault
         case #selector(splitPaneRight(_:)), #selector(splitPaneDown(_:)), #selector(closeFocusedPane(_:)),
              #selector(focusPaneLeft(_:)), #selector(focusPaneRight(_:)),
              #selector(focusPaneUp(_:)), #selector(focusPaneDown(_:)):

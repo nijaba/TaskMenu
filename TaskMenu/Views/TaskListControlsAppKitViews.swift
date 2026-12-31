@@ -784,7 +784,7 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
     private var paneDragStart: NSPoint?
     var onOpenInWindow: (() -> Void)?
     var onToggleKeepOnTop: (() -> Void)?
-    /// Text Size (window only), Show Panes (popover only) and the pane commands.
+    /// Text Size, Show Panes (popover only) and the pane commands.
     var windowMenuExtraItems: (() -> [NSMenuItem])?
     /// Bulk items for the current multi-selection, listed first in "…".
     var selectionMenuItems: (() -> [NSMenuItem])?

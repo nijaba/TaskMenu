@@ -67,7 +67,7 @@ final class PopoverPanesTests: XCTestCase {
         XCTAssertFalse(state.popoverShowsPanes)
         XCTAssertEqual(popover.preferredContentSize, NSSize(width: 320, height: 480))
         let list = try XCTUnwrap(lists(in: popover).first)
-        XCTAssertEqual(list.windowMenuExtraItems().map(\.title), ["Show Panes"])
+        XCTAssertEqual(list.windowMenuExtraItems().map(\.title), ["Text Size", "Show Panes"])
         XCTAssertTrue(list.showsLayoutButton)
         XCTAssertNil(editorPane(in: popover))
     }
@@ -84,7 +84,7 @@ final class PopoverPanesTests: XCTestCase {
         XCTAssertFalse(list.showsLayoutButton)
         XCTAssertFalse(list.showsEditorBeside, "the editor pane has the task")
         XCTAssertEqual(try menuItem("Show Panes", in: list).state, .on)
-        XCTAssertFalse(list.windowMenuExtraItems().contains { $0.title == "Text Size" }, "the window's")
+        XCTAssertTrue(list.windowMenuExtraItems().contains { $0.title == "Text Size" })
         XCTAssertTrue(AppState(api: nil, userDefaults: isolated.defaults).popoverShowsPanes, "remembered")
 
         try press(menuItem("Show Panes", in: list))
@@ -150,6 +150,17 @@ final class PopoverPanesTests: XCTestCase {
         XCTAssertFalse(
             try menuItem("Split Right", in: XCTUnwrap(lists(in: popover).first)).isEnabled,
             "1,003 points don't fit"
+        )
+    }
+
+    func testNotesPreviewsGrowWithThePopover() async throws {
+        let state = await WindowTestSupport.makeSignedInState(userDefaults: isolated.defaults)
+        let popover = await makePopover(state)
+        XCTAssertEqual(lists(in: popover).map(\.notesPreviewLineLimit), [1])
+
+        XCTAssertEqual(
+            [320, 399, 400, 559, 560].map { TaskPopoverViewController.notesPreviewLines(forPopoverListWidth: $0) },
+            [1, 1, 2, 2, 3]
         )
     }
 
