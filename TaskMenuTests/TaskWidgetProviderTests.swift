@@ -51,7 +51,7 @@ final class TaskWidgetProviderTests: XCTestCase {
     }
 
     func testTheOpenTaskCountIncludesWhatDoesNotFit() {
-        let all = TaskWidgetEntryContent.placeholderSample(rowBudget: .max)
+        let all = TaskWidgetEntryContent.placeholderSample(rowBudget: TaskWidgetProjectionConstants.largeRowBudget)
         let two = TaskWidgetEntryContent.placeholderSample(rowBudget: TaskWidgetProjectionConstants.lockScreenRowBudget)
         XCTAssertEqual(two.projection?.rows.count, 2)
         XCTAssertEqual(two.openTaskCount, all.projection?.rows.count)
