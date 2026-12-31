@@ -2,7 +2,7 @@ import Adwaita
 import CAdwaita
 import Foundation
 
-/// Settings, in a window of its own with the parts, names and order the Mac's
+/// Settings, in a window of its own with the tabs, names and order the Mac's
 /// has. What Ubuntu does differently: the icon in the top bar can be turned
 /// off, and the keys are listed here, as there is no menu bar to name them.
 @MainActor
@@ -21,11 +21,11 @@ final class SettingsWindow {
     private let frostNote = SettingsWindow.text().cssClass(.dimLabel)
     private let notes = Switch()
     private let markdown = Switch()
-    private let twoLists = Switch()
+    private let panelSize = Button(label: "Reset")
+    private let pages = ViewStack()
     private let shortcut: DesktopShortcut?
     private lazy var shortcutButton = ShortcutButton { [state] in state.setGlobalShortcut($0) }
     private let shortcutNote = SettingsWindow.text()
-    private let updateChecks = Switch()
     private let sync = Switch()
     private let syncAccountButton = Button()
     private lazy var syncAccount = Self.row("Keep them in", syncAccountButton)
@@ -56,13 +56,16 @@ final class SettingsWindow {
         transfer = SettingsTransferSection(state: state, desktop: desktop)
         window = ApplicationWindow(application: application, title: "TaskMenu Settings", width: Self.width, height: 640)
         window.setSizeRequest(width: 340, height: 300)
-        let box = Box(orientation: .vertical, spacing: 18).margins(16)
-        box.appendAll([
-            makeGeneralSection(), updates.widget, accounts.widget, syncSection, UpdatesSection.makeSupport(), makeAbout(),
-        ])
-        let scroll = ScrolledWindow(child: box)
-        scroll.setPolicy(horizontal: .never, vertical: .automatic)
-        window.setContent(ToolbarView(content: scroll, topBar: HeaderBar(title: "Settings")))
+        add(.general, [makeGeneral(), updates.widget], icon: "preferences-system-symbolic")
+        add(.tasks, makeTasks(), icon: "view-list-symbolic")
+        add(.account, [accounts.widget], icon: "avatar-default-symbolic")
+        add(.sync, [syncSection, Self.section("Export and Import", [Self.group([transfer.widget])])], icon: "emblem-synchronizing-symbolic")
+        add(.about, [UpdatesSection.makeAbout(state: state), makeKeys(), UpdatesSection.makeSupport()], icon: "help-about-symbolic")
+        let tabs = ViewSwitcher()
+        tabs.stack = pages
+        let header = HeaderBar()
+        header.titleWidget = tabs
+        window.setContent(ToolbarView(content: pages, topBar: header))
         for keys in ["Escape", "<Control>w"] {
             window.addKeyboardShortcut(keys) { [weak self] in
                 self?.window.close()
@@ -97,7 +100,23 @@ final class SettingsWindow {
         updates.show()
     }
 
-    // MARK: - Parts of the page
+    // MARK: - Tabs
+
+    enum Page: String, CaseIterable {
+        case general, tasks, account, sync, about
+    }
+
+    func open(_ page: Page) { pages.visibleChildName = page.rawValue }
+
+    private func add(_ page: Page, _ parts: [Widget], icon: String) {
+        let box = Box(orientation: .vertical, spacing: 18).margins(16)
+        box.appendAll(parts)
+        let scroll = ScrolledWindow(child: box)
+        scroll.setPolicy(horizontal: .never, vertical: .automatic)
+        _ = pages.addTitledWithIcon(scroll, name: page.rawValue, title: page.rawValue.capitalized, iconName: icon)
+    }
+
+    // MARK: - Parts of a page
 
     static func text() -> Label {
         let label = Label("").cssClass(.caption)
@@ -151,9 +170,9 @@ final class SettingsWindow {
         return row
     }
 
-    // MARK: - General
+    // MARK: - General and Tasks
 
-    private func makeGeneralSection() -> Widget {
+    private func makeGeneral() -> Widget {
         follow(login) { $0.desktop.setStartsAtLogin($1) }
         follow(reminders) { $0.state.dueDateNotificationsEnabled = $1 }
         follow(icon) { $0.desktop.wantsIcon = $1 }
@@ -161,27 +180,41 @@ final class SettingsWindow {
             guard let self, !isShowing, let index = iconCount.selectedIndex else { return }
             desktop.iconCount = MenuBarCounterMode.allCases[index]
         }
+        let remindersNote = Self.note(
+            "A reminder at 9 AM on the day a task is scheduled, " + (ReminderTimer.isPossible ? "even when TaskMenu is closed." : "while TaskMenu is running.")
+        )
+        return Self.group([
+            Self.row("Launch at login", login, note: loginNote),
+            Self.row("Icon in the top bar", icon, note: iconNote),
+            Self.row("Show in top bar", iconCount, note: Self.note("The number of tasks next to the icon.")),
+            Self.row("Scheduled task notifications", reminders, note: remindersNote),
+            Self.row("Keyboard shortcut", shortcutButton.button, note: shortcutNote),
+        ])
+    }
+
+    private func makeTasks() -> [Widget] {
         follow(frost) { $0.desktop.wantsFrost = $1 }
         follow(notes) { $0.state.notesPreviewEnabled = $1 }
         follow(markdown) { $0.state.markdownNotesEnabled = $1 }
-        follow(twoLists) { $0.state.sideBySideListsEnabled = $1 }
-        follow(updateChecks) { _, isOn in SoftwareUpdateService.shared.automaticallyChecksForUpdates = isOn }
-        let remindersNote = Self.note(
-            "At 9 AM on the day, " + (ReminderTimer.isPossible ? "even when TaskMenu is closed." : "while TaskMenu is running.")
-        )
-        return Self.section("General", [Self.group([
-            Self.row("Launch at login", login, note: loginNote),
-            Self.row("Scheduled task notifications", reminders, note: remindersNote),
-            Self.row("Icon in the top bar", icon, note: iconNote),
-            Self.row("Show in top bar", iconCount),
-            Self.row("Frosted background (experimental)", frost, note: frostNote),
-            Self.row("Show notes in the task list", notes),
-            Self.row("Format notes as Markdown", markdown),
-            Self.row("Show two lists side by side", twoLists),
-            Self.row("Window shortcut", shortcutButton.button, note: shortcutNote),
-            Self.row("Automatically check for updates", updateChecks),
-            transfer.widget,
-        ])])
+        panelSize.onClicked { [state] in state.resetPopoverSizes() }
+        return [
+            Self.section("Appearance", [Self.group([
+                Self.row("Frosted background (experimental)", frost, note: frostNote),
+                Self.row(
+                    "Panel size", panelSize,
+                    note: Self.note("Drag the sides, the bottom or a bottom corner of the panel under the icon to make it bigger.")
+                ),
+            ])]),
+            Self.section("Notes", [Self.group([
+                Self.row(
+                    "Show notes in the task list", notes, note: Self.note("The start of a task's notes under its title.")
+                ),
+                Self.row(
+                    "Format notes as Markdown", markdown,
+                    note: Self.note("Shows headings, lists, links and code with formatting.")
+                ),
+            ])]),
+        ]
     }
 
     /// Runs `change` for a click, and not when `show` sets the switch.
@@ -212,25 +245,26 @@ final class SettingsWindow {
             : "This needs TaskMenu's add-on for GNOME."
         notes.active = state.notesPreviewEnabled
         markdown.active = state.markdownNotesEnabled
-        twoLists.active = state.sideBySideListsEnabled
-        updateChecks.active = SoftwareUpdateService.shared.automaticallyChecksForUpdates
+        panelSize.sensitive = state.hasCustomPopoverSize
         shortcutButton.show(state.globalShortcut)
         shortcutButton.button.sensitive = hasAddOn
         shortcutButton.button.tooltipText = "Click to choose other keys, or press Backspace for none"
         let isTaken = state.globalShortcutRefusal != nil || shortcut?.isTaken ?? false
-        shortcutNote.visible = !hasAddOn || isTaken
-        shortcutNote.setClass("error", hasAddOn)
-        shortcutNote.text = hasAddOn
-            ? "These keys are taken by the desktop or another app." : "This needs TaskMenu's add-on for GNOME."
+        shortcutNote.setClass("error", hasAddOn && isTaken)
+        shortcutNote.setClass("dim-label", !hasAddOn || !isTaken)
+        shortcutNote.text = !hasAddOn ? "This needs TaskMenu's add-on for GNOME."
+            : isTaken ? "These keys are taken by the desktop or another app."
+            : desktop.isPanelShown ? "Opens and pins TaskMenu from any app, or closes it."
+            : "Opens TaskMenu from any app, or closes it."
     }
 
-    private func makeAbout() -> Widget {
-        let keys = Button(label: "Keyboard Shortcuts…").halign(.start)
+    private func makeKeys() -> Widget {
+        let keys = Button(label: "Keyboard Shortcuts…").halign(.center)
         keys.onClicked { [weak self] in
             guard let self else { return }
             openShortcuts(window)
         }
-        return Self.section("About", [UpdatesSection.makeLinks(), keys])
+        return keys
     }
 
     // MARK: - Settings sync

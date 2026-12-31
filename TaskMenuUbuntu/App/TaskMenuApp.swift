@@ -145,7 +145,7 @@ private final class Session {
         Task {
             if !options.hasConflict { await state.refreshEverything() }
             if let listID = options.listID { await state.selectList(listID) }
-            if options.opensSettings { window.openSettings() }
+            if options.opensSettings { window.openSettings(page: options.settingsPage) }
             if options.showsView { await state.selectView(TestingWindowAccountProvider.seededView.id) }
         }
     }

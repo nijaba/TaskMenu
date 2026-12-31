@@ -28,7 +28,7 @@ final class AccountsSection {
         add.onClicked { [state] in Task { await state.addAccount() } }
         cancel.onClicked { ASWebAuthenticationSession.cancelCurrent() }
         buttons.appendAll([add, cancel, disconnectAll.hexpand().halign(.end)])
-        return SettingsWindow.section("Accounts", [list, hint, message, buttons])
+        return SettingsWindow.section("Google Accounts", [list, hint, message, buttons])
     }
 
     /// Reads what it shows from `state`, inside the window's observation.

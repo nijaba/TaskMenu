@@ -506,7 +506,7 @@ final class MainWindow {
     }
 
     /// The panel closes for them unless it is pinned, as on the Mac.
-    func openSettings(token: String? = nil) {
+    func openSettings(token: String? = nil, page: String? = nil) {
         guard !isPanel else {
             if !isPinned { close() }
             return desktop.openSettings(nil)
@@ -517,6 +517,7 @@ final class MainWindow {
             self?.openShortcuts(over: $0)
         }
         self.settings = settings
+        page.flatMap(SettingsWindow.Page.init(rawValue:)).map(settings.open)
         settings.present(over: window.visible ? window : nil, token: token) { [weak self] in self?.settings = nil }
     }
 

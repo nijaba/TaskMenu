@@ -1,4 +1,5 @@
 import Adwaita
+import CAdwaita
 import Foundation
 
 /// The version in Settings, with the check for a newer one, and the links.
@@ -9,28 +10,42 @@ final class UpdatesSection {
     private let updates = SoftwareUpdateService.shared
     private let status = SettingsWindow.text()
     private let check = Button(label: "Check Now")
+    private let isAutomatic = Switch()
+    private var isShowing = false
     private let download = Button(label: "Download").cssClass(.suggestedAction)
 
     init(state: AppState) { self.state = state }
 
     private func makeWidget() -> Widget {
+        isAutomatic.onActiveChanged { [weak self] (isOn: Bool) in
+            guard let self, !isShowing else { return }
+            updates.automaticallyChecksForUpdates = isOn
+        }
         check.onClicked { [updates] in Task { await updates.checkNow() } }
         download.onClicked { [updates] in
             guard let update = updates.available else { return }
             updates.markAnswered(update)
             UpdateQuestion.open(update.releaseURL)
         }
-        let version = InstalledVersion.shared.version == nil
-            ? "Development build" : "Version \(state.currentAppVersionDisplay)"
         let buttons = Box(orientation: .horizontal, spacing: 8)
         buttons.appendAll([download, check])
         return SettingsWindow.section("Updates", [
-            SettingsWindow.group([SettingsWindow.row(version, buttons, note: status)]),
+            SettingsWindow.group([
+                SettingsWindow.row("Automatically check for updates", isAutomatic),
+                SettingsWindow.row(Self.version(state), buttons, note: status),
+            ]),
         ])
+    }
+
+    private static func version(_ state: AppState) -> String {
+        InstalledVersion.shared.version == nil ? "Development build" : "Version \(state.currentAppVersionDisplay)"
     }
 
     /// Reads what it shows from `state`, inside the window's observation.
     func show() {
+        isShowing = true
+        isAutomatic.active = updates.automaticallyChecksForUpdates
+        isShowing = false
         check.label = updates.isChecking ? "Checking…" : "Check Now"
         check.sensitive = !updates.isChecking
         download.visible = updates.available != nil
@@ -58,17 +73,32 @@ final class UpdatesSection {
     }
 
     static func makeSupport() -> Widget {
-        let coffee = Button(label: "Buy Me a Coffee").cssClass(.suggestedAction).halign(.center)
+        let coffee = Button(label: "Buy Me a Coffee")
         coffee.onClicked { UriLauncher(uri: "https://buymeacoffee.com/crazytan").launch() }
-        let text = SettingsWindow.note("TaskMenu is free and developed by one person. Tips keep it going.")
-        return SettingsWindow.section("Support TaskMenu", [text, coffee])
+        let note = SettingsWindow.note(
+            "TaskMenu is free and open source, built with help from its contributors. Tips help keep it going."
+        )
+        return SettingsWindow.group([SettingsWindow.row("Support TaskMenu", coffee, note: note)])
+    }
+
+    /// The app's icon, name and version, which can be copied, over the links.
+    static func makeAbout(state: AppState) -> Widget {
+        let icon = Image(icon: .custom(TaskMenuApp.id))
+        icon.pixelSize = 72
+        let version = Label(version(state)).cssClass(.dimLabel)
+        version.selectable = true
+        // Else it is all selected as the page opens.
+        gtk_widget_set_focusable(version.widgetPointer, 0)
+        let about = Box(orientation: .vertical, spacing: 6)
+        about.appendAll([icon, Label("TaskMenu").cssClass(.title2), version, makeLinks().halign(.center)])
+        return about
     }
 
     /// The pages the Mac's Settings links to.
     static func makeLinks() -> Widget {
         let links = [
-            ("GitHub", "https://github.com/crazytan/TaskMenu"), ("Discord", "https://discord.gg/2QaR8xVJJm"),
-            ("Support", Constants.supportURL.absoluteString), ("Privacy", Constants.privacyURL.absoluteString),
+            ("Support", Constants.supportURL.absoluteString), ("Discord", "https://discord.gg/2QaR8xVJJm"),
+            ("GitHub", "https://github.com/crazytan/TaskMenu"), ("Privacy", Constants.privacyURL.absoluteString),
         ]
         let label = SettingsWindow.text()
         label.markup = links.map { "<a href=\"\(PangoMarkup.escape($1))\">\($0)</a>" }.joined(separator: "   ")

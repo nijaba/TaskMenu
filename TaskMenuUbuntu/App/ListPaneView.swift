@@ -783,7 +783,21 @@ final class ListPaneView {
                 menu.item(title) { [weak self] in self?.editView(nil) }
             }
         }
+        addListItems(to: menu)
         menu.open(from: picker)
+    }
+
+    /// Rename and Delete, for the list shown.
+    private func addListItems(to menu: MenuPopover) {
+        guard pane.selectedViewID == nil, let list = state.selectedList(in: pane) else { return }
+        menu.separator()
+        menu.item(
+            TaskListManagementPresentation.renameMenuTitle, isEnabled: state.canManageTaskList(list.id)
+        ) { [weak self] in self?.rename(list) }
+        menu.item(
+            TaskListManagementPresentation.deleteMenuTitle, isEnabled: state.canDeleteTaskList(list.id),
+            note: state.isDefaultTaskList(list.id) ? TaskListManagementPresentation.defaultListDeleteNote : nil
+        ) { [weak self] in self?.delete(list) }
     }
 
     private func select(_ listID: String) {
@@ -848,20 +862,6 @@ final class ListPaneView {
         window.addWindowItems(for: self, to: menu)
         menu.separator()
         menu.item("Settings…", keys: "<Control>comma") { [weak self] in self?.window.openSettings() }
-        menu.separator()
-        if view == nil, let list = state.selectedList(in: pane) {
-            menu.item(
-                TaskListManagementPresentation.renameMenuTitle,
-                isEnabled: state.canManageTaskList(list.id)
-            ) { [weak self] in self?.rename(list) }
-            let isDefault = state.isDefaultTaskList(list.id)
-            menu.item(
-                TaskListManagementPresentation.deleteMenuTitle,
-                isEnabled: state.canDeleteTaskList(list.id),
-                note: isDefault ? TaskListManagementPresentation.defaultListDeleteNote : nil
-            ) { [weak self] in self?.delete(list) }
-            menu.separator()
-        }
         window.addLastItems(to: menu)
         menu.open(from: menuButton)
     }

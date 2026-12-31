@@ -20,6 +20,7 @@ struct LaunchOptions: Equatable {
     /// `column` or `lists`, as in the Mac's testing window.
     var panes: String?
     var opensSettings = false
+    var settingsPage: String?
     /// The panel under the icon instead of the window, also without the add-on.
     var opensPanel = false
     var panelShowsPanes = false
@@ -54,7 +55,9 @@ struct LaunchOptions: Equatable {
             case "--sync-question": (asksAboutSync, hasTwoAccounts) = (true, true)
             case "--two-lists": showsTwoLists = true
             case "--panes": panes = rest.popFirst()
-            case "--settings": opensSettings = true
+            case "--settings":
+                opensSettings = true
+                if let page = rest.first, !page.hasPrefix("-") { settingsPage = rest.popFirst() }
             case "--panel": opensPanel = true
             case "--popover-panes": (opensPanel, panelShowsPanes) = (true, true)
             case "--reminders": hasReminders = true
