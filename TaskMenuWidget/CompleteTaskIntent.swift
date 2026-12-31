@@ -2,7 +2,7 @@ import AppIntents
 import Foundation
 import WidgetKit
 
-/// Interactive widget button intent: completes one task (cascading to its
+/// Interactive widget circle intent: completes one task (cascading to its
 /// open direct children when it is a parent) without launching TaskMenu.
 /// `listID`/`taskID`/`taskTitle` are stable, persisted system state —
 /// treated as untrusted input, never as file paths/URLs, and never used
@@ -50,7 +50,8 @@ struct CompleteTaskIntent: AppIntent {
             store: store,
             keychain: keychain,
             slot: slot,
-            api: api
+            api: api,
+            isOffline: await TaskWidgetNetworkCheck.isOffline()
         )
 
         // Only after the coordinated write actually commits something.

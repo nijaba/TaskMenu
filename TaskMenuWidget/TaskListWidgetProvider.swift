@@ -21,6 +21,7 @@ struct TaskListWidgetProvider: AppIntentTimelineProvider {
         return switch family {
         case .systemSmall: TaskWidgetProjectionConstants.smallRowBudget
         case .systemLarge: TaskWidgetProjectionConstants.largeRowBudget
+        case .systemExtraLarge: TaskWidgetProjectionConstants.extraLargeRowBudget
         default: TaskWidgetProjectionConstants.mediumRowBudget
         }
     }
@@ -69,7 +70,8 @@ struct TaskListWidgetProvider: AppIntentTimelineProvider {
             store: store,
             keychain: keychain,
             slot: slot,
-            api: makeAPI(slot)
+            api: makeAPI(slot),
+            isOffline: await TaskWidgetNetworkCheck.isOffline()
         )
         let entry = TaskListWidgetEntry(date: Date(), family: context.family, content: content)
         return Timeline(entries: [entry], policy: .after(Date().addingTimeInterval(30 * 60)))
