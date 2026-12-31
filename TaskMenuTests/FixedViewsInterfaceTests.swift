@@ -245,51 +245,6 @@ final class FixedViewsInterfaceTests: SeveralAccountsTestCase {
         XCTAssertEqual(state.tasks(in: "list1").first { $0.title == "Skimmed" }?.parent, "t1")
     }
 
-    /// A box ticked in a view is saved in the task's own list, and leaving the
-    /// editor for a clicked reminder doesn't take the tick for another
-    /// device's change.
-    func testTickingABoxInAViewThenLeavingTheEditorSavesBoth() async throws {
-        await api.changeElsewhere("t2", in: "list1") { $0.notes = "- [ ] Ship" }
-        let (state, page) = try await makePage(showing: .today)
-        state.markdownNotesEnabled = true
-        page.prefersReducedMotion = { true }
-        page.presentTaskDetail(for: try XCTUnwrap(state.tasks.first { $0.id == "t2" }))
-        let editor = try XCTUnwrap(page.detailController)
-
-        editor.toggleChecklistItem(atBoxLocation: 2)
-        await waitUntil { [api] in await api!.writes.count == 1 }
-        await waitUntil { state.tasks(in: "list1").first { $0.id == "t2" }?.notes == "- [x] Ship" }
-        editor.titleField.stringValue = "Typed"
-        editor.saveIfEdited()
-        await waitUntil { [api] in await api!.writes.count == 2 }
-        await waitUntil { state.tasks(in: "list1").first { $0.id == "t2" }?.title == "Typed" }
-
-        let saved = state.tasks(in: "list1").first { $0.id == "t2" }
-        XCTAssertEqual(saved?.title, "Typed")
-        XCTAssertEqual(saved?.notes, "- [x] Ship")
-        XCTAssertEqual(state.pendingEditCount, 0)
-        XCTAssertTrue(state.pendingEditConflicts.isEmpty)
-    }
-
-    /// The tick is already saved, so nothing is left to send.
-    func testLeavingTheEditorAfterOnlyATickSendsNothingMore() async throws {
-        await api.changeElsewhere("t2", in: "list1") { $0.notes = "- [ ] Ship" }
-        let (state, page) = try await makePage(showing: .today)
-        state.markdownNotesEnabled = true
-        page.prefersReducedMotion = { true }
-        page.presentTaskDetail(for: try XCTUnwrap(state.tasks.first { $0.id == "t2" }))
-        let editor = try XCTUnwrap(page.detailController)
-
-        editor.toggleChecklistItem(atBoxLocation: 2)
-        await waitUntil { [api] in await api!.writes.count == 1 }
-        await waitUntil { state.tasks(in: "list1").first { $0.id == "t2" }?.notes == "- [x] Ship" }
-        editor.saveIfEdited()
-        try await Task.sleep(for: .milliseconds(50))
-
-        let writes = await api.writes
-        XCTAssertEqual(writes.count, 1)
-    }
-
     /// Opening the picker fetches once for the lists' counts and the views'.
     func testOnePickerFetchFillsListsAndViews() async throws {
         let (_, page) = try await makePage()
@@ -480,5 +435,129 @@ final class FixedViewsInterfaceTests: SeveralAccountsTestCase {
         await waitUntil { self.circle("undated", in: page) != nil }
         XCTAssertNotNil(circle("undated", in: page))
         XCTAssertNil(circle("due", in: page))
+    }
+
+    // MARK: - Selected tasks
+
+    private func press(_ keyCode: UInt16, _ characters: String, in outline: TaskListOutlineView) throws {
+        outline.keyDown(with: try XCTUnwrap(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+            windowNumber: outline.window?.windowNumber ?? 0, context: nil, characters: characters,
+            charactersIgnoringModifiers: characters, isARepeat: false, keyCode: keyCode
+        )))
+    }
+
+    /// Today with t2 and "due" of one account, p1 of the other, and a third
+    /// task that is already done elsewhere in the list.
+    private func makeSelection() async throws -> (AppState, TaskListAppKitViewController, TaskListContentView, TaskListOutlineView) {
+        await api.addElsewhere("due", in: "list1", updated: "2026-12-01T10:00:00.000Z", isCompleted: false, dueDate: Date())
+        let (state, page) = try await makePage(showing: .today)
+        let content = try XCTUnwrap(subviews(TaskListContentView.self, in: page.view).first)
+        let outline = try XCTUnwrap(subviews(TaskListOutlineView.self, in: page.view).first)
+        window?.makeFirstResponder(outline)
+        return (state, page, content, outline)
+    }
+
+    private func open(_ state: AppState) -> [String] {
+        ["list1", "list3"].flatMap { state.tasks(in: $0) }.filter { !$0.isCompleted && ["t2", "due", "p1"].contains($0.id) }.map(\.id).sorted()
+    }
+
+    func testSpaceInAViewWaitsAndASecondSpaceUndoes() async throws {
+        let (state, _, content, outline) = try await makeSelection()
+        content.settleDelay = 60
+        for ids in [["t2"], ["t2", "p1"]] {
+            content.selectTasks(withIDs: ids)
+            try press(49, " ", in: outline)
+            await waitUntil { self.open(state) == ["due", "p1", "t2"].filter { !ids.contains($0) } }
+            XCTAssertEqual(open(state), ["due", "p1", "t2"].filter { !ids.contains($0) })
+            XCTAssertEqual(Set(content.selectedTasks.map(\.id)), Set(ids), "the rows wait")
+            try press(49, " ", in: outline)
+            await waitUntil { self.open(state) == ["due", "p1", "t2"] }
+            XCTAssertEqual(open(state), ["due", "p1", "t2"])
+            await state.waitForPendingEditSync()
+        }
+    }
+
+    func testSpaceInAViewSelectsTheNextTaskAfterThePause() async throws {
+        let (state, _, content, outline) = try await makeSelection()
+        content.settleDelay = 0.05
+        let shown = (0..<outline.numberOfRows).compactMap { content.task(atRow: $0)?.id }
+        content.selectTasks(withIDs: [shown[0]])
+        try press(49, " ", in: outline)
+        await waitUntil { content.selectedTasks.map(\.id) == [shown[1]] }
+        XCTAssertEqual(content.selectedTasks.map(\.id), [shown[1]])
+        await state.waitForPendingEditSync()
+    }
+
+    /// Undoing brings back only what the first press changed.
+    func testUndoLeavesTasksThatWereAlreadyDone() async throws {
+        let (state, page) = try await makePage()
+        let content = try XCTUnwrap(subviews(TaskListContentView.self, in: page.view).first)
+        let outline = try XCTUnwrap(subviews(TaskListOutlineView.self, in: page.view).first)
+        await state.toggleTask(try XCTUnwrap(state.tasks.first { $0.id == "t3" }))
+        await state.waitForPendingEditSync()
+        content.onToggleCompletedSection?()
+        await waitUntil { (0..<outline.numberOfRows).contains { content.task(atRow: $0)?.id == "t3" } }
+        content.settleDelay = 60
+        window?.makeFirstResponder(outline)
+        content.selectTasks(withIDs: ["t1", "t2", "t3"])
+        XCTAssertEqual(content.selectedTasks.count, 3)
+
+        try press(49, " ", in: outline)
+        await waitUntil { state.tasks.allSatisfy(\.isCompleted) }
+        XCTAssertTrue(state.tasks.allSatisfy(\.isCompleted))
+        try press(49, " ", in: outline)
+        await waitUntil { state.tasks.filter(\.isCompleted).map(\.id) == ["t3"] }
+        XCTAssertEqual(state.tasks.filter(\.isCompleted).map(\.id), ["t3"], "with the subtask the first press ticked")
+    }
+
+    func testDeleteInAViewAsksAndIsDroppedInAnother() async throws {
+        let (state, _, content, outline) = try await makeSelection()
+        content.selectTasks(withIDs: ["t2", "p1"])
+        try press(51, "\u{7f}", in: outline)
+        XCTAssertEqual(state.alerts.current?.title, "Delete 2 tasks?")
+        await state.selectView(FixedView.scheduled.id)
+        state.alerts.answer(.init(title: "Delete", role: .destructive))
+        try? await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(open(state), ["due", "p1", "t2"])
+
+        await state.selectView(FixedView.today.id)
+        await waitUntil { content.selectedTasks.isEmpty && outline.numberOfRows > 0 }
+        content.selectTasks(withIDs: ["t2", "p1"])
+        try press(51, "\u{7f}", in: outline)
+        state.alerts.answer(.init(title: "Delete", role: .destructive))
+        await waitUntil { self.open(state) == ["due"] }
+        XCTAssertEqual(open(state), ["due"])
+        await state.waitForPendingEditSync()
+    }
+
+    /// Completed has no add field, before and after several are selected.
+    func testTheSelectionBarInCompleted() async throws {
+        for id in ["done 1", "done 2"] { await api.addElsewhere(id, in: "list1", updated: "2026-12-01T10:00:00.000Z") }
+        let (_, page) = try await makePage(showing: .completed)
+        let content = try XCTUnwrap(subviews(TaskListContentView.self, in: page.view).first)
+        let bar = try XCTUnwrap(subviews(TaskSelectionBar.self, in: page.view).first)
+        XCTAssertTrue(page.isQuickAddHidden)
+        XCTAssertTrue(bar.isHiddenOrHasHiddenAncestor)
+        content.selectTasks(withIDs: ["done 1", "done 2"])
+        XCTAssertFalse(bar.isHiddenOrHasHiddenAncestor)
+        content.selectTasks(withIDs: [])
+        XCTAssertTrue(bar.isHiddenOrHasHiddenAncestor)
+        XCTAssertTrue(page.isQuickAddHidden)
+    }
+
+    /// A pinned popover stays open overnight, with nothing to draw it again.
+    func testAListNamesTheNewDayAtMidnight() async throws {
+        let (_, page) = try await makePage()
+        XCTAssertTrue(try rowTexts(page).contains { $0.contains("Today") })
+        let zone = NSTimeZone.default
+        defer { NSTimeZone.default = zone }
+        let hour = Calendar.current.component(.hour, from: Date())
+        NSTimeZone.default = try XCTUnwrap(TimeZone(secondsFromGMT: zone.secondsFromGMT() + (24 - hour) * 3600))
+
+        NotificationCenter.default.post(name: .NSCalendarDayChanged, object: nil)
+
+        await waitUntil { (try? self.rowTexts(page).contains { $0.contains("Today") }) == false }
+        XCTAssertFalse(try rowTexts(page).contains { $0.contains("Today") })
     }
 }

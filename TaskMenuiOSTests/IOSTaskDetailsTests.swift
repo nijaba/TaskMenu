@@ -166,6 +166,31 @@ final class IOSTaskDetailsTests: XCTestCase {
         XCTAssertTrue(state.pendingEditConflicts.isEmpty)
     }
 
+    /// The untick starts from the tick, not from what Google still has, else
+    /// there would be nothing to undo and the box would end up ticked.
+    func testUntickingWhileTheTickIsBeingSentUndoesIt() async throws {
+        let opened = try task("markdown-task")
+        let notes = try XCTUnwrap(opened.notes)
+        let box = (notes as NSString).range(of: "[ ] Check").location
+        let draft = TaskDraft(task: opened, listID: listID)
+        await api.pause(beforeWrite: 1)
+        draft.editor.toggleCheckbox(at: box, in: state)
+        for _ in 0..<500 {
+            if await api.isPaused { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let isPaused = await api.isPaused
+        XCTAssertTrue(isPaused)
+        draft.editor.toggleCheckbox(at: box, in: state)
+        await api.resume()
+        await state.waitForPendingEditSync()
+
+        let onGoogle = await api.serverTasks(in: listID)
+        XCTAssertEqual(onGoogle.first { $0.id == "markdown-task" }?.notes, notes)
+        XCTAssertEqual(try task("markdown-task").notes, notes)
+        XCTAssertTrue(state.pendingEditConflicts.isEmpty)
+    }
+
     /// A real change on another device still asks.
     func testNotesChangedElsewhereAreAConflict() async throws {
         let draft = TaskDraft(task: try task("markdown-task"), listID: listID)

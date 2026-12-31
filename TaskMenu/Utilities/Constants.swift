@@ -52,12 +52,16 @@ enum Constants {
         static let taskSortReversedKey = "taskSortReversed"
         static let secondaryTaskSortReversedKey = "secondaryTaskSortReversed"
         static let menuBarCounterModeKey = "menuBarCounterMode"
+        /// `GlobalShortcut` as JSON; absent while there is none.
+        static let globalShortcutKey = "globalShortcut"
         static let reduceTransparencyKey = "reduceTransparency"
         static let sideBySideListsEnabledKey = "sideBySideListsEnabled"
         /// The popover's size as dragged, width and height: with one list, and
         /// with two side by side.
         static let popoverSizeKey = "popoverSize"
         static let sideBySidePopoverSizeKey = "sideBySidePopoverSize"
+        /// The popover stays open until it is unpinned.
+        static let popoverPinnedKey = "popoverPinned"
         static let notesPreviewEnabledKey = "notesPreviewEnabled"
         static let markdownNotesEnabledKey = "markdownNotesEnabled"
         /// Text size of the task lists and editor, a scale of the normal size.

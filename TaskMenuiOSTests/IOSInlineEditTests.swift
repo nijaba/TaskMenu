@@ -257,6 +257,50 @@ final class IOSInlineEditTests: XCTestCase {
         XCTAssertEqual(closes, 1, "Return in the empty field closes it")
     }
 
+    /// The keyboard can still correct the old field as it leaves it.
+    func testACorrectionAfterReturnStaysOutOfTheNextTitle() throws {
+        @MainActor
+        final class LateCorrection: NSObject {
+            let view: RowTitleFieldView
+            private(set) var count = 0
+            init(view: RowTitleFieldView) { self.view = view }
+            @objc func correct(_ notification: Notification) {
+                guard let field = notification.object as? UITextView else { return }
+                count += 1
+                field.text = "Left six's"
+                view.textViewDidChange(field)
+            }
+        }
+        let view = RowTitleFieldView(text: "")
+        var typed = ""
+        view.onChange = { typed = $0 }
+        view.onReturn = {
+            typed = ""
+            return true
+        }
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 300, height: 100)
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        view.frame = CGRect(x: 0, y: 0, width: 300, height: 30)
+        window.addSubview(view)
+        let old = view.field
+        XCTAssertTrue(old.isFirstResponder)
+        old.insertText("Left six")
+
+        let correction = LateCorrection(view: view)
+        NotificationCenter.default.addObserver(
+            correction, selector: #selector(LateCorrection.correct), name: UITextView.textDidEndEditingNotification, object: old
+        )
+        defer { NotificationCenter.default.removeObserver(correction) }
+        XCTAssertFalse(view.textView(old, shouldChangeTextIn: old.selectedRange, replacementText: "\n"))
+        XCTAssertEqual(correction.count, 1)
+        XCTAssertEqual(typed, "")
+        XCTAssertEqual(view.field.text, "")
+        XCTAssertTrue(view.field.isFirstResponder)
+    }
+
     /// In a long list the keyboard is refused at first. Here another field
     /// refuses to let go of it.
     func testARowRefusedTheKeyboardAsksAgain() async throws {

@@ -1,6 +1,6 @@
 import AppKit
 
-// The parser and editing transforms are in `Models/MarkdownParsing.swift`.
+// The parser is in `Models/MarkdownParsing.swift`.
 
 // MARK: - Rendering
 
@@ -8,21 +8,6 @@ import AppKit
 /// list preview show.
 @MainActor
 enum MarkdownNotesRenderer {
-    /// Checklist boxes in View mode are links with this scheme; the host
-    /// toggles the box whose source offset follows the colon.
-    static let checkboxURLScheme = "taskmenu-checkbox"
-
-    static func checkboxURL(boxLocation: Int) -> URL? {
-        URL(string: "\(checkboxURLScheme):\(boxLocation)")
-    }
-
-    /// The box offset a checkbox link points at, or nil for other links.
-    static func checkboxLocation(from link: Any) -> Int? {
-        let url = (link as? URL) ?? (link as? String).flatMap { URL(string: $0) }
-        guard let url, url.scheme == checkboxURLScheme else { return nil }
-        return Int(url.absoluteString.dropFirst(checkboxURLScheme.count + 1))
-    }
-
     /// The notes' font size at the normal text size, which the list columns
     /// are measured for.
     private static let normalPointSize: CGFloat = 13
@@ -108,17 +93,12 @@ enum MarkdownNotesRenderer {
                 listStyle(line.indentLevel, markerWidth: markerWidth + 6 * scale)
                 lineOutput.append(NSAttributedString(string: "\(marker)\t", attributes: attributes))
                 lineOutput.append(inline(text, line.contentRange, attributes, appResolver: appResolver))
-            case .task(let isChecked, let box):
+            case .task(let isChecked, _):
                 listStyle(line.indentLevel, markerWidth: markerWidth + 2 * scale)
-                var boxAttributes: [NSAttributedString.Key: Any] = [
+                let boxAttributes: [NSAttributedString.Key: Any] = [
                     .font: checkboxFont(for: font),
-                    .foregroundColor: isChecked ? NSColor.controlAccentColor : NSColor.secondaryLabelColor,
-                    // Else hovering the box shows its internal address.
-                    .toolTip: isChecked ? "Mark incomplete" : "Mark complete"
+                    .foregroundColor: isChecked ? NSColor.controlAccentColor : NSColor.secondaryLabelColor
                 ]
-                if let url = checkboxURL(boxLocation: box.location) {
-                    boxAttributes[.link] = url
-                }
                 lineOutput.append(NSAttributedString(string: isChecked ? "\u{2611}" : "\u{2610}", attributes: boxAttributes))
                 lineOutput.append(NSAttributedString(string: "\t", attributes: attributes))
                 if isChecked {
