@@ -271,7 +271,7 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         TaskMenuAppKit.pin(
             stack,
             to: container,
-            insets: NSEdgeInsets(top: 9, left: 10, bottom: 8, right: 10)
+            insets: NSEdgeInsets(top: 9, left: formatsMarkdown ? Self.markdownHeaderLeftInset : 10, bottom: 8, right: 10)
         )
 
         let backName = backTitle ?? appState.selectedList(in: pane)?.title ?? "Tasks"
@@ -334,6 +334,10 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         backButton.imagePosition = .imageOnly
         backButton.toolTip = backName
         backButton.setAccessibilityLabel("Back to \(backName)")
+        NSLayoutConstraint.activate([
+            backButton.widthAnchor.constraint(equalToConstant: Self.markdownBackWidth),
+            backButton.heightAnchor.constraint(equalToConstant: Self.headerIconHeight)
+        ])
         // One gap between the spacer's neighbours, not two.
         stack.setCustomSpacing(0, after: spacer)
 
@@ -384,6 +388,7 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
             button.contentTintColor = .labelColor
             button.toolTip = label
             button.widthAnchor.constraint(equalToConstant: 22).isActive = true
+            button.heightAnchor.constraint(equalToConstant: Self.headerIconHeight).isActive = true
             stack.addArrangedSubview(button)
             if wideOnly {
                 button.isHidden = true
@@ -406,6 +411,7 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         }
         more.contentTintColor = .labelColor
         more.widthAnchor.constraint(equalToConstant: 32).isActive = true
+        more.heightAnchor.constraint(equalToConstant: Self.headerIconHeight).isActive = true
         stack.addArrangedSubview(more)
         return stack
     }
@@ -413,6 +419,15 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
     /// Between the header's groups. With 8 pt, Edit with the trash is wider
     /// than the popover.
     private static let markdownHeaderSpacing: CGFloat = 5
+
+    /// Back's arrow is only about 10 pt wide. Its button takes some of the
+    /// header's left margin, for a bigger click area in the same space.
+    private static let markdownHeaderLeftInset: CGFloat = 4
+    private static let markdownBackWidth: CGFloat = 16
+
+    /// The icons are about 10 pt tall; the buttons are as tall as the trash,
+    /// so a click just above or below an icon counts.
+    private static let headerIconHeight: CGFloat = 22
 
     /// Room the whole button set needs beyond the narrow one: four more
     /// 22 pt buttons and their 2 pt spacing.
@@ -423,14 +438,14 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
     /// Internal so tests can call it with a width.
     func fitFormatButtons(toHeaderWidth width: CGFloat) {
         guard let formatButtons, let modeControl = notesModeControl else { return }
-        let backWidth = (backButton?.fittingSize.width ?? 0) + Self.markdownHeaderSpacing
+        let backWidth = Self.markdownBackWidth + Self.markdownHeaderSpacing
         let doneWidth = doneButton?.fittingSize.width ?? 50
         let narrowFormatsWidth = showsAllFormatButtons
             ? formatButtons.fittingSize.width - Self.wideFormatButtonsExtraWidth
             : formatButtons.fittingSize.width
-        // Header insets (10 + 10), the 24 pt trash, and the gaps after View /
+        // Header insets (left and 10), the 24 pt trash, and the gaps after View /
         // Edit, the formats and the trash.
-        let needed = 20 + 24 + backWidth + modeControl.fittingSize.width + 3 * Self.markdownHeaderSpacing
+        let needed = Self.markdownHeaderLeftInset + 10 + 24 + backWidth + modeControl.fittingSize.width + 3 * Self.markdownHeaderSpacing
             + narrowFormatsWidth + Self.wideFormatButtonsExtraWidth + doneWidth
         let showsAll = width >= needed
         guard showsAll != showsAllFormatButtons else { return }

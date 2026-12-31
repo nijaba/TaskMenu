@@ -656,6 +656,13 @@ final class TaskDetailViewTests: XCTestCase {
         XCTAssertEqual(frames[frames.count - 2].midY, frames[frames.count - 1].midY, accuracy: 1.5, "the trash lines up with Done", file: file, line: line)
         XCTAssertGreaterThanOrEqual(done.frame.width, done.intrinsicContentSize.width - 0.5, "Done is squashed", file: file, line: line)
         XCTAssertEqual(delete.frame.width, 24, accuracy: 0.5, "the trash is squashed", file: file, line: line)
+        if let formatButtons = editor.formatButtons {
+            // Bare icons are only about 10 pt tall: too small to click.
+            for button in [back] + formatButtons.arrangedSubviews where !button.isHiddenOrHasHiddenAncestor {
+                XCTAssertGreaterThanOrEqual(button.frame.height, 22, "small click area", file: file, line: line)
+            }
+            XCTAssertGreaterThanOrEqual(back.frame.width, 16, "small click area", file: file, line: line)
+        }
     }
 
     @MainActor
