@@ -75,6 +75,8 @@
 - The sort button is highlighted and names the current sort in its tooltip whenever a list isn't in plain My order.
 
 ### Fixed
+- On iPhone and iPad, the ⓘ of a new task opens its details, tapping the text being typed keeps the keyboard, and every new task gets the keyboard, not only the first.
+- Notes on iPhone and iPad with text that is both bold and italic, `***like this***`, no longer crash the app.
 - Changing a task's notes after ticking a checkbox in them no longer looks like a change made on another device. If the notes really were changed elsewhere, ticking a box asks instead of overwriting them.
 - Back and the format buttons in the task editor now react to clicks just above or below their icons too.
 

@@ -71,10 +71,13 @@ enum MarkdownText {
             case .link(let url): output.addAttribute(.link, value: url, range: local(span.range))
             }
         }
-        // From the end, so the earlier ranges stay valid.
-        for marker in spans.flatMap(\.markerRanges).map(local).sorted(by: { $0.location > $1.location }) {
-            output.deleteCharacters(in: marker)
+        // Merged, since bold and italic share the markers of "***both***", and
+        // deleted from the end, so the earlier ranges stay valid.
+        var hidden = IndexSet()
+        for marker in spans.flatMap(\.markerRanges).map(local) {
+            hidden.insert(integersIn: marker.location..<NSMaxRange(marker))
         }
+        for marker in hidden.rangeView.reversed() { output.deleteCharacters(in: NSRange(marker)) }
         // Addresses typed as they are.
         for link in taskTextLinks(in: output.string) {
             var isLinked = false

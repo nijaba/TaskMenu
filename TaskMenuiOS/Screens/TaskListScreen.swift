@@ -64,7 +64,7 @@ struct TaskListScreen: View {
         .scrollDismissesKeyboard(edit == nil ? .automatic : .never)
         .onChange(of: droppedRows?.map(\.task.id)) { withAnimation { droppedRows = nil } }
         .simultaneousGesture(
-            SpatialTapGesture(coordinateSpace: .named(Self.space)).onEnded { tap in
+            SpatialTapGesture(coordinateSpace: .global).onEnded { tap in
                 if let id = editedRowID, frames.byRow[id]?.contains(tap.location) != true { endEditing() }
             },
             including: edit == nil ? .subviews : .all
@@ -276,7 +276,7 @@ struct TaskListScreen: View {
     /// sight; to the left of the row where there is no room for that, as in the
     /// right one of two lists.
     private var detailsPlace: (anchor: CGRect, opensRight: Bool) {
-        guard var row = selectedTaskID.flatMap({ frames.inWindow[state.firstID(ofTask: $0)] }) else {
+        guard var row = selectedTaskID.flatMap({ frames.byRow[state.firstID(ofTask: $0)] }) else {
             return (CGRect(x: 0, y: 0, width: 200, height: 60), true)
         }
         let room = windowWidth - row.minX - Self.detailsWidth - 40
@@ -651,16 +651,10 @@ struct TaskListScreen: View {
         .padding(.leading, indent)
         .frame(maxWidth: .infinity, alignment: .leading)
         .alignmentGuide(.listRowSeparatorLeading) { _ in textStart }
-        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.space)) } action: { [frames] in
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { [frames] in
             frames.byRow[id] = $0
         }
-        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { [frames] in
-            frames.inWindow[id] = $0
-        }
-        .onDisappear { [frames] in
-            frames.byRow[id] = nil
-            frames.inWindow[id] = nil
-        }
+        .onDisappear { [frames] in frames.byRow[id] = nil }
         .listRowInsets(TaskRowMetrics.insets)
     }
 
@@ -674,6 +668,9 @@ struct TaskListScreen: View {
             } close: {
                 endEditing()
             }
+            // The list keeps the field of a closed row for the next one, and
+            // a field takes the keyboard only when it is new.
+            .id(edit.id)
             .alignmentGuide(.firstTextBaseline) { _ in baseline }
             if edit.showsNotes {
                 TextField("Notes", text: $editor.notes, axis: .vertical)
@@ -811,9 +808,9 @@ struct TaskListScreen: View {
 /// of the details. Not observed: it changes with every scroll.
 @MainActor
 private final class RowFrames {
-    /// In the list, where the taps are.
+    /// In the window: in the list's own space, a tap and a row differ by the
+    /// height of the bar above.
     var byRow: [String: CGRect] = [:]
-    var inWindow: [String: CGRect] = [:]
 }
 
 private extension FixedViewHeading? {
