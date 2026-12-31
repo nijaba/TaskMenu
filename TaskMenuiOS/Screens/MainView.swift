@@ -15,6 +15,8 @@ struct MainView: View {
     /// `--list` or `--view` of the testing mode, until the lists are there.
     @State private var requested: Selection?
     @State private var compactColumn = NavigationSplitViewColumn.sidebar
+    @State private var columnVisibility = NavigationSplitViewVisibility.automatic
+    @State private var hasRoomForSidebar = false
     /// `selection` when the app was last used, for the next launch.
     @AppStorage("lastShownList") private var lastShown: String?
     /// Until the lists are there for the first time.
@@ -32,19 +34,32 @@ struct MainView: View {
     private var isStack: Bool { sizeClass != .regular }
 
     var body: some View {
-        NavigationSplitView(preferredCompactColumn: $compactColumn) {
+        NavigationSplitView(columnVisibility: $columnVisibility, preferredCompactColumn: $compactColumn) {
             HomeScreen(
                 state: state, selection: $selection, showsSettings: $showsSettings, isSidebar: !isStack,
                 addTask: addTask, open: open
             )
+            .navigationSplitViewColumnWidth(MainLayout.sidebarWidth)
         } detail: {
             tasks
+        }
+        // Without the keyboard, which would make a window look wide.
+        .background {
+            GeometryReader { proxy in
+                Color.clear.onChange(of: MainLayout.hasRoomForSidebar(in: proxy.size), initial: true) { _, hasRoom in
+                    hasRoomForSidebar = hasRoom
+                    columnVisibility = hasRoom ? .all : .detailOnly
+                }
+            }
+            .ignoresSafeArea()
         }
         .sheet(isPresented: $showsSettings) { SettingsScreen(state: state) }
         .onChange(of: selection) { previous, selection in
             lastShown = selection?.stored
             guard let selection else { return }
             compactColumn = .detail
+            // It covers most of the list.
+            if !isStack, !hasRoomForSidebar { columnVisibility = .detailOnly }
             if selection != state.selection(in: pane) {
                 Task { await state.show(selection, in: pane) }
             } else if previous == nil {
@@ -112,6 +127,8 @@ struct MainView: View {
     private func go(to target: Selection) {
         state.showSaved(target, in: pane)
         selection = target
+        // `selection` may be the same as before.
+        if !isStack, !hasRoomForSidebar { columnVisibility = .detailOnly }
         Task { await state.refreshTasks(in: pane) }
     }
 
@@ -120,5 +137,17 @@ struct MainView: View {
         if case .list(let id) = requested, !state.taskLists.contains(where: { $0.id == id }) { return }
         self.requested = nil
         selection = requested
+    }
+}
+
+/// How the lists and the tasks share the window.
+enum MainLayout {
+    static let sidebarWidth: CGFloat = 320
+    static let minListWidth: CGFloat = 320
+
+    /// Whether the sidebar fits beside the tasks. Upright it stays behind its
+    /// button.
+    static func hasRoomForSidebar(in window: CGSize) -> Bool {
+        window.width > window.height && window.width >= sidebarWidth + minListWidth
     }
 }
