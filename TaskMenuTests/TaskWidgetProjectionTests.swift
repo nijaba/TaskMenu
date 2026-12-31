@@ -262,6 +262,53 @@ final class TaskWidgetProjectionTests: XCTestCase {
         }
     }
 
+    /// With the real row heights of either system, two columns never come out
+    /// empty. On the Mac they also show as many tasks as can fit; on iOS, where
+    /// few rows may be built, two fewer at most.
+    func testTwoColumnsAreNeverEmpty() {
+        let systems: [(isMac: Bool, undated: Double, dated: Double, header: Double, spacing: Double)] = [
+            (true, 21.0, 33.0, 19.0, 4.0),
+            (true, 22.0, 33.0, 23.0, 4.0), (false, 21.0, 32.5, 19.5, 8.0), (false, 21.0, 32.5, 24.0, 8.0),
+        ]
+        let patterns = (14...24).flatMap { count in
+            [0, 2, 5, 9, count].map { dated in
+                // The dated tasks spread evenly over the list.
+                String((0..<count).map { ($0 * dated) % count < dated ? "R" : "r" })
+            }
+        }
+        for system in systems {
+            for pattern in patterns {
+                let rows = columnRows(pattern)
+                func height(_ rows: ArraySlice<TaskWidgetProjectedRow>) -> Double {
+                    rows.reduce(0) { $0 + ($1.dueTreatment == .undated ? system.undated : system.dated) }
+                        + system.spacing * Double(max(rows.count - 1, 0))
+                }
+                func realHeight(_ arrangement: TaskWidgetArrangement) -> Double {
+                    let visible = rows.prefix(arrangement.visibleCount)
+                    let first = arrangement.firstColumnCount ?? 0
+                    let footer = arrangement.visibleCount < rows.count ? 6 + 14.5 : 0
+                    return system.header + 6 + max(height(visible.prefix(first)), height(visible.dropFirst(first)) + footer)
+                }
+                let columns = (2...rows.count).map { count in
+                    TaskWidgetArrangement(visibleCount: count, firstColumnCount: TaskWidgetColumns.firstColumnCount(
+                        of: Array(rows.prefix(count)), hasFooter: count < rows.count
+                    ))
+                }
+                for available in stride(from: 290.0, through: 340, by: 2) {
+                    let measured = TaskWidgetArrangements.candidates(
+                        rows: rows, remainderCount: 0, showsLastUpdated: false, allowsTwoColumns: true,
+                        rowSpacing: system.spacing, height: available, isMemoryLimited: !system.isMac
+                    )
+                    let shown = measured.first { $0.visibleCount == 0 || realHeight($0) <= available }?.visibleCount ?? 0
+                    let best = columns.last { realHeight($0) <= available }?.visibleCount ?? 0
+                    XCTAssertGreaterThan(shown, 0, "\(pattern) \(available)")
+                    XCTAssertGreaterThanOrEqual(shown, system.isMac ? best : best - 2, "\(pattern) \(available)")
+                    if !system.isMac { XCTAssertLessThanOrEqual(measured.count, TaskWidgetArrangements.maxMeasured + 1) }
+                }
+            }
+        }
+    }
+
     func testDueDatesAndTheFooterLeaveRoomForFewerRows() {
         XCTAssertEqual(arrangements("RRRRRRRRRRRR", height: 200).first?.visibleCount, 4)
         XCTAssertEqual(arrangements("rrrrrr", height: 180).first?.visibleCount, 6)

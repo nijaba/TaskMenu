@@ -145,6 +145,15 @@ private struct TaskListPane: View {
         #endif
     }
 
+    /// iOS ends the extension above about 30 MB.
+    private var isMemoryLimited: Bool {
+        #if os(macOS)
+        false
+        #else
+        true
+        #endif
+    }
+
     /// The layouts to measure in `height`, from the most rows to none.
     private func arrangements(height: CGFloat) -> [TaskWidgetArrangement] {
         TaskWidgetArrangements.candidates(
@@ -155,6 +164,7 @@ private struct TaskListPane: View {
             rowSpacing: rowSpacing,
             height: height,
             showsRemainder: showsRemainder,
+            isMemoryLimited: isMemoryLimited,
             isTall: isTall
         )
     }
