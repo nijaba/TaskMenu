@@ -49,7 +49,7 @@ struct TaskListWidgetProvider: AppIntentTimelineProvider {
             rowBudget: Self.rowBudget(for: context.family),
             snapshot: store.read()
         )
-        return TaskListWidgetEntry(date: Date(), family: context.family, content: content)
+        return Self.entry(content, for: configuration, in: context)
     }
 
     /// Live-first, cache-fallback load; always returns exactly one entry and
@@ -73,8 +73,18 @@ struct TaskListWidgetProvider: AppIntentTimelineProvider {
             api: makeAPI(slot),
             isOffline: await TaskWidgetNetworkCheck.isOffline()
         )
-        let entry = TaskListWidgetEntry(date: Date(), family: context.family, content: content)
+        let entry = Self.entry(content, for: configuration, in: context)
         return Timeline(entries: [entry], policy: .after(Date().addingTimeInterval(30 * 60)))
+    }
+
+    private static func entry(
+        _ content: TaskWidgetEntryContent, for configuration: TaskListWidgetConfigurationIntent, in context: Context
+    ) -> TaskListWidgetEntry {
+        #if os(iOS)
+        TaskListWidgetEntry(date: Date(), family: context.family, content: content, textSize: configuration.textSize)
+        #else
+        TaskListWidgetEntry(date: Date(), family: context.family, content: content)
+        #endif
     }
 
     /// `configuration.list` is only `nil` before `TaskListEntityQuery.defaultResult()`

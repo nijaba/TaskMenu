@@ -140,6 +140,8 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
             pendingEditStore: FilePendingEditStore(),
             widgetPendingCompletions: TaskWidgetPendingCompletionStore(),
             networkMonitor: SystemNetworkPathMonitor(),
+            globalHotKeys: CarbonGlobalHotKeyService(),
+            systemShortcuts: CarbonSystemShortcuts(),
             accountProvider: KeychainGoogleAccountProvider()
         )
         // A due task reminds from any list, not only the ones opened.
@@ -239,6 +241,9 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
                 ? OtherAccountTestingWindowEditStore() as any PendingEditStoring
                 : NoOpPendingEditStore(),
             networkMonitor: queueNetwork,
+            // Settings refuses the Mac's own shortcuts here too; nothing
+            // recorded in the testing window is ever registered.
+            systemShortcuts: CarbonSystemShortcuts(),
             accountProvider: accountProvider
         )
         if let queueAPI, let queueNetwork {
@@ -537,10 +542,13 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
             #endif
             statusBarController = StatusBarController(appState: appState)
             appState.keepShownTasksFresh { [weak self] in
-                self?.statusBarController?.isPopoverShown == true
+                self?.statusBarController?.isShownRefreshDue() == true
             }
             // Before launching ends, or a click that launched the app is lost.
             UNUserNotificationCenter.current().delegate = reminderClickDelegate
+            appState.activateGlobalShortcut { [weak self] in
+                self?.statusBarController?.togglePopoverFromAnyApp()
+            }
             #if DIRECT_DOWNLOAD_BUILD
             // Creating the service starts Sparkle's daily check.
             _ = SoftwareUpdateService.shared
@@ -581,6 +589,7 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func showSettingsWindow(_ sender: Any?) {
+        statusBarController?.forgetAppInFront()
         if settingsWindowController == nil {
             // The testing window must not register the temporary build as a
             // real login item.
@@ -593,10 +602,14 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
         }
 
         settingsWindowController?.showSettings()
+        if let window = settingsWindowController?.window {
+            statusBarController?.moveOutFromUnderPinnedPopover(window)
+        }
     }
 
     /// The Support window, from the "…" menu, the thank-you card or Settings.
     @objc func showSupportWindow(_ sender: Any?) {
+        statusBarController?.forgetAppInFront()
         if supportWindowController == nil {
             #if DIRECT_DOWNLOAD_BUILD
             supportWindowController = SupportWindowController { [appState] in appState.dismissSupportCard() }
@@ -606,6 +619,9 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
         }
 
         supportWindowController?.showSupport()
+        if let window = supportWindowController?.window {
+            statusBarController?.moveOutFromUnderPinnedPopover(window)
+        }
     }
 }
 
