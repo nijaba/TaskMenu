@@ -386,7 +386,7 @@ index 0000000..402c6a1
 2.43.0
 
 
-From 99eddd14e5574ee5a7c9c80b0eb442e42bd3d3ea Mon Sep 17 00:00:00 2001
+From 60abb8527e0f51aaca9045835f0cbbdbbf1594c3 Mon Sep 17 00:00:00 2001
 From: nijaba <noreply@anthropic.com>
 Date: Thu, 31 Dec 2026 01:32:11 +0000
 Subject: [PATCH 2/2] Open and close the popover from any app with a keyboard
@@ -400,7 +400,7 @@ Claude-Session: https://claude.ai/code/session_01WBAus1ogTsrzzTgXtyykxR
  TaskMenu/Models/AppState.swift                |  69 +++++++++++
  TaskMenu/Models/GlobalShortcut+AppKit.swift   |  66 ++++++++++
  TaskMenu/Models/GlobalShortcut.swift          |  64 ++++++++++
- TaskMenu/Models/README.md                     |   3 +
+ TaskMenu/Models/README.md                     |   2 +
  TaskMenu/README.md                            |   2 +-
  TaskMenu/Services/GlobalHotKeyService.swift   |  75 ++++++++++++
  .../Services/GlobalShortcutServices.swift     |  17 +++
@@ -413,7 +413,7 @@ Claude-Session: https://claude.ai/code/session_01WBAus1ogTsrzzTgXtyykxR
  TaskMenu/Views/SettingsPanes.swift            |  30 ++++-
  TaskMenu/Views/ShortcutRecorderButton.swift   | 114 ++++++++++++++++++
  project.yml                                   |   4 +-
- 18 files changed, 552 insertions(+), 10 deletions(-)
+ 18 files changed, 551 insertions(+), 10 deletions(-)
  create mode 100644 TaskMenu/Models/GlobalShortcut+AppKit.swift
  create mode 100644 TaskMenu/Models/GlobalShortcut.swift
  create mode 100644 TaskMenu/Services/GlobalHotKeyService.swift
@@ -706,7 +706,7 @@ index 0000000..90b451c
 +    }
 +}
 diff --git a/TaskMenu/Models/README.md b/TaskMenu/Models/README.md
-index 175a576..474b1bf 100644
+index 175a576..331182d 100644
 --- a/TaskMenu/Models/README.md
 +++ b/TaskMenu/Models/README.md
 @@ -12,6 +12,7 @@ Models hold the app's main state container and Google Tasks data shapes. Keep th
@@ -717,11 +717,10 @@ index 175a576..474b1bf 100644
  - `SupportCard.swift` - when the one-time thank-you card shows: 50 completed tasks and 14 days since the first popover opening, both counted from the first version with the card and kept only in `UserDefaults`. It appears only as the popover opens, and never again once answered or after a tip. `AppState` keeps demo mode out of it.
  - `TipJar.swift` - state of the App Store version's tips (prices, purchase, messages) over the `TipSelling` protocol. Not compiled under `DIRECT_DOWNLOAD_BUILD`.
  - `PendingEditQueue.swift` - the offline edit queue: `PendingEdit` (create list, create task, update with before/after, delete, move, and `complete`: a status-only completion from the widget for a task the app had not loaded), `PendingEditQueue` (FIFO with coalescing, `local-` temporary ids, `replaceTaskID`/`replaceListID` once Google assigns real ids, `rebase` after this device writes a task, `insert(_:at:)` for an edit whose direct request failed after newer edits were queued, `rebaseUpdates` so later updates keep only what they changed, `markSendAttempted` and the saved `sendAttempted` flag on an edit about to be sent, `knownIDs` (what Google already had when a create was first sent), `noteServerError` with its limit of 3 tries over an hour; `enqueue(_:id:sending:attempted:)` never merges into or drops the edit in flight or one already sent, keeps updates on either side of a move of the task, or of its parent to another list, apart, sends a delete that replaces queued moves to the list Google still has the task in, drops with a deleted parent the new subtasks that are under it by then (one moved out stays), keeps the app's own copy, not the widget's newer one, as the base of a delete that replaces a widget completion, and returns Google's copy when the changes cancel out), `PendingEditConflict` (changed elsewhere, deleted elsewhere, failed) with its Review wording, and `PendingEditSyncProgress`. Lives outside `AppState.swift`, depending only on `TaskItem`, so the `TaskMenuWidget` extension target can reuse the exact same Google-position ordering (see `TaskMenu/WidgetSupport/README.md` and its `TaskWidgetProjection`) without pulling in `AppState`.
-@@ -47,6 +48,8 @@ Models hold the app's main state container and Google Tasks data shapes. Keep th
+@@ -47,6 +48,7 @@ Models hold the app's main state container and Google Tasks data shapes. Keep th
  - `enterDemoMode()`/`exitDemoMode()` swap the injected `api` between the account-backed client and `DemoTasksAPI`, leaving `authService` untouched. `signOut()` and `disconnectGoogleAccount()` route to `exitDemoMode()` while demo mode is active, so neither discards real credentials. Guard any new account-facing work with `!isDemoMode`.
  - Menu-bar counter: `menuBarCounterMode` is persisted under `Constants.UserDefaults.menuBarCounterModeKey`. `menuBarPendingCount` sums every known list from `taskCacheByListID`, with each visible pane's list read from that pane's live `tasks`, so `commitTaskChange` keeps it current. `fetchQuietly(_:includingSelectedList:while:)`, shared by `refreshMenuBarCounts(includingSelectedList:)` and `refreshPickerCounts()`, is the only path allowed to fetch lists no visible pane shows; it runs off the visible load path (no `isLoading`, no `errorMessage`, no pane `taskLoadRequestID` bump, no `handleError`, so a background 401 never signs the user out), captures `taskStateGeneration` per list and discards stale snapshots, fetches sequentially, and only replaces a shown list's pane `tasks` on a periodic tick when every pane showing it was already showing it when the request started and no newer foreground load exists. The loop (`menuBarCountRefreshInterval`, 5 minutes; injectable for tests) starts from `loadTaskLists` or from enabling the setting and stops from the Off setting and `clearSignedInState()`. Only one sweep runs at a time: the slot is owned by a sweep ID, so a sweep cancelled by Off/sign-out cannot free the slot of the replacement that started before it unwound (`isMenuBarCountRefreshLoopRunning` / `isMenuBarCountSweepInFlight` are test probes). Do not add error UI or notification syncing to that path, and never mark `taskCacheByListID` `@ObservationIgnored` (the status item observes it through `menuBarPendingCount`).
  - List picker counts: `openTaskCount(ofListID:)` counts a list's open tasks, subtasks included, from `taskCacheByListID`; nil until the list was fetched. `refreshPickerCounts()` runs when the picker opens, whatever the menu-bar counter setting, and fetches the lists no pane shows that were not fetched in the last five minutes, of every account. It and the menu-bar sweep wait for each other rather than fetch at the same time, so an older answer never replaces a newer one.
-+- Menu-bar counter: `menuBarCounterMode` is persisted under `Constants.UserDefaults.menuBarCounterModeKey`. `menuBarPendingCount` sums every known list from `taskCacheByListID`, with each visible pane's list read from that pane's live `tasks`, so `commitTaskChange` keeps it current. `refreshMenuBarCounts(includingSelectedList:)` is the only path allowed to fetch lists no visible pane shows; it runs off the visible load path (no `isLoading`, no `errorMessage`, no pane `taskLoadRequestID` bump, no `handleError`, so a background 401 never signs the user out), captures `taskStateGeneration` per list and discards stale snapshots, fetches sequentially, and only replaces a shown list's pane `tasks` on a periodic tick when every pane showing it was already showing it when the request started and no newer foreground load exists. The loop (`menuBarCountRefreshInterval`, 5 minutes; injectable for tests) starts from `loadTaskLists` or from enabling the setting and stops from the Off setting and `clearSignedInState()`. Only one sweep runs at a time: the slot is owned by a sweep ID, so a sweep cancelled by Off/sign-out cannot free the slot of the replacement that started before it unwound (`isMenuBarCountRefreshLoopRunning` / `isMenuBarCountSweepInFlight` are test probes). Do not add error UI or notification syncing to that path, and never mark `taskCacheByListID` `@ObservationIgnored` (the status item observes it through `menuBarPendingCount`).
 +- `globalShortcut` is persistent and nil until the user records one. `activateGlobalShortcut(onPress:)`, called once by the menu bar app, registers it. `setGlobalShortcut(_:)` keeps the previous one when macOS or another app has the keys, and says why in `globalShortcutRefusal`. `setGlobalShortcutPaused(_:)` turns it off while Settings records.
  - Route post-await mutation writes through `commitTaskChange(to:_:)`: it re-checks the captured list against the panes' current selections and writes to the matching live arrays and `taskCacheByListID` accordingly. Re-check `isSignedIn` after every await before touching state.
  - Widget publishing: `commitTaskChange(to:_:)` and `cacheFetchedTasks(_:for:requestStartedAt:)` each publish the affected list's tasks through `publishListToWidget(_:tasks:requestStartedAt:)`; `loadTaskLists()` (sign-in/bootstrap, an authoritative refresh, and the missing-list 404 recovery's re-fetch) and `createTaskList(title:in:)` publish the list catalog through `publishCatalogToWidget()`; `setSelectedList(_:in:)` publishes the primary pane's selection (never the secondary's) as `defaultListID` through `publishDefaultListIDToWidget(_:)`; and `clearSignedInState()` (sign-out, disconnect, demo exit) clears the shared snapshot unconditionally. Every publish site but the clear routes through a wrapper that skips demo mode, so sample data can never reach a production publisher; `requestStartedAt` is the network request's start time for a fetch (captured before the `await`) or "now" for a local commit, matching `TaskWidgetSnapshotStore.replaceList`'s stale-write contract.
