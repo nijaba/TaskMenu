@@ -35,7 +35,8 @@ and no password store. It also takes `--demo`, `--signed-out`, `--offline`,
 `--conflict`, `--accounts 2`, `--list <id>`, `--size WxH`, `--two-lists`,
 `--panes column|lists` (other ways to split the window),
 `--view` (opens a saved view), `--settings-sync`, `--view-clash` (with it),
-`--sync-question`, `--settings` (opens Settings), `--update` (a newer version to offer) and `--reminders` (real notifications for the seeded tasks).
+`--sync-question`, `--panel` (the panel under the icon, also without the add-on),
+`--popover-panes` (the same with its panes on), `--settings [tab]` (opens Settings), `--update` (a newer version to offer) and `--reminders` (real notifications for the seeded tasks).
 `--background`, which Start at login uses, starts without a window.
 
 ## Files
@@ -47,8 +48,10 @@ and no password store. It also takes `--demo`, `--signed-out`, `--offline`,
   panes, the status line and the keys. `TaskPanes` shows the layout of the
   shared `WindowPaneLayout`, lists and the open task, in `PaneSplit` (panes with
   lines to drag) and `PaneFrame` (one pane, which docks beside another);
-  `PaneRoom` says what a list has room for in its pane. The panel has one list
-  or two, and no panes to move.
+  `PaneRoom` says what a list has room for in its pane. Panes without room hide
+  one at a time (`panesToHide`), and a tiny window shows only the list used
+  last. The panel shows the same panes with Show Panes on, else one list or two;
+  with one list and from 560 wide, an open task shows beside it.
   `ListPaneView` is one list with its header (`ListHeaderButtons`,
   `ListNameField`, `CompletedHeader`), menu, selection, dragging and
   search, over `TaskListView`, `TaskRowWidget` (with `TaskTitleLine`) and `NewTaskField`.
@@ -64,7 +67,7 @@ and no password store. It also takes `--demo`, `--signed-out`, `--offline`,
   into Pango markup. `ViewEditorDialog`, `SettingsSyncQuestions`,
   `ShortcutsDialog`, `AccountBadge`, `SignInPage`, `Questions`,
   `SignOutQuestion` and `MenuPopover` (with submenus) do what they say.
-  `SettingsWindow` has the parts, names and order of the Mac's Settings, with
+  `SettingsWindow` has the tabs, names and order of the Mac's Settings, with
   `AccountsSection`, `SettingsTransferSection` (settings to and from the
   clipboard) and `UpdatesSection` (version, updates, links). The "…" menus have
   the Mac's items in the Mac's order; keep them so.
@@ -75,7 +78,9 @@ and no password store. It also takes `--demo`, `--signed-out`, `--offline`,
   `DesktopPresence` has the top bar icon (`TopBarIcon`, over D-Bus) and Start at
   login, `DesktopReminders` the notifications. `Observing` reruns code when
   `AppState` changes.
-- `Core/` - `InstalledConfig` (the values Info.plist holds on the Mac),
+- `Core/` - `PanelSizes` (the panel's size with one list, two and panes, in the
+  shared `popoverSize` settings), `TaskLayoutTier` (what fits in a window),
+  `AppUpdates` (the check for a newer version), `InstalledConfig` (the values Info.plist holds on the Mac),
   `FileCoordinator` (a lock per file, in the runtime folder), `FoundationGaps`,
   `TaskWidgetChangeSignal`, `ReminderSchedule` (says when a reminder is due,
   which on Apple's systems the system does), `UbuntuSettingsStore` (the settings
@@ -125,6 +130,10 @@ next login. It does what an app may not do itself on Wayland:
 - the task panel: it draws the icon in the top bar and places the panel, a
   second `MainWindow` of the app, under it. A right click gives Settings and
   Quit. A click on the dock, the top bar or the empty desktop closes the panel.
+  Pinned (`isPopoverPinned`) it stays, over other windows, but under an app in
+  full screen and under TaskMenu's own windows while they are in use; a click on
+  the icon brings it over from another workspace. The add-on also resizes the
+  open panel, as GNOME keeps the size a window was dragged to.
 - Keep on Top: the window stays over the others and on every workspace, but
   behind another app in full screen. The Mac's also gives way to a maximized
   window; here most windows are maximized, and it would hardly ever be on top.
@@ -132,7 +141,8 @@ next login. It does what an app may not do itself on Wayland:
   blurs what is behind. Off by default and marked experimental in Settings, as
   it glitches on some screens; Ubuntu keeps this switch to itself, apart from
   the Mac's Reduce transparency, which is synced.
-- the shortcut that shows and hides the window from any app. It is the Mac's
+- the shortcut, from any app: it opens and pins the panel, or unpins and closes
+  it. With the icon turned off it shows and hides the window. It is the Mac's
   setting (Command is Super, Option is Alt), stored by the key's place on the
   keyboard.
 
@@ -141,7 +151,8 @@ They talk over D-Bus (`dev.nijaba.TaskMenu.Panel`, described in
 
 - Without the add-on, or when it is off or fails to show its icon, the app
   shows its usual icon with a menu. When only the placing fails, the panel
-  opens where GNOME puts it.
+  opens where GNOME puts it. While an earlier add-on runs, until the next login,
+  the panel closes and opens again for a new size.
 - GNOME turns off an add-on whose `metadata.json` does not name its version.
   So each new GNOME, every six months, needs a test and a new number there.
   Tested on 46, 49, 50 and 51.

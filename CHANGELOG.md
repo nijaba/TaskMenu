@@ -78,8 +78,8 @@
 - The sort button is highlighted and names the current sort in its tooltip whenever a list isn't in plain My order.
 
 ### Fixed
-- On Ubuntu a new task Google refuses waits for the list or view it was typed in, also when you have gone to another one meanwhile.
 
+- On Ubuntu a new task Google refuses waits for the list or view it was typed in, also when you have gone to another one meanwhile.
 - **The Extra Large widget no longer shows an empty list.** With some lists of 16 to 22 tasks it had only its title and “+22 more”.
 - **A task Google refuses comes back in its own list.** If you had switched lists in the meantime, it appeared in the add field of the other list, and Return added it there. It now waits until you go back.
 - **Undo keeps working in the add field** after adding a task with notes.
