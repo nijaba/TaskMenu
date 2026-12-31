@@ -1,9 +1,10 @@
 import AppKit
 
 // Markdown in task notes (#42). The notes string is never rewritten by
-// rendering, only by typing, a format command or a ticked box, so Google, search, and the saved cache keep the
-// text exactly as typed. Ranges are UTF-16 (`NSString`) offsets throughout,
-// ready for `NSAttributedString` and `NSTextView`.
+// rendering, only by typing, a format command or a ticked box, so Google,
+// search, and the saved cache keep the text exactly as typed. Ranges are
+// UTF-16 (`NSString`) offsets throughout, ready for `NSAttributedString` and
+// `NSTextView`.
 
 private func markdownRegex(_ pattern: String) -> NSRegularExpression? {
     try? NSRegularExpression(pattern: pattern, options: [.anchorsMatchLines])
