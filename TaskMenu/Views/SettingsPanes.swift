@@ -688,7 +688,8 @@ private final class SyncSettingsViewController: SettingsPaneViewController {
     private func showSyncStatus() {
         let sync = appState.settingsSync
         let accounts = appState.settingsSyncAccounts
-        let needsSignIn = accounts.isEmpty && !sync.isOn
+        // Not while a sign-in's account ID is still being looked up.
+        let needsSignIn = !sync.isOn && appState.accounts.allSatisfy(\.needsSignIn)
         let lines: [(text: String, color: NSColor)] = [
             (SettingsSyncPresentation.status(of: sync), NSColor.secondaryLabelColor),
             (needsSignIn ? "Sign in with Google to turn this on." : nil, NSColor.secondaryLabelColor),
