@@ -4,7 +4,6 @@ import SwiftUI
 /// task's details open over them.
 struct MainView: View {
     let state: AppState
-    let options: LaunchOptions
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Environment(\.scenePhase) private var scenePhase
