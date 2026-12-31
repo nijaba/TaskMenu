@@ -27,6 +27,9 @@ struct SettingsSyncRecord: Codable, Equatable {
     var createdListIDs: Set<String> = []
     /// This device made the list and hasn't added `SettingsSyncNotes.about` yet.
     var owesAboutTask: Bool?
+    /// Of the "Defaults" task, as last seen or written here. Someone who
+    /// deletes the task gets it back only with other defaults.
+    var defaultsVersion: Int?
     /// Task ID of each page, by `SettingsSyncPage.id`.
     var pageTaskIDs: [String: String] = [:]
     var createdTaskIDs: Set<String> = []
@@ -282,7 +285,7 @@ final class SettingsSync {
 
     /// Whether a list may be deleted: people can add tasks to it in Google.
     private func holdsOnlySettings(_ tasks: [TaskItem]) -> Bool {
-        let tasks = tasks.filter { !SettingsSyncNotes.isAbout($0) }
+        let tasks = tasks.filter { !SettingsSyncNotes.isAbout($0) && SettingsDefaults.version(of: $0) == nil }
         let read = SettingsSyncRemote(
             tasks: tasks, pageTaskIDs: record?.pageTaskIDs ?? [:], lastGood: [:], names: SettingsNames()
         )
@@ -422,6 +425,7 @@ final class SettingsSync {
                 try check(started)
             }
             try await merge(tasks, listID: listID, api: api, host: host, generation: started)
+            try await updateDefaultsTask(tasks, listID: listID, api: api, generation: started)
             if record?.owesAboutTask == true {
                 // Last, so that Google shows it on top. Only once: whoever
                 // deletes it doesn't want it.
@@ -488,6 +492,7 @@ final class SettingsSync {
             // Joining: nothing is known about this list yet.
             record?.listID = list.id
             record?.owesAboutTask = nil
+            record?.defaultsVersion = nil
             record?.base = [:]
             record?.pageTaskIDs = [:]
             record?.createdTaskIDs = []
@@ -573,6 +578,33 @@ final class SettingsSync {
             if case .view = page, !isSame { continue }
             try await delete(task, listID: listID, api: api, generation: started)
         }
+    }
+
+    /// Shows people what TaskMenu comes with. A device with an older version
+    /// leaves a newer one's text alone.
+    private func updateDefaultsTask(
+        _ tasks: [TaskItem], listID: String, api: any TasksAPIProtocol, generation started: Int
+    ) async throws {
+        let version = SettingsDefaults.version
+        let found = tasks.filter { SettingsDefaults.version(of: $0) != nil }.sorted { $0.id < $1.id }
+        // Two devices can add one at the same time.
+        for task in found.dropFirst() where record?.createdTaskIDs.contains(task.id) == true {
+            try await delete(task, listID: listID, api: api, generation: started)
+        }
+        if var task = found.first {
+            if let written = SettingsDefaults.version(of: task), written < version {
+                task.notes = SettingsDefaults.taskNotes
+                _ = try await api.updateTask(listId: listID, taskId: task.id, task: task)
+                try check(started)
+            }
+        } else if (record?.defaultsVersion ?? 0) < version {
+            let task = try await api.createTask(
+                listId: listID, title: SettingsDefaults.taskTitle, notes: SettingsDefaults.taskNotes, due: nil, parentId: nil
+            )
+            try check(started)
+            record?.createdTaskIDs.insert(task.id)
+        }
+        if record?.defaultsVersion != version { record?.defaultsVersion = version }
     }
 
     private func apply(_ plan: SettingsSyncMerge, to host: any SettingsSyncHost) {

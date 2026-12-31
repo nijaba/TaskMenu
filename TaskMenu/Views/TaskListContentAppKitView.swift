@@ -657,7 +657,7 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
 
         let builder = NodeBuilder(previousNodeByKey: previousNodeByKey)
 
-        if let view = appState.fixedView(in: pane) {
+        if let view = appState.viewWithHeadings(in: pane) {
             nodes = viewNodes(of: view, appState: appState, pane: pane, builder: builder)
             registerNodes(nodes)
             return
@@ -876,19 +876,19 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
             image.contentTintColor = .tertiaryLabelColor
             stack.addArrangedSubview(image)
             stack.addArrangedSubview(TaskMenuAppKit.label(
-                emptyMessage(for: appState.fixedView(in: pane)),
+                emptyMessage(for: appState.savedView(in: pane)?.show),
                 font: .systemFont(ofSize: 13 * textScale),
                 color: .secondaryLabelColor
             ))
         }
     }
 
-    private func emptyMessage(for view: FixedView?) -> String {
-        switch view {
-        case .today: "Nothing scheduled for today"
+    private func emptyMessage(for filter: SavedViewFilter?) -> String {
+        switch filter {
+        case .dueToday: "Nothing scheduled for today"
         case .scheduled: "No scheduled tasks"
         case .completed: "No completed tasks"
-        case .all, nil: "No open tasks"
+        case .all, .open, nil: "No open tasks"
         }
     }
 

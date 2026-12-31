@@ -932,8 +932,8 @@ final class TaskListAppKitViewController: NSViewController {
             taskLists: appState.taskLists,
             selectedListID: pane.selectedListId,
             selectedViewID: pane.selectedViewID,
-            // Their lists are not in the demo.
-            savedViews: appState.isDemoMode ? [] : appState.savedViews,
+            // The lists of people's own views are not in the demo.
+            views: appState.isDemoMode ? SettingsDefaults.views : appState.allViews,
             sortOrder: pane.sortOrder,
             isSortReversed: pane.isSortReversed,
             isLoading: pane.isLoading,

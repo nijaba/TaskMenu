@@ -137,7 +137,10 @@ struct SettingsSyncRemote {
         lastGood: SettingsSyncValues,
         names: SettingsNames
     ) {
-        let current = SettingsText.settings(from: lastGood)
+        var current = SettingsText.settings(from: lastGood)
+        // What a changed default view leaves out is as TaskMenu comes with it.
+        let known = Set((current.views ?? []).map(\.id))
+        current.views = (current.views ?? []) + SettingsDefaults.views.filter { !known.contains($0.id) }
         for task in tasks.sorted(by: { $0.id < $1.id }) {
             let notes = task.notes ?? ""
             guard let (page, hasID) = Self.page(of: task, notes: notes, pageTaskIDs: pageTaskIDs) else { continue }
@@ -174,6 +177,8 @@ struct SettingsSyncRemote {
             let id = lines.first { SettingsSyncNotes.name(of: $0) == "id" }
                 .flatMap { UUID(uuidString: SettingsText.unquoted(SettingsSyncNotes.value(of: $0))) }
             if let id { return (.view(id), true) }
+            let name = lines.first { SettingsSyncNotes.name(of: $0) == "view" }.map(SettingsSyncNotes.value(of:))
+            if knownView == nil, let name, let view = SettingsDefaults.view(named: name) { return (.view(view.id), false) }
             return (knownView ?? .view(stableID(for: task.id)), false)
         }
         let pages: [SettingsSyncPage] = [.allDevices, .macs, .accounts]
@@ -307,6 +312,8 @@ extension SettingsSyncMerge {
         take(\.sort)
         take(\.isSortReversed)
         take(\.defaultListID)
+        take(\.show)
+        take(\.includesEveryAccount)
         return SettingsText.encoded(merged)
     }
 }

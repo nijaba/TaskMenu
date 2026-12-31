@@ -74,6 +74,12 @@ private extension SavedViewFilter {
 enum SettingsText {
     // MARK: Writing
 
+    /// The lines of one settings task.
+    static func lines(of settings: AppSettings, in page: SettingsSyncPage) -> [String] {
+        fields.filter { SettingsSyncPage(key: "setting/\($0.key)") == page }
+            .compactMap { field in field.write(settings).map { "\(field.name): \($0)" } }
+    }
+
     static func lines(of view: SavedView, names: SettingsNames) -> [String] {
         var lines = [
             "View: \(oneLine(view.name))",
@@ -110,6 +116,11 @@ enum SettingsText {
     }
 
     // MARK: Reading
+
+    /// People's own remarks, and the "Defaults" task: not read.
+    static func isComment(_ line: String) -> Bool {
+        line.trimmingCharacters(in: .whitespaces).hasPrefix("#")
+    }
 
     /// Reads one task of the settings list. Only settings whose key is in
     /// `keys` belong there. `current` supplies what a view leaves out, and
@@ -156,7 +167,7 @@ enum SettingsText {
         }
 
         mutating func read(_ line: String, number: Int) {
-            guard !line.isEmpty else { return }
+            guard !line.isEmpty, !SettingsText.isComment(line) else { return }
             guard let colon = line.firstIndex(of: ":") else {
                 skipped.append("line \(number): \(quoted(line)) (needs \u{201C}name: value\u{201D})")
                 return

@@ -253,13 +253,39 @@ final class SettingsSyncAppTests: SeveralAccountsTestCase {
         XCTAssertTrue(page.isQuickAddHidden)
     }
 
-    func testTheFixedViewsAreNeverStoredOrSynced() async {
+    /// So an update can change them for everyone who didn't.
+    func testTheFixedViewsNobodyChangedAreNotStoredOrSynced() async {
         let app = makeApp()
-        app.saveView(FixedView.today.view)
-        XCTAssertEqual(app.savedViews, [])
+        XCTAssertEqual(app.allViews.map(\.name), ["Today", "Scheduled", "All", "Completed"])
         await turnOn(app)
+        XCTAssertEqual(app.savedViews, [])
         let titles = await cloud.settingsTasks.map(\.title)
-        XCTAssertEqual(titles, ["About this list", "Settings for all devices", "Settings for Macs"])
+        XCTAssertEqual(titles, ["About this list", "Defaults", "Settings for all devices", "Settings for Macs"])
+    }
+
+    func testAChangedFixedViewIsKeptInItsPlaceAndDeletingItBringsTheDefaultBack() async throws {
+        let defaults = try makeDefaults()
+        let app = makeApp(defaults)
+        await app.loadTaskLists()
+        var today = FixedView.today.view
+        today.name = "My day"
+        today.sort = .title
+        app.saveView(today)
+        await app.selectView(today.id)
+        XCTAssertEqual(app.paneTitle(app.primaryPane), "My day")
+        // Its headings go by day, which this order no longer does.
+        XCTAssertNil(app.viewWithHeadings(in: app.primaryPane))
+        XCTAssertEqual(app.addTargetList(in: app.primaryPane)?.title, "My Tasks")
+
+        // As after an update: what was changed stays.
+        let next = makeApp(defaults)
+        XCTAssertEqual(next.allViews.map(\.name), ["My day", "Scheduled", "All", "Completed"])
+        XCTAssertEqual(next.view(withID: today.id)?.sort, .title)
+
+        app.deleteView(today.id)
+        XCTAssertEqual(app.primaryPane.selectedViewID, today.id)
+        XCTAssertEqual(app.paneTitle(app.primaryPane), "Today")
+        XCTAssertEqual(app.viewWithHeadings(in: app.primaryPane), .today)
     }
 
     // MARK: Settings

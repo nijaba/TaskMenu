@@ -129,7 +129,7 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
         taskLists: [TaskList],
         selectedListID: String?,
         selectedViewID: UUID? = nil,
-        savedViews: [SavedView] = [],
+        views: [SavedView] = SettingsDefaults.views,
         sortOrder: TaskSortOrder,
         isSortReversed: Bool = false,
         isLoading: Bool,
@@ -156,7 +156,7 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
             taskLists: taskLists,
             selectedListID: selectedListID,
             selectedViewID: selectedViewID,
-            savedViews: savedViews,
+            views: views,
             pendingListIDs: pendingListIDs,
             accounts: accounts
         )
@@ -413,7 +413,7 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
         taskLists: [TaskList],
         selectedListID: String?,
         selectedViewID: UUID?,
-        savedViews: [SavedView],
+        views: [SavedView],
         pendingListIDs: Set<String>,
         accounts: [SignedInAccount]
     ) {
@@ -423,14 +423,13 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
         menu.delegate = self
 
         if !taskLists.isEmpty {
-            let views = FixedView.allCases.map { (id: $0.id, name: $0.name, symbolName: $0.symbolName) }
-                + savedViews.map { (id: $0.id, name: $0.name, symbolName: "square.stack") }
             for view in views {
+                let symbolName = FixedView(id: view.id)?.symbolName ?? "square.stack"
                 let item = NSMenuItem(title: view.name, action: #selector(viewMenuItemSelected(_:)), keyEquivalent: "")
                 item.target = self
                 item.state = view.id == selectedViewID ? .on : .off
                 item.representedObject = view.id
-                item.image = NSImage(systemSymbolName: view.symbolName, accessibilityDescription: nil)
+                item.image = NSImage(systemSymbolName: symbolName, accessibilityDescription: nil)
                 Self.showImage(of: item)
                 menu.addItem(item)
             }

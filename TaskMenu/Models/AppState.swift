@@ -815,18 +815,28 @@ final class AppState {
 
     private static let viewSelectionPrefix = "view:"
 
-    /// The views from the settings list, in the order they came. They hold no
+    /// The views from the settings list, in the order they came: new ones, and
+    /// changed ones TaskMenu comes with, which have the same ID. They hold no
     /// tasks: those come from each list's cache, as in the fixed views.
     private(set) var savedViews: [SavedView] = []
 
     func view(withID id: UUID) -> SavedView? {
-        FixedView(id: id)?.view ?? savedViews.first { $0.id == id }
+        let own = savedViews.first { $0.id == id }, shipped = SettingsDefaults.view(withID: id)
+        // The demo has none of the lists a changed one may name.
+        return isDemoMode ? shipped ?? own : own ?? shipped
+    }
+
+    /// The views TaskMenu comes with, each as the settings list changed it,
+    /// then the ones people added there.
+    var allViews: [SavedView] {
+        let defaults = SettingsDefaults.views
+        return defaults.map { view(withID: $0.id) ?? $0 }
+            + savedViews.filter { view in !defaults.contains { $0.id == view.id } }
     }
 
     /// Adds `view`, or replaces the one with its ID. A pane showing it
     /// follows at once.
     func saveView(_ view: SavedView) {
-        guard FixedView(id: view.id) == nil else { return }
         if let index = savedViews.firstIndex(where: { $0.id == view.id }) {
             savedViews[index] = view
         } else {
@@ -843,11 +853,18 @@ final class AppState {
         }
     }
 
-    /// Its lists and tasks stay. A pane showing it goes back to a list.
+    /// Its lists and tasks stay. A pane showing it goes back to a list, or to
+    /// the view as TaskMenu comes with it.
     func deleteView(_ id: UUID) {
         savedViews.removeAll { $0.id == id }
         SavedViewStore.save(savedViews, to: userDefaults)
         for pane in [primaryPane, secondaryPane] where pane.selectedViewID == id {
+            if let view = view(withID: id) {
+                pane.searchText = view.searchText
+                rebuildView(in: pane)
+                Task { [weak self] in await self?.refreshTasks(in: pane) }
+                continue
+            }
             let listID = pane.id == .primary
                 ? taskLists.first?.id
                 : TaskListPane.defaultSecondaryListID(in: taskLists, after: primaryPane.selectedListId)
@@ -872,6 +889,14 @@ final class AppState {
 
     func fixedView(in pane: TaskListPane) -> FixedView? {
         pane.selectedViewID.flatMap(FixedView.init(id:))
+    }
+
+    /// The fixed view `pane` shows under its headings; nil also for one that
+    /// was changed so that they no longer fit.
+    func viewWithHeadings(in pane: TaskListPane) -> FixedView? {
+        guard let view = savedView(in: pane), let fixed = FixedView(id: view.id), fixed.keepsHeadings(in: view)
+        else { return nil }
+        return fixed
     }
 
     /// The view's name or the list's title.
@@ -949,17 +974,15 @@ final class AppState {
         return listID(ofTaskID: taskID, in: pane).map(tasks(in:)) ?? []
     }
 
-    /// Where a task added in `pane`'s view goes: the default account's
-    /// default list, which Google lists first, or the list a view from the
-    /// settings list names, else its first one. Nil outside a view, and in
-    /// Completed, which takes no new tasks.
+    /// Where a task added in `pane`'s view goes: the list the view names, else
+    /// the default account's default list, which Google lists first, or in a
+    /// view of only some lists its first one. Nil outside a view, and in one of
+    /// completed tasks, which takes no new ones.
     func addTargetList(in pane: TaskListPane) -> TaskList? {
-        guard let savedView = savedView(in: pane) else { return nil }
-        guard let view = fixedView(in: pane) else {
-            let lists = savedView.lists(in: taskLists)
-            return lists.first { $0.id == savedView.defaultListID } ?? lists.first
-        }
-        guard view != .completed else { return nil }
+        guard let view = savedView(in: pane), view.show != .completed else { return nil }
+        let lists = view.lists(in: taskLists)
+        if let list = lists.first(where: { $0.id == view.defaultListID }) { return list }
+        guard view.includesEveryAccount else { return lists.first }
         return taskLists.first { isSameAccount($0.accountID, widgetSession?.account?.id) } ?? taskLists.first
     }
 
@@ -988,7 +1011,7 @@ final class AppState {
     /// task above it, unless it is a row of its own.
     func namesListInRow(of task: TaskItem, in pane: TaskListPane) -> Bool {
         guard let view = savedView(in: pane) else { return false }
-        return view.show.isFlat || (fixedView(in: pane) == nil && task.parent == nil)
+        return view.show.isFlat || (viewWithHeadings(in: pane) == nil && task.parent == nil)
     }
 
     /// The heading over a list's tasks in All: "Errands", with the account
@@ -2800,7 +2823,7 @@ final class AppState {
         guard !isDisconnecting else { return nil }
         let pane = pane ?? primaryPane
         guard let listId = addTargetList(in: pane)?.id ?? pane.selectedListId else { return nil }
-        let due = fixedView(in: pane)?.newTaskDueDate(now: currentDate()).map { DateFormatting.formatGoogleTaskDueDate($0) }
+        let due = savedView(in: pane)?.show.newTaskDueDate(now: currentDate()).map { DateFormatting.formatGoogleTaskDueDate($0) }
         if shouldQueueEdit(to: listId) || shouldQueueCreate(in: listId) {
             return createTaskOffline(title: title, due: due, parentId: nil, in: listId)
         }
