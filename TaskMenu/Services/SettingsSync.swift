@@ -25,6 +25,8 @@ struct SettingsSyncRecord: Codable, Equatable {
     /// Lists this device made; of two made at the same time it may only
     /// delete its own.
     var createdListIDs: Set<String> = []
+    /// This device made the list and hasn't added `SettingsSyncNotes.about` yet.
+    var owesAboutTask: Bool?
     /// Task ID of each page, by `SettingsSyncPage.id`.
     var pageTaskIDs: [String: String] = [:]
     var createdTaskIDs: Set<String> = []
@@ -280,6 +282,7 @@ final class SettingsSync {
 
     /// Whether a list may be deleted: people can add tasks to it in Google.
     private func holdsOnlySettings(_ tasks: [TaskItem]) -> Bool {
+        let tasks = tasks.filter { !SettingsSyncNotes.isAbout($0) }
         let read = SettingsSyncRemote(
             tasks: tasks, pageTaskIDs: record?.pageTaskIDs ?? [:], lastGood: [:], names: SettingsNames()
         )
@@ -419,6 +422,15 @@ final class SettingsSync {
                 try check(started)
             }
             try await merge(tasks, listID: listID, api: api, host: host, generation: started)
+            if record?.owesAboutTask == true {
+                // Last, so that Google shows it on top. Only once: whoever
+                // deletes it doesn't want it.
+                _ = try await api.createTask(
+                    listId: listID, title: SettingsSyncNotes.aboutTitle, notes: SettingsSyncNotes.about, due: nil, parentId: nil
+                )
+                try check(started)
+                record?.owesAboutTask = nil
+            }
             await deleteOwnSpareList(besides: listID, api: api, accountID: accountID, generation: started)
             guard generation == started else { return }
             record?.lastSync = now()
@@ -459,6 +471,7 @@ final class SettingsSync {
                 foundLists[accountID] = [list]
                 record?.listID = list.id
                 record?.createdListIDs.insert(list.id)
+                record?.owesAboutTask = true
                 return (list.id, [])
             }
             // Asked for by ID too: a list just made may not be listed yet.
@@ -474,6 +487,7 @@ final class SettingsSync {
         if list.id != record?.listID {
             // Joining: nothing is known about this list yet.
             record?.listID = list.id
+            record?.owesAboutTask = nil
             record?.base = [:]
             record?.pageTaskIDs = [:]
             record?.createdTaskIDs = []

@@ -317,6 +317,18 @@ enum SettingsSyncNotes {
     /// Google's limit for a task's notes.
     static let maxLength = 8192
 
+    /// A task that tells people who see the list in Google's own apps what it
+    /// is. It holds no setting, and every version leaves it alone.
+    static let aboutTitle = "About this list"
+    static let about = """
+        TaskMenu keeps your settings here so they are the same on all your devices. If you delete this list, the \
+        sync turns off. Your settings and tasks stay.
+        """
+
+    static func isAbout(_ task: TaskItem) -> Bool {
+        SettingsText.folded(task.title) == SettingsText.folded(aboutTitle)
+    }
+
     static func lines(of notes: String) -> [String] {
         notes.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).map(String.init)
     }

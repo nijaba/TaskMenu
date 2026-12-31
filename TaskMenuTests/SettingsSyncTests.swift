@@ -462,7 +462,7 @@ final class SettingsSyncTests: XCTestCase {
         await mac.sync.sync()
         let titles = await cloud.settingsTasks.map(\.title)
         XCTAssertEqual(titles.filter { $0.hasPrefix("View") }.sorted(), ["View: A", "View: B", "View: C"])
-        XCTAssertEqual(titles.count, 5)
+        XCTAssertEqual(titles.count, 6)
         await other.turnOn()
         XCTAssertEqual(other.viewNames, ["A", "B", "C"])
         await assertQuiet()
@@ -615,6 +615,47 @@ final class SettingsSyncTests: XCTestCase {
         XCTAssertTrue(SettingsSyncPresentation.mistakes(of: mac.sync)?.contains("Not deleted") == true)
         let lists = await cloud.settingsLists
         XCTAssertEqual(lists.count, 1)
+    }
+
+    // MARK: The task that explains the list
+
+    func testTheListStartsWithATaskThatExplainsIt() async {
+        await bothOn()
+        let notes = await cloud.notes("About this list")
+        XCTAssertEqual(notes, """
+        TaskMenu keeps your settings here so they are the same on all your devices. If you delete this list, the \
+        sync turns off. Your settings and tasks stay.
+        """)
+        let count = await cloud.settingsTasks.filter { $0.title == "About this list" }.count
+        XCTAssertEqual(count, 1)
+        XCTAssertNil(SettingsSyncPresentation.mistakes(of: mac.sync))
+        await assertQuiet()
+    }
+
+    func testTheExplanationDeletedOrTickedInGoogleStaysSo() async {
+        await bothOn()
+        await cloud.edit("About this list") { $0.status = .completed }
+        await assertQuiet()
+        await cloud.remove("About this list")
+        mac.settings.notesPreviewEnabled = false
+        await mac.sync.sync()
+        await other.sync.sync()
+        let notes = await cloud.notes("About this list")
+        XCTAssertNil(notes)
+        XCTAssertEqual(other.settings.notesPreviewEnabled, false)
+        await assertQuiet()
+    }
+
+    func testAnExplanationThatDidNotGetThereIsAddedLater() async {
+        // The list and its two tasks get there.
+        await cloud.dropConnection(afterWrites: 3)
+        await mac.turnOn()
+        XCTAssertEqual(mac.sync.problem, .waitingForConnection)
+        await cloud.dropConnection(afterWrites: nil)
+        await mac.sync.sync()
+        let titles = await cloud.settingsTasks.map(\.title)
+        XCTAssertEqual(titles, ["About this list", "Settings for all devices", "Settings for Macs"])
+        await assertQuiet()
     }
 
     func testADeleteWithoutAConnectionSaysSo() async {
@@ -889,8 +930,11 @@ extension SettingsSyncTests {
         mac.save(view("This week"))
         await mac.turnOn()
 
-        let tasks = await cloud.settingsTasks
-        XCTAssertEqual(tasks.map(\.title), ["Settings for all devices", "Settings for Macs", "View: This week"])
+        let all = await cloud.settingsTasks
+        XCTAssertEqual(all.map(\.title), [
+            "About this list", "Settings for all devices", "Settings for Macs", "View: This week"
+        ])
+        let tasks = Array(all.dropFirst())
         XCTAssertTrue(tasks.allSatisfy { !$0.isCompleted && $0.due == nil })
         XCTAssertEqual(tasks[0].notes, "Show notes in the task list: on\nFormat notes as Markdown: on")
         XCTAssertEqual(tasks[1].notes, """
