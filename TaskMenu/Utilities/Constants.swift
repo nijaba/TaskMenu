@@ -60,6 +60,8 @@ enum Constants {
         /// with two side by side.
         static let popoverSizeKey = "popoverSize"
         static let sideBySidePopoverSizeKey = "sideBySidePopoverSize"
+        /// The popover stays open until it is unpinned.
+        static let popoverPinnedKey = "popoverPinned"
         /// Resizable window floats above other windows.
         static let windowKeepsOnTopKey = "windowKeepsOnTop"
         /// Share of a wide window's width the task editor beside the list takes.

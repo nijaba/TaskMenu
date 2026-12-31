@@ -57,6 +57,67 @@ final class StatusBarControllerPopoverTests: XCTestCase {
         ), "never closed")
     }
 
+    // MARK: - Pinning
+
+    func testAPinnedPopoverIsClosedOnlyByTaskMenu() {
+        XCTAssertEqual(PopoverPinning.behavior(isPinned: false), .transient)
+        XCTAssertEqual(PopoverPinning.behavior(isPinned: true), .applicationDefined)
+
+        XCTAssertTrue(PopoverPinning.shouldClose(isPinned: false, isClosingItself: false, justMissedAnEdge: false))
+        XCTAssertFalse(PopoverPinning.shouldClose(isPinned: false, isClosingItself: false, justMissedAnEdge: true))
+        XCTAssertFalse(PopoverPinning.shouldClose(isPinned: true, isClosingItself: false, justMissedAnEdge: false))
+        XCTAssertTrue(PopoverPinning.shouldClose(isPinned: true, isClosingItself: true, justMissedAnEdge: true))
+    }
+
+    @MainActor
+    func testThePinIsOffAtFirstAndRemembered() throws {
+        let defaults = try makeDefaults()
+        let state = AppState(api: nil, userDefaults: defaults)
+        XCTAssertFalse(state.isPopoverPinned)
+
+        state.isPopoverPinned = true
+        XCTAssertTrue(AppState(api: nil, userDefaults: defaults).isPopoverPinned)
+    }
+
+    @MainActor
+    func testTheHeadersPinTurnsItOnAndOff() async throws {
+        let state = AppState(api: nil, userDefaults: try makeDefaults())
+        let list = makeList(state)
+        XCTAssertEqual(list.isPinShownOn, false)
+
+        list.pressPin()
+        XCTAssertTrue(state.isPopoverPinned)
+        for _ in 0..<20 where list.isPinShownOn != true { await Task.yield() }
+        XCTAssertEqual(list.isPinShownOn, true)
+
+        list.pressPin()
+        XCTAssertFalse(state.isPopoverPinned)
+    }
+
+    /// The window stays open by itself and has Keep on Top.
+    @MainActor
+    func testTheResizableWindowHasNoPin() throws {
+        let list = makeList(AppState(api: nil, userDefaults: try makeDefaults()), inWindow: true)
+        XCTAssertNil(list.isPinShownOn)
+    }
+
+    @MainActor
+    private func makeList(_ state: AppState, inWindow: Bool = false) -> TaskListAppKitViewController {
+        let list = TaskListAppKitViewController(
+            appState: state, pane: state.primaryPane, onOpenSettings: {}, onRequestClose: {}
+        )
+        list.isInResizableWindow = inWindow
+        _ = list.view
+        return list
+    }
+
+    private func makeDefaults() throws -> UserDefaults {
+        let name = "dev.crazytan.TaskMenu.tests.pin.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        addTeardownBlock { UserDefaults.standard.removePersistentDomain(forName: name) }
+        return defaults
+    }
+
     private func click(
         isShown: Bool, isClosing: Bool = false, reopensWhenClosed: Bool = false, closedByThisClick: Bool = false
     ) -> PopoverPresentationDecision.IconClick {

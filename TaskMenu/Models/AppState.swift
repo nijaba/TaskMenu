@@ -668,6 +668,14 @@ final class AppState {
         GlobalShortcut.load(from: userDefaults)
     }
 
+    /// The pin in the popover's header: a pinned popover stays open under its
+    /// icon when something else is clicked. Persisted; off by default.
+    var isPopoverPinned: Bool {
+        didSet {
+            userDefaults.set(isPopoverPinned, forKey: Constants.UserDefaults.popoverPinnedKey)
+        }
+    }
+
     var reduceTransparency: Bool {
         didSet {
             userDefaults.set(reduceTransparency, forKey: Constants.UserDefaults.reduceTransparencyKey)
@@ -1617,6 +1625,7 @@ final class AppState {
             userDefaults.object(forKey: Self.popoverSizeKey(sideBySide: $0)) != nil
         }
         self.reduceTransparency = userDefaults.bool(forKey: Constants.UserDefaults.reduceTransparencyKey)
+        self.isPopoverPinned = userDefaults.bool(forKey: Constants.UserDefaults.popoverPinnedKey)
         self.windowKeepsOnTop = userDefaults.object(
             forKey: Constants.UserDefaults.windowKeepsOnTopKey
         ) as? Bool ?? true
