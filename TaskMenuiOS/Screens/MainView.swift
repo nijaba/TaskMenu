@@ -100,7 +100,12 @@ struct MainView: View {
             openRequestedList()
             openTarget()
         }
-        .onChange(of: openRequests.target) { openTarget() }
+        .onChange(of: openRequests.target) {
+            guard openRequests.target != nil else { return }
+            // The open task closes first; the target follows once it has.
+            selectedTaskID = nil
+            openTarget()
+        }
         .onChange(of: selectedTaskID) { openTarget() }
         .onChange(of: pane.tasks) {
             followSelectedTask()
@@ -174,8 +179,8 @@ struct MainView: View {
         selectedTaskID = id
     }
 
-    /// Waits for the lists, when the request launched the app, and until the
-    /// user closes the open task. A list that is gone by now opens nothing, a task
+    /// Waits for the lists, when the request launched the app, and for the
+    /// open task to close. A list that is gone by now opens nothing, a task
     /// that is gone just its list.
     private func openTarget() {
         guard selectedTaskID == nil, !state.taskLists.isEmpty, let target = openRequests.take() else { return }

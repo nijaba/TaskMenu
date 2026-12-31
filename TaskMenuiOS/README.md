@@ -14,7 +14,7 @@ It signs in with Google, shows the lists of every account and the tasks of one l
 - `StatusNote.swift` - what the line under the title says, and the two versions the Review sheet shows.
 - `LaunchOptions.swift` - the testing switches below.
 - `Selection.swift` - what the task side shows.
-- `OpenRequests.swift` - a list, or a task of it, to open that was asked for outside the screens, such as by a tapped reminder; `MainView` opens it once the lists are there and no other task is open.
+- `OpenRequests.swift` - a list, or a task of it, to open that was asked for outside the screens, such as by a tapped reminder; `MainView` opens it once the lists are there, and closes the open task first.
 - `ListSections.swift` - lists grouped by account.
 - `TaskRows.swift` - the rows of a task list, folding, and what an empty one says.
 - `TaskListRow.swift` - a row among the open tasks: a task, or the new one being typed, and its place.
