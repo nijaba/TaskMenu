@@ -1,0 +1,173 @@
+From 92944f0a505469550632c866e98f8e850d5a9bda Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 31 Dec 2026 09:38:12 +0000
+Subject: [PATCH] Draw the TaskMenu window in use over a pinned popover
+
+Settings opened under it when the screen had no room beside it.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01WBAus1Z6seXScex15QtWfo
+---
+ TaskMenu/README.md                            |  2 +-
+ TaskMenu/StatusBarController.swift            | 57 ++++++++++++++++++-
+ .../StatusBarControllerPopoverTests.swift     | 20 +++++++
+ 3 files changed, 75 insertions(+), 4 deletions(-)
+
+diff --git a/TaskMenu/README.md b/TaskMenu/README.md
+index 2b700d0..05a1a08 100644
+--- a/TaskMenu/README.md
++++ b/TaskMenu/README.md
+@@ -5,7 +5,7 @@ This folder is the macOS application target. Launches install an `NSStatusItem`,
+ ## Files
+ 
+ - `TaskMenuApp.swift` - `@main`, app delegate wiring, UI mode selection, MetricKit startup, signed-in bootstrap, settings window ownership, cold-start "Get URL" Apple Event registration/buffering for widget deep links, and the running-app Darwin-notification listener that reconciles state after a widget completion.
+-- `StatusBarController.swift` - AppKit status item, popover presentation (including the idempotent `showPopover()` widget deep links present through), right-click menu (Settings, Quit), outside-click closing, the header's pin (`PopoverPinning`: a pinned popover only closes for the icon or quitting, and Settings and Support open beside it), menu-open refresh trigger, and the pending-task count title next to the icon (driven by `AppState.menuBarPendingCount` through the Observation glue; icon only when the count is 0, the setting is Off, or the app is signed out). `MenuBarCounterPresentation` is the pure title/imagePosition/length helper.
++- `StatusBarController.swift` - AppKit status item, popover presentation (including the idempotent `showPopover()` widget deep links present through), right-click menu (Settings, Quit), outside-click closing, the header's pin (`PopoverPinning`: a pinned popover only closes for the icon or quitting, Settings and Support open beside it, and the TaskMenu window in use is drawn over it), menu-open refresh trigger, and the pending-task count title next to the icon (driven by `AppState.menuBarPendingCount` through the Observation glue; icon only when the count is 0, the setting is Off, or the app is signed out). `MenuBarCounterPresentation` is the pure title/imagePosition/length helper.
+ - `TaskWidgetDeepLinkRouting.swift` - pure widget deep-link routing: `TaskWidgetDeepLinkRouter` (the routing decision — activate, sign-in gate, bootstrap, select list, present popover — against the small `DeepLinkAppStateRouting`/`DeepLinkPopoverPresenting` protocols `AppState`/`StatusBarController` conform to) and `DeepLinkColdStartBuffer` (holds at most one pending link until the app is ready). No `NSAppleEventManager`, AppKit event plumbing, or live status item — unit-testable with fakes.
+ - `TaskMenuMainMenu.swift` - `NSApplication.mainMenu` factory (application/File/Edit menus) and its install helper.
+ - `Models/` - `@MainActor` app state and Google Tasks data models.
+diff --git a/TaskMenu/StatusBarController.swift b/TaskMenu/StatusBarController.swift
+index ca7e857..a281fd7 100644
+--- a/TaskMenu/StatusBarController.swift
++++ b/TaskMenu/StatusBarController.swift
+@@ -17,6 +17,10 @@ final class StatusBarController: NSObject {
+     /// Lives for the process, like the controller itself; a `deinit` that
+     /// removes it would need main-actor access the compiler will not grant.
+     private var dayChangeObserver: (any NSObjectProtocol)?
++    /// They live as long as the one above.
++    private var keyWindowObservers: [any NSObjectProtocol] = []
++    /// The window drawn over the pinned popover, and the level it goes back to.
++    private var raisedWindow: (window: NSWindow, level: NSWindow.Level)?
+     private var outsideClickMonitors: [Any] = []
+     /// While this controller closes the popover itself, which nothing refuses.
+     private var isClosingPopover = false
+@@ -52,6 +56,7 @@ final class StatusBarController: NSObject {
+         updateStatusItemTitle()
+         observeAppState()
+         observeDayChanges()
++        observeKeyWindow()
+     }
+ 
+     private func configureStatusItem() {
+@@ -105,6 +110,39 @@ final class StatusBarController: NSObject {
+         }
+     }
+ 
++    private func observeKeyWindow() {
++        keyWindowObservers = [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification].map { name in
++            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
++                // Once the next window has become key.
++                Task { @MainActor in
++                    self?.raiseKeyWindowOverPinnedPopover()
++                }
++            }
++        }
++    }
++
++    /// The popover is above every other window, which only matters once it is
++    /// pinned: Settings, or a question TaskMenu asks, would open under it. The
++    /// one in use joins the popover's level, and goes back when another window
++    /// or app is used.
++    private func raiseKeyWindowOverPinnedPopover() {
++        let window = PopoverPinning.windowToRaise(
++            keyWindow: NSApp.keyWindow,
++            popoverWindow: isPinned && popover.isShown ? popover.contentViewController?.view.window : nil
++        )
++        guard window !== raisedWindow?.window else { return }
++        if let raisedWindow {
++            raisedWindow.window.level = raisedWindow.level
++        }
++        raisedWindow = nil
++        guard let window, let popoverWindow = popover.contentViewController?.view.window,
++              window.level < popoverWindow.level
++        else { return }
++        raisedWindow = (window, window.level)
++        window.level = popoverWindow.level
++        window.orderFront(nil)
++    }
++
+     private func updateStatusItemTitle() {
+         guard let button = statusItem.button else { return }
+         let title = MenuBarCounterPresentation.title(forPendingCount: appState.menuBarPendingCount)
+@@ -117,8 +155,9 @@ final class StatusBarController: NSObject {
+         // Also while it is open: unpinned, the next click elsewhere closes it.
+         pinObserver.observe {
+             _ = PopoverPinning.isPinned(appState)
+-        } onChange: { [popover] in
++        } onChange: { [weak self, popover] in
+             popover.behavior = PopoverPinning.behavior(isPinned: PopoverPinning.isPinned(appState))
++            self?.raiseKeyWindowOverPinnedPopover()
+         }
+         popover.delegate = self
+         let controller = TaskPopoverViewController(
+@@ -347,8 +386,8 @@ final class StatusBarController: NSObject {
+         closePopover()
+     }
+ 
+-    /// A pinned popover stays above other windows, so one that opens under it
+-    /// moves to its side.
++    /// So that a window that opens and a pinned popover don't cover each
++    /// other, where the screen has room for both.
+     func moveOutFromUnderPinnedPopover(_ window: NSWindow) {
+         guard isPinned, popover.isShown, let content = popoverContentFrame,
+               let screen = window.screen, screen == statusItem.button?.window?.screen
+@@ -407,6 +446,7 @@ extension StatusBarController: NSPopoverDelegate {
+ 
+     func popoverDidClose(_ notification: Notification) {
+         isPopoverClosing = false
++        raiseKeyWindowOverPinnedPopover()
+         stopOutsideClickMonitoring()
+         setStatusItemHighlighted(false)
+         guard reopensWhenClosed else { return }
+@@ -511,6 +551,17 @@ enum PopoverPinning {
+         isClosingItself || (!isPinned && !justMissedAnEdge)
+     }
+ 
++    /// The window to draw over the popover, whose window is nil unless it is
++    /// pinned and open: the one in use, or the one its sheet is on, unless
++    /// that is the popover or something it shows.
++    @MainActor
++    static func windowToRaise(keyWindow: NSWindow?, popoverWindow: NSWindow?) -> NSWindow? {
++        guard let popoverWindow, let keyWindow else { return nil }
++        let window = keyWindow.sheetParent ?? keyWindow
++        guard window !== popoverWindow, window.parent !== popoverWindow else { return nil }
++        return window
++    }
++
+     /// Where `window` goes so that `popover` does not cover it: where it is if
+     /// they don't touch, else to the side with more room, and never off
+     /// `screen`. All in screen coordinates.
+diff --git a/TaskMenuTests/StatusBarControllerPopoverTests.swift b/TaskMenuTests/StatusBarControllerPopoverTests.swift
+index daaf846..cd9d92c 100644
+--- a/TaskMenuTests/StatusBarControllerPopoverTests.swift
++++ b/TaskMenuTests/StatusBarControllerPopoverTests.swift
+@@ -89,6 +89,26 @@ final class StatusBarControllerPopoverTests: XCTestCase {
+         XCTAssertEqual(x(NSRect(x: 400, y: 280, width: 860, height: 480)), 0, "no room: at the screen's edge")
+     }
+ 
++    @MainActor
++    func testTheWindowInUseIsDrawnOverAPinnedPopover() {
++        func makeWindow() -> NSWindow {
++            let window = NSWindow(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: true)
++            window.isReleasedWhenClosed = false
++            return window
++        }
++        let popover = makeWindow()
++        let settings = makeWindow()
++        XCTAssertTrue(PopoverPinning.windowToRaise(keyWindow: settings, popoverWindow: popover) === settings)
++        XCTAssertNil(PopoverPinning.windowToRaise(keyWindow: settings, popoverWindow: nil), "not pinned, or closed")
++        XCTAssertNil(PopoverPinning.windowToRaise(keyWindow: popover, popoverWindow: popover), "clicked in again")
++        XCTAssertNil(PopoverPinning.windowToRaise(keyWindow: nil, popoverWindow: popover), "another app is in use")
++
++        let child = makeWindow()
++        popover.addChildWindow(child, ordered: .above)
++        XCTAssertNil(PopoverPinning.windowToRaise(keyWindow: child, popoverWindow: popover))
++        popover.removeChildWindow(child)
++    }
++
+     @MainActor
+     func testThePinIsOffAtFirstAndRemembered() throws {
+         let defaults = try makeDefaults()
+-- 
+2.43.0
+
