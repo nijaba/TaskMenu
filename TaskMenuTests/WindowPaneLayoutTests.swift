@@ -223,4 +223,78 @@ private enum WindowPaneLeafViewEdge {
     static func edge(_ point: NSPoint, _ bounds: NSRect) -> WindowPaneDirection {
         MainActor.assumeIsolated { WindowPaneLeafView.dockEdge(for: point, in: bounds) }
     }
+
+    // MARK: - Hiding panes
+
+    /// a | b | c | editor: 1,003 points at least.
+    private var threeListsAndEditor: WindowPaneLayout {
+        WindowPaneLayout(root: .split(WindowPaneSplit(
+            axis: .horizontal,
+            children: [a, b, c].map { .leaf(list($0)) } + [.leaf(WindowPaneLeaf(paneID: editor, role: .editor))],
+            fractions: [0.25, 0.25, 0.25, 0.25]
+        )))
+    }
+
+    private func room(_ width: Double, _ height: Double = 400) -> WindowPaneSize {
+        WindowPaneSize(width: width, height: height)
+    }
+
+    func testPanesHideFromTheEditorBackToTheListInUse() {
+        let layout = threeListsAndEditor
+        XCTAssertEqual(layout.panesToHide(in: room(1003), keeping: a), [])
+        XCTAssertEqual(layout.panesToHide(in: room(1002), keeping: a), [editor])
+        XCTAssertEqual(layout.panesToHide(in: room(700), keeping: a), [editor, c])
+        XCTAssertEqual(layout.panesToHide(in: room(320), keeping: a), [editor, c, b])
+        XCTAssertEqual(layout.panesToHide(in: room(320), keeping: c), [editor, b, a])
+        XCTAssertEqual(layout.panesToHide(in: room(100, 100), keeping: b), [editor, c, a], "one always stays")
+    }
+
+    func testUsingAnotherListNeverSwapsPanes() {
+        let layout = threeListsAndEditor
+        XCTAssertEqual(layout.panesToHide(in: room(700), keeping: c), [editor, b])
+        XCTAssertEqual(layout.panesToHide(in: room(700), keeping: a, alreadyHidden: [editor, b]), [editor, b])
+        XCTAssertEqual(layout.panesToHide(in: room(730), keeping: a, alreadyHidden: [editor, b]), [editor])
+        XCTAssertEqual(layout.panesToHide(in: room(1003), keeping: a, alreadyHidden: [editor, b]), [])
+    }
+
+    func testOnlyPanesThatMakeRoomAreHidden() {
+        // (a over b) | editor, too low for the two lists.
+        var layout = listAndEditor
+        layout.insert(list(b), beside: a, toward: .down)
+        XCTAssertEqual(layout.panesToHide(in: room(600, 300), keeping: a), [b])
+    }
+
+    func testHiddenPanesGiveTheirRoomToTheOthers() {
+        let shown = threeListsAndEditor.hiding([editor, b])
+        XCTAssertEqual(shown.leaves.map(\.paneID), [a, c])
+        guard case let .split(split) = shown.root else { return XCTFail("a split") }
+        XCTAssertEqual(split.fractions, [0.5, 0.5])
+        XCTAssertEqual(threeListsAndEditor.hiding([b, c, editor]).root, .leaf(list(a)))
+    }
+
+    func testADividerBetweenShownPanesKeepsTheHiddenShares() {
+        var layout = threeListsAndEditor
+        XCTAssertTrue(layout.setFractions([0.8, 0.2], atSplit: [], hiding: [editor, b]))
+        guard case let .split(split) = layout.root else { return XCTFail("a split") }
+        for (fraction, expected) in zip(split.fractions, [0.4, 0.25, 0.1, 0.25]) {
+            XCTAssertEqual(fraction, expected, accuracy: 0.0001)
+        }
+
+        // (a over b) | editor: without the editor, the column is all there is.
+        var nested = listAndEditor
+        nested.insert(list(b), beside: a, toward: .down)
+        XCTAssertTrue(nested.setFractions([0.3, 0.7], atSplit: [], hiding: [editor]))
+        guard case let .split(root) = nested.root, case let .split(column) = root.children[0] else {
+            return XCTFail("a column inside the row")
+        }
+        XCTAssertEqual(column.fractions[0], 0.3, accuracy: 0.0001)
+        XCTAssertEqual(root.fractions, [0.5, 0.5])
+    }
+
+    func testSwapTradesPlaces() {
+        var layout = threeListsAndEditor
+        XCTAssertTrue(layout.swap(a, with: c))
+        XCTAssertEqual(layout.leaves.map(\.paneID), [c, b, a, editor])
+        XCTAssertFalse(layout.swap(a, with: a))
+    }
 }

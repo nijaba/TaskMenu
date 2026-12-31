@@ -141,12 +141,13 @@ final class PopoverPanesTests: XCTestCase {
         XCTAssertEqual(state.activeWindowListPaneID, .primary)
     }
 
-    func testAScreenTooSmallForThePanesShowsOneList() async throws {
+    func testAScreenTooSmallForThePanesHidesTheEditorFirst() async throws {
         let state = await WindowTestSupport.makeSignedInState(userDefaults: isolated.defaults)
         state.windowPaneLayout = .initial(sideBySide: true)
         state.popoverShowsPanes = true
         let popover = await makePopover(state, screen: NSSize(width: 700, height: 700))
-        XCTAssertEqual(lists(in: popover).count, 1)
+        XCTAssertEqual(popover.preferredContentSize.width, 700)
+        XCTAssertEqual(lists(in: popover).count, 2)
         XCTAssertNil(editorPane(in: popover))
 
         popover.resizeSurroundings = { (anchorX: 600, screen: NSRect(x: 0, y: 0, width: 1200, height: 700)) }
@@ -161,6 +162,58 @@ final class PopoverPanesTests: XCTestCase {
             try menuItem("Split Right", in: XCTUnwrap(lists(in: popover).first)).isEnabled,
             "1,003 points don't fit"
         )
+    }
+
+    func testPanesHideAsThePopoverShrinksAndComeBack() async throws {
+        let state = await WindowTestSupport.makeSignedInState(userDefaults: isolated.defaults)
+        state.windowPaneLayout = .initial(sideBySide: true)
+        state.popoverShowsPanes = true
+        let layout = state.windowPaneLayout
+        let popover = await makePopover(state)
+        XCTAssertEqual(popover.preferredContentSize.width, 762)
+        let first = try XCTUnwrap(lists(in: popover).first)
+        let second = try XCTUnwrap(lists(in: popover).last)
+        let task = try XCTUnwrap(state.primaryPane.tasks.first { !$0.isCompleted && $0.parent == nil })
+        first.selectTasks(withIDs: [task.id])
+        await settle(popover)
+
+        func drag(to width: CGFloat) async {
+            state.setPopoverPanesSize(CGSize(width: width, height: 480))
+            popover.fitToScreen()
+            await settle(popover)
+        }
+        await drag(to: 600)
+        XCTAssertEqual(popover.preferredContentSize.width, 600, "the panes don't hold it back")
+        XCTAssertNil(editorPane(in: popover))
+        XCTAssertEqual(lists(in: popover).map(\.paneID), [.primary, .secondary])
+
+        await drag(to: 320)
+        XCTAssertEqual(lists(in: popover).map(\.paneID), [.primary], "the list used last stays")
+        XCTAssertTrue(lists(in: popover).first === first)
+        XCTAssertEqual(first.selectedTaskIDs, [task.id])
+        XCTAssertEqual(state.windowPaneLayout, layout)
+
+        await drag(to: 762)
+        XCTAssertTrue(lists(in: popover).first === first)
+        XCTAssertTrue(lists(in: popover).last === second, "with what is typed in its add field")
+        XCTAssertEqual(editorPane(in: popover)?.taskID, task.id)
+        XCTAssertEqual(state.windowPaneLayout, layout)
+    }
+
+    func testASplitGrowsADraggedPopoverForThePanesItShows() async throws {
+        let state = await WindowTestSupport.makeSignedInState(userDefaults: isolated.defaults)
+        state.windowPaneLayout = .initial(sideBySide: true)
+        state.setPopoverPanesSize(CGSize(width: 320, height: 480))
+        state.popoverShowsPanes = true
+        let popover = await makePopover(state)
+        XCTAssertEqual(lists(in: popover).count, 1)
+
+        try press(menuItem("Split Right", in: XCTUnwrap(lists(in: popover).first)))
+        await settle(popover)
+        XCTAssertEqual(popover.preferredContentSize.width, 481)
+        XCTAssertEqual(lists(in: popover).count, 2)
+        XCTAssertEqual(state.windowPaneLayout.listLeaves.count, 3)
+        XCTAssertTrue(lists(in: popover).contains { $0.paneID == state.activeWindowListPaneID }, "the new one")
     }
 
     func testNotesPreviewsGrowWithThePopover() async throws {

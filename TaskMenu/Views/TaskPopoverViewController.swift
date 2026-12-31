@@ -47,6 +47,10 @@ final class TaskPopoverViewController: NSViewController {
     /// The second list while the popover shows one: it keeps what is typed in
     /// its add field until it comes back.
     private var hiddenSecondList: TaskListAppKitViewController?
+    /// The panes the popover has no room for, in the order they went.
+    private var hiddenPaneIDs: [TaskListPaneID] = []
+    /// Their lists, which keep what is typed in their add fields.
+    private var hiddenPaneLists: [TaskListAppKitViewController] = []
     private var signedInContentHeightConstraint: NSLayoutConstraint?
     private var errorSeparator: NSView?
     private var errorStrip: NSView?
@@ -191,7 +195,12 @@ final class TaskPopoverViewController: NSViewController {
             to: pointer,
             minimum: minimumSize(for: mode)
         )
-        applyContentSize()
+        // Panes come and go with the room.
+        if currentMode != desiredMode {
+            renderIfNeeded()
+        } else {
+            applyContentSize()
+        }
     }
 
     private func endResizing() {
@@ -220,27 +229,38 @@ final class TaskPopoverViewController: NSViewController {
     }
 
     private func minimumSize(for mode: Mode) -> NSSize {
-        guard case let .signedIn(_, isSideBySide, panes) = mode else {
+        guard case let .signedIn(_, isSideBySide, _) = mode else {
             return TaskMenuMetrics.minimumPopoverSize(sideBySide: false)
-        }
-        if case let .panes(root)? = panes {
-            return TaskMenuMetrics.minimumPopoverSize(panes: WindowPaneLayout(root: root))
         }
         return TaskMenuMetrics.minimumPopoverSize(sideBySide: isSideBySide)
     }
 
+    /// With panes: the dragged size, no bigger than the screen, whether or
+    /// not every pane fits in it. Until one is dragged, what the panes need,
+    /// starting at the size of the popover they replace.
+    private func popoverPanesSize() -> NSSize {
+        let usual = TaskMenuMetrics.minimumPopoverSize(sideBySide: false)
+        let size: NSSize
+        if let dragged = resizedSize ?? appState.popoverPanesSize {
+            size = dragged
+        } else {
+            let replaced = appState.popoverSize(sideBySide: appState.sideBySideListsEnabled)
+            let needed = TaskMenuMetrics.minimumPopoverSize(panes: appState.windowPaneLayout)
+            size = NSSize(
+                width: max(replaced?.width ?? 0, needed.width),
+                height: max(replaced?.height ?? 0, needed.height)
+            )
+        }
+        return PopoverResizing.clamped(size, minimum: usual, maximum: resizeSurroundings()?.screen.size)
+    }
+
     /// The dragged size, no bigger than the screen; the usual one until then.
-    /// Panes start at the size of the popover they replace.
     private func signedInSize(for mode: Mode) -> NSSize {
+        if case .signedIn(_, _, .some(.panes)) = mode { return popoverPanesSize() }
         let minimum = minimumSize(for: mode)
         var stored: NSSize?
-        if case let .signedIn(_, isSideBySide, panes) = mode {
-            if case .panes? = panes {
-                stored = appState.popoverPanesSize
-                    ?? appState.popoverSize(sideBySide: appState.sideBySideListsEnabled)
-            } else {
-                stored = appState.popoverSize(sideBySide: isSideBySide)
-            }
+        if case let .signedIn(_, isSideBySide, _) = mode {
+            stored = appState.popoverSize(sideBySide: isSideBySide)
         }
         return PopoverResizing.clamped(
             resizedSize ?? stored ?? minimum,
@@ -432,10 +452,14 @@ final class TaskPopoverViewController: NSViewController {
     }
 
     private func render(_ mode: Mode) {
-        // The dragged size belongs to the mode that goes away.
-        endResizing()
+        let staysInPanes = keepsPanes(for: mode)
+        // The dragged size belongs to the mode that goes away. Panes that
+        // come and go with the size don't end the drag.
+        if !staysInPanes { endResizing() }
+        hiddenPaneIDs = panesToHide()
         // The panes are rebuilt: keep what was typed in their editors.
         editorPaneController?.saveIfEdited()
+        let keptEditorPane = staysInPanes ? editorPaneController : nil
         let keptLists = listsToKeep(for: mode)
         listControllers.filter { !keptLists.contains($0) }.forEach { $0.saveOpenEditors() }
         currentMode = mode
@@ -457,6 +481,7 @@ final class TaskPopoverViewController: NSViewController {
         syncStrip = nil
         syncSeparator = nil
         hiddenSecondList = nil
+        hiddenPaneLists = []
         children.forEach { child in
             child.view.removeFromSuperview()
             child.removeFromParent()
@@ -488,7 +513,7 @@ final class TaskPopoverViewController: NSViewController {
                 addChild(controller)
                 paneRow = controller.view
             case .some(.panes):
-                paneRow = makeWindowPanes()
+                paneRow = makeWindowPanes(keeping: keptLists, editorPane: keptEditorPane)
             case nil:
                 let panes = isSideBySide ? [appState.primaryPane, appState.secondaryPane] : [appState.primaryPane]
                 let controllers = panes.map { pane in
@@ -519,6 +544,13 @@ final class TaskPopoverViewController: NSViewController {
     /// editor and what is typed in their add field. Anything else, such as
     /// signing out, makes new ones.
     private func listsToKeep(for mode: Mode) -> [TaskListAppKitViewController] {
+        if keepsPanes(for: mode) {
+            let shown = shownPaneLayout.listLeaves.map(\.paneID)
+            let all = appState.windowPaneLayout.listLeaves.map(\.paneID)
+            return (listControllers + hiddenPaneLists).filter { list in
+                shown.contains(list.paneID) || (all.contains(list.paneID) && list.putAway())
+            }
+        }
         guard case let .signedIn(wasDemo, wasSideBySide, nil) = currentMode,
               case let .signedIn(isDemo, isSideBySide, nil) = mode,
               wasDemo == isDemo, wasSideBySide != isSideBySide
@@ -527,6 +559,16 @@ final class TaskPopoverViewController: NSViewController {
             return listControllers + [hiddenSecondList].compactMap { $0 }
         }
         return listControllers.filter { $0.paneID == .primary || $0.putAway() }
+    }
+
+    /// From one arrangement of the popover's panes to another: those in both
+    /// stay as they are.
+    private func keepsPanes(for mode: Mode) -> Bool {
+        guard host == .popover,
+              case let .signedIn(wasDemo, _, .some(.panes)) = currentMode,
+              case let .signedIn(isDemo, _, .some(.panes)) = mode
+        else { return false }
+        return wasDemo == isDemo
     }
 
     private func makeListController(for pane: TaskListPane) -> TaskListAppKitViewController {
@@ -576,6 +618,9 @@ final class TaskPopoverViewController: NSViewController {
 
     private func windowPanesMode() -> WindowPanesMode {
         let layout = appState.windowPaneLayout
+        if host == .popover {
+            return .panes(Self.shape(of: layout.hiding(panesToHide()).root))
+        }
         guard !layoutTier.isTiny, layoutFits(layout) else {
             let active = appState.activeWindowListPaneID
             return .single(layout.leaf(active)?.role == .list ? active : layout.listLeaves.first?.paneID ?? .primary)
@@ -587,19 +632,51 @@ final class TaskPopoverViewController: NSViewController {
     /// the list, roughly. Once the panes show they stay until the window is
     /// 16 pt under their minimum, so a size on the edge does not flip back
     /// and forth.
-    /// A popover grows to what its panes need, so only the screen counts.
     private func layoutFits(_ layout: WindowPaneLayout) -> Bool {
-        if host == .popover {
-            guard let screen = resizeSurroundings()?.screen.size else { return true }
-            let minimum = TaskMenuMetrics.minimumPopoverSize(panes: layout)
-            return minimum.width <= screen.width && minimum.height <= screen.height
-        }
         let slack: CGFloat = isShowingWindowPanes ? TaskLayoutTier.hysteresis : 0
         let reserved: CGFloat = (appState.isDemoMode ? 34 : 0) + 30
         let size = view.bounds.size
         return layout.fits(WindowPaneSize(
             width: Double(size.width + slack),
             height: Double(size.height - reserved + slack)
+        ))
+    }
+
+    /// The panes that don't fit in the popover's size. They come back once
+    /// there is room.
+    private func panesToHide() -> [TaskListPaneID] {
+        guard host == .popover, appState.popoverShowsPanes else { return [] }
+        let size = popoverPanesSize()
+        return appState.windowPaneLayout.panesToHide(
+            in: WindowPaneSize(
+                width: Double(size.width),
+                height: Double(size.height - TaskMenuMetrics.stripsHeight)
+            ),
+            keeping: appState.activeWindowListPaneID,
+            alreadyHidden: hiddenPaneIDs
+        )
+    }
+
+    /// The layout less the panes the popover has no room for.
+    private var shownPaneLayout: WindowPaneLayout {
+        appState.windowPaneLayout.hiding(hiddenPaneIDs)
+    }
+
+    /// Runs a pane command. A dragged popover grows if the panes it shows,
+    /// a new one included, no longer fit.
+    private func changePanes(_ change: () -> Void) {
+        let before = appState.windowPaneLayout
+        change()
+        let layout = appState.windowPaneLayout
+        guard host == .popover, isShowingWindowPanes, layout != before, appState.popoverPanesSize != nil else { return }
+        var hidden = hiddenPaneIDs
+        while !hidden.isEmpty, layout.hiding(hidden).listLeaves.isEmpty { hidden.removeLast() }
+        let size = popoverPanesSize()
+        let needed = TaskMenuMetrics.minimumPopoverSize(panes: layout.hiding(hidden))
+        guard needed.width > size.width || needed.height > size.height else { return }
+        appState.setPopoverPanesSize(CGSize(
+            width: max(size.width, needed.width),
+            height: max(size.height, needed.height)
         ))
     }
 
@@ -611,11 +688,15 @@ final class TaskPopoverViewController: NSViewController {
 
     /// Builds the layout: a split view per split, a list controller or the
     /// editor pane per leaf.
-    private func makeWindowPanes() -> NSView {
-        let layout = appState.windowPaneLayout
+    /// `lists` and `keptEditorPane` are used where they still have a pane.
+    private func makeWindowPanes(
+        keeping lists: [TaskListAppKitViewController],
+        editorPane keptEditorPane: WindowEditorPaneViewController?
+    ) -> NSView {
+        let layout = shownPaneLayout
         var editorPane: WindowEditorPaneViewController?
         if let editorLeaf = layout.editorLeaf {
-            let editor = WindowEditorPaneViewController(appState: appState)
+            let editor = keptEditorPane ?? WindowEditorPaneViewController(appState: appState)
             editor.textScale = textScale
             editor.paneMenuItems = { [weak self] in
                 self?.paneMenuItems(for: editorLeaf.paneID) ?? []
@@ -623,7 +704,9 @@ final class TaskPopoverViewController: NSViewController {
             addChild(editor)
             editorPane = editor
         }
-        let root = makePaneNode(layout.root, path: [], editorPane: editorPane)
+        let root = makePaneNode(layout.root, path: [], editorPane: editorPane, keeping: lists)
+        hiddenPaneLists = lists.filter { list in !children.contains(list) }
+        handSelectionToEditorPane(isNew: editorPane !== keptEditorPane)
         root.autoresizingMask = [.width, .height]
         root.translatesAutoresizingMaskIntoConstraints = true
         let container = NSView()
@@ -638,7 +721,8 @@ final class TaskPopoverViewController: NSViewController {
     private func makePaneNode(
         _ node: WindowPaneNode,
         path: [Int],
-        editorPane: WindowEditorPaneViewController?
+        editorPane: WindowEditorPaneViewController?,
+        keeping lists: [TaskListAppKitViewController]
     ) -> NSView {
         switch node {
         case let .leaf(leaf):
@@ -652,7 +736,9 @@ final class TaskPopoverViewController: NSViewController {
                 }
                 content = editorPane.view
             case .list:
-                let controller = makeListController(for: appState.listPane(for: leaf.paneID))
+                let controller = lists.first { $0.paneID == leaf.paneID }
+                    ?? makeListController(for: appState.listPane(for: leaf.paneID))
+                controller.textScale = textScale
                 controller.editorPane = editorPane
                 controller.paneMenuItems = { [weak self] in
                     self?.paneMenuItems(for: leaf.paneID) ?? []
@@ -669,7 +755,9 @@ final class TaskPopoverViewController: NSViewController {
             }
             let leafView = WindowPaneLeafView(paneID: leaf.paneID, content: content)
             leafView.onDockPane = { [weak self] dragged, edge in
-                self?.appState.dockWindowPane(dragged, beside: leaf.paneID, toward: edge)
+                self?.changePanes {
+                    self?.appState.dockWindowPane(dragged, beside: leaf.paneID, toward: edge)
+                }
             }
             if leaf.role == .list {
                 leafView.onWidthChange = { [weak self] width in
@@ -689,15 +777,26 @@ final class TaskPopoverViewController: NSViewController {
                 minimumLengths: minimums
             )
             for (index, child) in split.children.enumerated() {
-                let childView = makePaneNode(child, path: path + [index], editorPane: editorPane)
+                let childView = makePaneNode(child, path: path + [index], editorPane: editorPane, keeping: lists)
                 childView.translatesAutoresizingMaskIntoConstraints = true
                 splitView.addArrangedSubview(childView)
             }
             splitView.onFractionsChanged = { [weak self] fractions in
-                self?.appState.setWindowPaneFractions(fractions.map { Double($0) }, atSplit: path)
+                guard let self else { return }
+                appState.setWindowPaneFractions(fractions.map { Double($0) }, atSplit: path, hiding: hiddenPaneIDs)
             }
             return splitView
         }
+    }
+
+    /// The editor pane is back, or the list it followed is gone: it shows
+    /// what the list used last has open or selected.
+    private func handSelectionToEditorPane(isNew: Bool) {
+        guard host == .popover, let editorPane = editorPaneController,
+              let list = listController(for: appState.activeWindowListPaneID),
+              isNew || !listControllers.contains(where: { $0 === editorPane.source })
+        else { return }
+        list.handSelectionToEditorPane()
     }
 
     /// Notes preview lines for a list pane this wide: like the window's
@@ -749,14 +848,14 @@ final class TaskPopoverViewController: NSViewController {
     }
 
     private func beginPaneDrag(_ paneID: TaskListPaneID, view: NSView, event: NSEvent) {
-        guard appState.windowPaneLayout.leaves.count > 1 else { return }
+        guard shownPaneLayout.leaves.count > 1 else { return }
         WindowPaneDragSource.beginDrag(of: paneID, paneView: view, event: event)
     }
 
     /// The active list pane gets a thin accent line, when there is more than
     /// one list for the editor to follow.
     private func updateActivePaneMarker() {
-        let layout = appState.windowPaneLayout
+        let layout = shownPaneLayout
         let showsMarker = layout.editorLeaf != nil && layout.listLeaves.count > 1
         for (id, leafView) in paneLeafViews {
             leafView.isActive = showsMarker && id == appState.activeWindowListPaneID
@@ -779,27 +878,30 @@ final class TaskPopoverViewController: NSViewController {
         guard isShowingWindowPanes else { return [] }
         let layout = appState.windowPaneLayout
         guard let leaf = layout.leaf(paneID) else { return [] }
+        let shown = shownPaneLayout
         let size = paneRoom()
         var items: [NSMenuItem] = host == .popover ? [showPanesItem()] : []
         items.append(.separator())
 
         for direction in [WindowPaneDirection.right, .down] {
             let item = ClosureMenuItem(title: direction == .right ? "Split Right" : "Split Down") { [weak self] in
-                self?.appState.splitWindowPane(paneID, toward: direction)
+                self?.changePanes { self?.appState.splitWindowPane(paneID, toward: direction) }
             }
             item.keyEquivalent = "d"
             item.keyEquivalentModifierMask = direction == .right ? .command : [.command, .shift]
-            item.isEnabled = layout.canSplit(paneID, toward: direction, in: size)
+            item.isEnabled = shown.canSplit(paneID, toward: direction, in: size)
             items.append(item)
         }
 
         let moveMenu = NSMenu(title: "Move Pane")
         moveMenu.autoenablesItems = false
         for direction in WindowPaneDirection.allCases {
+            let neighbor = shown.neighbor(of: paneID, toward: direction)
             let item = ClosureMenuItem(title: direction.title) { [weak self] in
-                self?.appState.moveWindowPane(paneID, toward: direction)
+                guard let neighbor else { return }
+                self?.changePanes { self?.appState.swapWindowPanes(paneID, with: neighbor) }
             }
-            item.isEnabled = layout.neighbor(of: paneID, toward: direction) != nil
+            item.isEnabled = neighbor != nil
             moveMenu.addItem(item)
         }
         let move = NSMenuItem(title: "Move Pane", action: nil, keyEquivalent: "")
@@ -809,7 +911,7 @@ final class TaskPopoverViewController: NSViewController {
 
         let newRole: WindowPaneRole = leaf.role == .list ? .editor : .list
         let role = ClosureMenuItem(title: newRole == .editor ? "Show as Editor" : "Show as List") { [weak self] in
-            self?.appState.setWindowPaneRole(paneID, to: newRole)
+            self?.changePanes { self?.appState.setWindowPaneRole(paneID, to: newRole) }
         }
         role.isEnabled = layout.canSetRole(paneID, to: newRole)
         items.append(role)
@@ -841,8 +943,7 @@ final class TaskPopoverViewController: NSViewController {
             guard let screen = resizeSurroundings()?.screen.size ?? view.window?.screen?.visibleFrame.size else {
                 return WindowPaneSize(width: .infinity, height: .infinity)
             }
-            let strips = TaskMenuMetrics.errorStripHeight + TaskMenuMetrics.syncStripHeight + TaskMenuMetrics.demoBannerHeight
-            return WindowPaneSize(width: Double(screen.width), height: Double(screen.height - strips))
+            return WindowPaneSize(width: Double(screen.width), height: Double(screen.height - TaskMenuMetrics.stripsHeight))
         }
         let room = paneLeafViews.values.reduce(NSRect.null) { $0.union($1.convert($1.bounds, to: nil)) }
         return WindowPaneSize(width: Double(room.width), height: Double(room.height))
@@ -859,12 +960,12 @@ final class TaskPopoverViewController: NSViewController {
 
     @objc func splitPaneRight(_ sender: Any?) {
         guard let id = focusedPaneID else { return }
-        appState.splitWindowPane(id, toward: .right)
+        changePanes { appState.splitWindowPane(id, toward: .right) }
     }
 
     @objc func splitPaneDown(_ sender: Any?) {
         guard let id = focusedPaneID else { return }
-        appState.splitWindowPane(id, toward: .down)
+        changePanes { appState.splitWindowPane(id, toward: .down) }
     }
 
     @objc func closeFocusedPane(_ sender: Any?) {
@@ -879,7 +980,7 @@ final class TaskPopoverViewController: NSViewController {
 
     private func focusPane(toward direction: WindowPaneDirection) {
         guard let id = focusedPaneID,
-              let target = appState.windowPaneLayout.neighbor(of: id, toward: direction)
+              let target = shownPaneLayout.neighbor(of: id, toward: direction)
         else { return }
         if appState.windowPaneLayout.leaf(target)?.role == .editor {
             editorPaneController?.focusTitleField()
@@ -892,12 +993,12 @@ final class TaskPopoverViewController: NSViewController {
     /// Whether a pane command can act now, for menu validation.
     private func canRunPaneCommand(_ action: Selector) -> Bool {
         guard isShowingWindowPanes, let id = focusedPaneID else { return false }
-        let layout = appState.windowPaneLayout
+        let layout = shownPaneLayout
         let size = paneRoom()
         switch action {
         case #selector(splitPaneRight(_:)): return layout.canSplit(id, toward: .right, in: size)
         case #selector(splitPaneDown(_:)): return layout.canSplit(id, toward: .down, in: size)
-        case #selector(closeFocusedPane(_:)): return layout.canClose(id)
+        case #selector(closeFocusedPane(_:)): return appState.windowPaneLayout.canClose(id)
         case #selector(focusPaneLeft(_:)): return layout.neighbor(of: id, toward: .left) != nil
         case #selector(focusPaneRight(_:)): return layout.neighbor(of: id, toward: .right) != nil
         case #selector(focusPaneUp(_:)): return layout.neighbor(of: id, toward: .up) != nil

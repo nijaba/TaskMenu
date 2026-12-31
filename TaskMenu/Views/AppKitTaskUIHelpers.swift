@@ -18,10 +18,9 @@ enum TaskMenuMetrics {
     /// Room for the panes and every strip that can show around them, and
     /// never smaller than with one list.
     static func minimumPopoverSize(panes: WindowPaneLayout) -> NSSize {
-        let strips = errorStripHeight + syncStripHeight + demoBannerHeight
         return NSSize(
             width: max(CGFloat(panes.minimumSize.width), popoverWidth),
-            height: max(CGFloat(panes.minimumSize.height) + strips, signedInPopoverHeight)
+            height: max(CGFloat(panes.minimumSize.height) + stripsHeight, signedInPopoverHeight)
         )
     }
     static let signedOutPopoverHeight: CGFloat = 324
@@ -29,6 +28,8 @@ enum TaskMenuMetrics {
     static let errorStripHeight: CGFloat = 34
     static let syncStripHeight: CGFloat = 36
     static let demoBannerHeight: CGFloat = 34
+    /// All that can show around the lists at once.
+    static let stripsHeight = errorStripHeight + syncStripHeight + demoBannerHeight
     static let taskIndentWidth: CGFloat = 20
 }
 
