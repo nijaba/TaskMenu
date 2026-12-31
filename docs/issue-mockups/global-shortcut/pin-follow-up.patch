@@ -1,0 +1,278 @@
+From cb73ce8dd50e51cdcb8843a527f8f64cfcfca292 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 31 Dec 2026 09:41:10 +0000
+Subject: [PATCH] Pin the popover the global shortcut opens
+
+The next press unpins and closes it.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01WBAus1ogTsrzzTgXtyykxR
+---
+ CHANGELOG.md                                  |  2 +-
+ TaskMenu/README.md                            |  2 +-
+ TaskMenu/StatusBarController.swift            | 88 +++++++++++++++----
+ TaskMenu/Views/SettingsPanes.swift            |  2 +-
+ .../SettingsGlobalShortcutTests.swift         |  6 +-
+ .../StatusBarControllerPopoverTests.swift     | 10 +++
+ 6 files changed, 89 insertions(+), 21 deletions(-)
+
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 6dcad7c..827dfd9 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -8,7 +8,7 @@
+ - **Pin the popover open** — with the pin in its header on, the popover stays under its icon when you click in another app or open Settings or Support, until you turn the pin off. Clicking the icon still closes and opens it, and TaskMenu remembers the pin.
+ - **Support TaskMenu** — a window for leaving a tip, in the "…" menu and in Settings › About. The Mac App Store version now has tips too, as three one-time In-App Purchases. The direct download and Homebrew versions open Buy Me a Coffee. Tips unlock nothing. After 50 completed tasks and two weeks, a card under the list mentions it once and never returns after you answer. The count stays on your Mac.
+ - **Text size** — make the text of your task lists and the task editor bigger or smaller, from 80% to 150%, with ⌘+, ⌘− and ⌘0 or in Settings > Tasks. It is remembered, and the widget keeps its own size.
+-- **Global keyboard shortcut** — open and close TaskMenu from any app, with the cursor ready for a new task. Record the keys you want in Settings > General. There is no shortcut until you do.
++- **Global keyboard shortcut** — open and pin TaskMenu from any app, with the cursor ready for a new task. Press it again to unpin and close. Record the keys you want in Settings > General. There is no shortcut until you do.
+ - **Longer notes previews** — a wider list shows more of a task's notes under its title: up to two lines from 400 points, up to three from 560. At the usual size it stays one line.
+ - **Open tasks per list** — the list picker shows how many open tasks each list has, subtasks included.
+ 
+diff --git a/TaskMenu/README.md b/TaskMenu/README.md
+index 706afc9..b631b3e 100644
+--- a/TaskMenu/README.md
++++ b/TaskMenu/README.md
+@@ -5,7 +5,7 @@ This folder is the macOS application target. Launches install an `NSStatusItem`,
+ ## Files
+ 
+ - `TaskMenuApp.swift` - `@main`, app delegate wiring, UI mode selection, MetricKit startup, signed-in bootstrap, settings window ownership, cold-start "Get URL" Apple Event registration/buffering for widget deep links, and the running-app Darwin-notification listener that reconciles state after a widget completion.
+-- `StatusBarController.swift` - AppKit status item, popover presentation (including the idempotent `showPopover()` widget deep links present through), the global shortcut (`togglePopoverFromAnyApp()`, which gives the keyboard back to the app in front once the popover has closed), an empty stand-in window for the popover while the icon can't be seen (`PopoverPlacement`), right-click menu (Settings, Quit), outside-click closing, the header's pin (`PopoverPinning`: a pinned popover only closes for the icon or quitting, Settings and Support open beside it, and the TaskMenu window in use is drawn over it), menu-open refresh trigger, and the pending-task count title next to the icon (driven by `AppState.menuBarPendingCount` through the Observation glue; icon only when the count is 0, the setting is Off, or the app is signed out). `MenuBarCounterPresentation` is the pure title/imagePosition/length helper.
++- `StatusBarController.swift` - AppKit status item, popover presentation (including the idempotent `showPopover()` widget deep links present through), the global shortcut (`togglePopoverFromAnyApp()`, which pins the popover it opens, unpins the one it closes, and gives the keyboard back to the app in front once the popover has closed), an empty stand-in window for the popover while the icon can't be seen (`PopoverPlacement`), right-click menu (Settings, Quit), outside-click closing, the header's pin (`PopoverPinning`: a pinned popover only closes for the icon or quitting, Settings and Support open beside it, and the TaskMenu window in use is drawn over it), menu-open refresh trigger, and the pending-task count title next to the icon (driven by `AppState.menuBarPendingCount` through the Observation glue; icon only when the count is 0, the setting is Off, or the app is signed out). `MenuBarCounterPresentation` is the pure title/imagePosition/length helper.
+ - `TaskWidgetDeepLinkRouting.swift` - pure widget deep-link routing: `TaskWidgetDeepLinkRouter` (the routing decision — activate, sign-in gate, bootstrap, select list, present popover — against the small `DeepLinkAppStateRouting`/`DeepLinkPopoverPresenting` protocols `AppState`/`StatusBarController` conform to) and `DeepLinkColdStartBuffer` (holds at most one pending link until the app is ready). No `NSAppleEventManager`, AppKit event plumbing, or live status item — unit-testable with fakes.
+ - `TaskMenuMainMenu.swift` - `NSApplication.mainMenu` factory (application/File/Edit menus) and its install helper.
+ - `Models/` - `@MainActor` app state and Google Tasks data models.
+diff --git a/TaskMenu/StatusBarController.swift b/TaskMenu/StatusBarController.swift
+index 8bea839..1b4ffa0 100644
+--- a/TaskMenu/StatusBarController.swift
++++ b/TaskMenu/StatusBarController.swift
+@@ -43,6 +43,12 @@ final class StatusBarController: NSObject {
+     /// The app in front when the shortcut opened the popover. It gets the
+     /// keyboard back once the popover has closed.
+     private var appToReturnTo: NSRunningApplication?
++    /// While a popover the shortcut opened is open, which can be long once it
++    /// is pinned: the app to return to is the last one used meanwhile.
++    private var followsAppInFront = false
++    /// The shortcut opens the popover, so TaskMenu takes the keyboard.
++    private var activatesOnOpening = false
++    private var appInFrontObserver: (any NSObjectProtocol)?
+     /// The popover is closing for a click in another app.
+     private var closesForAnotherApp = false
+     /// Holds the popover while the icon can't be seen: macOS closes a popover
+@@ -66,6 +72,7 @@ final class StatusBarController: NSObject {
+         observeAppState()
+         observeDayChanges()
+         observeKeyWindow()
++        observeAppInFront()
+     }
+ 
+     private func configureStatusItem() {
+@@ -119,6 +126,22 @@ final class StatusBarController: NSObject {
+         }
+     }
+ 
++    private func observeAppInFront() {
++        appInFrontObserver = NSWorkspace.shared.notificationCenter.addObserver(
++            forName: NSWorkspace.didActivateApplicationNotification,
++            object: nil,
++            queue: .main
++        ) { [weak self] _ in
++            MainActor.assumeIsolated {
++                guard let self, self.followsAppInFront, self.popover.isShown,
++                      let app = NSWorkspace.shared.frontmostApplication,
++                      app != .current, app.activationPolicy == .regular
++                else { return }
++                self.appToReturnTo = app
++            }
++        }
++    }
++
+     private func observeKeyWindow() {
+         keyWindowObservers = [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification].map { name in
+             NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+@@ -239,25 +262,51 @@ final class StatusBarController: NSObject {
+         togglePopover(from: button, closedByThisClick: closedByThisClick)
+     }
+ 
+-    /// The global shortcut: the same as a click on the icon, from any app.
++    /// The global shortcut: the same as a click on the icon, from any app, and
++    /// it pins the popover it opens and unpins the one it closes.
+     func togglePopoverFromAnyApp() {
+         guard let button = statusItem.button else { return }
+-        if !popover.isShown || isPopoverClosing {
+-            // While another app is active, its windows keep the keyboard.
+-            rememberAppInFront()
+-            NSApp.activate(ignoringOtherApps: true)
++        let click = iconClick(closedByThisClick: false)
++        guard click.opensPopover else {
++            activatesOnOpening = false
++            perform(click, from: button)
++            setPinned(false)
++            return
+         }
+-        togglePopover(from: button, closedByThisClick: false)
++        setPinned(true)
++        let appInFront = NSWorkspace.shared.frontmostApplication
++        // While another app is active, its windows keep the keyboard.
++        activatesOnOpening = true
++        perform(click, from: button)
++        // Last: bringing the popover here from another desktop closes it first.
++        // Ours in front while the popover is still closing: keep the one
++        // remembered.
++        if appInFront != .current { appToReturnTo = appInFront }
++        followsAppInFront = true
++    }
++
++    /// The sign-in screen ignores the pin, so the shortcut leaves it alone.
++    private func setPinned(_ isPinned: Bool) {
++        guard appState.isSignedIn, appState.isPopoverPinned != isPinned else { return }
++        appState.isPopoverPinned = isPinned
+     }
+ 
+     private func togglePopover(from button: NSStatusBarButton, closedByThisClick: Bool) {
+-        switch PopoverPresentationDecision.iconClick(
++        perform(iconClick(closedByThisClick: closedByThisClick), from: button)
++    }
++
++    private func iconClick(closedByThisClick: Bool) -> PopoverPresentationDecision.IconClick {
++        PopoverPresentationDecision.iconClick(
+             isShown: popover.isShown,
+             isClosing: isPopoverClosing,
+             reopensWhenClosed: reopensWhenClosed,
+             closedByThisClick: closedByThisClick,
+             isOnAnotherDesktop: isPopoverOnAnotherDesktop
+-        ) {
++        )
++    }
++
++    private func perform(_ click: PopoverPresentationDecision.IconClick, from button: NSStatusBarButton) {
++        switch click {
+         case .open: presentPopover(from: button)
+         case .bringHere: bringPopoverHere(from: button)
+         case .close:
+@@ -268,12 +317,6 @@ final class StatusBarController: NSObject {
+         }
+     }
+ 
+-    private func rememberAppInFront() {
+-        let app = NSWorkspace.shared.frontmostApplication
+-        // Ours while the popover is still closing: keep the one remembered.
+-        if app != .current { appToReturnTo = app }
+-    }
+-
+     /// Another window of TaskMenu takes over from the popover.
+     func forgetAppInFront() {
+         appToReturnTo = nil
+@@ -333,6 +376,12 @@ final class StatusBarController: NSObject {
+     private func presentPopover(from button: NSStatusBarButton) {
+         isClosingForIconClick = false
+         reopensWhenClosed = false
++        if activatesOnOpening {
++            // Not while the popover is still on another desktop: macOS would
++            // go there.
++            activatesOnOpening = false
++            NSApp.activate(ignoringOtherApps: true)
++        }
+         let anchor = standInForHiddenIcon(button) ?? button
+         taskViewController?.fitToScreen()
+         popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .minY)
+@@ -496,7 +545,7 @@ final class StatusBarController: NSObject {
+     /// other, where the screen has room for both.
+     func moveOutFromUnderPinnedPopover(_ window: NSWindow) {
+         guard isPinned, popover.isShown, let content = popoverContentFrame,
+-              let screen = window.screen, screen == statusItem.button?.window?.screen
++              let screen = window.screen, screen == popover.contentViewController?.view.window?.screen
+         else { return }
+         window.setFrameOrigin(PopoverPinning.origin(of: window.frame, beside: content, in: screen.visibleFrame))
+     }
+@@ -559,6 +608,7 @@ extension StatusBarController: NSPopoverDelegate {
+         let closedForAnotherApp = closesForAnotherApp
+         closesForAnotherApp = false
+         guard reopensWhenClosed else {
++            followsAppInFront = false
+             if closedForAnotherApp {
+                 returnToAppInFrontUnlessClickedAppTakesOver()
+             } else {
+@@ -612,6 +662,14 @@ enum PopoverPresentationDecision {
+ 
+     enum IconClick: Equatable {
+         case open, close, bringHere, reopenOnceClosed, stayClosed
++
++        /// Whether the popover is open here afterwards.
++        var opensPopover: Bool {
++            switch self {
++            case .open, .bringHere, .reopenOnceClosed: true
++            case .close, .stayClosed: false
++            }
++        }
+     }
+ 
+     /// Whether the popover closed for the very press this click belongs to,
+diff --git a/TaskMenu/Views/SettingsPanes.swift b/TaskMenu/Views/SettingsPanes.swift
+index 81ffaeb..975bb99 100644
+--- a/TaskMenu/Views/SettingsPanes.swift
++++ b/TaskMenu/Views/SettingsPanes.swift
+@@ -207,7 +207,7 @@ private final class GeneralSettingsViewController: SettingsPaneViewController {
+             row.isDetailAnError = refusal != nil
+             row.detailText = refusal?.message ?? (recorder.isRecording
+                 ? "Press the new shortcut. Delete removes it, Escape cancels."
+-                : "Opens and closes TaskMenu from any app.")
++                : "Opens and pins TaskMenu from any app, or closes it.")
+             recorder.setAccessibilityHelp(row.detailText)
+         }
+         recorder.onRecordingChange = { [weak self, appState] isRecording in
+diff --git a/TaskMenuTests/SettingsGlobalShortcutTests.swift b/TaskMenuTests/SettingsGlobalShortcutTests.swift
+index 402c6a1..d5f7700 100644
+--- a/TaskMenuTests/SettingsGlobalShortcutTests.swift
++++ b/TaskMenuTests/SettingsGlobalShortcutTests.swift
+@@ -107,7 +107,7 @@ final class SettingsGlobalShortcutTests: XCTestCase {
+         let row = try row()
+         let recorder = try recorder()
+         XCTAssertEqual(recorder.title, "Record Shortcut")
+-        XCTAssertEqual(row.detailText, "Opens and closes TaskMenu from any app.")
++        XCTAssertEqual(row.detailText, "Opens and pins TaskMenu from any app, or closes it.")
+ 
+         recorder.performClick(nil)
+         XCTAssertEqual(recorder.title, "Type Shortcut…")
+@@ -117,7 +117,7 @@ final class SettingsGlobalShortcutTests: XCTestCase {
+         XCTAssertEqual(appState.globalShortcut?.hasSameKeys(as: first), true)
+         XCTAssertFalse(recorder.isRecording)
+         XCTAssertTrue(recorder.title.hasPrefix("⌥⇧⌘"))
+-        XCTAssertEqual(row.detailText, "Opens and closes TaskMenu from any app.")
++        XCTAssertEqual(row.detailText, "Opens and pins TaskMenu from any app, or closes it.")
+ 
+         recorder.performClick(nil)
+         recorder.keyDown(with: try keyDown(kVK_Delete, [], "\u{7f}"))
+@@ -142,7 +142,7 @@ final class SettingsGlobalShortcutTests: XCTestCase {
+         XCTAssertFalse(row.isDetailAnError)
+         recorder.apply(.cancel)
+         await settle()
+-        XCTAssertEqual(row.detailText, "Opens and closes TaskMenu from any app.")
++        XCTAssertEqual(row.detailText, "Opens and pins TaskMenu from any app, or closes it.")
+         XCTAssertEqual(appState.globalShortcut, first)
+     }
+ 
+diff --git a/TaskMenuTests/StatusBarControllerPopoverTests.swift b/TaskMenuTests/StatusBarControllerPopoverTests.swift
+index 69c6442..58f3d3a 100644
+--- a/TaskMenuTests/StatusBarControllerPopoverTests.swift
++++ b/TaskMenuTests/StatusBarControllerPopoverTests.swift
+@@ -94,6 +94,16 @@ final class StatusBarControllerPopoverTests: XCTestCase {
+         XCTAssertEqual(click(isShown: true, isClosing: true, isOnAnotherDesktop: true), .reopenOnceClosed)
+     }
+ 
++    /// The shortcut pins the popover when it opens it, and unpins it when it
++    /// closes it, however it was opened.
++    func testWhichPressesOpenThePopover() {
++        XCTAssertTrue(click(isShown: false).opensPopover)
++        XCTAssertFalse(click(isShown: true).opensPopover)
++        XCTAssertTrue(click(isShown: true, isOnAnotherDesktop: true).opensPopover)
++        XCTAssertTrue(click(isShown: true, isClosing: true).opensPopover)
++        XCTAssertFalse(click(isShown: true, isClosing: true, reopensWhenClosed: true).opensPopover)
++    }
++
+     // MARK: - Pinning
+ 
+     func testAPinnedPopoverIsClosedOnlyByTaskMenu() {
+-- 
+2.43.0
+
