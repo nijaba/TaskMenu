@@ -88,10 +88,20 @@ struct WidgetTestingAPI: TasksAPIProtocol {
     ) async throws -> TaskItem { throw Self.notFound }
 }
 
-/// Holds nothing: the sample tasks need no sign-in.
+/// Holds only the accounts of the sample lists, which need no sign-in.
 struct WidgetTestingKeychain: KeychainServiceProtocol {
-    func read(key: String) throws -> Data? { nil }
-    func readString(key: String) throws -> String? { nil }
+    let store: TaskWidgetSnapshotStore
+
+    func read(key: String) throws -> Data? {
+        var list = GoogleAccountList()
+        for accountID in store.read().lists.compactMap(\.accountID) where !list.contains(accountID) {
+            list.accounts.append(GoogleAccount(id: accountID, email: nil))
+        }
+        guard key == GoogleAccountStore.accountsKey, !list.accounts.isEmpty else { return nil }
+        return try JSONEncoder().encode(list)
+    }
+
+    func readString(key: String) throws -> String? { try read(key: key).map { String(decoding: $0, as: UTF8.self) } }
     func save(key: String, data: Data) throws {}
     func save(key: String, string: String) throws {}
     func delete(key: String) throws {}

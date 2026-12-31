@@ -19,8 +19,8 @@ security boundary and invariants agents must preserve.
 - `TaskWidgetProjection.swift` - open-task filtering, root ordering (reusing
   `tasksSorted(_:by:reversed:calendar:)`), direct-subtask flattening/indentation, row
   budgets, and `+N more` remainder counting.
-- `TaskWidgetDeepLink.swift` - strict `taskmenu://widget/list?id=...`
-  construction and parsing only. It has no side effects and does not touch
+- `TaskWidgetDeepLink.swift` - strict `taskmenu://widget/list?id=...` and
+  `taskmenu://widget/view?id=...` construction and parsing only. It has no side effects and does not touch
   `AppState`, `StatusBarController`, or `NSAppleEventManager` — app-side
   routing is owned elsewhere (see `AGENTS.md`'s target-membership notes).
 - `TaskWidgetChangeSignal.swift` - Darwin notification wrapper used after a
@@ -68,6 +68,20 @@ security boundary and invariants agents must preserve.
   the first list, else `nil`). Reads the shared snapshot only — never a live
   Google fetch, and never a fabricated list when the snapshot is missing or
   empty.
+- `TaskWidgetSource.swift` - what a widget shows: a list, or Today, Scheduled
+  or All. `TaskWidgetSourceCatalog` is the "Show" menu: the views, then each
+  account's lists in TaskMenu's order, and the list a widget starts on.
+- `TaskWidgetAccounts.swift` - the accounts from the shared Keychain: order,
+  emails, and the credential slot for a list. A list saved without an account
+  is the default account's. `handleRejection` drops only the refused account's
+  sign-in and lists, and everything once no account is signed in.
+- `TaskWidgetViewLoader.swift` - a view's content: every account's lists,
+  fetched at the same time, each with its own account, then chosen and ordered
+  by `FixedView`'s rules (`TaskWidgetProjection.project(_:tasksByListID:…)`). A
+  list refreshed in the last five minutes is not fetched again: the app
+  reloads the widget for every list it shares, and each reload would
+  otherwise ask Google for all of them. A list that can't be fetched shows its
+  saved tasks.
 - `TaskWidgetPendingCompletionStore.swift` - `TaskWidgetPendingCompletion`
   (list id, the minimized task as the widget saw it, including Google's
   `updated` stamp, when it was queued, and the account key), the

@@ -121,7 +121,7 @@ final class IOSWidgetTests: XCTestCase {
     func testTickingASampleTaskTakesItAndItsSubtasksOffTheWidget() async throws {
         try seedSnapshot()
         let outcome = await TaskWidgetCompletionCoordinator.complete(
-            listID: "work", taskID: "report", store: store, keychain: WidgetTestingKeychain(),
+            listID: "work", taskID: "report", store: store, keychain: WidgetTestingKeychain(store: store),
             api: WidgetTestingAPI(store: store, isOffline: false)
         )
         XCTAssertEqual(outcome.result, .success)
@@ -131,7 +131,7 @@ final class IOSWidgetTests: XCTestCase {
     func testWithoutAConnectionASampleTickWaitsForTheApp() async throws {
         try seedSnapshot()
         let outcome = await TaskWidgetCompletionCoordinator.complete(
-            listID: "work", taskID: "report", store: store, keychain: WidgetTestingKeychain(),
+            listID: "work", taskID: "report", store: store, keychain: WidgetTestingKeychain(store: store),
             api: WidgetTestingAPI(store: store, isOffline: true)
         )
         XCTAssertEqual(outcome.result, .queued)
