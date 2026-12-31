@@ -92,6 +92,7 @@ struct TaskListScreen: View {
     private func row(_ entry: TaskListTaskEntry, isParent: Bool) -> some View {
         let task = entry.task
         let indent = CGFloat(entry.indentLevel) * TaskRowMetrics.indent
+        let titleStart = indent + checkboxWidth + TaskRowMetrics.spacing
         return HStack(alignment: .firstTextBaseline, spacing: TaskRowMetrics.spacing) {
             TaskCheckbox(task: task, isSubtask: entry.indentLevel > 0) {
                 tickPause.toggle(task, in: state, pane: pane)
@@ -109,7 +110,7 @@ struct TaskListScreen: View {
             }
         }
         .padding(.leading, indent)
-        .alignmentGuide(.listRowSeparatorLeading) { _ in indent + checkboxWidth + TaskRowMetrics.spacing }
+        .alignmentGuide(.listRowSeparatorLeading) { _ in titleStart }
         .listRowInsets(TaskRowMetrics.insets)
     }
 
