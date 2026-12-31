@@ -1,0 +1,26 @@
+From 6893a3b8d6d31c359622c9b57128e35bf53511dd Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 31 Dec 2026 02:04:01 +0000
+Subject: [PATCH] fixup! Open and close the popover from any app with a
+ keyboard shortcut (#67)
+
+---
+ TaskMenu/StatusBarController.swift | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/TaskMenu/StatusBarController.swift b/TaskMenu/StatusBarController.swift
+index 3acac71..1d77351 100644
+--- a/TaskMenu/StatusBarController.swift
++++ b/TaskMenu/StatusBarController.swift
+@@ -327,6 +327,8 @@ final class StatusBarController: NSObject {
+             return
+         }
+ 
++        // The click was in another window of TaskMenu, such as Settings.
++        if eventWindow != nil { forgetAppInFront() }
+         closePopoverFromOutsideClick()
+     }
+ 
+-- 
+2.43.0
+
