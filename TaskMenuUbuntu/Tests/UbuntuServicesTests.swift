@@ -79,6 +79,53 @@ final class UbuntuServicesTests: XCTestCase {
         XCTAssertNil(SecretStore.saveFailure)
     }
 
+    /// The sign-ins of an earlier version, three accounts as it saved them, in
+    /// the real password store and through the calls the app makes.
+    @MainActor
+    func testEarlierSignInsStayInTheRealPasswordStore() async throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["TASKMENU_TEST_SECRETS"] == "1")
+        let service = "dev.nijaba.TaskMenu.test.\(UUID().uuidString)"
+        // Without the variable XCTest sets, or it would use its own store.
+        let keychain = KeychainService(service: service, environment: [:])
+        defer { try? keychain.deleteAll() }
+        let ids = ["100000000000000000003", "100000000000000000001", "100000000000000000002"]
+        func save(_ key: String, _ text: String) {
+            XCTAssertEqual(SecretStore.save(service: service, key: key, text: text), errSecSuccess)
+        }
+        for id in ids {
+            save("access_token.\(id)", "access-\(id)")
+            save("refresh_token.\(id)", "refresh-\(id)")
+            save("token_expiration.\(id)", "4000000000.0")
+            save("account_profile.\(id)", #"{"email":"\#(id)@example.com","sub":"\#(id)"}"#)
+        }
+        save("account_index", #"{"accountIDs":["\#(ids.joined(separator: "\",\""))"],"defaultAccountID":"\#(ids[1])"}"#)
+
+        for launch in 1...2 {
+            let first = GoogleAuthService(keychain: keychain, legacyKeychain: nil)
+            let provider = KeychainGoogleAccountProvider(keychain: keychain, legacyKeychain: nil)
+            XCTAssertTrue(first.isSignedIn, "launch \(launch)")
+            XCTAssertEqual(first.accountID, ids[1])
+            XCTAssertEqual(provider.accountOrder, ids)
+            let others = provider.storedSessions(excluding: first.accountID)
+            XCTAssertEqual(others.compactMap(\.accountID), [ids[0], ids[2]])
+            XCTAssertTrue(others.allSatisfy { !$0.needsSignIn })
+            for auth in [first] + others.compactMap(\.auth) {
+                let token = try await auth.validAccessToken()
+                XCTAssertEqual(token, "access-\(try XCTUnwrap(auth.accountID))")
+            }
+        }
+        let list = try GoogleAccountStore(keychain: keychain).accountList()
+        XCTAssertEqual(list.accounts.map(\.id), ids)
+        XCTAssertEqual(list.accounts.map(\.email), ids.map { "\($0)@example.com" })
+        XCTAssertEqual(list.defaultAccountID, ids[1])
+        XCTAssertNil(SecretStore.saveFailure)
+
+        // Signing out everywhere finds every item by its service.
+        XCTAssertEqual(SecretStore.keys(service: service).keys.count, 14)
+        try keychain.deleteAll()
+        XCTAssertEqual(SecretStore.keys(service: service).keys, [])
+    }
+
     func testTitlesShowTheirLinksAndEscapeTheRest() {
         XCTAssertEqual(
             NotesMarkup.linked("R&D <b> https://example.com/a?b=1&c=2"),
