@@ -21,6 +21,7 @@ struct TaskListWidgetView: View {
                     .containerBackground(for: .widget) {}
             } else {
                 HomeScreenWidgetView(content: entry.content, family: entry.family, openURL: openURL)
+                    .textSize(entry.textSize)
                     .containerBackground(for: .widget) { Color(.systemBackground) }
             }
         }
@@ -104,7 +105,7 @@ private struct HomeScreenWidgetView: View {
                     Text("\(count)").accessibilityLabel(count == 1 ? "1 task" : "\(count) tasks")
                 }
             }
-            .font(.system(size: 16, weight: .bold))
+            .scaledFont(16, weight: .bold)
             .foregroundStyle(.primary)
             .lineLimit(1)
         )
@@ -137,7 +138,7 @@ private struct HomeScreenWidgetView: View {
         }
         return linked(
             Label(text, systemImage: symbolName)
-                .font(.system(size: 14))
+                .scaledFont(14)
                 .foregroundStyle(.secondary)
                 .lineLimit(2)
         )
@@ -175,7 +176,7 @@ private struct HomeScreenWidgetView: View {
                     .accessibilityLabel("\(hiddenCount) more tasks in TaskMenu")
             }
         }
-        .font(.system(size: 12))
+        .scaledFont(12)
         .foregroundStyle(.secondary)
     }
 }
@@ -191,17 +192,17 @@ private struct TaskText: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 1) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(row.task.title).font(.system(size: 14)).foregroundStyle(.primary)
+                Text(row.task.title).scaledFont(14).foregroundStyle(.primary)
                 Spacer(minLength: 0)
                 if showsDetails, let date {
                     Text(date)
-                        .font(.system(size: 12))
+                        .scaledFont(12)
                         .foregroundStyle(dateColor)
                         .layoutPriority(1)
                 }
             }
             if showsDetails, let listName = row.listName {
-                Text(listName).font(.system(size: 12)).foregroundStyle(.secondary)
+                Text(listName).scaledFont(12).foregroundStyle(.secondary)
             }
         }
         .lineLimit(1)
@@ -241,7 +242,7 @@ private struct CompletionToggle: View {
     private struct CircleStyle: ToggleStyle {
         func makeBody(configuration: Configuration) -> some View {
             Image(systemName: configuration.isOn ? "checkmark.circle.fill" : "circle")
-                .font(.system(size: 18))
+                .scaledFont(18)
                 .foregroundStyle(configuration.isOn ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
                 // A bigger target for a finger, in the same place.
                 .padding(7)

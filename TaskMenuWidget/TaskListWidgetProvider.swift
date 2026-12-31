@@ -70,7 +70,7 @@ struct TaskListWidgetProvider: AppIntentTimelineProvider {
                 snapshot: store.read()
             )
         }
-        return TaskListWidgetEntry(date: Date(), family: context.family, content: content)
+        return Self.entry(content, for: configuration, in: context)
     }
 
     /// Live-first, cache-fallback load; always returns exactly one entry and
@@ -84,7 +84,7 @@ struct TaskListWidgetProvider: AppIntentTimelineProvider {
         let halfHour = now.addingTimeInterval(30 * 60)
         let midnight = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: now)) ?? halfHour
         return Timeline(
-            entries: [TaskListWidgetEntry(date: now, family: context.family, content: content)],
+            entries: [Self.entry(content, for: configuration, in: context, date: now)],
             policy: .after(min(halfHour, midnight))
         )
     }
@@ -121,6 +121,17 @@ struct TaskListWidgetProvider: AppIntentTimelineProvider {
                 isOffline: await TaskWidgetNetworkCheck.isOffline()
             )
         }
+    }
+
+    private static func entry(
+        _ content: TaskWidgetEntryContent, for configuration: TaskListWidgetConfigurationIntent,
+        in context: Context, date: Date = Date()
+    ) -> TaskListWidgetEntry {
+        #if os(iOS)
+        TaskListWidgetEntry(date: date, family: context.family, content: content, textSize: configuration.textSize)
+        #else
+        TaskListWidgetEntry(date: date, family: context.family, content: content)
+        #endif
     }
 
     /// Nothing is chosen only before `defaultResult()` has ever resolved

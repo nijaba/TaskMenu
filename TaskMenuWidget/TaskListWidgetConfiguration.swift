@@ -215,12 +215,43 @@ struct TaskListWidgetConfigurationIntent: WidgetConfigurationIntent {
     @Parameter(title: "Reverse Order", default: false)
     var sortReversed: Bool
 
+    #if os(iOS)
+    /// `WidgetTextSize`, for the Home Screen: the Lock Screen has room for one
+    /// size only, so its settings leave this out.
+    @Parameter(title: "Text Size", default: .device)
+    var textSize: WidgetTextSize
+    #endif
+
     /// A view has its own order, so there the sort settings are left out.
     /// "view:" is `TaskWidgetSource.viewPrefix`, and must stay a literal:
     /// Xcode copies this rule into the extension when it builds, drops
     /// anything else, and the settings then say "Unable to Load"
     /// (`TaskWidgetIntentMetadataTests`).
     static var parameterSummary: some ParameterSummary {
+        #if os(iOS)
+        When(widgetFamily: .oneOf, [.accessoryInline, .accessoryCircular, .accessoryRectangular]) {
+            When(\.$show, identifier: .hasPrefix, "view:") {
+                Summary("Show \(\.$show)")
+            } otherwise: {
+                Summary("Show \(\.$show)") {
+                    \.$sortOrder
+                    \.$sortReversed
+                }
+            }
+        } otherwise: {
+            When(\.$show, identifier: .hasPrefix, "view:") {
+                Summary("Show \(\.$show)") {
+                    \.$textSize
+                }
+            } otherwise: {
+                Summary("Show \(\.$show)") {
+                    \.$sortOrder
+                    \.$sortReversed
+                    \.$textSize
+                }
+            }
+        }
+        #else
         When(\.$show, identifier: .hasPrefix, "view:") {
             Summary("Show \(\.$show)")
         } otherwise: {
@@ -229,6 +260,7 @@ struct TaskListWidgetConfigurationIntent: WidgetConfigurationIntent {
                 \.$sortReversed
             }
         }
+        #endif
     }
 
     init() {}

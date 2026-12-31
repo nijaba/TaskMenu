@@ -31,4 +31,18 @@ final class TaskWidgetIntentMetadataTests: XCTestCase {
         let parameters = try XCTUnwrap(configurationIntent()["parameters"] as? [[String: Any]])
         XCTAssertEqual(parameters.first?["name"] as? String, "show")
     }
+
+    #if os(iOS)
+    func testTextSizeIsASettingThatFollowsTheDevice() throws {
+        let intent = try configurationIntent()
+        let parameters = try XCTUnwrap(intent["parameters"] as? [[String: Any]])
+        let textSize = try XCTUnwrap(parameters.first { $0["name"] as? String == "textSize" })
+        let parameter = String(decoding: try JSONSerialization.data(withJSONObject: textSize), as: UTF8.self)
+        XCTAssertTrue(parameter.contains("device"), "its default is not the device's size: \(parameter)")
+        let rule = String(
+            decoding: try JSONSerialization.data(withJSONObject: XCTUnwrap(intent["actionConfiguration"])), as: UTF8.self
+        )
+        XCTAssertTrue(rule.contains("textSize"), "Edit Widget does not show it: \(rule)")
+    }
+    #endif
 }
