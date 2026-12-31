@@ -28,6 +28,14 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
         }
     }
     var onToggleTask: ((TaskItem) -> Void)?
+    /// Space on the selected tasks.
+    var onToggleSelected: (([TaskItem]) -> Void)?
+    /// Delete or Forward Delete on the selected tasks.
+    var onDeleteSelected: (([TaskItem]) -> Void)?
+    /// The selected tasks, in row order, when they or what they hold changed.
+    var onSelectionChange: (([TaskItem]) -> Void)?
+    /// The right-click menu of a row that is one of several selected.
+    var selectionMenu: (([TaskItem]) -> NSMenu?)?
     var onDeleteTask: ((TaskItem) -> Void)?
     /// Right-click "Move to <list>": (task, destination list ID).
     var onMoveTaskToList: ((TaskItem, String) -> Void)?
@@ -85,6 +93,11 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
     private var placementBeforeMove: TaskMoveDestination?
     /// True inside `render`, whose row changes move the selection by themselves.
     private var isRenderingRows = false
+    /// Set by Space and Delete: what to select once their task has left its row.
+    private var selectionAfterLeaving: SelectionAfterLeaving?
+    private var lastReportedSelection: [TaskItem] = []
+    /// The list and filter last rendered: the selection goes with them.
+    private var lastSelectionContext: [String] = []
     private var pendingFlashTaskIDs: Set<String> = []
     private var flashingTaskIDs: Set<String> = []
     private var suppressExpansionCallbacks = false
@@ -192,6 +205,11 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
             && !emptyStateWillChangeVisibility(appState: appState, pane: pane)
         lastRenderContextKey = contextKey
         lastRenderWasAnimated = animated
+        // Rows that are reloaded or change place lose their selection, so it
+        // is put back by task, unless this is another list or filter.
+        let selectionContext = [pane.selectedListId ?? "", pane.searchText]
+        let selectedIDs = selectionContext == lastSelectionContext ? selectedTasks.map(\.id) : []
+        lastSelectionContext = selectionContext
 
         if animated {
             applyAnimatedRender(
@@ -201,9 +219,7 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
                 newCollapsedTaskIDs: newCollapsedTaskIDs
             )
         } else {
-            // The shortcuts work mid-typing and with a row selected, so a new
-            // text size keeps both.
-            let selectedTaskID = changesTextSize ? self.selectedTaskID : nil
+            // The shortcuts work mid-typing, so a new text size keeps the text.
             // With the field's row out of view, an earlier draft still stands.
             if changesTextSize, let draft = subtaskComposerCell?.draft, draft.parentID == addingSubtaskParentID {
                 subtaskDraft = draft
@@ -216,24 +232,45 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
             rebuildNodes(appState: appState, pane: pane, showCompleted: showCompleted)
             outlineView.reloadData()
             restoreExpansionState()
-            if let selectedTaskID, let node = nodeByTaskID[selectedTaskID] {
-                let row = outlineView.row(forItem: node)
-                if row >= 0 {
-                    outlineView.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
-                }
-            }
             if changesTextSize {
                 scrollSubtaskComposerToVisible()
             }
         }
+        selectTasks(withIDs: selectedIDs)
         updateEmptyState(appState: appState, pane: pane)
         applyPendingFlashes()
         reselectMovedTask()
+        advanceSelection()
+        reportSelection()
         hasRenderedOnce = true
     }
 
-    private var selectedTaskID: String? {
-        (outlineView.item(atRow: outlineView.selectedRow) as? TaskOutlineNode)?.task?.id
+    /// The selected tasks, in row order.
+    var selectedTasks: [TaskItem] {
+        outlineView.selectedRowIndexes.compactMap { task(atRow: $0) }
+    }
+
+    /// Selects those of these tasks that have a row, and nothing else.
+    func selectTasks(withIDs ids: [String]) {
+        var rows = IndexSet()
+        for id in ids {
+            guard let node = nodeByTaskID[id] else { continue }
+            let row = outlineView.row(forItem: node)
+            if row >= 0 { rows.insert(row) }
+        }
+        guard rows != outlineView.selectedRowIndexes else { return }
+        outlineView.selectRowIndexes(rows, byExtendingSelection: false)
+    }
+
+    private func reportSelection() {
+        let tasks = selectedTasks
+        guard tasks != lastReportedSelection else { return }
+        lastReportedSelection = tasks
+        onSelectionChange?(tasks)
+    }
+
+    func task(atRow row: Int) -> TaskItem? {
+        (outlineView.item(atRow: row) as? TaskOutlineNode)?.task
     }
 
     /// The inline subtask field's row, while it is on screen.
@@ -276,6 +313,58 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
         if showsMove {
             outlineView.scrollRowToVisible(row)
         }
+    }
+
+    /// Tasks about to be completed, reopened, deleted or moved, and the rows
+    /// to select once that shows, best first.
+    private struct SelectionAfterLeaving {
+        /// Whether each was completed, by task ID.
+        let wasCompleted: [String: Bool]
+        let candidates: [TaskItem]
+    }
+
+    /// Call just before changing `tasks`: once they have left their rows, the
+    /// next task of the same kind (open or completed) is selected, or else the
+    /// one above them, or with `selectsNeighbor` false, nothing. A selection
+    /// the user makes first is left alone.
+    func updateSelection(afterLeaving tasks: [TaskItem], selectsNeighbor: Bool) {
+        let ids = Set(tasks.map(\.id))
+        let rows = (0..<outlineView.numberOfRows).filter { task(atRow: $0).map { ids.contains($0.id) } ?? false }
+        guard let last = rows.last, let lastTask = task(atRow: last) else { return }
+        // Their subtasks go with them.
+        let neighbors = (Array((last + 1)..<max(last + 1, outlineView.numberOfRows)) + (0..<last).reversed())
+            .compactMap { task(atRow: $0) }
+            .filter { other in
+                other.isCompleted == lastTask.isCompleted
+                    && !ids.contains(other.id)
+                    && !(other.parent.map(ids.contains) ?? false)
+            }
+        selectionAfterLeaving = SelectionAfterLeaving(
+            wasCompleted: Dictionary(tasks.map { ($0.id, $0.isCompleted) }, uniquingKeysWith: { first, _ in first }),
+            candidates: selectsNeighbor ? neighbors : []
+        )
+    }
+
+    /// Waits through renders that don't show the change yet: a delete stays on
+    /// screen until Google answers.
+    private func advanceSelection() {
+        guard let leaving = selectionAfterLeaving else { return }
+        // Tasks that were already done stay as they are when others are
+        // completed, so one that changed is enough: the change shows at once.
+        let isUnchanged = leaving.wasCompleted.allSatisfy { id, wasCompleted in
+            moveCommandTasks.contains { $0.id == id && $0.isCompleted == wasCompleted }
+        }
+        guard !isUnchanged else { return }
+        selectionAfterLeaving = nil
+        for candidate in leaving.candidates {
+            guard let node = nodeByTaskID[candidate.id], node.task?.isCompleted == candidate.isCompleted else { continue }
+            let row = outlineView.row(forItem: node)
+            guard row >= 0 else { continue }
+            outlineView.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+            outlineView.scrollRowToVisible(row)
+            return
+        }
+        outlineView.deselectAll(nil)
     }
 
     /// Row animations look wrong when the whole list swaps with the empty
@@ -467,6 +556,7 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
         outlineView.selectionHighlightStyle = .regular
         outlineView.indentationPerLevel = 0
         outlineView.allowsEmptySelection = true
+        outlineView.allowsMultipleSelection = true
         outlineView.dataSource = self
         outlineView.delegate = self
         outlineView.target = self
@@ -475,8 +565,12 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
             self?.contextMenu(forRow: row)
         }
         outlineView.onActivateSelectedRow = { [weak self] in
-            guard let self else { return }
-            self.openTask(atRow: self.outlineView.selectedRow)
+            // Return opens one task; with several selected it does nothing.
+            guard let self, outlineView.numberOfSelectedRows == 1 else { return }
+            openTask(atRow: outlineView.selectedRow)
+        }
+        outlineView.onSelectionCommand = { [weak self] command in
+            self?.performSelectionCommand(command) ?? false
         }
         outlineView.onOpenLink = { [weak self] url in
             self?.linkOpener.open(url)
@@ -503,6 +597,7 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
     }
 
     @objc private func outlineViewClicked() {
+        let press = outlineView.takePress()
         let row = outlineView.clickedRow
         guard row >= 0,
               let node = outlineView.item(atRow: row) as? TaskOutlineNode
@@ -513,7 +608,10 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
             onToggleCompletedSection?()
         } else if let parentID = node.completedSubtasksParentID {
             onToggleCompletedSubtasks?(parentID)
-        } else if node.task != nil {
+        } else if node.task != nil, TaskSelectionRules.opensOnClick(
+            modifiers: press.modifiers,
+            selectedCount: press.selectedCount
+        ) {
             openTask(atRow: row)
         }
     }
@@ -536,7 +634,11 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
     /// of subtasks and the drag-and-drop nesting rule. "Move to" lists the
     /// other task lists for top-level rows (open or completed); a subtask has
     /// no such item because it cannot leave its parent on its own.
+    /// On one of several selected rows, the menu is about all of them.
     func contextMenu(forRow row: Int) -> NSMenu? {
+        if hasSeveralSelected, outlineView.isRowSelected(row) {
+            return selectionMenu?(selectedTasks)
+        }
         guard let node = outlineView.item(atRow: row) as? TaskOutlineNode,
               let entry = node.taskEntry
         else {
@@ -608,6 +710,8 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
         isDragReorderingAllowed && addingSubtaskParentID == nil
     }
 
+    private var hasSeveralSelected: Bool { outlineView.numberOfSelectedRows > 1 }
+
     private func canPerform(_ command: TaskMoveCommand, on task: TaskItem) -> Bool {
         taskMoveDestination(for: command, taskID: task.id, in: moveCommandTasks, rootsReversed: rootsReversed) != nil
     }
@@ -624,7 +728,7 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
     @discardableResult
     func performMoveCommand(_ command: TaskMoveCommand) -> Bool {
         guard isMoveCommandAllowed,
-              outlineView.selectedRow >= 0,
+              outlineView.numberOfSelectedRows == 1,
               let node = outlineView.item(atRow: outlineView.selectedRow) as? TaskOutlineNode,
               let entry = node.taskEntry,
               entry.section == .active,
@@ -633,6 +737,22 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
             return false
         }
         requestMove(entry.task, command)
+        return true
+    }
+
+    /// Space, Delete and Escape on the selected tasks; false when there is
+    /// nothing for the key to do.
+    private func performSelectionCommand(_ command: TaskListKeyboardCommands.SelectionCommand) -> Bool {
+        let tasks = selectedTasks
+        guard !tasks.isEmpty else { return false }
+        switch command {
+        case .toggleCompletion: onToggleSelected?(tasks)
+        case .delete: onDeleteSelected?(tasks)
+        case .clear:
+            // With one task, Escape closes the popover as before.
+            guard hasSeveralSelected else { return false }
+            outlineView.deselectAll(nil)
+        }
         return true
     }
 
@@ -1034,11 +1154,14 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
         }
     }
 
-    /// A selection the user makes ends the "keep the moved row selected" rule.
+    /// A selection the user makes ends the "keep the moved row selected" rule,
+    /// and stands instead of the neighbor Space or Delete would select.
     func outlineViewSelectionDidChange(_ notification: Notification) {
-        guard !isRenderingRows, let taskID = taskIDToKeepSelected else { return }
-        let selectedTaskID = (outlineView.item(atRow: outlineView.selectedRow) as? TaskOutlineNode)?.task?.id
-        if selectedTaskID != taskID {
+        guard !isRenderingRows else { return }
+        selectionAfterLeaving = nil
+        reportSelection()
+        guard let taskID = taskIDToKeepSelected else { return }
+        if selectedTasks.map(\.id) != [taskID] {
             taskIDToKeepSelected = nil
             placementBeforeMove = nil
         }
@@ -1060,7 +1183,9 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
               addingSubtaskParentID == nil,
               let node = item as? TaskOutlineNode,
               let entry = node.taskEntry,
-              entry.section == .active
+              entry.section == .active,
+              // One task at a time: several could not all land in one place.
+              !(hasSeveralSelected && outlineView.isRowSelected(outlineView.row(forItem: node)))
         else {
             return nil
         }
@@ -2070,8 +2195,33 @@ extension TaskMoveCommand {
     }
 }
 
-/// Keys that activate (open) the selected task row.
+/// Keys that act on the selected task rows.
 enum TaskListKeyboardCommands {
+    enum SelectionCommand: Equatable {
+        /// Space: mark the task done, or not done.
+        case toggleCompletion
+        /// Delete or Forward Delete: delete the task, after asking.
+        case delete
+        /// Escape: select nothing.
+        case clear
+    }
+
+    private static let spaceKeyCode: UInt16 = 49
+    private static let deleteKeyCode: UInt16 = 51
+    private static let forwardDeleteKeyCode: UInt16 = 117
+    private static let escapeKeyCode: UInt16 = 53
+
+    /// The plain keys only: with ⌘, ⌥, ⌃ or ⇧ they are something else's.
+    static func selectionCommand(keyCode: UInt16, modifierFlags: NSEvent.ModifierFlags) -> SelectionCommand? {
+        guard modifierFlags.isDisjoint(with: [.command, .option, .control, .shift]) else { return nil }
+        return switch keyCode {
+        case spaceKeyCode: .toggleCompletion
+        case deleteKeyCode, forwardDeleteKeyCode: .delete
+        case escapeKeyCode: .clear
+        default: nil
+        }
+    }
+
     private static let returnKeyCode: UInt16 = 36
     private static let keypadEnterKeyCode: UInt16 = 76
 
@@ -2085,10 +2235,28 @@ enum TaskListKeyboardCommands {
 final class TaskListOutlineView: NSOutlineView {
     var menuForRow: ((Int) -> NSMenu?)?
     var onActivateSelectedRow: (() -> Void)?
+    /// Space, Delete or Escape; returns whether it did something.
+    var onSelectionCommand: ((TaskListKeyboardCommands.SelectionCommand) -> Bool)?
     /// A Move shortcut was pressed. The key is used up whatever this does.
     var onMoveCommand: ((TaskMoveCommand) -> Void)?
     var onOpenLink: ((URL) -> Void)?
     var onWidthChange: (() -> Void)?
+    /// The modifier keys, and how many rows were selected, as the mouse went
+    /// down for the click being handled.
+    private var pressModifiers: NSEvent.ModifierFlags = []
+    private var selectedCountAtPress = 0
+
+    /// The press behind the action being handled, which uses it up.
+    func takePress() -> (modifiers: NSEvent.ModifierFlags, selectedCount: Int) {
+        defer { clearPress() }
+        return (pressModifiers, selectedCountAtPress)
+    }
+
+    private func clearPress() {
+        pressModifiers = []
+        selectedCountAtPress = 0
+    }
+
     /// Test seam: where the link-press tracking loop reads its next mouse
     /// event. Nil in the app, which reads the window's event queue.
     var linkTrackingEventSource: (() -> NSEvent?)?
@@ -2105,6 +2273,15 @@ final class TaskListOutlineView: NSOutlineView {
     /// does not open the task editor. Modified clicks and clicks elsewhere on
     /// the row go straight to `super`.
     override func mouseDown(with event: NSEvent) {
+        // Kept for the click's action: by the time it is sent, AppKit has
+        // selected the clicked row alone.
+        pressModifiers = event.modifierFlags
+        selectedCountAtPress = numberOfSelectedRows
+        defer {
+            // A click on one of several selected rows is sent later, once it
+            // can't become a double-click: `takePress` clears it then.
+            if selectedCountAtPress <= 1 { clearPress() }
+        }
         guard let url = linkURL(for: event) else {
             handToOutline(event)
             return
@@ -2197,6 +2374,14 @@ final class TaskListOutlineView: NSOutlineView {
         if TaskListKeyboardCommands.isActivationKeyCode(event.keyCode), selectedRow >= 0 {
             onActivateSelectedRow?()
             return
+        }
+        if let command = TaskListKeyboardCommands.selectionCommand(
+            keyCode: event.keyCode,
+            modifierFlags: event.modifierFlags
+        ) {
+            // Held down, Space would go down the list completing everything,
+            // and Escape would close the popover after clearing.
+            if event.isARepeat || onSelectionCommand?(command) == true { return }
         }
         if handleMoveShortcut(event) { return }
         super.keyDown(with: event)
