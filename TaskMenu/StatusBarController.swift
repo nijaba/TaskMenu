@@ -100,6 +100,8 @@ final class StatusBarController: NSObject {
         ) { [weak self] _ in
             Task { @MainActor in
                 self?.updateStatusItemTitle()
+                // Today and the overdue tasks are others now.
+                self?.appState.rebuildViews()
             }
         }
     }
@@ -307,6 +309,8 @@ final class StatusBarController: NSObject {
         guard let view = popover.contentViewController?.view, let window = view.window else { return nil }
         return window.convertToScreen(view.convert(view.bounds, to: nil))
     }
+
+    var isPopoverShown: Bool { popover.isShown }
 
     private func closePopover() {
         reopensWhenClosed = false
