@@ -8,19 +8,29 @@
 
 ### Added
 - **Several Google accounts** — add accounts in Settings > Account and see all their lists in one picker, grouped by account, or side by side. New lists go to the account you choose, and the menu bar count and reminders cover every account. Change the order, choose the default account, which is the one the widget shows, or remove one account and keep the others. If one account has to sign in again, only its lists are hidden. Changes made offline are kept for each account. Tasks can't be moved between accounts, because Google doesn't allow it.
+- **Reminders for every list** — with scheduled task notifications on, reminders now come from every list, not only the lists on screen. With the menu bar count off, TaskMenu checks the lists every 15 minutes for them. Clicking a reminder opens its task.
+- **A date while adding a task** — start typing in the add-task field and a calendar button appears. It sets the day the task is scheduled for: Today, Tomorrow, Next Week or any date. Return adds the task as before.
+- **Today, Scheduled, All and Completed** — four views at the top of the list picker that show the tasks of all your lists together, from every account, with the number of open tasks. Today also has what is overdue. Scheduled goes by day, All by list, and Completed shows the 200 latest, with Show Older for the rest. Tasks added in Today or Scheduled go to your default list with today's date. Completing, editing and deleting work as in the task's own list, offline too.
 - **Resizable popover** — drag the sides, the bottom or a bottom corner to make it bigger. It stays under its icon and remembers its size, with a width of its own for two lists side by side. The lists and the task editor use the new width. Reset in Settings > Tasks brings the usual size back.
 - **Support TaskMenu** — a window for leaving a tip, in the "…" menu and in Settings › About. The Mac App Store version now has tips too, as three one-time In-App Purchases. The direct download and Homebrew versions open Buy Me a Coffee. Tips unlock nothing. After 50 completed tasks and two weeks, a card under the list mentions it once and never returns after you answer. The count stays on your Mac.
 - **Text size** — make the text of your task lists and the task editor bigger or smaller, from 80% to 150%, with ⌘+, ⌘− and ⌘0 or in Settings > Tasks. It is remembered, and the widget keeps its own size.
 - **Longer notes previews** — a wider list shows more of a task's notes under its title: up to two lines from 400 points, up to three from 560. At the usual size it stays one line.
 - **Open tasks per list** — the list picker shows how many open tasks each list has, subtasks included.
 - **Write Markdown in notes** — in Edit, buttons for bold, italic and checklists, an "Aa" menu with the other formats, and ⌘B, ⌘I, ⌘K and ⇧⌘X. Return continues a list, and Return on an empty item ends it. In View, click a checkbox to tick it, which saves right away. A wide popover shows more of the formats as buttons.
+- **Extra Large widget** — a wide desktop widget that shows a long list in two columns, keeping a task and its subtasks together when they fit.
 
 ### Changed
 - With Markdown on, Back in the task editor is an arrow alone. Point at it to see where it goes.
+- While the popover is open, the lists on screen are checked every minute for changes made on your other devices. Before, they were only checked when you opened it, or every 5 minutes with the menu bar count on.
 - **Shorter "…" menu** — it now has only Settings, Support TaskMenu and Quit. To leave your account, use Disconnect in Settings > Account. To leave the demo, use Exit Demo at the top of the list.
+- **The widget ticks at once** — clicking a circle in the desktop widget fills it right away, while the task is sent to Google. If that fails, it opens again.
+- **Completing a task shows the tick** — a clicked circle fills at once and the task keeps its place for half a second before it moves, instead of leaving the list right away. A second click in that time undoes it, subtasks included.
 - Sign-ins are now stored per account. You stay signed in.
 
 ### Fixed
+- With no connection, completing a task in the desktop widget no longer takes about 7 seconds. The widget checks for a network first instead of waiting for an old connection to fail.
+- A task that Google refuses to add goes back in the add-task field instead of being lost.
+- In the calendar, clicking a grey day of the month before or after chooses that day instead of the date chosen before. After you turn to another month, it turns to that day's month and stays open.
 - Signing out while TaskMenu is still asking Google for your account's email no longer leaves that email in the Keychain.
 - Google's answers, with your tasks in them, are no longer kept in a system cache that signing out didn't empty. Copies left by earlier versions are deleted when TaskMenu starts.
 - The widget has the display name the Mac App Store requires. The App Store build of 1.9.0 already includes this.

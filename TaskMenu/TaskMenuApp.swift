@@ -1,6 +1,7 @@
 import AppKit
 import CoreServices
 import ServiceManagement
+import UserNotifications
 
 enum TaskMenuUIMode: Equatable {
     case menuBar
@@ -134,13 +135,16 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
             return Self.makeTestingWindowAppState()
         }
 
-        return AppState(
+        let state = AppState(
             taskCacheStore: FileTaskCacheStore(),
             pendingEditStore: FilePendingEditStore(),
             widgetPendingCompletions: TaskWidgetPendingCompletionStore(),
             networkMonitor: SystemNetworkPathMonitor(),
             accountProvider: KeychainGoogleAccountProvider()
         )
+        // A due task reminds from any list, not only the ones opened.
+        state.remindsAboutEveryList = true
+        return state
     }()
 
     /// Builds a fully in-memory `AppState` for `--testing-window` launches:
@@ -277,6 +281,20 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
                     CGSize(width: sides[0], height: sides[1]),
                     sideBySide: state.sideBySideListsEnabled
                 )
+            }
+        }
+        // `--view <name>` opens on a view: today, scheduled, all or completed.
+        if let flagIndex = arguments.firstIndex(of: "--view"),
+           arguments.indices.contains(flagIndex + 1),
+           let view = FixedView.allCases.first(where: { $0.name.lowercased() == arguments[flagIndex + 1] }) {
+            Task { @MainActor in
+                var remainingPolls = 200
+                while !state.hasCompletedInitialTaskLoad, remainingPolls > 0 {
+                    remainingPolls -= 1
+                    try? await Task.sleep(for: .milliseconds(50))
+                }
+                guard state.hasCompletedInitialTaskLoad else { return }
+                await state.selectView(view.id)
             }
         }
         // `--list <id>` switches to that seeded list (e.g. `seeded-due-dates`)
@@ -425,6 +443,23 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
         routeDeepLink(url)
     }
 
+    /// Clicked due-date reminders. The notification center holds it weakly.
+    private lazy var reminderClickDelegate = ReminderClickDelegate { [weak self] identifier in
+        self?.openReminder(identifier)
+    }
+
+    private func openReminder(_ identifier: String) {
+        guard let statusBarController else { return }
+        Task { @MainActor [appState] in
+            await ReminderClickRouter.route(
+                identifier: identifier,
+                activate: { NSApp.activate(ignoringOtherApps: true) },
+                appState: appState,
+                presenter: statusBarController
+            )
+        }
+    }
+
     private func routeDeepLink(_ url: URL) {
         guard let statusBarController else { return }
         let appState = appState
@@ -501,6 +536,11 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
             _ = tipJar
             #endif
             statusBarController = StatusBarController(appState: appState)
+            appState.keepShownTasksFresh { [weak self] in
+                self?.statusBarController?.isPopoverShown == true
+            }
+            // Before launching ends, or a click that launched the app is lost.
+            UNUserNotificationCenter.current().delegate = reminderClickDelegate
             #if DIRECT_DOWNLOAD_BUILD
             // Creating the service starts Sparkle's daily check.
             _ = SoftwareUpdateService.shared
@@ -756,7 +796,8 @@ private actor TestingWindowTasksAPI: TasksAPIProtocol {
                     title: title,
                     notes: nil,
                     status: .needsAction,
-                    due: nil,
+                    // So the views have something from this account.
+                    due: index == 0 ? DateFormatting.formatGoogleTaskDueDate(Date()) : nil,
                     selfLink: nil,
                     parent: nil,
                     position: String(format: "%020d", index),
