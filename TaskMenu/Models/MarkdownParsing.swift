@@ -378,7 +378,7 @@ enum MarkdownLinePrefix: Equatable, Sendable, CaseIterable {
     case quote
 }
 
-/// A formatting command from a button, the "Aa" menu, or a shortcut.
+/// A formatting command from a button.
 enum TaskDetailNotesFormat: Equatable, Sendable {
     case bold
     case italic
@@ -388,7 +388,7 @@ enum TaskDetailNotesFormat: Equatable, Sendable {
     case line(MarkdownLinePrefix)
 }
 
-/// Pure text transforms behind the formatting buttons and shortcuts.
+/// Pure text transforms behind the formatting buttons.
 enum MarkdownEditing {
     static func edit(for format: TaskDetailNotesFormat, in text: String, selection: NSRange) -> MarkdownTextEdit {
         switch format {

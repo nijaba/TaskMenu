@@ -17,11 +17,9 @@
 - **Global keyboard shortcut** — open and close TaskMenu from any app, with the cursor ready for a new task. Record the keys you want in Settings > General. There is no shortcut until you do.
 - **Longer notes previews** — a wider list shows more of a task's notes under its title: up to two lines from 400 points, up to three from 560. At the usual size it stays one line.
 - **Open tasks per list** — the list picker shows how many open tasks each list has, subtasks included.
-- **Write Markdown in notes** — in Edit, buttons for bold, italic and checklists, an "Aa" menu with the other formats, and ⌘B, ⌘I, ⌘K and ⇧⌘X. Return continues a list, and Return on an empty item ends it. In View, click a checkbox to tick it, which saves right away. A wide popover shows more of the formats as buttons.
 - **Extra Large widget** — a wide desktop widget that shows a long list in two columns, keeping a task and its subtasks together when they fit.
 
 ### Changed
-- With Markdown on, Back in the task editor is an arrow alone. Point at it to see where it goes.
 - While the popover is open, the lists on screen are checked every minute for changes made on your other devices. Before, they were only checked when you opened it, or every 5 minutes with the menu bar count on. A pinned popover you are not using is checked every 5 minutes, and not while the screen is off.
 - Right-click > Delete on a task asks before deleting it, like the trash button in the editor.
 - **Shorter "…" menu** — it now has only Settings, Support TaskMenu and Quit. To leave your account, use Disconnect in Settings > Account. To leave the demo, use Exit Demo at the top of the list.
