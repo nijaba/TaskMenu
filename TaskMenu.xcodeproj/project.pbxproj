@@ -1104,11 +1104,11 @@
 			projectRoot = "";
 			targets = (
 				54F3465CB5E85F801680719A /* TaskMenu */,
-				7E350AFB69B31B5313222086 /* TaskMenuShared */,
-				2499498786EF41DCFC6BE7F6 /* TaskMenuTests */,
 				FCC8DC80B20F803A3F30B3DB /* TaskMenuWidget */,
 				A757110E4095D4E1647C8E64 /* TaskMenuiOS */,
 				FDB8A52AAD5FCD4688FF3DD7 /* TaskMenuiOSTests */,
+				7E350AFB69B31B5313222086 /* TaskMenuShared */,
+				2499498786EF41DCFC6BE7F6 /* TaskMenuTests */,
 			);
 		};
 /* End PBXProject section */
