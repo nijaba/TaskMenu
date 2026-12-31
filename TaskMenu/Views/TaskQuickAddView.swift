@@ -46,6 +46,9 @@ final class TaskQuickAddView: NSView, NSTextViewDelegate {
     private let dateChip = TaskQuickAddDateChip()
     private let notesScrollView = NSScrollView()
     let notesTextView = MarkdownNotesTextView(frame: .zero)
+    /// Its own, so that emptying the notes can empty it too without touching
+    /// the undo steps of the window's other fields.
+    private let notesUndoManager = UndoManager()
     private(set) var dueDate: Date?
     private(set) var calendarOverlay: TaskCalendarOverlay?
     private var isNarrow = false
@@ -239,18 +242,33 @@ final class TaskQuickAddView: NSView, NSTextViewDelegate {
     }
 
     /// Puts back a task Google did not take, unless the next one is started.
-    func restore(_ draft: TaskQuickAddDraft) {
+    /// `targetListID` is the list picked for it, if one was.
+    func restore(_ draft: TaskQuickAddDraft, targetListID: String? = nil) {
         guard isEmpty else { return }
         field.stringValue = draft.title
-        notesTextView.string = draft.notes ?? ""
-        notesScrollView.isHidden = draft.notes == nil
+        setNotes(draft.notes)
+        if let targetListID, targetLists.contains(where: { $0.id == targetListID }) {
+            self.targetListID = targetListID
+            updatePlaceholder()
+        }
         setDueDate(draft.dueDate)
+    }
+
+    /// Undo steps are tied to the text they were made in, so they go with it:
+    /// ⌘Z would apply them to a text that is no longer there.
+    private func setNotes(_ notes: String?) {
+        notesTextView.string = notes ?? ""
+        notesScrollView.isHidden = notes == nil
+        notesUndoManager.removeAllActions()
+    }
+
+    func undoManager(for view: NSTextView) -> UndoManager? {
+        notesUndoManager
     }
 
     private func clear() {
         field.stringValue = ""
-        notesTextView.string = ""
-        notesScrollView.isHidden = true
+        setNotes(nil)
         setDueDate(nil)
     }
 
