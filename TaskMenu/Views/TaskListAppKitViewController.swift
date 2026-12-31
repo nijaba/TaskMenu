@@ -867,6 +867,13 @@ final class TaskListAppKitViewController: NSViewController {
         deleteQuestion = alertID.map { ($0, summary.listID) }
     }
 
+    /// Before a clicked reminder opens a task, here or in the other list: the
+    /// question would cover it. One still being prepared is not asked.
+    func dropDeleteQuestion() {
+        deletionRequestID = nil
+        closeDeleteQuestion()
+    }
+
     /// Takes the question down unanswered, if it is showing.
     private func closeDeleteQuestion() {
         guard let deleteQuestion else { return }

@@ -345,12 +345,18 @@ final class AppState {
     /// replay checks Google's copy before anything is written over it.
     private func shouldQueueEdit(to listID: String) -> Bool {
         shouldQueueEdits
-            || (isSignedIn && !isDemoMode && (savedOnlyListIDs.contains(listID) || staleListIDs.contains(listID)))
+            || (isSignedIn && !isDemoMode && isOldCopy(listID: listID))
     }
 
     /// Lists not fetched since the connection came back: like a saved copy,
     /// another device may have changed them meanwhile.
     @ObservationIgnored private var staleListIDs: Set<String> = []
+
+    /// Whether the tasks known for `listID` were not fetched since the launch
+    /// or the last reconnection.
+    private func isOldCopy(listID: String) -> Bool {
+        savedOnlyListIDs.contains(listID) || staleListIDs.contains(listID)
+    }
 
     /// As `shouldQueueEdit(to:)`, and also while an earlier request for one
     /// of `taskIDs` has no answer yet: overlapping requests could reach
@@ -624,9 +630,15 @@ final class AppState {
             userDefaults.set(menuBarCounterMode.rawValue, forKey: Constants.UserDefaults.menuBarCounterModeKey)
             guard menuBarCounterMode != oldValue else { return }
             if menuBarCounterMode == .off {
-                stopMenuBarCountRefresh()
-                // Reminders may still need the lists, less often.
-                if isSignedIn { startMenuBarCountRefreshLoopIfNeeded() }
+                if isSignedIn, loadsEveryList {
+                    // Reminders still need the lists, less often. A check
+                    // under way goes on: it may be the first.
+                    menuBarCountRefreshLoop?.cancel()
+                    menuBarCountRefreshLoop = nil
+                    startMenuBarCountRefreshLoopIfNeeded()
+                } else {
+                    stopMenuBarCountRefresh()
+                }
             } else if oldValue == .off {
                 // Other lists have not been fetched while the counter was
                 // off, or not as often.
@@ -2885,7 +2897,9 @@ final class AppState {
 
     /// Guarded syncs against current state: one for `listID` when given,
     /// otherwise one per loaded list, or per distinct list the visible panes
-    /// show without `remindsAboutEveryList`. Only call from
+    /// show without `remindsAboutEveryList`. A list no pane shows waits while
+    /// it is an old copy: its tasks may be finished or moved elsewhere, and
+    /// the sweep syncs it once fetched. Only call from
     /// the notification work chain so it cannot interleave with a sign-out's
     /// removeAll or a preference flip's removal. The service caps pending
     /// requests globally, so syncing two lists is safe.
@@ -2896,7 +2910,10 @@ final class AppState {
         if let listID {
             targetListIDs = [listID]
         } else if remindsAboutEveryList {
-            targetListIDs = taskLists.map(\.id).filter { taskCacheByListID[$0] != nil }
+            let shownListIDs = visiblePanes.compactMap(\.selectedListId)
+            targetListIDs = taskLists.map(\.id).filter {
+                taskCacheByListID[$0] != nil && (shownListIDs.contains($0) || !isOldCopy(listID: $0))
+            }
         } else {
             for pane in visiblePanes {
                 if let id = pane.selectedListId, !targetListIDs.contains(id) {

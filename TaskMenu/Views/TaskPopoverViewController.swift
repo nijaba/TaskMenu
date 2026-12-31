@@ -336,6 +336,7 @@ final class TaskPopoverViewController: NSViewController {
     func openTask(_ taskID: String, inList listID: String) async {
         let lists = children.compactMap { $0 as? TaskListAppKitViewController }
         guard let list = lists.first(where: { $0.shows(taskID, inList: listID) }) ?? lists.first else { return }
+        lists.forEach { $0.dropDeleteQuestion() }
         if list.openEditor?.taskID == taskID { return }
         guard await list.leaveOpenEditor() else { return }
         if !list.shows(taskID, inList: listID) {
