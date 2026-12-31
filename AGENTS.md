@@ -7,7 +7,7 @@ Entry point for coding agents working on TaskMenu. Keep this file short and repo
 - Native macOS menu bar app for Google Tasks.
 - Swift 6, AppKit UI, macOS 14.4+, `@Observable`, strict concurrency.
 - XcodeGen build graph targeting Xcode 26.4 project settings: edit `project.yml`, then regenerate `TaskMenu.xcodeproj`.
-- Targets: `TaskMenu` and `TaskMenuTests`.
+- Targets: `TaskMenu`, `TaskMenuWidget` and `TaskMenuTests`, plus `TaskMenuShared`, which only checks that the code outside the Mac UI compiles for iOS. It takes every file in `Models/`, `Services/`, `Utilities/`, `WidgetSupport/` and `TaskMenuWidget/` except those excluded in `project.yml`.
 - Two XcodeGen specs: `project.yml` makes the checked-in `TaskMenu.xcodeproj` (development and the Mac App Store, no updater), and `project-direct.yml` adds Sparkle and `DIRECT_DOWNLOAD_BUILD` and makes the gitignored `TaskMenuDirect.xcodeproj` (the DMG). App Review guideline 2.4.5(vii) forbids an updater in the App Store build, so update code stays behind `#if DIRECT_DOWNLOAD_BUILD`.
 - Configurations: `Debug`, `Release` (direct-download DMG), and `AppStore`. Only `AppStore` defines `APP_STORE_BUILD`.
 - Tips: both versions have the same Support window. `DIRECT_DOWNLOAD_BUILD` makes it link to Buy Me a Coffee; without it, tips are In-App Purchases (guideline 3.1.1) and StoreKit is linked. Changes near updates or tips must keep both variants building; see `docs/RELEASING.md`.
@@ -69,6 +69,10 @@ xcodebuild build -project TaskMenu.xcodeproj -scheme "TaskMenu (App Store)" \
   -configuration AppStore \
   -destination "platform=macOS"
 
+# The shared code for iOS. Needed when a change touches the folders in TaskMenuShared.
+xcodebuild build -project TaskMenu.xcodeproj -scheme "TaskMenu (iOS check)" \
+  -destination "generic/platform=iOS Simulator" CODE_SIGNING_ALLOWED=NO
+
 # The direct download, with Sparkle. Needed when a change touches updates.
 xcodegen generate --spec project-direct.yml
 xcodebuild build -project TaskMenuDirect.xcodeproj -scheme TaskMenu \
@@ -103,7 +107,7 @@ any issues early (e.g., macOS permission issues).
 - Adding `--other-account-edits` signs in as a second account while a first one left three unsent edits, so the "Delete 3 unsynced changes?" question shows.
 - Adding `--offline-queue` loads the seeded lists, cuts the fake network and makes three edits, so the "Offline. 3 changes will sync…" strip shows. A Go Online / Go Offline button in the window's title bar flips the fake network (writes take 0.7 s, so the sync progress bar is visible). Adding `--conflict` also changes one edited task "on another device", so going online ends on the conflict Review strip.
 
-To try offline mode on a real Google account without turning off Wi-Fi, use a Debug build: its "…" menu has a Force Offline item (`AppState.forcesOffline`, compiled only under `#if DEBUG`, not saved across launches). While it is checked TaskMenu treats the network path as down, so edits queue and nothing is sent; unchecking it acts like the connection returning and starts the sync. Release and AppStore builds do not contain it.
+To try offline mode on a real Google account without turning off Wi-Fi, use a Debug build: Settings > General has a Force Offline switch (`AppState.forcesOffline`, compiled only under `#if DEBUG`, not saved across launches). While it is on TaskMenu treats the network path as down, so edits queue and nothing is sent; turning it off acts like the connection returning and starts the sync. Release and AppStore builds do not contain it.
 - Take screenshots with `screencapture` to inspect rendering, then kill the process when done.
 - Fakes live at the bottom of `TaskMenu/TaskMenuApp.swift` (`TestingWindowTasksAPI` and friends); extend the seeded data there if a UI state you need is missing.
 

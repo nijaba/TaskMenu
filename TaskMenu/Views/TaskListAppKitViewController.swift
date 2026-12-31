@@ -233,23 +233,9 @@ final class TaskListAppKitViewController: NSViewController {
                 await appState.refreshTasks(in: pane)
             }
         }
-        headerView.isDemoMode = appState.isDemoMode
-        headerView.onSignOut = { [appState] in
-            guard appState.requiresSignOutConfirmation else {
-                appState.signOut()
-                return
-            }
-            // Unsynced edits would be lost: offer to sync them first.
-            UnsyncedSignOutPrompt.run(appState: appState, disconnecting: false)
-        }
         headerView.onToggleSideBySide = { [appState] in
             appState.sideBySideListsEnabled.toggle()
         }
-        #if DEBUG
-        headerView.onToggleForceOffline = { [appState] in
-            appState.forcesOffline.toggle()
-        }
-        #endif
         headerView.onBeginNewList = { [weak self] in
             self?.openNewListComposer()
         }
@@ -717,10 +703,8 @@ final class TaskListAppKitViewController: NSViewController {
         contentView.onDeleteSelected = { [weak self] tasks in
             self?.askToDelete(tasks, selectsNeighbor: true)
         }
-        contentView.onDeleteTask = { [appState, pane] task in
-            Task {
-                await appState.deleteTask(task, in: pane)
-            }
+        contentView.onDeleteTask = { [weak self] task in
+            self?.askToDelete([task], selectsNeighbor: false)
         }
         contentView.onMoveTaskToList = { [weak self] task, listID in
             guard let self else { return }
@@ -896,7 +880,11 @@ final class TaskListAppKitViewController: NSViewController {
             // A refresh can move the pane to another list meanwhile, where
             // these tasks aren't.
             guard let self, button.role == .destructive, pane.selectedListId == listID else { return }
-            contentView.updateSelection(afterLeaving: tasks, selectsNeighbor: selectsNeighbor)
+            // Otherwise they just leave the selection. A right-click can be on
+            // a task outside it, which then stays as it is.
+            if selectsNeighbor {
+                contentView.updateSelection(afterLeaving: tasks, selectsNeighbor: true)
+            }
             Task { [appState, pane] in
                 if tasks.count == 1 {
                     await appState.deleteTask(first, in: pane)
@@ -1101,9 +1089,6 @@ final class TaskListAppKitViewController: NSViewController {
         }
         let selectedListID = pane.selectedListId
         headerView.isSideBySideEnabled = appState.sideBySideListsEnabled
-        #if DEBUG
-        headerView.isForcingOffline = appState.forcesOffline
-        #endif
         headerView.render(
             listTitle: listTitle,
             taskLists: appState.taskLists,
@@ -1181,9 +1166,6 @@ final class TaskListAppKitViewController: NSViewController {
             // Row markers clear as Google confirms each queued edit.
             _ = appState.pendingEdits
             _ = appState.showsSupportCard
-            #if DEBUG
-            _ = appState.forcesOffline
-            #endif
         } onChange: { [weak self] in
             self?.renderListScreen()
         }

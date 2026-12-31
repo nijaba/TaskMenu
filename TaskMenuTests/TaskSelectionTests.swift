@@ -203,6 +203,26 @@ final class TaskSelectionTests: XCTestCase {
         XCTAssertFalse(menu.items.contains { $0.title.contains("2") })
     }
 
+    /// Delete in the menu asks as the editor's trash button does.
+    func testRightClickDeleteAsksFirstAndKeepsTheSelection() async throws {
+        harness.select(["today-invoice"])
+        let menu = try XCTUnwrap(menu(for: "today-walk"))
+        let title = try XCTUnwrap(harness.state.tasks.first { $0.id == "today-walk" }).title
+        let delete = try XCTUnwrap(menu.items.firstIndex { $0.title == "Delete" })
+
+        menu.performActionForItem(at: delete)
+        XCTAssertEqual(harness.state.alerts.current, TaskDetailEditing.deleteAlert(title: title, subtaskCount: 0))
+        harness.state.alerts.cancel()
+        await harness.settle()
+        XCTAssertNotNil(harness.isCompleted("today-walk"))
+
+        menu.performActionForItem(at: delete)
+        harness.state.alerts.answer(.init(title: "Delete", role: .destructive))
+        await harness.wait("the task to go") { self.harness.isCompleted("today-walk") == nil }
+        await harness.settle()
+        XCTAssertEqual(harness.selectedIDs, ["today-invoice"])
+    }
+
     func testSubtasksAloneCannotMove() throws {
         harness.select(["today-review-api", "today-review-tests"])
         let menu = try XCTUnwrap(menu(for: "today-review-api"))
