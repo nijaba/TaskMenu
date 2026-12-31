@@ -40,8 +40,8 @@ final class TaskListAppKitViewController: NSViewController {
             renderListScreen()
         }
     }
-    /// Most notes preview lines under a task title: 1 in the popover, per
-    /// tier in the resizable window.
+    /// Most notes preview lines under a task title: by the list's width in
+    /// the popover and in panes, per tier in a tiny or pane-less window.
     var notesPreviewLineLimit = 1 {
         didSet {
             guard notesPreviewLineLimit != oldValue else { return }
@@ -133,11 +133,8 @@ final class TaskListAppKitViewController: NSViewController {
     /// The quick-add field's placeholder, for tests.
     var quickAddPlaceholder: String { quickAddView.placeholder }
 
-    /// The selection a new task follows in a view: the window's, in display
-    /// order. The popover has none, so its tasks go to the view's list.
-    private var addTargetSelection: [String] {
-        isInResizableWindow ? selectedTaskIDs : []
-    }
+    /// The selection a new task follows in a view, in display order.
+    private var addTargetSelection: [String] { selectedTaskIDs }
 
     /// Selects these tasks, opening the completed section or a collapsed
     /// parent when one of them is inside it.
@@ -1019,8 +1016,7 @@ final class TaskListAppKitViewController: NSViewController {
     /// (the pane commands).
     /// Internal so tests can read the window's "…" menu additions.
     func windowMenuExtraItems() -> [NSMenuItem] {
-        let textSize = isInResizableWindow ? [TaskWindowMenuItems.textSizeItem(appState: appState)] : []
-        return textSize + (paneMenuItems?() ?? [])
+        [TaskWindowMenuItems.textSizeItem(appState: appState)] + (paneMenuItems?() ?? [])
     }
 
     /// The pane commands for this pane's "…" menu, and the popover's Show Panes.
@@ -1459,8 +1455,9 @@ final class TaskListAppKitViewController: NSViewController {
     }
 
     private func configureContentView(_ contentView: TaskListContentView) {
-        // Multi-select is a window feature; the popover keeps one selection.
-        contentView.allowsMultipleSelection = isInResizableWindow
+        contentView.allowsMultipleSelection = true
+        // In the popover, Escape closes it; it only clears several first.
+        contentView.escapeClearsOneTask = isInResizableWindow
         contentView.linkOpener = .system(alerts: alerts)
         contentView.onOpenTask = { [weak self] task in
             guard let self else { return }

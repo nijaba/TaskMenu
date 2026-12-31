@@ -202,9 +202,17 @@ final class ViewAddTargetTests: XCTestCase {
     }
 
     func testTheWindowsPlaceholderFollowsTheSelection() async throws {
+        try await checkPlaceholderFollowsTheSelection(inWindow: true)
+    }
+
+    func testThePopoversPlaceholderFollowsTheSelection() async throws {
+        try await checkPlaceholderFollowsTheSelection(inWindow: false)
+    }
+
+    private func checkPlaceholderFollowsTheSelection(inWindow: Bool) async throws {
         let state = await showing(view(defaultListID: "a1"))
         let list = TaskListAppKitViewController(appState: state, pane: state.primaryPane, onOpenSettings: {}, onRequestClose: {})
-        list.isInResizableWindow = true
+        list.isInResizableWindow = inWindow
         list.showsEditorBeside = false
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 480, height: 600), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false

@@ -275,8 +275,6 @@ final class WindowEditorPaneViewController: NSViewController {
     private let appState: AppState
     /// The pane commands for the header's "…" menu.
     var paneMenuItems: (() -> [NSMenuItem])?
-    /// The window's Text Size leads its "…" menu; the popover has none.
-    var offersTextSize = true
     /// A drag started on the header.
     var onBeginPaneDrag: ((NSEvent) -> Void)?
     var textScale: CGFloat = 1 {
@@ -422,7 +420,7 @@ final class WindowEditorPaneViewController: NSViewController {
     private func showMenu(from button: NSView) {
         let menu = NSMenu()
         menu.autoenablesItems = false
-        if offersTextSize { menu.addItem(TaskWindowMenuItems.textSizeItem(appState: appState)) }
+        menu.addItem(TaskWindowMenuItems.textSizeItem(appState: appState))
         (paneMenuItems?() ?? []).forEach(menu.addItem)
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.height + 4), in: button)
     }

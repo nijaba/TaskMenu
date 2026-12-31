@@ -80,7 +80,9 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
     /// Return on the selected task; `onOpenTask` when nil.
     var onActivateTask: ((TaskItem) -> Void)?
 
-    /// ⌘-click, ⇧-click and ⌘A; on in the resizable window only.
+    /// Whether Escape clears a single selected task, or only several.
+    var escapeClearsOneTask = true
+    /// ⌘-click, ⇧-click and ⌘A.
     var allowsMultipleSelection: Bool {
         get { outlineView.allowsMultipleSelection }
         set { outlineView.allowsMultipleSelection = newValue }
@@ -1182,8 +1184,7 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
         reportSelectionIfChanged()
     }
 
-    /// Space, Delete and Escape on a multi-selectable list (the window);
-    /// true when handled. The popover keeps its single-selection keys.
+    /// Space, Delete and Escape on a multi-selectable list; true when handled.
     private func handleSelectionCommand(_ command: TaskListKeyboardCommands.Command) -> Bool {
         guard outlineView.allowsMultipleSelection else { return false }
         let tasks = selectedTasks
@@ -1201,7 +1202,7 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
             onDeleteSelection(tasks)
             return true
         case .clearSelection:
-            guard !tasks.isEmpty else { return false }
+            guard tasks.count > (escapeClearsOneTask ? 0 : 1) else { return false }
             outlineView.deselectAll(nil)
             return true
         }

@@ -2,11 +2,11 @@ import AppKit
 import XCTest
 @testable import TaskMenu
 
-/// Multi-select in the resizable window: ⌘-/⇧-click and ⌘A select several
+/// Multi-select in the window and the popover: ⌘-/⇧-click and ⌘A select several
 /// tasks; with two or more, an action bar (the "…" and right-click menus in
 /// tiny) offers Mark Done, Mark Not Done, Move to and Delete (confirmed).
-/// Space, Delete, Return and Escape act on the selection. The popover keeps
-/// single selection.
+/// Space, Delete, Return and Escape act on the selection. In the popover,
+/// Escape with one task selected is left to close it.
 @MainActor
 final class MultiSelectTests: XCTestCase {
     private var isolated: IsolatedDefaults!
@@ -110,12 +110,12 @@ final class MultiSelectTests: XCTestCase {
 
     // MARK: - Selecting
 
-    func testTheWindowAllowsSeveralAndThePopoverOne() async throws {
+    func testTheWindowAndThePopoverAllowSeveral() async throws {
         let state = await WindowTestSupport.makeSignedInState(userDefaults: isolated.defaults)
         let windowList = await makeList(state: state)
         XCTAssertTrue(try outline(in: windowList).allowsMultipleSelection)
         let popoverList = await makeList(state: state, inWindow: false)
-        XCTAssertFalse(try outline(in: popoverList).allowsMultipleSelection)
+        XCTAssertTrue(try outline(in: popoverList).allowsMultipleSelection)
     }
 
     func testSelectionIsReadInRowOrderAndSurvivesARefresh() async throws {
@@ -277,6 +277,18 @@ final class MultiSelectTests: XCTestCase {
     func testEscapeClearsTheSelection() async throws {
         let state = await WindowTestSupport.makeSignedInState(userDefaults: isolated.defaults)
         let list = await makeList(state: state)
+        list.selectTasks(withIDs: ["today-standup", "today-walk"])
+        try outline(in: list).keyDown(with: key(53, "\u{1b}"))
+        XCTAssertEqual(list.selectedTaskIDs, [])
+    }
+
+    func testEscapeInThePopoverClearsSeveralButNotOne() async throws {
+        let state = await WindowTestSupport.makeSignedInState(userDefaults: isolated.defaults)
+        let list = await makeList(state: state, inWindow: false)
+        list.selectTasks(withIDs: ["today-standup"])
+        try outline(in: list).keyDown(with: key(53, "\u{1b}"))
+        XCTAssertEqual(list.selectedTaskIDs, ["today-standup"])
+
         list.selectTasks(withIDs: ["today-standup", "today-walk"])
         try outline(in: list).keyDown(with: key(53, "\u{1b}"))
         XCTAssertEqual(list.selectedTaskIDs, [])
