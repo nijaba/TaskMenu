@@ -334,6 +334,15 @@ final class StatusBarController: NSObject {
         closePopover()
     }
 
+    /// A pinned popover stays above other windows, so one that opens under it
+    /// moves to its side.
+    func moveOutFromUnderPinnedPopover(_ window: NSWindow) {
+        guard appState.isPopoverPinned, popover.isShown, let content = popoverContentFrame,
+              let screen = window.screen, screen == statusItem.button?.window?.screen
+        else { return }
+        window.setFrameOrigin(PopoverPinning.origin(of: window.frame, beside: content, in: screen.visibleFrame))
+    }
+
     /// Internal for tests.
     func closePopover() {
         reopensWhenClosed = false
@@ -490,6 +499,19 @@ enum PopoverPinning {
     /// asked for, such as a click on the icon, which nothing refuses.
     static func shouldClose(isPinned: Bool, isClosingItself: Bool, justMissedAnEdge: Bool) -> Bool {
         isClosingItself || (!isPinned && !justMissedAnEdge)
+    }
+
+    /// Where `window` goes so that `popover` does not cover it: where it is if
+    /// they don't touch, else to the side with more room, and never off
+    /// `screen`. All in screen coordinates.
+    static func origin(of window: NSRect, beside popover: NSRect, in screen: NSRect) -> NSPoint {
+        guard window.intersects(popover) else { return window.origin }
+        let gap: CGFloat = 12
+        let isMoreRoomOnTheLeft = popover.minX - screen.minX >= screen.maxX - popover.maxX
+        let x = isMoreRoomOnTheLeft
+            ? max(popover.minX - gap - window.width, screen.minX)
+            : min(popover.maxX + gap, screen.maxX - window.width)
+        return NSPoint(x: x, y: window.minY)
     }
 }
 

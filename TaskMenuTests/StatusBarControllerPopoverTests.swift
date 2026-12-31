@@ -69,6 +69,21 @@ final class StatusBarControllerPopoverTests: XCTestCase {
         XCTAssertTrue(PopoverPinning.shouldClose(isPinned: true, isClosingItself: true, justMissedAnEdge: true))
     }
 
+    func testSettingsOpensBesideAPinnedPopover() {
+        let screen = NSRect(x: 0, y: 0, width: 1280, height: 770)
+        let settings = NSRect(x: 390, y: 300, width: 500, height: 330)
+        func x(_ popover: NSRect) -> CGFloat {
+            let origin = PopoverPinning.origin(of: settings, beside: popover, in: screen)
+            XCTAssertEqual(origin.y, settings.minY)
+            return origin.x
+        }
+
+        XCTAssertEqual(x(NSRect(x: 900, y: 280, width: 320, height: 480)), 390, "not touching")
+        XCTAssertEqual(x(NSRect(x: 626, y: 280, width: 640, height: 480)), 114, "to its left")
+        XCTAssertEqual(x(NSRect(x: 100, y: 280, width: 320, height: 480)), 432, "to its right")
+        XCTAssertEqual(x(NSRect(x: 400, y: 280, width: 860, height: 480)), 0, "no room: at the screen's edge")
+    }
+
     @MainActor
     func testThePinIsOffAtFirstAndRemembered() throws {
         let defaults = try makeDefaults()

@@ -734,6 +734,9 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
         }
 
         settingsWindowController?.showSettings()
+        if let window = settingsWindowController?.window {
+            statusBarController?.moveOutFromUnderPinnedPopover(window)
+        }
     }
 }
 
