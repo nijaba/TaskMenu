@@ -15,7 +15,7 @@ for `TaskListWidgetView.swift`: it has its own, see `TaskMenuiOSWidget/README.md
   just `TaskListWidget()`.
 - `TaskListWidget.swift` - the `Widget` itself: `AppIntentConfiguration`
   wiring `TaskListWidgetConfigurationIntent` to `TaskListWidgetProvider` and
-  `TaskListWidgetView`, `.supportedFamilies([.systemSmall, .systemMedium, .systemLarge])`.
+  `TaskListWidgetView`, `.supportedFamilies([.systemSmall, .systemMedium, .systemLarge, .systemExtraLarge])`.
 - `TaskListWidgetConfiguration.swift` - `TaskWidgetSourceEntity` and its query
   (the "Show" menu, a wrapper around `TaskWidgetSourceCatalog`),
   `TaskListEntity` (the older list setting; `AppEntity`,
@@ -30,7 +30,7 @@ for `TaskListWidgetView.swift`: it has its own, see `TaskMenuiOSWidget/README.md
 - `TaskListWidgetProvider.swift` - `AppIntentTimelineProvider`. Wires
   `TaskWidgetTimelineLoader` (`TaskMenu/WidgetSupport/`, Foundation-only) to
   WidgetKit's `Context`/`Timeline`, and is the one place that maps
-  `WidgetFamily` to a row budget (`TaskWidgetProjectionConstants.{small,medium,large}RowBudget`)
+  `WidgetFamily` to a row budget (`TaskWidgetProjectionConstants.{small,medium,large,extraLarge}RowBudget`)
   so `TaskWidgetProjection` never has to import WidgetKit. `placeholder(in:)`
   and `snapshot(for:in:)` in preview context never touch I/O; `snapshot`
   otherwise reads the cache only; `timeline(for:in:)` is live-first with
@@ -42,13 +42,16 @@ for `TaskListWidgetView.swift`: it has its own, see `TaskMenuiOSWidget/README.md
   family with zero I/O.
 - `TaskListWidgetView.swift` - pure SwiftUI rendering of one
   `TaskListWidgetEntry`: no file/Keychain/network access, only `Link`s (via
-  `TaskWidgetDeepLink.url(forListID:)`) and `Button(intent:)`s backed by
-  `CompleteTaskIntent`. In a view the whole widget is one link to the view.
+  `TaskWidgetDeepLink.url(forListID:)`) and `Toggle(isOn:intent:)`s backed by
+  `CompleteTaskIntent` (a toggle, so the system ticks it on the click while
+  the intent runs). In a view the whole widget is one link to the view.
   Covers every required state (placeholder/sample,
   signed out, first-run/no cache, configured list unavailable, empty list,
   populated, populated stale/offline) and carries `#Preview` fixtures for
   signed-out, empty, offline-cache, overdue, subtasks, truncated,
-  list-unavailable, and no-cache, across all three families.
+  list-unavailable, and no-cache, across small, medium and large. Extra Large
+  puts the list in two columns once it does not fit in one, and has previews
+  for subtasks, truncated and the sample content.
 - `WidgetServices.swift` - the snapshot store, Keychain and API client that
   every type here uses; in an iOS Debug build, the sample ones while the app is
   in testing mode (`WidgetTestingMode`).

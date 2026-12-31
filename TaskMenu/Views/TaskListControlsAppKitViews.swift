@@ -8,7 +8,7 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
     /// that is not known.
     var openTaskCountOfList: ((String) -> Int?)?
     var openTaskCountOfView: ((FixedView) -> Int?)?
-    /// The picker opened. Refreshes what those two count.
+    /// The picker opened. Refreshes what these two count.
     var onRefreshCounts: (() async -> Void)?
     var onOpenSettings: (() -> Void)?
     /// "Support TaskMenu…" was chosen from the "…" menu.
@@ -45,7 +45,7 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
     /// Current reverse flag, reflected as the "Reverse order" checkmark.
     private var isSortReversed = false
 
-    private let listPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let listPopup = ListPickerButton(frame: .zero, pullsDown: false)
     /// Hosts both the list picker and the inline new-list field so hiding one
     /// never detaches it from the layout (an `NSStackView` drops hidden
     /// arranged subviews, which would change the header height).
@@ -534,7 +534,7 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
             let count: Int?
             switch item.representedObject {
             case let listID as String: count = openTaskCountOfList?(listID)
-            // Completed has none: its number only grows.
+            // None on Completed, whose number only grows.
             case let view as FixedView where view != .completed: count = openTaskCountOfView?(view)
             default: continue
             }
@@ -753,6 +753,49 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
     }
 }
 
+/// Opens its menu below itself. A pop-up button puts the chosen item over
+/// itself, and right under the menu bar the items above it, such as Today,
+/// then start out of sight.
+@MainActor
+final class ListPickerButton: NSPopUpButton {
+    /// Replaced in tests, where an open menu would wait for a click.
+    var popUpMenu: (_ menu: NSMenu, _ point: NSPoint, _ view: NSView) -> Void = { menu, point, view in
+        menu.popUp(positioning: nil, at: point, in: view)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        showMenu()
+    }
+
+    override func keyDown(with event: NSEvent) {
+        if event.specialKey == .upArrow || event.specialKey == .downArrow {
+            showMenu()
+        } else {
+            super.keyDown(with: event)
+        }
+    }
+
+    /// Space comes here too.
+    override func performClick(_ sender: Any?) {
+        showMenu()
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        showMenu()
+        return isEnabled
+    }
+
+    override func accessibilityPerformShowMenu() -> Bool {
+        showMenu()
+        return isEnabled
+    }
+
+    private func showMenu() {
+        guard isEnabled, let menu else { return }
+        popUpMenu(menu, NSPoint(x: 0, y: isFlipped ? bounds.maxY + 4 : bounds.minY - 4), self)
+    }
+}
+
 /// Marks a "New List in …" item with its account, which must not be taken
 /// for the id of a list.
 private final class NewListAccount: NSObject {
@@ -760,129 +803,6 @@ private final class NewListAccount: NSObject {
 
     init(_ id: String) {
         self.id = id
-    }
-}
-
-@MainActor
-final class TaskQuickAddView: NSView {
-    var onCommit: ((String) -> Void)?
-    var onEscapeWithEmptyField: (() -> Void)?
-
-    private let container = NSView()
-    private let field = TaskMenuTextField(placeholder: "")
-
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
-        setup()
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-
-    func render(listTitle: String) {
-        field.placeholderString = "Add a task to \(listTitle)"
-    }
-
-    var placeholder: String { field.placeholderString ?? "" }
-    var isFieldEnabled: Bool { field.isEnabled }
-
-    private var isEditing: Bool {
-        guard let editor = field.currentEditor() else { return false }
-        return window?.firstResponder === editor
-    }
-
-    /// `focusField()` unless the field already has focus, where it would
-    /// select the whole draft and lose the caret.
-    func focusFieldIfNeeded() {
-        if !isEditing { focusField() }
-    }
-
-    func focusField() {
-        DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
-            self.window?.makeFirstResponder(self.field)
-        }
-    }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        applyBackgroundColors()
-    }
-
-    /// Layer colors are resolved CGColors; reapply them when the effective
-    /// appearance changes so light/dark switches don't leave stale colors.
-    private func applyBackgroundColors() {
-        effectiveAppearance.performAsCurrentDrawingAppearance {
-            layer?.backgroundColor = NSColor.windowBackgroundColor.withAlphaComponent(0.28).cgColor
-            container.layer?.borderColor = NSColor.separatorColor.cgColor
-            container.layer?.backgroundColor = NSColor.textBackgroundColor.withAlphaComponent(0.62).cgColor
-        }
-    }
-
-    private func setup() {
-        translatesAutoresizingMaskIntoConstraints = false
-        wantsLayer = true
-
-        container.wantsLayer = true
-        container.layer?.cornerRadius = 7
-        container.layer?.borderWidth = 1
-        container.translatesAutoresizingMaskIntoConstraints = false
-        applyBackgroundColors()
-
-        let stack = NSStackView()
-        stack.orientation = .horizontal
-        stack.alignment = .centerY
-        stack.spacing = 7
-        container.addSubview(stack)
-        TaskMenuAppKit.pin(
-            stack,
-            to: container,
-            insets: NSEdgeInsets(top: 5, left: 9, bottom: 5, right: 8)
-        )
-
-        let plus = NSImageView(image: TaskMenuAppKit.symbol("plus", pointSize: 12, weight: .medium) ?? NSImage())
-        plus.contentTintColor = .tertiaryLabelColor
-        plus.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            plus.widthAnchor.constraint(equalToConstant: 12),
-            plus.heightAnchor.constraint(equalToConstant: 12)
-        ])
-        stack.addArrangedSubview(plus)
-
-        field.font = .systemFont(ofSize: 13)
-        field.setAccessibilityLabel("Add a task")
-        field.onCommit = { [weak self] _ in
-            self?.commit()
-        }
-        field.onEscape = { [weak self] in
-            self?.handleEscape()
-        }
-        stack.addArrangedSubview(field)
-
-        addSubview(container)
-        TaskMenuAppKit.pin(
-            container,
-            to: self,
-            insets: NSEdgeInsets(top: 9, left: 10, bottom: 9, right: 10)
-        )
-    }
-
-    private func commit() {
-        let title = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !title.isEmpty else { return }
-        field.stringValue = ""
-        onCommit?(title)
-        focusField()
-    }
-
-    private func handleEscape() {
-        if field.stringValue.isEmpty {
-            onEscapeWithEmptyField?()
-        } else {
-            field.stringValue = ""
-        }
     }
 }
 

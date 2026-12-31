@@ -17,7 +17,7 @@ struct TaskListWidget: Widget {
         .configurationDisplayName("TaskMenu")
         #if os(macOS)
         .description("View and complete today's tasks, or those of a list, from your desktop.")
-        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
+        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge, .systemExtraLarge])
         #else
         .description("See and complete today's tasks, or those of a list.")
         .supportedFamilies([.systemSmall, .systemMedium, .systemLarge] + WidgetFamily.lockScreen)

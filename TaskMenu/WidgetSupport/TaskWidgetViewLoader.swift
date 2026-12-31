@@ -48,20 +48,22 @@ extension TaskWidgetTimelineLoader {
 
     /// Fetches the view's lists, each with its own account, and saves what
     /// arrives. A list that can't be fetched shows its saved tasks. An account
-    /// whose sign-in Google refuses leaves the view.
+    /// whose sign-in Google refuses leaves the view. `isOffline`: the system
+    /// says there is no network, so nothing is fetched (`TaskWidgetNetworkCheck`).
     static func loadLiveView(
         _ view: FixedView,
         store: TaskWidgetSnapshotStore,
         keychain: any KeychainServiceProtocol,
         makeAPI: (GoogleCredentialSlot) -> any TasksAPIProtocol,
         rowBudget: Int,
+        isOffline: Bool = false,
         now: Date = Date(),
         calendar: Calendar = .current
     ) async -> TaskWidgetEntryContent {
         let snapshot = store.read()
         let accounts = TaskWidgetAccounts(keychain: keychain)
         var live: [String: [TaskWidgetTaskSnapshot]] = [:]
-        if snapshot.authentication == .signedIn {
+        if snapshot.authentication == .signedIn, !isOffline {
             var fetches: [ViewListFetch] = []
             // One client for each account, which renews its access only once.
             var apis: [(slot: GoogleCredentialSlot, api: any TasksAPIProtocol)] = []

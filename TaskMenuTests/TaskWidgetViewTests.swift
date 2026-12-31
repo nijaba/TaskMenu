@@ -217,6 +217,20 @@ final class TaskWidgetViewTests: XCTestCase {
         XCTAssertEqual(content.projection?.rows.map(\.id), ["yesterday"])
     }
 
+    func testWithoutANetworkNothingIsFetched() async throws {
+        let store = TaskWidgetSnapshotStore(directoryURL: directoryURL)
+        try store.write(snapshot())
+        let clients = Clients()
+
+        let content = await TaskWidgetTimelineLoader.loadLiveView(
+            .today, store: store, keychain: try twoAccountKeychain(), makeAPI: clients.make, rowBudget: 10,
+            isOffline: true, now: now, calendar: calendar
+        )
+
+        XCTAssertEqual(clients.made, [])
+        XCTAssertEqual(content.projection?.rows.map(\.id), ["sub-late", "yesterday", "today"])
+    }
+
     func testAnAccountGoogleRefusesLeavesTheView() async throws {
         let store = TaskWidgetSnapshotStore(directoryURL: directoryURL)
         try store.write(snapshot())

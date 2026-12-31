@@ -21,6 +21,7 @@ struct TaskListWidgetProvider: AppIntentTimelineProvider {
         return switch family {
         case .systemSmall: TaskWidgetProjectionConstants.smallRowBudget
         case .systemLarge: TaskWidgetProjectionConstants.largeRowBudget
+        case .systemExtraLarge: TaskWidgetProjectionConstants.extraLargeRowBudget
         default: TaskWidgetProjectionConstants.mediumRowBudget
         }
     }
@@ -96,7 +97,8 @@ struct TaskListWidgetProvider: AppIntentTimelineProvider {
             return Self.unconfiguredContent(sortOrder: sortOrder)
         case (.view(let view), _)?:
             return await TaskWidgetTimelineLoader.loadLiveView(
-                view, store: store, keychain: keychain, makeAPI: makeAPI, rowBudget: rowBudget
+                view, store: store, keychain: keychain, makeAPI: makeAPI, rowBudget: rowBudget,
+                isOffline: await TaskWidgetNetworkCheck.isOffline()
             )
         case (.list(let listID), let title)?:
             guard let slot = TaskWidgetAccounts(keychain: keychain).slot(ofList: listID, in: store.read()) else {
@@ -114,7 +116,8 @@ struct TaskListWidgetProvider: AppIntentTimelineProvider {
                 store: store,
                 keychain: keychain,
                 slot: slot,
-                api: makeAPI(slot)
+                api: makeAPI(slot),
+                isOffline: await TaskWidgetNetworkCheck.isOffline()
             )
         }
     }
