@@ -78,6 +78,10 @@ final class TaskListAppKitViewController: NSViewController {
     /// A page that covered the list is gone, or a slide has ended:
     /// `canMoveEditor` may have changed.
     var onPageSettled: (() -> Void)?
+    /// The list's own width, without an open editor column, after a layout
+    /// or when that column comes or goes.
+    var onListWidthChange: ((CGFloat) -> Void)?
+    private var reportedListWidth: CGFloat = 0
     /// `--select <n>`: select the first n open tasks after the first load.
     var initialSelectionCount: Int?
     /// Draws this pane's questions and its editors': the popover's by
@@ -304,6 +308,7 @@ final class TaskListAppKitViewController: NSViewController {
     override func viewDidLayout() {
         super.viewDidLayout()
         applyEditorColumnWidth()
+        reportListWidth()
     }
 
     /// Only the primary pane takes focus; otherwise the last pane to appear
@@ -610,6 +615,17 @@ final class TaskListAppKitViewController: NSViewController {
         editorDivider.isHidden = !isEditorColumnShown
         applyEditorColumnWidth()
         if isEditorColumnShown { fitEditors(toColumnWidth: editorColumnWidth) }
+        reportListWidth()
+    }
+
+    private func reportListWidth() {
+        let width = containerView.bounds.width - (isEditorColumnShown ? editorColumnWidth : 0)
+        guard width > 0, width != reportedListWidth else { return }
+        reportedListWidth = width
+        // Not in the middle of a layout: it may redraw the rows.
+        DispatchQueue.main.async { [weak self] in
+            self?.onListWidthChange?(width)
+        }
     }
 
     private var isEditorColumnShown: Bool { showsEditorBeside && embeddedPage != nil }

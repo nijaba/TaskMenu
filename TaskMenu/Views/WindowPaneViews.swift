@@ -12,8 +12,8 @@ extension NSPasteboard.PasteboardType {
 final class WindowPaneSplitView: NSSplitView, NSSplitViewDelegate {
     /// Each child's share, in order.
     private(set) var fractions: [CGFloat]
-    /// Each child's least length along the split, so a drag never squeezes a
-    /// pane under its minimum.
+    /// Each child's least length along the split, so neither a drag nor a
+    /// small share squeezes a pane under its minimum.
     private let minimumLengths: [CGFloat]
     /// A divider drag ended with these shares.
     var onFractionsChanged: (([CGFloat]) -> Void)?
@@ -35,8 +35,8 @@ final class WindowPaneSplitView: NSSplitView, NSSplitViewDelegate {
 
     private var length: CGFloat { isVertical ? bounds.width : bounds.height }
 
-    /// Lays the children out by their shares; the last takes what rounding
-    /// leaves.
+    /// Lays the children out by their shares, none under its minimum while
+    /// there is room for all of them; the last takes what rounding leaves.
     override func resizeSubviews(withOldSize oldSize: NSSize) {
         applyFractions()
     }
@@ -45,16 +45,36 @@ final class WindowPaneSplitView: NSSplitView, NSSplitViewDelegate {
         let children = arrangedSubviews
         guard !children.isEmpty else { return }
         let available = max(length - dividerThickness * CGFloat(children.count - 1), 0)
+        let shares = children.indices.map { fractions.indices.contains($0) ? fractions[$0] : 1 / CGFloat(children.count) }
+        let lengths = Self.lengths(of: available, shares: shares, minimums: children.indices.map(minimumLength(at:)))
         var offset: CGFloat = 0
         for (index, child) in children.enumerated() {
-            let share = fractions.indices.contains(index) ? fractions[index] : 1 / CGFloat(children.count)
             let size = index == children.count - 1
                 ? max(length - offset, 0)
-                : (available * share).rounded()
+                : lengths[index].rounded()
             child.frame = isVertical
                 ? NSRect(x: offset, y: 0, width: size, height: bounds.height)
                 : NSRect(x: 0, y: offset, width: bounds.width, height: size)
             offset += size + dividerThickness
+        }
+    }
+
+    /// `available` divided by `shares`. A child whose share is under its
+    /// minimum gets the minimum and the others share the rest, unless the
+    /// minimums don't fit together.
+    static func lengths(of available: CGFloat, shares: [CGFloat], minimums: [CGFloat]) -> [CGFloat] {
+        var atMinimum: Set<Int> = []
+        while true {
+            let others = shares.indices.filter { !atMinimum.contains($0) }
+            let room = available - atMinimum.reduce(0) { $0 + minimums[$1] }
+            let total = others.reduce(0) { $0 + shares[$1] }
+            let small = others.filter { room * shares[$0] / total < minimums[$0] }
+            if small.isEmpty {
+                return shares.indices.map { atMinimum.contains($0) ? minimums[$0] : room * shares[$0] / total }
+            }
+            atMinimum.formUnion(small)
+            if minimums.reduce(0, +) > available { return shares.map { available * $0 } }
+            if atMinimum.count == shares.count { return minimums }
         }
     }
 

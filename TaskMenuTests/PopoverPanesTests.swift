@@ -117,6 +117,16 @@ final class PopoverPanesTests: XCTestCase {
         XCTAssertEqual(lists(in: popover).count, 2)
     }
 
+    func testASmallShareNeverSqueezesAPaneUnderItsMinimum() {
+        func lengths(_ available: CGFloat) -> [CGFloat] {
+            WindowPaneSplitView.lengths(of: available, shares: [0.25, 0.25, 0.5], minimums: [240, 240, 280])
+        }
+        XCTAssertEqual(lengths(760), [240, 240, 280])
+        XCTAssertEqual(lengths(900), [240, 240, 420], "the editor gives up what the lists need")
+        XCTAssertEqual(lengths(1200), [300, 300, 600], "by the shares once they fit")
+        XCTAssertEqual(lengths(400), [100, 100, 200], "by the shares too when the minimums don't fit")
+    }
+
     func testTheEditorPaneFollowsTheSelectedTask() async throws {
         let state = await WindowTestSupport.makeSignedInState(userDefaults: isolated.defaults)
         state.windowPaneLayout = .initial(sideBySide: true)
@@ -162,6 +172,18 @@ final class PopoverPanesTests: XCTestCase {
             [320, 399, 400, 559, 560].map { TaskPopoverViewController.notesPreviewLines(forPopoverListWidth: $0) },
             [1, 1, 2, 2, 3]
         )
+
+        // Wide enough for a task beside the list, which has the whole width
+        // until one is open.
+        state.setPopoverSize(CGSize(width: 700, height: 480), sideBySide: false)
+        await settle(popover)
+        let list = try XCTUnwrap(lists(in: popover).first)
+        XCTAssertTrue(list.showsEditorBeside)
+        XCTAssertEqual(list.notesPreviewLineLimit, 3)
+        let task = try XCTUnwrap(state.primaryPane.tasks.first { !$0.isCompleted && $0.parent == nil })
+        list.selectTasks(withIDs: [task.id])
+        await settle(popover)
+        XCTAssertEqual(list.notesPreviewLineLimit, 1, "the task has half of it")
     }
 
     func testPanesKeepASizeOfTheirOwn() async throws {
