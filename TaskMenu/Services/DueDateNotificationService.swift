@@ -1,5 +1,8 @@
 import Foundation
 @preconcurrency import UserNotifications
+#if os(iOS)
+import UIKit
+#endif
 
 protocol DueDateNotificationServicing: Sendable {
     func syncNotifications(for tasks: [TaskItem], in list: TaskList) async
@@ -7,6 +10,10 @@ protocol DueDateNotificationServicing: Sendable {
     /// Removes every pending and delivered reminder of list `listID`,
     /// including tasks the app never loaded, for a list that was deleted.
     func removeNotifications(forListID listID: String) async
+    /// A list or task created offline got its real ID. A reminder that
+    /// already came does not come again; one still to come is removed, and
+    /// the next sync schedules it under the new ID.
+    func replaceID(_ temporaryID: String, with id: String) async
     func removeAllNotifications() async
 }
 
@@ -104,6 +111,12 @@ struct DueDateNotificationService: DueDateNotificationServicing, Sendable {
         }
     }
 
+    func replaceID(_ temporaryID: String, with id: String) async {
+        await serialQueue.run {
+            await self.performReplaceID(temporaryID, with: id)
+        }
+    }
+
     func removeAllNotifications() async {
         await serialQueue.run {
             await self.performRemoveAllNotifications()
@@ -192,7 +205,10 @@ struct DueDateNotificationService: DueDateNotificationServicing, Sendable {
                 scheduledRecord[request.identifier] = fireDay
                 continue
             }
-            if scheduledRecord[request.identifier] == fireDay {
+            // A later day's request can be gone, as on a new iPhone set up
+            // from a backup: the record comes back, the requests do not.
+            if scheduledRecord[request.identifier] == fireDay,
+               notification.firesToday || pendingIdentifiers.contains(request.identifier) {
                 continue
             }
             notificationsToAdd.append(notification)
@@ -268,11 +284,32 @@ struct DueDateNotificationService: DueDateNotificationServicing, Sendable {
     /// list whose id merely starts with `listID` keeps its reminders.
     private func performRemoveNotifications(forListID listID: String) async {
         let prefix = Self.identifierPrefix(forListID: listID)
+        await performRemoveNotifications { $0.hasPrefix(prefix) }
+    }
+
+    private func performReplaceID(_ temporaryID: String, with id: String) async {
+        let replaced: (String) -> String? = { identifier in
+            let parts = identifier.components(separatedBy: ".")
+            guard parts.contains(temporaryID) else { return nil }
+            return parts.map { $0 == temporaryID ? id : $0 }.joined(separator: ".")
+        }
+        let pending = Set(await center.pendingNotificationRequests().map(\.identifier))
+        let fired = loadScheduledRecord().filter { replaced($0.key) != nil && !pending.contains($0.key) }
+        await performRemoveNotifications { replaced($0) != nil }
+        guard !fired.isEmpty else { return }
+        var scheduledRecord = loadScheduledRecord()
+        for (identifier, day) in fired {
+            if let identifier = replaced(identifier) { scheduledRecord[identifier] = day }
+        }
+        saveScheduledRecord(scheduledRecord)
+    }
+
+    private func performRemoveNotifications(where matches: (String) -> Bool) async {
         let pending = await center.pendingNotificationRequests()
             .map(\.identifier)
-            .filter { $0.hasPrefix(prefix) }
+            .filter(matches)
         let delivered = await center.deliveredNotificationIdentifiers()
-            .filter { $0.hasPrefix(prefix) }
+            .filter(matches)
         if !pending.isEmpty {
             await center.removePendingNotificationRequests(withIdentifiers: pending)
         }
@@ -281,7 +318,7 @@ struct DueDateNotificationService: DueDateNotificationServicing, Sendable {
         }
 
         var scheduledRecord = loadScheduledRecord()
-        scheduledRecord = scheduledRecord.filter { !$0.key.hasPrefix(prefix) }
+        scheduledRecord = scheduledRecord.filter { !matches($0.key) }
         saveScheduledRecord(scheduledRecord)
     }
 
@@ -476,7 +513,11 @@ final class UserNotificationCenterClient: @unchecked Sendable, UserNotificationC
     }
 
     func requestAuthorization() async throws -> Bool {
-        try await withCheckedThrowingContinuation { continuation in
+        #if os(iOS)
+        // A background refresh must not wait for an answer.
+        if await MainActor.run(body: { UIApplication.shared.applicationState == .background }) { return false }
+        #endif
+        return try await withCheckedThrowingContinuation { continuation in
             center.requestAuthorization(options: [.alert, .badge, .sound]) { granted, error in
                 if let error {
                     continuation.resume(throwing: error)
