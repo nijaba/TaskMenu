@@ -13,7 +13,6 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
     /// "Support TaskMenu…" was chosen from the "…" menu.
     var onOpenSupport: (() -> Void)?
     var onRefresh: (() -> Void)?
-    var onSignOut: (() -> Void)?
     var onSelectSortOrder: ((TaskSortOrder) -> Void)?
     /// "Reverse order" was chosen; the receiver flips the pane's reverse flag.
     var onToggleSortReversed: (() -> Void)?
@@ -34,22 +33,12 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
     var onCancelRenameList: (() -> Void)?
     /// "Delete List…" was chosen from the list picker.
     var onRequestDeleteList: (() -> Void)?
-    /// Retitles the sign-out item, which leaves the demo instead.
-    var isDemoMode = false
-    /// Says in the sign-out item that it signs out of all of them.
-    var hasSeveralAccounts = false
     /// Selected state of the two-column layout button.
     var isSideBySideEnabled = false {
         didSet { updateLayoutButton() }
     }
     /// The two-column layout button was pressed.
     var onToggleSideBySide: (() -> Void)?
-    #if DEBUG
-    /// Checkmark of the debug-only "Force Offline" item.
-    var isForcingOffline = false
-    /// "Force Offline" was chosen from the "…" menu.
-    var onToggleForceOffline: (() -> Void)?
-    #endif
     /// Current sort, reflected as the checkmark in the sort button's menu.
     private var sortOrder: TaskSortOrder = .myOrder
     /// Current reverse flag, reflected as the "Reverse order" checkmark.
@@ -650,7 +639,8 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sortButton.bounds.height + 4), in: sortButton)
     }
 
-    /// Builds the "…" menu. Kept separate from `showOverflowMenu()` so tests can
+    /// Builds the "…" menu, kept as short as possible: leaving an account is in
+    /// Settings > Account, leaving the demo in its banner. Kept separate from `showOverflowMenu()` so tests can
     /// inspect the items without popping a tracking menu.
     func overflowMenu() -> NSMenu {
         let menu = NSMenu()
@@ -662,27 +652,10 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
         menu.addItem(ClosureMenuItem(title: "Support TaskMenu…") { [weak self] in
             self?.onOpenSupport?()
         })
-        menu.addItem(ClosureMenuItem(title: signOutTitle) { [weak self] in
-            self?.onSignOut?()
-        })
-        #if DEBUG
-        if !isDemoMode {
-            let forceOffline = ClosureMenuItem(title: "Force Offline") { [weak self] in
-                self?.onToggleForceOffline?()
-            }
-            forceOffline.state = isForcingOffline ? .on : .off
-            menu.addItem(forceOffline)
-        }
-        #endif
         menu.addItem(ClosureMenuItem(title: "Quit") {
             NSApplication.shared.terminate(nil)
         })
         return menu
-    }
-
-    private var signOutTitle: String {
-        if isDemoMode { return "Exit demo" }
-        return hasSeveralAccounts ? "Sign out of all accounts" : "Sign out"
     }
 
     private func showOverflowMenu() {

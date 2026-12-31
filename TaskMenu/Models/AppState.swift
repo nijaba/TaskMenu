@@ -480,6 +480,7 @@ final class AppState {
     /// with one list or with two; `resetPopoverSizes()` undoes both.
     private(set) var hasCustomPopoverSize: Bool
 
+    #if os(macOS)
     /// The size the popover was dragged to: a width of its own for one list
     /// and for two side by side, and one height for both. nil at its usual
     /// size. The popover fits it to the screen.
@@ -522,6 +523,7 @@ final class AppState {
             userDefaults.set([Double(size.width), Double(size.height)], forKey: key)
         }
     }
+    #endif
 
     private static func popoverSizeKey(sideBySide: Bool) -> String {
         sideBySide ? Constants.UserDefaults.sideBySidePopoverSizeKey : Constants.UserDefaults.popoverSizeKey
