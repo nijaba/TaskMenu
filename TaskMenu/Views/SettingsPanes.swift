@@ -172,8 +172,28 @@ private final class GeneralSettingsViewController: SettingsPaneViewController {
         #if DIRECT_DOWNLOAD_BUILD
         sections.append(updatesSection())
         #endif
+        #if DEBUG
+        sections.append(debugSection())
+        #endif
         return sections
     }
+
+    #if DEBUG
+    /// For trying offline mode on a real account; no released version has it.
+    private func debugSection() -> NSView {
+        let section = SettingsSectionView(title: "Debug", rows: [
+            switchRow(
+                "Force Offline",
+                detail: "Act as if the network were down. Off again at the next launch.",
+                isOn: { [appState] in appState.forcesOffline },
+                onChange: { [appState] in appState.forcesOffline = $0 }
+            )
+        ])
+        // The demo never talks to Google.
+        onRefresh { [appState] in section.isHidden = appState.isDemoMode }
+        return section
+    }
+    #endif
 
     private func setLaunchAtLogin(_ enabled: Bool) {
         do {
@@ -288,7 +308,7 @@ private final class TasksSettingsViewController: SettingsPaneViewController {
             SettingsSectionView(title: "Notes", rows: [
                 switchRow(
                     "Show notes in the task list",
-                    detail: "One line of a task's notes under its title.",
+                    detail: "A task's notes under its title, with more lines in a wide popover.",
                     isOn: { [appState] in appState.notesPreviewEnabled },
                     onChange: { [appState] in appState.notesPreviewEnabled = $0 }
                 ),
