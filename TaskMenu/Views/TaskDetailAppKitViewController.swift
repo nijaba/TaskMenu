@@ -86,6 +86,9 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
     /// refreshes and the fields don't, so what the user changed is judged
     /// against this.
     private let openedTask: TaskItem
+    /// The list the task was opened from: a save as the pane changes to
+    /// another list still goes there.
+    private let openedListID: String?
     /// Internal so tests can inspect the list picker's items and state.
     let listPopup = NSPopUpButton(frame: .zero, pullsDown: false)
     private let subtaskScrollView = NSScrollView()
@@ -102,9 +105,8 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
     var dueDatePicker: NSDatePicker? { dueDateField.picker }
     var dueDateClearButton: NSButton? { dueDateField.clearButton }
     /// The open calendar, of either date row.
-    private(set) weak var calendarPicker: NSDatePicker?
-    private var calendarOverlay: NSView?
-    private weak var calendarField: TaskDetailDateField?
+    var calendarPicker: NSDatePicker? { calendarOverlay?.picker }
+    private var calendarOverlay: TaskCalendarOverlay?
     private(set) weak var backButton: NSButton?
     /// Internal so tests can press it and check where it sits.
     private(set) weak var deleteButton: NSButton?
@@ -138,6 +140,7 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         self.deadlineField = TaskDetailDateField(date: task.deadlineDate, calendarLabel: "Choose a deadline")
         self.originalDeadline = task.deadlineDate
         self.openedTask = task
+        self.openedListID = appState.listID(ofTaskID: task.id, in: self.pane)
         self.backTitle = backTitle
         self.formatsMarkdown = appState.markdownNotesEnabled
         self.textScale = CGFloat(appState.taskTextScale)
@@ -967,88 +970,23 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         }
     }
 
-    /// Shows the graphical calendar inside the detail view rather than in an
-    /// `NSPopover`. A nested popover would live in its own window, which both
-    /// the status item's `.transient` popover and its outside-click monitors
-    /// treat as a click elsewhere, closing the whole task detail mid-edit.
     func openCalendar(for field: TaskDetailDateField) {
         guard !isCalendarOpen, let date = field.date, let anchor = field.calendarButton else { return }
 
-        let scrim = TaskDetailCalendarScrimView()
-        scrim.translatesAutoresizingMaskIntoConstraints = false
-        scrim.onClickOutside = { [weak self] in
-            self?.closeCalendar()
+        calendarOverlay = TaskCalendarOverlay(
+            date: date,
+            anchor: anchor,
+            host: view,
+            horizontalInset: TaskDetailViewMetrics.horizontalInset
+        ) { [weak field] date in
+            field?.choose(date)
+        } onClose: { [weak self] in
+            self?.calendarOverlay = nil
         }
-
-        let panel = NSVisualEffectView()
-        panel.material = .popover
-        panel.blendingMode = .withinWindow
-        panel.state = .active
-        panel.wantsLayer = true
-        panel.layer?.cornerRadius = 8
-        panel.layer?.borderWidth = 1
-        panel.layer?.borderColor = NSColor.separatorColor.cgColor
-        panel.translatesAutoresizingMaskIntoConstraints = false
-
-        let calendar = NSDatePicker()
-        calendar.datePickerElements = .yearMonthDay
-        calendar.datePickerStyle = .clockAndCalendar
-        calendar.drawsBackground = false
-        calendar.isBordered = false
-        calendar.dateValue = date
-        calendar.target = self
-        calendar.action = #selector(calendarChanged(_:))
-        calendar.translatesAutoresizingMaskIntoConstraints = false
-
-        panel.addSubview(calendar)
-        scrim.addSubview(panel)
-        view.addSubview(scrim, positioned: .above, relativeTo: nil)
-
-        NSLayoutConstraint.activate([
-            scrim.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            scrim.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            scrim.topAnchor.constraint(equalTo: view.topAnchor),
-            scrim.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-
-            calendar.leadingAnchor.constraint(equalTo: panel.leadingAnchor, constant: 10),
-            calendar.trailingAnchor.constraint(equalTo: panel.trailingAnchor, constant: -10),
-            calendar.topAnchor.constraint(equalTo: panel.topAnchor, constant: 10),
-            calendar.bottomAnchor.constraint(equalTo: panel.bottomAnchor, constant: -10),
-
-            panel.topAnchor.constraint(equalTo: anchor.bottomAnchor, constant: 6),
-            panel.trailingAnchor.constraint(
-                lessThanOrEqualTo: view.trailingAnchor,
-                constant: -TaskDetailViewMetrics.horizontalInset
-            ),
-            panel.leadingAnchor.constraint(
-                greaterThanOrEqualTo: view.leadingAnchor,
-                constant: TaskDetailViewMetrics.horizontalInset
-            )
-        ])
-
-        // Prefer right-alignment with the calendar button, but let the
-        // inset constraints above win if that would overflow the popover.
-        let preferredTrailing = panel.trailingAnchor.constraint(equalTo: anchor.trailingAnchor)
-        preferredTrailing.priority = .defaultHigh
-        preferredTrailing.isActive = true
-
-        calendarOverlay = scrim
-        calendarPicker = calendar
-        calendarField = field
-        view.window?.makeFirstResponder(calendar)
     }
 
     func closeCalendar() {
-        guard let overlay = calendarOverlay else { return }
-        overlay.removeFromSuperview()
-        calendarOverlay = nil
-        calendarPicker = nil
-        calendarField = nil
-    }
-
-    @objc private func calendarChanged(_ sender: NSDatePicker) {
-        calendarField?.choose(sender.dateValue)
-        closeCalendar()
+        calendarOverlay?.close()
     }
 
     /// Whether the user set, moved or cleared the deadline. An untouched one
@@ -1121,18 +1059,42 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         guard !isClosing else { return }
         let updatedTask = editedTaskFromFields()
         isClosing = true
-        Task { [appState, pane, onDismiss, changesDeadline, openedTask] in
+        Task { [appState, pane, onDismiss, changesDeadline, openedTask, openedListID] in
             let outcome = await appState.updateTask(
                 updatedTask,
                 openedAs: openedTask,
                 changesDeadline: changesDeadline,
-                in: pane
+                in: pane,
+                openedInListID: openedListID
             )
             if outcome == .deadlineRefused {
                 self.keepEditingAfterRefusedDeadline()
                 return
             }
             onDismiss()
+        }
+    }
+
+    /// Saves typed changes as the editor goes away for a clicked reminder.
+    /// Does nothing when nothing changed, or once Done, Delete or a move is
+    /// under way.
+    func saveIfEdited() {
+        guard !isClosing else { return }
+        let edited = editedTaskFromFields()
+        guard changesDeadline || !PendingEditQueue.hasSameFields(edited, openedTask) else { return }
+        isClosing = true
+        Task { [appState, pane, changesDeadline, openedTask, openedListID] in
+            let outcome = await appState.updateTask(
+                edited, openedAs: openedTask, changesDeadline: changesDeadline, in: pane, openedInListID: openedListID
+            )
+            guard outcome == .deadlineRefused else { return }
+            // Nothing is left to come back to: save the rest of the edit
+            // without the deadline. The error strip says why it is missing.
+            var rest = edited
+            rest.deadline = openedTask.deadline
+            await appState.updateTask(
+                rest, openedAs: openedTask, in: pane, openedInListID: openedListID, keepsDeadlineRefusal: true
+            )
         }
     }
 
@@ -1288,23 +1250,6 @@ final class TaskDetailDateField: NSObject {
 
     @objc private func toggleCalendar() {
         onToggleCalendar?(self)
-    }
-}
-
-/// Transparent full-bleed layer behind the date rows' calendar. It stays inside
-/// the detail view's own window so dismissing the calendar never reads as a
-/// click outside the status item popover. Clicks that the calendar itself does
-/// not consume land here and close it.
-@MainActor
-final class TaskDetailCalendarScrimView: NSView {
-    var onClickOutside: (() -> Void)?
-
-    override func mouseDown(with event: NSEvent) {
-        onClickOutside?()
-    }
-
-    override func rightMouseDown(with event: NSEvent) {
-        onClickOutside?()
     }
 }
 

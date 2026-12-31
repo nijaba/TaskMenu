@@ -223,6 +223,89 @@ final class TaskListManagementViewTests: XCTestCase {
 
     // MARK: - List picker menu
 
+    /// The picker's rows for lists, without the views above them.
+    private func listItems(_ menu: NSMenu) -> [NSMenuItem] { menu.items.filter { $0.representedObject is String } }
+    private func badges(_ menu: NSMenu) -> [Int?] { listItems(menu).map { $0.badge?.itemCount } }
+
+    func testPickerShowsOpenTaskCountsButNoZeroOrUnknownOnes() throws {
+        let header = makeHostedHeader()
+        render(header)
+        let menu = try XCTUnwrap(header.listPickerMenu)
+
+        header.openTaskCountOfList = { $0 == "list-default" ? 4 : 0 }
+        menu.delegate?.menuNeedsUpdate?(menu)
+        XCTAssertEqual(badges(menu), [4, nil])
+
+        header.openTaskCountOfList = { $0 == "list-groceries" ? 2 : nil }
+        menu.delegate?.menuNeedsUpdate?(menu)
+        XCTAssertEqual(badges(menu), [nil, 2])
+    }
+
+    func testOpeningThePickerFillsInTheCountsOfListsNotLoadedYet() async throws {
+        let (state, page) = try await makeHostedPage(showing: "demo-today")
+        let menu = try XCTUnwrap(page.listPickerMenu)
+        let work = try XCTUnwrap(menu.items.first { $0.representedObject as? String == "demo-work" })
+        menu.delegate?.menuNeedsUpdate?(menu)
+        XCTAssertEqual(work.badge?.stringValue, "…")
+
+        menu.delegate?.menuWillOpen?(menu)
+        for _ in 0..<200 where work.badge?.stringValue == "…" {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+
+        let open = try await DemoTasksAPI().listTasks(listId: "demo-work", showCompleted: true, showHidden: true)
+            .filter { !$0.isCompleted }.count
+        XCTAssertGreaterThan(open, 0)
+        XCTAssertEqual(work.badge?.itemCount, open)
+        XCTAssertEqual(state.selectedListId, "demo-today")
+        withExtendedLifetime(page) {}
+    }
+
+    /// AppKit doesn't draw a badge added while the menu is open, so one that
+    /// is on its way has a "…" from the start.
+    func testCountsOnTheirWayHoldTheirPlaceUntilTheyArriveOrFail() throws {
+        let header = makeHostedHeader()
+        render(header)
+        let menu = try XCTUnwrap(header.listPickerMenu)
+        let counts = PickerCounts()
+        var finish: CheckedContinuation<Void, Never>?
+        header.openTaskCountOfList = { counts.byListID[$0] }
+        header.onRefreshCounts = { await withCheckedContinuation { finish = $0 } }
+
+        menu.delegate?.menuNeedsUpdate?(menu)
+        XCTAssertEqual(badgeTexts(menu), ["…", "…"])
+        menu.delegate?.menuWillOpen?(menu)
+        wait("the refresh to start") { finish != nil }
+
+        counts.byListID["list-default"] = 4
+        wait("the first count") { self.listItems(menu)[0].badge?.itemCount == 4 }
+        XCTAssertEqual(listItems(menu)[1].badge?.stringValue, "…", "still on its way")
+
+        finish?.resume()
+        wait("the placeholder to go") { self.listItems(menu)[1].badge == nil }
+        XCTAssertEqual(listItems(menu)[0].badge?.itemCount, 4)
+    }
+
+    func testAnEmptyListLosesItsPlaceholder() throws {
+        let header = makeHostedHeader()
+        render(header)
+        let menu = try XCTUnwrap(header.listPickerMenu)
+        let counts = PickerCounts()
+        var finish: CheckedContinuation<Void, Never>?
+        header.openTaskCountOfList = { counts.byListID[$0] }
+        header.onRefreshCounts = { await withCheckedContinuation { finish = $0 } }
+        menu.delegate?.menuNeedsUpdate?(menu)
+        menu.delegate?.menuWillOpen?(menu)
+        wait("the refresh to start") { finish != nil }
+
+        counts.byListID["list-groceries"] = 0
+        wait("the placeholder to go") { self.listItems(menu)[1].badge == nil }
+        XCTAssertEqual(listItems(menu)[0].badge?.stringValue, "…")
+        finish?.resume()
+    }
+
+    private func badgeTexts(_ menu: NSMenu) -> [String?] { listItems(menu).map { $0.badge?.stringValue } }
+
     func testPickerOffersRenameAndDeleteUnderNewList() throws {
         let header = makeHostedHeader()
         render(header)
@@ -308,6 +391,33 @@ final class TaskListManagementViewTests: XCTestCase {
         XCTAssertEqual(renames, 2)
         XCTAssertEqual(deletes, 2)
         XCTAssertTrue(selected.isEmpty, "no list is picked")
+    }
+
+    /// Over the button, as macOS does it, the views would start above the
+    /// top of the screen.
+    func testThePickerOpensBelowItsButton() throws {
+        let header = makeHostedHeader()
+        render(header)
+        let popup = try XCTUnwrap(allSubviews(of: header).compactMap { $0 as? ListPickerButton }.first)
+        var opened: [NSMenu] = []
+        popup.popUpMenu = { menu, point, view in
+            opened.append(menu)
+            XCTAssertTrue(view === popup)
+            let inWindow = view.convert(point, to: nil)
+            XCTAssertLessThan(inWindow.y, view.convert(view.bounds, to: nil).minY)
+        }
+        popup.performClick(nil)
+        popup.mouseDown(with: NSEvent())
+        XCTAssertTrue(popup.accessibilityPerformPress())
+        popup.keyDown(with: try XCTUnwrap(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
+            characters: "\u{F701}", charactersIgnoringModifiers: "\u{F701}", isARepeat: false, keyCode: 125
+        )))
+        XCTAssertEqual(opened.count, 4)
+        XCTAssertTrue(opened.allSatisfy { $0 === popup.menu })
+        popup.isEnabled = false
+        popup.performClick(nil)
+        XCTAssertEqual(opened.count, 4)
     }
 
     func testOverflowMenuNoLongerCarriesRenameAndDelete() {
@@ -539,4 +649,10 @@ final class TaskListManagementViewTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(200))
         XCTAssertNil(state.alerts.current)
     }
+}
+
+@MainActor
+@Observable
+private final class PickerCounts {
+    var byListID: [String: Int] = [:]
 }

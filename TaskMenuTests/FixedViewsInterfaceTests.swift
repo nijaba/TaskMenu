@@ -15,11 +15,14 @@ final class FixedViewsInterfaceTests: SeveralAccountsTestCase {
     }
 
     /// The list page of two accounts, with a task for today in each.
-    private func makePage(showing view: FixedView? = nil) async throws -> (AppState, TaskListAppKitViewController) {
+    private func makePage(
+        showing view: FixedView? = nil, currentDate: @escaping @Sendable () -> Date = { Date() }
+    ) async throws -> (AppState, TaskListAppKitViewController) {
         for (server, taskID, listID) in [(api, "t2", "list1"), (secondAPI, "p1", "list3")] {
             await server?.changeElsewhere(taskID, in: listID) { $0.dueDate = Date() }
         }
-        let state = await makeLoadedState()
+        let state = makeAccountsState(currentDate: currentDate)
+        await state.loadTaskLists()
         if let view { await state.selectView(view.id) }
         let page = TaskListAppKitViewController(
             appState: state, pane: state.primaryPane, onOpenSettings: {}, onRequestClose: {}
@@ -51,7 +54,7 @@ final class FixedViewsInterfaceTests: SeveralAccountsTestCase {
 
     func testThePickerStartsWithTheViewsAndTheirCounts() async throws {
         let (state, page) = try await makePage()
-        await state.refreshViewCounts()
+        await state.refreshPickerCounts()
         let menu = try XCTUnwrap(page.listPickerMenu)
         menu.delegate?.menuNeedsUpdate?(menu)
 
@@ -240,5 +243,197 @@ final class FixedViewsInterfaceTests: SeveralAccountsTestCase {
         let added = await state.addSubtask(title: "Skimmed", parentId: "t1")
         XCTAssertEqual(added?.parent, "t1")
         XCTAssertEqual(state.tasks(in: "list1").first { $0.title == "Skimmed" }?.parent, "t1")
+    }
+
+    /// Opening the picker fetches once for the lists' counts and the views'.
+    func testOnePickerFetchFillsListsAndViews() async throws {
+        let (_, page) = try await makePage()
+        let menu = try XCTUnwrap(page.listPickerMenu)
+        menu.delegate?.menuNeedsUpdate?(menu)
+        XCTAssertEqual(menu.items.prefix(4).map { $0.badge?.stringValue }, ["…", "…", "…", nil])
+
+        menu.delegate?.menuWillOpen?(menu)
+        await waitUntil { menu.items.first?.badge?.itemCount == 2 }
+
+        XCTAssertEqual(menu.items.prefix(4).map { $0.badge?.itemCount }, [2, 2, 8, nil])
+        XCTAssertEqual(menu.items.first { $0.title == "Projects" }?.badge?.itemCount, 2)
+        let first = await api.fetches
+        let second = await secondAPI.fetches
+        XCTAssertEqual((first + second).sorted(), ["list1", "list2", "list3", "list4"])
+    }
+
+    func testCompletedDrawsTheLatestAndFindsTheRest() async throws {
+        for index in 0..<250 {
+            await api.addElsewhere("done \(index)", in: "list1", updated: String(format: "2026-11-01T%02d:%02d:00.000Z", index / 60, index % 60))
+        }
+        let (state, page) = try await makePage(showing: .completed)
+
+        var rows = try rowTexts(page)
+        XCTAssertEqual(rows.count, 201)
+        XCTAssertTrue(rows[0].contains("done 249"))
+        XCTAssertNotNil(showOlder(page))
+
+        state.primaryPane.searchText = "done 7"
+        await waitUntil { (try? self.rowTexts(page))?.count == 11 }
+        rows = try rowTexts(page)
+        XCTAssertTrue(rows.contains { $0.contains("done 7") }, "older than the ones drawn")
+        XCTAssertNil(showOlder(page), "all of them are there")
+    }
+
+    private func showOlder(_ page: TaskListAppKitViewController) -> NSButton? {
+        _ = try? rowTexts(page)
+        return subviews(NSButton.self, in: page.view).first { $0.title == "Show Older" }
+    }
+
+    func testShowOlderAddsTwoHundredUntilTheViewIsReopened() async throws {
+        for index in 0..<450 {
+            await api.addElsewhere("done \(index)", in: "list1", updated: String(format: "2026-11-01T%02d:%02d:00.000Z", index / 60, index % 60))
+        }
+        let (state, page) = try await makePage(showing: .completed)
+        let outline = try XCTUnwrap(subviews(TaskListOutlineView.self, in: page.view).first)
+        XCTAssertEqual(outline.numberOfRows, 201)
+        outline.scrollRowToVisible(200)
+        let offset = outline.visibleRect.minY
+
+        try XCTUnwrap(showOlder(page)).performClick(nil)
+        XCTAssertEqual(outline.numberOfRows, 401)
+        XCTAssertEqual(outline.visibleRect.minY, offset, accuracy: 1, "the list stays where it was")
+        // A change elsewhere keeps them.
+        await state.toggleTask(try XCTUnwrap(state.tasks.first { $0.id == "done 449" }))
+        await waitUntil { outline.numberOfRows == 401 }
+        XCTAssertEqual(outline.numberOfRows, 401)
+
+        try XCTUnwrap(showOlder(page)).performClick(nil)
+        let all = state.tasks.count
+        XCTAssertGreaterThan(all, 400)
+        XCTAssertEqual(outline.numberOfRows, all, "no row to show more")
+
+        await state.selectView(FixedView.today.id)
+        await waitUntil { outline.numberOfRows < 200 }
+        await state.selectView(FixedView.completed.id)
+        await waitUntil { outline.numberOfRows == 201 }
+        XCTAssertEqual(outline.numberOfRows, 201)
+
+        // The popover closes and opens again.
+        try XCTUnwrap(showOlder(page)).performClick(nil)
+        page.viewDidDisappear()
+        XCTAssertEqual(outline.numberOfRows, 201)
+    }
+
+    func testHeadingsAndRowsChangeAtMidnight() async throws {
+        final class Clock: @unchecked Sendable { var now = Date() }
+        let clock = Clock()
+        let (state, page) = try await makePage(showing: .today, currentDate: { clock.now })
+        XCTAssertEqual(try rowTexts(page).first, ["Today"])
+        let outline = try XCTUnwrap(subviews(TaskListOutlineView.self, in: page.view).first)
+        let row = try XCTUnwrap(outline.view(atColumn: 0, row: 1, makeIfNecessary: true))
+
+        clock.now = try XCTUnwrap(Calendar.current.date(byAdding: .day, value: 1, to: clock.now))
+        state.rebuildViews()
+
+        await waitUntil { (try? self.rowTexts(page))?.first == ["Overdue"] }
+        XCTAssertEqual(try rowTexts(page).count, 3)
+        XCTAssertFalse(outline.view(atColumn: 0, row: 1, makeIfNecessary: true) === row, "its date reads differently now")
+    }
+
+    func testSavingATaskDeletedElsewhereSaysTheSameAsInAList() async throws {
+        var messages: [String?] = []
+        // The list first: the view would be restored at the next launch.
+        for view in [nil, FixedView.today] {
+            await api.addElsewhere("gone", in: "list1", updated: "2026-12-01T10:00:00.000Z", isCompleted: false, dueDate: Date())
+            let (state, page) = try await makePage(showing: view)
+            XCTAssertEqual(state.fixedView(in: state.primaryPane), view)
+            page.presentTaskDetail(for: try XCTUnwrap(state.tasks.first { $0.id == "gone" }))
+            let editor = try XCTUnwrap(page.detailController)
+            await api.deleteElsewhere("gone", in: "list1")
+            await state.refreshTasks()
+
+            editor.titleField.stringValue = "Typed"
+            editor.saveTask()
+            await waitUntil { state.errorMessage != nil }
+            messages.append(state.errorMessage)
+            window?.close()
+        }
+        XCTAssertNotNil(messages[0])
+        XCTAssertEqual(messages[0], messages[1])
+    }
+
+    /// Two views are not the same place, though neither is a list.
+    func testARefusedTaskStaysOutOfAnotherView() async throws {
+        let (state, page) = try await makePage(showing: .today)
+        let quickAdd = try XCTUnwrap(subviews(TaskQuickAddView.self, in: page.view).first)
+        await api.failWrite(startingWith: "create list1", with: APIError.serverError(400, "Refused"))
+        await api.pause(beforeWrite: 1)
+        quickAdd.onCommit?(TaskQuickAddDraft(title: "Pay rent"))
+        await waitUntil { [api] in await api!.isPaused }
+        await state.selectView(FixedView.all.id)
+        await api.resume()
+        await waitUntil { state.errorMessage != nil }
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertTrue(quickAdd.isEmpty)
+
+        await state.selectView(FixedView.today.id)
+        await waitUntil { !quickAdd.isEmpty }
+    }
+
+    // MARK: - The pause after a click
+
+    private func circle(_ title: String, in page: TaskListAppKitViewController) -> NSButton? {
+        subviews(NSButton.self, in: page.view).first { ["Mark \(title) complete", "Mark \(title) incomplete"].contains($0.toolTip ?? "") }
+    }
+
+    /// A ticked task leaves Today at once in the model, and an undated
+    /// subtask was never in it: undoing must still find both.
+    func testASecondClickUndoesInEveryView() async throws {
+        await api.addElsewhere("parent", in: "list1", updated: "2026-12-01T10:00:00.000Z", isCompleted: false, dueDate: Date())
+        await api.addElsewhere("hidden child", in: "list1", updated: "2026-12-01T10:00:00.000Z", isCompleted: false, parent: "parent")
+        await api.addElsewhere("finished", in: "list1", updated: "2026-12-01T10:00:00.000Z")
+        for view in FixedView.allCases {
+            let (state, page) = try await makePage(showing: view)
+            try XCTUnwrap(subviews(TaskListContentView.self, in: page.view).first).settleDelay = 60
+            let title = view == .completed ? "finished" : "parent"
+            let ids = view == .completed ? ["finished"] : ["parent", "hidden child"]
+            let before = state.tasks(in: "list1").filter { ids.contains($0.id) }.map(\.isCompleted)
+
+            try XCTUnwrap(circle(title, in: page)).performClick(nil)
+            await waitUntil { state.tasks(in: "list1").filter { ids.contains($0.id) }.map(\.isCompleted) == before.map { !$0 } }
+            try XCTUnwrap(circle(title, in: page)).performClick(nil)
+            await waitUntil { state.tasks(in: "list1").filter { ids.contains($0.id) }.map(\.isCompleted) == before }
+            await state.waitForPendingEditSync()
+
+            XCTAssertEqual(state.tasks(in: "list1").filter { ids.contains($0.id) }.map(\.isCompleted), before, view.name)
+            await waitUntil { await self.api.serverTasks(in: "list1").filter { ids.contains($0.id) }.map(\.isCompleted) == before }
+            let atGoogle = await api.serverTasks(in: "list1").filter { ids.contains($0.id) }.map(\.isCompleted)
+            XCTAssertEqual(atGoogle, before, view.name)
+            window?.close()
+        }
+    }
+
+    func testShowOlderDoesNotWait() async throws {
+        for index in 0..<250 {
+            await api.addElsewhere("done \(index)", in: "list1", updated: String(format: "2026-11-01T%02d:%02d:00.000Z", index / 60, index % 60))
+        }
+        let (_, page) = try await makePage(showing: .completed)
+        try XCTUnwrap(subviews(TaskListContentView.self, in: page.view).first).settleDelay = 60
+        let outline = try XCTUnwrap(subviews(TaskListOutlineView.self, in: page.view).first)
+        XCTAssertNotNil(showOlder(page))
+        outline.scrollRowToVisible(0)
+        try XCTUnwrap(circle("done 249", in: page)).performClick(nil)
+        try XCTUnwrap(showOlder(page)).performClick(nil)
+        XCTAssertGreaterThan(outline.numberOfRows, 201)
+    }
+
+    func testAnotherViewDoesNotWait() async throws {
+        await api.addElsewhere("due", in: "list1", updated: "2026-12-01T10:00:00.000Z", isCompleted: false, dueDate: Date())
+        await api.addElsewhere("undated", in: "list1", updated: "2026-12-01T10:00:00.000Z", isCompleted: false)
+        let (state, page) = try await makePage(showing: .today)
+        try XCTUnwrap(subviews(TaskListContentView.self, in: page.view).first).settleDelay = 60
+        try XCTUnwrap(circle("due", in: page)).performClick(nil)
+
+        await state.selectView(FixedView.all.id)
+
+        await waitUntil { self.circle("undated", in: page) != nil }
+        XCTAssertNotNil(circle("undated", in: page))
+        XCTAssertNil(circle("due", in: page))
     }
 }
