@@ -6,6 +6,9 @@ the desktop or in Notification Center. Embedded and codesigned into
 `scratch/issue-11-desktop-widget/CONTRACT.md` and `implementation-spec.md`
 for the full design; this file tracks what actually exists in this folder.
 
+The iPhone and iPad widget, `TaskMenuiOSWidget`, compiles the same folder, except
+for `TaskListWidgetView.swift`: it has its own, see `TaskMenuiOSWidget/README.md`.
+
 ## Files
 
 - `TaskMenuWidgetBundle.swift` - `@main` `WidgetBundle` entry point; body is
@@ -41,6 +44,9 @@ for the full design; this file tracks what actually exists in this folder.
   populated, populated stale/offline) and carries `#Preview` fixtures for
   signed-out, empty, offline-cache, overdue, subtasks, truncated,
   list-unavailable, and no-cache, across all three families.
+- `WidgetServices.swift` - the snapshot store, Keychain and API client that
+  every type here uses; in an iOS Debug build, the sample ones while the app is
+  in testing mode (`WidgetTestingMode`).
 - `CompleteTaskIntent.swift` - the interactive completion `AppIntent`
   (`openAppWhenRun = false`). Carries `listID`/`taskID` (untrusted, used only
   for API path/query construction) and a display-only `taskTitle`. All
@@ -48,7 +54,8 @@ for the full design; this file tracks what actually exists in this folder.
   `TaskWidgetCompletionCoordinator` (`TaskMenu/WidgetSupport/`); this file
   only wires that coordinator to `AppIntent` and calls
   `WidgetCenter.shared.reloadTimelines(ofKind:)`/`TaskWidgetChangeSignal().post()`
-  after (and only after) the coordinator reports `sharedStateChanged`.
+  after the coordinator reports `sharedStateChanged`. After a failure that
+  changed nothing it only reloads, so the ticked circle opens again.
 - `Info.plist` - `NSExtensionPointIdentifier` = `com.apple.widgetkit-extension`,
   plus `APP_GROUP_IDENTIFIER`, `KEYCHAIN_ACCESS_GROUP`, and
   `GOOGLE_CLIENT_ID` build-setting placeholders. Deliberately carries no

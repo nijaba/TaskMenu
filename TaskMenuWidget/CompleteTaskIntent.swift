@@ -39,10 +39,10 @@ struct CompleteTaskIntent: AppIntent {
     }
 
     func perform() async throws -> some IntentResult {
-        let store = TaskWidgetSnapshotStore()
-        let keychain = KeychainService(accessGroup: SharedConstants.keychainAccessGroup)
+        let store = WidgetServices.store
+        let keychain = WidgetServices.keychain
         let slot = GoogleAccountStore(keychain: keychain).widgetSlot
-        let api = GoogleTasksAPI(tokenProvider: WidgetGoogleAccessTokenProvider(slot: slot))
+        let api = WidgetServices.api(slot: slot)
 
         let outcome = await TaskWidgetCompletionCoordinator.complete(
             listID: listID,
@@ -55,7 +55,7 @@ struct CompleteTaskIntent: AppIntent {
 
         // Only after the coordinated write actually commits something.
         if outcome.sharedStateChanged {
-            WidgetCenter.shared.reloadTimelines(ofKind: TaskWidgetConstants.widgetKind)
+            Self.reloadWidgets()
             TaskWidgetChangeSignal().post()
         }
 
@@ -64,8 +64,16 @@ struct CompleteTaskIntent: AppIntent {
             // Queued: TaskMenu sends it when the Mac is back online.
             return .result()
         case .partialFailure, .transientFailure, .authFailure, .taskNotInList:
+            // The circle ticked on the click: a reload shows it open again.
+            if !outcome.sharedStateChanged {
+                Self.reloadWidgets()
+            }
             throw CompleteTaskIntentError.notCompleted
         }
+    }
+
+    private static func reloadWidgets() {
+        WidgetCenter.shared.reloadTimelines(ofKind: TaskWidgetConstants.widgetKind)
     }
 }
 

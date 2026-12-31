@@ -10,24 +10,15 @@ import WidgetKit
 /// to a row budget via `TaskWidgetProjectionConstants`, so `WidgetSupport`
 /// itself never has to import WidgetKit.
 struct TaskListWidgetProvider: AppIntentTimelineProvider {
-    private let store: TaskWidgetSnapshotStore
-    private let keychain: any KeychainServiceProtocol
-    private let makeAPI: @Sendable (GoogleCredentialSlot) -> any TasksAPIProtocol
-
-    init(
-        store: TaskWidgetSnapshotStore = TaskWidgetSnapshotStore(),
-        keychain: any KeychainServiceProtocol = KeychainService(accessGroup: SharedConstants.keychainAccessGroup),
-        makeAPI: @escaping @Sendable (GoogleCredentialSlot) -> any TasksAPIProtocol = {
-            GoogleTasksAPI(tokenProvider: WidgetGoogleAccessTokenProvider(slot: $0))
-        }
-    ) {
-        self.store = store
-        self.keychain = keychain
-        self.makeAPI = makeAPI
-    }
+    private var store: TaskWidgetSnapshotStore { WidgetServices.store }
+    private var keychain: any KeychainServiceProtocol { WidgetServices.keychain }
+    private func makeAPI(_ slot: GoogleCredentialSlot) -> any TasksAPIProtocol { WidgetServices.api(slot: slot) }
 
     static func rowBudget(for family: WidgetFamily) -> Int {
-        switch family {
+        #if os(iOS)
+        if WidgetFamily.lockScreen.contains(family) { return TaskWidgetProjectionConstants.lockScreenRowBudget }
+        #endif
+        return switch family {
         case .systemSmall: TaskWidgetProjectionConstants.smallRowBudget
         case .systemLarge: TaskWidgetProjectionConstants.largeRowBudget
         default: TaskWidgetProjectionConstants.mediumRowBudget

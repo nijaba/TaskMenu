@@ -47,6 +47,13 @@ final class TaskWidgetProviderTests: XCTestCase {
         XCTAssertLessThanOrEqual(small.projection?.rows.count ?? .max, TaskWidgetProjectionConstants.smallRowBudget)
     }
 
+    func testTheOpenTaskCountIncludesWhatDoesNotFit() {
+        let all = TaskWidgetEntryContent.placeholderSample(rowBudget: .max)
+        let two = TaskWidgetEntryContent.placeholderSample(rowBudget: TaskWidgetProjectionConstants.lockScreenRowBudget)
+        XCTAssertEqual(two.projection?.rows.count, 2)
+        XCTAssertEqual(two.openTaskCount, all.projection?.rows.count)
+    }
+
     // MARK: Cached (gallery/preview) content — never touches the network
 
     func testCachedContentReadsCacheAndReportsStale() {

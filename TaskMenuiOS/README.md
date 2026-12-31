@@ -24,8 +24,9 @@ It signs in with Google, shows the lists of every account and the tasks of one l
 - One window only, since `AppState` has one selected list.
 - `MainView.selection` is separate from `AppState`'s selected list: on iPhone it is nil while the lists show. It is kept in `UserDefaults` (`lastShownList`), so that the next launch opens the same place.
 - Pull to refresh runs its load in a separate task (`AppState.refreshEverything()`), because SwiftUI cancels its own when the view redraws.
+- The widget (`TaskMenuiOSWidget/README.md`) reads the tasks the app writes to the App Group. The app takes over the tasks ticked there without a connection (`AppState.importWidgetCompletions()`) when it comes on screen and when the widget signals a change.
 - `APP_STORE_BUILD` is defined, since iOS apps update only through the App Store or TestFlight.
-- The bundle ID is `TASKMENU_IOS_BUNDLE_ID`; set your own in `Config.xcconfig` to run on a device. The Google sign-in needs the OAuth client in `Config.xcconfig`, as on the Mac.
+- The bundle ID is `TASKMENU_IOS_BUNDLE_ID`; set your own in `Config.xcconfig` to run on a device. The Keychain group and the App Group (`group.<bundle ID>`) follow it. The Google sign-in needs the OAuth client in `Config.xcconfig`, as on the Mac.
 
 ## Testing Switches
 
@@ -33,7 +34,10 @@ Pass `--testing-window` for made-up data (the Mac's fakes in `TaskMenu/Testing/`
 
 - `--signed-out`, `--demo`, `--offline` - the sign-in screen, the demo, the saved tasks without a connection.
 - `--accounts 2` - two accounts; `--expired-account` - the second has to sign in again.
+- `--widget-offline` - only the widget has no connection, so what you tick there waits for the app.
 - `--list <id>` - opens that list; `--settings` - opens Settings.
+
+In Debug builds the widget shows the sample tasks too, until the next launch without `--testing-window`. Ticking one there doesn't change the app's samples, except with `--widget-offline`.
 
 ```bash
 xcodebuild test -project TaskMenu.xcodeproj -scheme TaskMenuiOS \
