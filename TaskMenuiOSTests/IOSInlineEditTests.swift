@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 @testable import TaskMenu
 
@@ -42,6 +43,19 @@ final class IOSInlineEditTests: XCTestCase {
         await state.refreshShownList(in: pane)
         XCTAssertEqual(lastTitles(), ["First", "Second"], "Google has them there too")
         XCTAssertNil(state.errorMessage)
+    }
+
+    /// The row is drawn again a moment after Return, and until then the field
+    /// has the binding from before.
+    func testWhatIsTypedRightAfterReturnBelongsToTheNextTask() async throws {
+        await start()
+        let edit = try newEdit()
+        let title = Bindable(edit).title
+        title.wrappedValue = "Bread"
+        XCTAssertTrue(edit.save(in: state, isLast: true))
+        title.wrappedValue = "E"
+        XCTAssertEqual(edit.editor.title, "E")
+        XCTAssertEqual(edit.addedCount, 1, "the list scrolls to the row again")
     }
 
     func testAnEmptyRowAddsNothing() async throws {

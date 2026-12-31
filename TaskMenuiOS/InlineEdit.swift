@@ -16,6 +16,15 @@ final class InlineEdit {
     private(set) var parentID: String?
     /// Whether the notes have a field of their own under the title.
     var showsNotes = false
+    /// How many tasks were added from this row. Each one moves it down.
+    private(set) var addedCount = 0
+
+    /// The title of `editor`. Return replaces that one, and what is typed
+    /// before the row is drawn again belongs to the new one.
+    var title: String {
+        get { editor.title }
+        set { editor.title = newValue }
+    }
 
     /// Types in `task`.
     init(task: TaskItem, listID: String, shownIn: Selection?) {
@@ -91,6 +100,7 @@ final class InlineEdit {
         )
         editor = Self.blank(listID: listID)
         showsNotes = false
+        addedCount += 1
         return true
     }
 }
