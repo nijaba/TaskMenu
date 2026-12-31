@@ -11,6 +11,7 @@ It signs in with Google, shows the lists of every account and the tasks of one l
 - `BackgroundTime.swift` - the few extra seconds iOS gives after leaving the app, to send what was just ticked.
 - `LaunchOptions.swift` - the testing switches below.
 - `Selection.swift` - what the task side shows.
+- `OpenRequests.swift` - a list to open that was asked for outside the screens; `MainView` opens it once the lists are there.
 - `ListSections.swift` - lists grouped by account.
 - `TaskRows.swift` - the rows of a task list, folding, and what an empty one says.
 - `TickPause.swift` - keeps the rows of the task list still for half a second after a tap on a circle; a second tap in that time undoes the first.

@@ -5,13 +5,14 @@ import SwiftUI
 struct RootView: View {
     let state: AppState
     let options: LaunchOptions
+    let openRequests: OpenRequests
     @Environment(\.scenePhase) private var scenePhase
     @State private var needsRefresh = true
 
     var body: some View {
         Group {
             if state.isSignedIn {
-                MainView(state: state, options: options)
+                MainView(state: state, options: options, openRequests: openRequests)
             } else {
                 SignInView(state: state)
             }
