@@ -49,7 +49,7 @@ struct TaskListScreen: View {
             .scrollDismissesKeyboard(edit == nil ? .automatic : .never)
             .onChange(of: droppedRows?.map(\.task.id)) { withAnimation { droppedRows = nil } }
             .simultaneousGesture(
-                SpatialTapGesture(coordinateSpace: .named(Self.space)).onEnded { tap in
+                SpatialTapGesture(coordinateSpace: .global).onEnded { tap in
                     if let id = editedRowID, frames.byRow[id]?.contains(tap.location) != true { endEditing() }
                 },
                 including: edit == nil ? .subviews : .all
@@ -382,7 +382,7 @@ struct TaskListScreen: View {
         .padding(.leading, indent)
         .frame(maxWidth: .infinity, alignment: .leading)
         .alignmentGuide(.listRowSeparatorLeading) { _ in textStart }
-        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.space)) } action: { [frames] in
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { [frames] in
             frames.byRow[id] = $0
         }
         .onDisappear { [frames] in frames.byRow[id] = nil }
@@ -504,5 +504,7 @@ struct TaskListScreen: View {
 /// observed: it changes with every scroll.
 @MainActor
 private final class RowFrames {
+    /// In the window: in the list's own space, a tap and a row differ by the
+    /// height of the bar above.
     var byRow: [String: CGRect] = [:]
 }
