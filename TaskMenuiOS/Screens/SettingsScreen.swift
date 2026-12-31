@@ -79,6 +79,7 @@ struct SettingsScreen: View {
             // Demo mode reminds of nothing.
             if !state.isDemoMode { Toggle("Due date notifications", isOn: $state.dueDateNotificationsEnabled) }
             Toggle("Show notes in lists", isOn: $state.notesPreviewEnabled)
+            Toggle("Format notes as Markdown", isOn: $state.markdownNotesEnabled)
         }
     }
 

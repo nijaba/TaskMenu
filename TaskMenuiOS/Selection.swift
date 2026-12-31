@@ -19,6 +19,14 @@ extension AppState {
         selectedList(in: pane).map { .list($0.id) }
     }
 
+    /// "My Tasks · Work" where there are several accounts.
+    func titleWithAccount(of list: TaskList) -> String {
+        guard hasSeveralAccounts, let account = accounts.first(where: { $0.id == list.accountID }) else {
+            return list.title
+        }
+        return "\(list.title) · \(account.displayName)"
+    }
+
     func show(_ selection: Selection, in pane: TaskListPane) async {
         pane.searchText = ""
         switch selection {
