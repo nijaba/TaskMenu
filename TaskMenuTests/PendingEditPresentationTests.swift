@@ -30,8 +30,7 @@ final class PendingEditPresentationTests: XCTestCase {
         progress: PendingEditSyncProgress? = nil,
         conflicts: Int = 0,
         signingOut: Bool = false,
-        justSynced: Bool = false,
-        compact: Bool = false
+        justSynced: Bool = false
     ) -> PendingEditPresentation.StatusLine? {
         PendingEditPresentation.statusLine(
             isOffline: offline,
@@ -42,8 +41,7 @@ final class PendingEditPresentationTests: XCTestCase {
             progress: progress,
             conflictCount: conflicts,
             isSigningOut: signingOut,
-            justSynced: justSynced,
-            compact: compact
+            justSynced: justSynced
         )
     }
 
@@ -131,19 +129,6 @@ final class PendingEditPresentationTests: XCTestCase {
         XCTAssertEqual(line(justSynced: true), .init(kind: .synced, text: "All changes synced", action: nil))
         XCTAssertEqual(line(offline: true, justSynced: true)?.kind, .offline)
         XCTAssertEqual(line(queued: 1, justSynced: true)?.kind, .waiting)
-    }
-
-    func testTheTinyLayoutGetsTheShortWording() {
-        let savedAt = now.addingTimeInterval(-60)
-        XCTAssertEqual(line(offline: true, savedAt: savedAt, compact: true)?.text, "Offline")
-        XCTAssertEqual(line(offline: true, savedAt: savedAt, queued: 3, compact: true)?.text, "Offline · 3 waiting")
-        XCTAssertEqual(line(queued: 2, compact: true)?.text, "2 waiting")
-        XCTAssertEqual(
-            line(progress: PendingEditSyncProgress(completed: 1, total: 3), compact: true)?.text,
-            "Syncing 2 of 3…"
-        )
-        XCTAssertEqual(line(conflicts: 2, compact: true)?.text, "2 conflicts")
-        XCTAssertEqual(line(justSynced: true, compact: true)?.text, "Synced")
     }
 
     func testAWaitingSignOutAlwaysShowsALine() {

@@ -30,6 +30,11 @@ enum TaskMenuMetrics {
     static let demoBannerHeight: CGFloat = 34
     /// All that can show around the lists at once.
     static let stripsHeight = errorStripHeight + syncStripHeight + demoBannerHeight
+    /// From this popover width with one list, an open task shows beside it.
+    static let editorBesideMinimumWidth: CGFloat = 560
+    /// How far under that width it stays, so that a size on the limit does not
+    /// flip back and forth.
+    static let editorBesideSlack: CGFloat = 16
     static let taskIndentWidth: CGFloat = 20
 }
 

@@ -31,17 +31,7 @@ final class TaskListAppKitViewController: NSViewController {
     /// request does not start another fetch; cleared to drop the request.
     private var deletionRequestID: UUID?
 
-    /// Tiny tier of the resizable window: no filter, no quick add, shorter
-    /// rows. The popover never sets it.
-    var isTiny = false {
-        didSet {
-            guard isTiny != oldValue, isViewLoaded else { return }
-            applyTinyLayout()
-            renderListScreen()
-        }
-    }
-    /// Most notes preview lines under a task title: by the list's width in
-    /// the popover and in panes, per tier in a tiny or pane-less window.
+    /// Most notes preview lines under a task title: by the list's width.
     var notesPreviewLineLimit = 1 {
         didSet {
             guard notesPreviewLineLimit != oldValue else { return }
@@ -50,8 +40,8 @@ final class TaskListAppKitViewController: NSViewController {
             renderListScreen()
         }
     }
-    /// The resizable window's text size (`AppState.windowTextScale`), applied
-    /// to the rows and every editor this pane shows. 1 in the popover.
+    /// The text size (`AppState.windowTextScale`), applied to the rows and
+    /// every editor this pane shows.
     var textScale: CGFloat = 1 {
         didSet {
             guard textScale != oldValue else { return }
@@ -61,10 +51,6 @@ final class TaskListAppKitViewController: NSViewController {
             subtaskDetailController?.textScale = textScale
         }
     }
-    /// In the popover: what "…" > Open in Window does. Set before the view loads.
-    var onOpenInWindow: (() -> Void)?
-    /// Hosted by the resizable window, whose "…" menu offers Keep on Top.
-    var isInResizableWindow = false
     /// In a wide popover: an open task sits beside the list instead of
     /// sliding over it, and follows the selection. A change takes the open
     /// editor along, with whatever is typed in it. Set it only while
@@ -84,9 +70,7 @@ final class TaskListAppKitViewController: NSViewController {
     private var reportedListWidth: CGFloat = 0
     /// `--select <n>`: select the first n open tasks after the first load.
     var initialSelectionCount: Int?
-    /// Draws this pane's questions and its editors': the popover's by
-    /// default, the window's own in the resizable window. Set before the
-    /// view loads.
+    /// Draws this pane's questions and its editors'. Set before the view loads.
     lazy var alerts: AlertService = appState.alerts
     /// Asks before deleting tasks, on the question card. Replaced in tests.
     lazy var confirmDeletion: TaskDeleteConfirmation.Ask = { [weak self] tasks, completion in
@@ -186,8 +170,6 @@ final class TaskListAppKitViewController: NSViewController {
         return items
     }
 
-    /// The filter and quick-add rows with their separators; tiny hides them.
-    private var fullLayoutOnlyViews: [NSView] = []
 
     private let containerView = NSView()
     private let listPageView = NSStackView()
@@ -198,7 +180,7 @@ final class TaskListAppKitViewController: NSViewController {
     var completionTogglesEnabled: [Bool] { contentView.completionTogglesEnabled }
     func canOpenTasks() -> Bool { contentView.canOpenTasks }
     /// The header's pin: nil without one. For tests.
-    var isPinShownOn: Bool? { headerView.isPinned }
+    var isPinShownOn: Bool { headerView.isPinned }
     func pressPin() { headerView.pressPin() }
     /// Presses the header's Refresh button, as a click would.
     func pressRefreshButton() { headerView.pressRefresh() }
@@ -328,7 +310,7 @@ final class TaskListAppKitViewController: NSViewController {
                     location: (editor.titleField.stringValue as NSString).length, length: 0
                 )
             }
-        } else if pane.id == .primary, !isTiny {
+        } else if pane.id == .primary {
             quickAddView.focusField()
         }
     }
@@ -377,12 +359,6 @@ final class TaskListAppKitViewController: NSViewController {
             }
             // Unsynced edits would be lost: offer to sync them first.
             UnsyncedSignOutPrompt.run(appState: appState, disconnecting: false)
-        }
-        headerView.onOpenInWindow = { [weak self] in
-            self?.onOpenInWindow?()
-        }
-        headerView.onToggleKeepOnTop = { [appState] in
-            appState.windowKeepsOnTop.toggle()
         }
         headerView.windowMenuExtraItems = { [weak self] in
             self?.windowMenuExtraItems() ?? []
@@ -530,8 +506,6 @@ final class TaskListAppKitViewController: NSViewController {
         buildSelectionActionBar()
         listPageView.addArrangedSubview(quickAddSeparator)
         listPageView.addArrangedSubview(quickAddView)
-        fullLayoutOnlyViews = [searchBarView, searchSeparator, quickAddSeparator, quickAddView]
-        applyTinyLayout()
 
         containerView.addSubview(listPageView)
         let leading = listPageView.leadingAnchor.constraint(equalTo: containerView.leadingAnchor)
@@ -944,10 +918,10 @@ final class TaskListAppKitViewController: NSViewController {
         updateSelectionActionBar()
     }
 
-    /// From two selected tasks, outside tiny (which uses "…" instead).
+    /// From two selected tasks.
     private func updateSelectionActionBar() {
         let count = contentView.selectedTasks.count
-        let isShown = count > 1 && !isTiny
+        let isShown = count > 1
         selectionCountLabel.stringValue = "\(count) selected"
         selectionActionBar.isHidden = !isShown
         selectionActionBarSeparator?.isHidden = !isShown
@@ -1032,19 +1006,11 @@ final class TaskListAppKitViewController: NSViewController {
         selectTasks(withIDs: Array(ids))
     }
 
-    private func applyTinyLayout() {
-        fullLayoutOnlyViews.forEach { $0.isHidden = isTiny }
-        if isTiny { quickAddView.closeCalendar() }
-        headerView.isTiny = isTiny
-        contentView.isTiny = isTiny
-        updateSelectionActionBar()
-    }
-
     /// The window's own "…" items: Text Size, then whatever the host adds
     /// (the pane commands).
     /// Internal so tests can read the window's "…" menu additions.
     func windowMenuExtraItems() -> [NSMenuItem] {
-        [TaskWindowMenuItems.textSizeItem(appState: appState)] + (paneMenuItems?() ?? [])
+        [TextSizeMenu.item(appState: appState)] + (paneMenuItems?() ?? [])
     }
 
     /// The pane commands for this pane's "…" menu, and the popover's Show Panes.
@@ -1088,7 +1054,7 @@ final class TaskListAppKitViewController: NSViewController {
         guard let window = view.window else { return }
         if let rows = contentView.rowsFocusView {
             window.makeFirstResponder(rows)
-        } else if !isTiny {
+        } else {
             quickAddView.focusField()
         }
     }
@@ -1098,14 +1064,13 @@ final class TaskListAppKitViewController: NSViewController {
     /// ⌘N (File > New Task). Reached from the main menu through the responder
     /// chain, so it works from any field on the list page.
     @objc func focusQuickAdd(_ sender: Any?) {
-        // The tiny tier has no quick-add row to focus.
-        guard isShowingListPage, !isTiny else { return }
+        guard isShowingListPage else { return }
         quickAddView.focusField()
     }
 
     /// ⌘F (Edit > Filter Tasks).
     @objc func focusFilterField(_ sender: Any?) {
-        guard isShowingListPage, !isTiny else { return }
+        guard isShowingListPage else { return }
         searchBarView.focusField()
     }
 
@@ -1484,8 +1449,6 @@ final class TaskListAppKitViewController: NSViewController {
 
     private func configureContentView(_ contentView: TaskListContentView) {
         contentView.allowsMultipleSelection = true
-        // In the popover, Escape closes it; it only clears several first.
-        contentView.escapeClearsOneTask = isInResizableWindow
         contentView.linkOpener = .system(alerts: alerts)
         contentView.onOpenTask = { [weak self] task in
             guard let self else { return }
@@ -1774,16 +1737,10 @@ final class TaskListAppKitViewController: NSViewController {
         // Lists only: a view's "…" menu has Edit View… and Delete View….
         let manageableListID = view == nil ? pane.selectedListId : nil
         headerView.isSideBySideEnabled = appState.sideBySideListsEnabled
-        headerView.isPinned = isInResizableWindow ? nil : appState.isPopoverPinned
+        headerView.isPinned = appState.isPopoverPinned
         #if DEBUG
         headerView.isForcingOffline = appState.forcesOffline
         #endif
-        if isInResizableWindow {
-            headerView.windowMenuItem = .keepOnTop(appState.windowKeepsOnTop)
-        } else {
-            headerView.windowMenuItem = onOpenInWindow == nil ? .none : .openInWindow
-        }
-        headerView.openTaskCount = pane.tasks.filter { !$0.isCompleted }.count
         headerView.render(
             listTitle: listTitle,
             taskLists: appState.taskLists,
@@ -1992,7 +1949,6 @@ final class TaskListAppKitViewController: NSViewController {
             #if DEBUG
             _ = appState.forcesOffline
             #endif
-            _ = appState.windowKeepsOnTop
             _ = appState.isPopoverPinned
             _ = appState.notesPreviewEnabled
             _ = appState.markdownNotesEnabled

@@ -7,8 +7,7 @@ final class TestingWindowController: NSWindowController {
 
     init(
         appState: AppState,
-        networkToggle: TestingWindowNetworkToggle? = nil,
-        onOpenInWindow: (() -> Void)? = nil
+        networkToggle: TestingWindowNetworkToggle? = nil
     ) {
         self.networkToggle = networkToggle
         let window = NSWindow(
@@ -39,7 +38,6 @@ final class TestingWindowController: NSWindowController {
             onContentSizeChanged: { [weak self] size in
                 self?.resizeWindowContent(to: size)
             },
-            onOpenInWindow: onOpenInWindow,
             // A clear window background also clears the title bar, and clicks
             // fall through clear pixels, so the window could not be dragged.
             clearsWindowBackground: false

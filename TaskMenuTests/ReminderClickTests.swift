@@ -3,7 +3,7 @@ import XCTest
 @testable import TaskMenu
 
 /// A clicked due-date reminder opens its task: what is asked of the app, and
-/// the task in the popover's list and in the window's editor pane.
+/// the task in the popover's list and in its editor pane.
 @MainActor
 final class ReminderClickTests: XCTestCase {
     private final class Presenter: ReminderTaskPresenting {
@@ -150,32 +150,25 @@ final class ReminderClickTests: XCTestCase {
         XCTAssertNil(state.errorMessage)
     }
 
-    func testWindowOpensItInTheEditorPaneAndSavesTheOneBefore() async throws {
+    func testPanesOpenItInTheEditorPaneAndSaveTheOneBefore() async throws {
         let state = await WindowTestSupport.makeSignedInState(userDefaults: isolated.defaults)
         let other = try await otherTask(in: state)
         let firstListID = try XCTUnwrap(state.primaryPane.selectedListId)
-        let controller = TaskWindowController(
-            appState: state, frameAutosaveName: nil, contentSize: NSSize(width: 800, height: 600)
-        )
-        windows.append(try XCTUnwrap(controller.window))
-        controller.show()
-        controller.window?.layoutIfNeeded()
-        await WindowTestSupport.settle()
-        XCTAssertTrue(controller.isShown)
-        let content = try XCTUnwrap(controller.window?.contentViewController)
-        let list = try XCTUnwrap(WindowTestSupport.listControllers(in: content).first)
+        state.setPopoverPanesSize(CGSize(width: 800, height: 600))
+        state.popoverShowsPanes = true
+        let (content, list) = try await showPopoverContent(state)
         let editor = try XCTUnwrap(content.children.lazy.compactMap { $0 as? WindowEditorPaneViewController }.first)
         let edited = try XCTUnwrap(state.tasks.first { !$0.isCompleted && $0.parent == nil })
         list.selectTasks(withIDs: [edited.id])
         await WindowTestSupport.settle()
-        editor.detail?.titleField.stringValue = "Typed in the window"
+        editor.detail?.titleField.stringValue = "Typed in the pane"
 
-        await controller.openTask(other.task.id, inList: other.listID)
+        await content.openTask(other.task.id, inList: other.listID)
         await WindowTestSupport.settle()
         XCTAssertEqual(editor.taskID, other.task.id)
         XCTAssertEqual(list.selectedTaskIDs, [other.task.id])
         XCTAssertNil(state.errorMessage)
         await state.selectList(firstListID)
-        XCTAssertEqual(state.tasks.first { $0.id == edited.id }?.title, "Typed in the window")
+        XCTAssertEqual(state.tasks.first { $0.id == edited.id }?.title, "Typed in the pane")
     }
 }

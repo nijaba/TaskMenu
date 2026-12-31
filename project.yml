@@ -218,7 +218,6 @@ targets:
       - path: TaskMenu/Views/MarkdownPreview.swift
       - path: TaskMenu/Views/PendingEditPresentation.swift
       - path: TaskMenu/Views/TaskDates.swift
-      - path: TaskMenu/Views/TaskLayoutTier.swift
       - path: TaskMenu/Views/TaskListManagementPresentation.swift
       - path: TaskMenu/Views/TaskListPicker.swift
       - path: TaskMenu/Views/TaskListSections.swift
@@ -392,7 +391,6 @@ targets:
       - path: TaskMenuTests/SystemNetworkPathMonitorTests.swift
       - path: TaskMenuTests/TaskCacheStoreTests.swift
       - path: TaskMenuTests/TaskItemModelTests.swift
-      - path: TaskMenuTests/TaskLayoutTierTests.swift
       - path: TaskMenuTests/TaskListManagementAcrossAccountsTests.swift
       - path: TaskMenuTests/TaskListPickerTests.swift
       - path: TaskMenuTests/TaskWidgetAccountLookTests.swift

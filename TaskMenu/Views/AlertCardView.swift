@@ -202,7 +202,7 @@ final class AlertOverlayView: NSView {
         TaskMenuAppKit.pin(stack, to: card, insets: NSEdgeInsets(
             top: Self.padding, left: Self.padding, bottom: Self.padding, right: Self.padding
         ))
-        // The resizable window can be narrower or lower than the card.
+        // The popover can be narrower or lower than the card.
         let fullWidth = card.widthAnchor.constraint(equalToConstant: Self.cardWidth)
         fullWidth.priority = Self.yieldsToWindow
         let fitsHeight = card.heightAnchor.constraint(lessThanOrEqualTo: heightAnchor, constant: -2 * Self.minimumMargin)

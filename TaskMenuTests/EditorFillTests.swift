@@ -2,11 +2,9 @@ import AppKit
 import XCTest
 @testable import TaskMenu
 
-/// In the resizable window the task editor fills its space: fields span the
-/// width, subtasks show every row that fits once notes have about eight
-/// lines, and notes take the rest; in the fixed-size popover the notes take
-/// the spare height. In
-/// the wide tier a draggable divider splits list and editor, half by
+/// The task editor fills its space: fields span the width, subtasks show every
+/// row that fits once notes have about eight lines, and notes take the rest.
+/// Beside the list, a draggable divider splits list and editor, half by
 /// default, and the split is remembered.
 @MainActor
 final class EditorFillTests: XCTestCase {
@@ -113,7 +111,7 @@ final class EditorFillTests: XCTestCase {
         XCTAssertLessThan(subtasks, 11 * rowHeight)
     }
 
-    // MARK: - Hosted by the window
+    // MARK: - Hosted by the list
 
     private func makeList(
         state: AppState,
@@ -126,7 +124,6 @@ final class EditorFillTests: XCTestCase {
             onOpenSettings: {},
             onRequestClose: {}
         )
-        list.isInResizableWindow = true
         list.showsEditorBeside = wide
         let window = NSWindow(
             contentRect: NSRect(origin: .zero, size: size),

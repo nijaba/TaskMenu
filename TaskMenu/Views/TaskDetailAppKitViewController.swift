@@ -134,20 +134,20 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
     var hidesBackButton = false {
         didSet { backButton?.isHidden = hidesBackButton }
     }
-    /// In the resizable window the editor stretches to its host: fields
+    /// In a pane, or beside the list, the editor stretches to its host: fields
     /// span the width, subtasks show every row that fits, and notes take
-    /// the remaining height. The popover keeps the fixed 320 pt layout.
+    /// the remaining height. Over the list it keeps the fixed 320 pt layout.
     /// Set before the view loads.
     var fillsAvailableSpace = false
-    /// Set by a host with a header row of its own (the window's editor
+    /// Set by a host with a header row of its own (the editor
     /// pane): the editor's header (Back, View / Edit, the formatting buttons
     /// and Done) is then not added above the editor, and the host shows
     /// `headerView` in its own row instead, so there is one header.
     var hostsHeaderElsewhere = false
     /// The editor's header row, built with the view.
     private(set) var headerView: NSView?
-    /// The resizable window's text size: the title, notes, labels and
-    /// subtask rows grow with it. 1 in the popover. A change after the view
+    /// The text size: the title, notes, labels and
+    /// subtask rows grow with it. A change after the view
     /// loads re-sizes the title, notes and subtask rows in place.
     var textScale: CGFloat = 1 {
         didSet {
@@ -319,8 +319,7 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
     /// first for an app link. Tests inject one that records instead of opening.
     var linkOpener: TaskLinkOpener
 
-    /// Draws this editor's questions: the popover's by default, the window's
-    /// own in the resizable window.
+    /// Draws this editor's questions.
     private let alerts: AlertService
 
     func textDidChange(_ notification: Notification) {

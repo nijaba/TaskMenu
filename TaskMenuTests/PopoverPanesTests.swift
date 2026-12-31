@@ -2,8 +2,8 @@ import AppKit
 import XCTest
 @testable import TaskMenu
 
-/// Panes in the menu bar popover: turned on and off in the "…" menu, with the
-/// window's commands, and a popover that grows to fit them.
+/// Panes in the menu bar popover: turned on and off in the "…" menu, with their
+/// commands, and a popover that grows to fit them.
 @MainActor
 final class PopoverPanesTests: XCTestCase {
     private var isolated: IsolatedDefaults!
@@ -21,7 +21,7 @@ final class PopoverPanesTests: XCTestCase {
     }
 
     private func makePopover(_ state: AppState, screen: NSSize? = nil) async -> TaskPopoverViewController {
-        let popover = TaskPopoverViewController(appState: state, onRequestClose: {}, onOpenInWindow: {})
+        let popover = TaskPopoverViewController(appState: state, onRequestClose: {})
         if let screen {
             popover.resizeSurroundings = { (anchorX: screen.width / 2, screen: NSRect(origin: .zero, size: screen)) }
         }
@@ -72,7 +72,7 @@ final class PopoverPanesTests: XCTestCase {
         XCTAssertNil(editorPane(in: popover))
     }
 
-    func testShowPanesBringsTheWindowsPanesAndGrowsThePopover() async throws {
+    func testShowPanesBringsThePanesAndGrowsThePopover() async throws {
         let state = await WindowTestSupport.makeSignedInState(userDefaults: isolated.defaults)
         let popover = await makePopover(state)
         try press(menuItem("Show Panes", in: XCTUnwrap(lists(in: popover).first)))

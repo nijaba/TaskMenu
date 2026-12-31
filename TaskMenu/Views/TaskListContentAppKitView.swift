@@ -13,25 +13,12 @@ enum TaskListRowLayout {
     static let completedSubtasksGroupRowHeight: CGFloat = 26
     static let subtaskComposerRowHeight: CGFloat = 32
     static let taskRowHeight: CGFloat = 34
-    /// Tiny tier of the resizable window.
-    static let tinyTaskRowHeight: CGFloat = 24
-    static let dueDotSize: CGFloat = 7
 }
 
 @MainActor
 final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate {
-    /// Tiny tier: shorter rows with a due-date dot instead of the date text.
-    /// Rebuilds the rows, which the next render's animated diff would reuse.
-    var isTiny = false {
-        didSet {
-            guard isTiny != oldValue, hasRenderedOnce else { return }
-            outlineView.reloadData()
-            restoreExpansionState()
-        }
-    }
-
-    /// The resizable window's text size: fonts, row heights and the
-    /// completion circles grow with it. 1 in the popover. Rebuilds the rows.
+    /// The text size: fonts, row heights and the
+    /// completion circles grow with it. Rebuilds the rows.
     var textScale: CGFloat = 1 {
         didSet {
             guard textScale != oldValue, hasRenderedOnce else { return }
@@ -80,8 +67,6 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
     /// Return on the selected task; `onOpenTask` when nil.
     var onActivateTask: ((TaskItem) -> Void)?
 
-    /// Whether Escape clears a single selected task, or only several.
-    var escapeClearsOneTask = true
     /// ⌘-click, ⇧-click and ⌘A.
     var allowsMultipleSelection: Bool {
         get { outlineView.allowsMultipleSelection }
@@ -179,8 +164,7 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
     private var heldRender: (() -> Void)?
     /// What the last render showed; only the same view is held back.
     private var lastHoldKey = ""
-    /// Most preview lines under a task title at this size: 1 in the popover,
-    /// and per window tier in the resizable window (0 in tiny).
+    /// Most preview lines under a task title at this size.
     var notesPreviewLineLimit = 1
     /// `notesPreviewLineLimit` while the setting is on, 0 when it is off.
     private var notesPreviewMaxLines = 1
@@ -1155,7 +1139,6 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
         case .subtaskComposer:
             return scaled(TaskListRowLayout.subtaskComposerRowHeight)
         case .task(let entry):
-            if isTiny { return scaled(TaskListRowLayout.tinyTaskRowHeight) }
             return TaskRowNotesPreviewLayout.rowHeight(
                 previewLines: notesPreviewLines(for: entry),
                 scale: textScale
@@ -1202,7 +1185,8 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
             onDeleteSelection(tasks)
             return true
         case .clearSelection:
-            guard tasks.count > (escapeClearsOneTask ? 0 : 1) else { return false }
+            // With one or none, Escape closes the popover.
+            guard tasks.count > 1 else { return false }
             outlineView.deselectAll(nil)
             return true
         }
@@ -1497,8 +1481,7 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
                 isFlashing: entry.section == .active && flashingTaskIDs.contains(entry.task.id),
                 hasChildren: !node.children.isEmpty,
                 isCollapsed: collapsedTaskIDs.contains(entry.task.id),
-                isTiny: isTiny,
-                notesPreviewLines: isTiny ? 0 : notesPreviewLines(for: entry),
+                notesPreviewLines: notesPreviewLines(for: entry),
                 textScale: textScale,
                 formatsMarkdown: formatsMarkdownPreviews,
                 appLinkResolver: linkOpener.appResolver
@@ -1839,7 +1822,6 @@ private final class TaskOutlineTaskCellView: NSTableCellView {
     private let isFlashing: Bool
     private let hasChildren: Bool
     private let isCollapsed: Bool
-    private let isTiny: Bool
     private let notesPreviewLines: Int
     private let textScale: CGFloat
     private let formatsMarkdown: Bool
@@ -1873,7 +1855,6 @@ private final class TaskOutlineTaskCellView: NSTableCellView {
         isFlashing: Bool,
         hasChildren: Bool,
         isCollapsed: Bool,
-        isTiny: Bool = false,
         notesPreviewLines: Int = 0,
         textScale: CGFloat = 1,
         formatsMarkdown: Bool = false,
@@ -1886,7 +1867,6 @@ private final class TaskOutlineTaskCellView: NSTableCellView {
         self.isFlashing = isFlashing
         self.hasChildren = hasChildren
         self.isCollapsed = isCollapsed
-        self.isTiny = isTiny
         self.notesPreviewLines = notesPreviewLines
         super.init(frame: .zero)
         setup()
@@ -1909,10 +1889,10 @@ private final class TaskOutlineTaskCellView: NSTableCellView {
         stack.spacing = 9
         addSubview(stack)
         let insets = NSEdgeInsets(
-            top: (isTiny ? 2 : 5) * textScale,
+            top: 5 * textScale,
             left: TaskListRowLayout.leadingInset + CGFloat(entry.indentLevel) * TaskMenuMetrics.taskIndentWidth,
-            bottom: (isTiny ? 2 : 5) * textScale,
-            right: isTiny ? 8 : TaskListRowLayout.taskTrailingInset
+            bottom: 5 * textScale,
+            right: TaskListRowLayout.taskTrailingInset
         )
         let preview = notesPreviewLines > 0 ? notesPreviewText() : nil
         if preview == nil {
@@ -1937,7 +1917,7 @@ private final class TaskOutlineTaskCellView: NSTableCellView {
 
         let checkButton = TaskMenuActionButton(
             symbolName: entry.task.isCompleted ? "checkmark.circle.fill" : "circle",
-            pointSize: (isTiny ? 14 : (entry.indentLevel > 0 ? 16 : 18)) * textScale,
+            pointSize: (entry.indentLevel > 0 ? 16 : 18) * textScale,
             weight: .regular,
             accessibilityDescription: entry.task.isCompleted
                 ? "Mark \(entry.task.title) incomplete"
@@ -1969,7 +1949,7 @@ private final class TaskOutlineTaskCellView: NSTableCellView {
         }
         stack.addArrangedSubview(checkButton)
 
-        let titleFont = NSFont.systemFont(ofSize: (isTiny ? 12 : (entry.indentLevel > 0 ? 12.5 : 13)) * textScale)
+        let titleFont = NSFont.systemFont(ofSize: (entry.indentLevel > 0 ? 12.5 : 13) * textScale)
         let titleColor: NSColor = entry.task.isCompleted ? .tertiaryLabelColor : .labelColor
         let title = TaskTitleLinkLabel(wrappingLabelWithString: entry.task.title)
         title.font = titleFont
@@ -2016,7 +1996,7 @@ private final class TaskOutlineTaskCellView: NSTableCellView {
         }
 
         if let dates = TaskRowDateLabel(task: entry.task) {
-            stack.addArrangedSubview(isTiny ? tinyDateView(dates) : dateView(dates))
+            stack.addArrangedSubview(dateView(dates))
         }
 
         if entry.isPending {
@@ -2034,50 +2014,6 @@ private final class TaskOutlineTaskCellView: NSTableCellView {
         if let preview {
             addNotesPreview(preview, below: stack, alignedWith: title, trailingInset: insets.right)
         }
-    }
-
-    /// The tiny tier's stand-in for the date text: a dot in the due date's
-    /// color, a flag in the deadline's, or both. The tooltip has the dates.
-    private func tinyDateView(_ dates: TaskRowDateLabel) -> NSView {
-        let description = dates.fullDescription ?? dates.text
-        let spoken = dates.fullDescription?.replacingOccurrences(of: "\n", with: ", ") ?? "Scheduled \(dates.text)"
-        var views: [NSView] = []
-        if let flagTone = dates.flagTone {
-            let flag = makeDeadlineFlag(tone: flagTone, pointSize: 8)
-            flag.toolTip = description
-            views.append(flag)
-        }
-        if !dates.showsDeadline {
-            let dot = makeDueDot(color: color(for: dates.tone))
-            dot.toolTip = description
-            views.append(dot)
-        }
-        // One of them speaks for both dates.
-        let speaker = views.last
-        speaker?.setAccessibilityElement(true)
-        speaker?.setAccessibilityRole(.image)
-        speaker?.setAccessibilityLabel(spoken)
-        if views.count == 1 { return views[0] }
-        let stack = NSStackView(views: views)
-        stack.orientation = .horizontal
-        stack.alignment = .centerY
-        stack.spacing = 3
-        stack.setHuggingPriority(.required, for: .horizontal)
-        return stack
-    }
-
-    private func makeDueDot(color: NSColor) -> NSView {
-        let dot = NSView()
-        dot.identifier = NSUserInterfaceItemIdentifier("dueDateDot")
-        dot.translatesAutoresizingMaskIntoConstraints = false
-        dot.wantsLayer = true
-        dot.layer?.cornerRadius = TaskListRowLayout.dueDotSize / 2
-        setColor(color) { [weak dot] in dot?.layer?.backgroundColor = $0.cgColor }
-        NSLayoutConstraint.activate([
-            dot.widthAnchor.constraint(equalToConstant: TaskListRowLayout.dueDotSize),
-            dot.heightAnchor.constraint(equalToConstant: TaskListRowLayout.dueDotSize)
-        ])
-        return dot
     }
 
     private func makeDeadlineFlag(tone: TaskRowDateLabel.Tone, pointSize: CGFloat) -> NSImageView {

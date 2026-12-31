@@ -125,10 +125,9 @@ enum TaskMenuMainMenu {
         return menu
     }
 
-    /// Text size of the resizable window. The menu bar shows this menu only
-    /// while the window is up and not kept on top; the shortcuts work either
-    /// way, and the window's "…" menu lists the same commands. Validation
-    /// (`TaskPopoverViewController`) greys them out in the popover.
+    /// Text size and pane commands. The menu bar never shows this menu, as
+    /// the app has no Dock icon; it is there for the shortcuts, and the "…"
+    /// menu lists the same commands.
     private static func makeViewMenu() -> NSMenu {
         let menu = NSMenu(title: "View")
         menu.addItem(firstResponderItem(
