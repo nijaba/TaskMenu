@@ -57,6 +57,11 @@ final class StatusBarControllerPopoverTests: XCTestCase {
         ), "never closed")
     }
 
+    func testAnIconClickBringsThePopoverFromAnotherDesktop() {
+        XCTAssertEqual(click(isShown: true, isOnAnotherDesktop: true), .bringHere)
+        XCTAssertEqual(click(isShown: true, isClosing: true, isOnAnotherDesktop: true), .reopenOnceClosed)
+    }
+
     // MARK: - Pinning
 
     func testAPinnedPopoverIsClosedOnlyByTaskMenu() {
@@ -146,10 +151,12 @@ final class StatusBarControllerPopoverTests: XCTestCase {
     }
 
     private func click(
-        isShown: Bool, isClosing: Bool = false, reopensWhenClosed: Bool = false, closedByThisClick: Bool = false
+        isShown: Bool, isClosing: Bool = false, reopensWhenClosed: Bool = false, closedByThisClick: Bool = false,
+        isOnAnotherDesktop: Bool = false
     ) -> PopoverPresentationDecision.IconClick {
         PopoverPresentationDecision.iconClick(
-            isShown: isShown, isClosing: isClosing, reopensWhenClosed: reopensWhenClosed, closedByThisClick: closedByThisClick
+            isShown: isShown, isClosing: isClosing, reopensWhenClosed: reopensWhenClosed, closedByThisClick: closedByThisClick,
+            isOnAnotherDesktop: isOnAnotherDesktop
         )
     }
 }

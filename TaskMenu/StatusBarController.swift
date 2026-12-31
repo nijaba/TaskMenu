@@ -202,9 +202,11 @@ final class StatusBarController: NSObject {
             isShown: popover.isShown,
             isClosing: isPopoverClosing,
             reopensWhenClosed: reopensWhenClosed,
-            closedByThisClick: closedByThisClick
+            closedByThisClick: closedByThisClick,
+            isOnAnotherDesktop: isPopoverOnAnotherDesktop
         ) {
         case .open: presentPopover(from: button)
+        case .bringHere: bringPopoverHere(from: button)
         case .close:
             isClosingForIconClick = true
             closePopover()
@@ -220,6 +222,23 @@ final class StatusBarController: NSObject {
               let screen = NSScreen.screens.first(where: { NSMouseInRect(pointer, $0.frame, false) })
         else { return false }
         return pointer.y >= screen.frame.maxY - barHeight
+    }
+
+    /// A popover stays on the desktop, or beside the full-screen app, where it
+    /// was opened.
+    private var isPopoverOnAnotherDesktop: Bool {
+        popover.isShown && taskViewController.view.window?.isOnActiveSpace == false
+    }
+
+    /// Closes the popover where nobody sees it and opens it on this desktop.
+    private func bringPopoverHere(from button: NSStatusBarButton) {
+        isClosingForIconClick = true
+        closePopover()
+        if popover.isShown {
+            reopenOnceClosed()
+        } else {
+            presentPopover(from: button)
+        }
     }
 
     private func reopenOnceClosed() {
@@ -249,9 +268,12 @@ final class StatusBarController: NSObject {
             reopenOnceClosed()
             return
         }
-        guard PopoverPresentationDecision.shouldPresent(isPopoverAlreadyShown: popover.isShown),
-              let button = statusItem.button
-        else { return }
+        guard let button = statusItem.button else { return }
+        if isPopoverOnAnotherDesktop {
+            bringPopoverHere(from: button)
+            return
+        }
+        guard PopoverPresentationDecision.shouldPresent(isPopoverAlreadyShown: popover.isShown) else { return }
         presentPopover(from: button)
     }
 
@@ -457,7 +479,7 @@ enum PopoverPresentationDecision {
     }
 
     enum IconClick: Equatable {
-        case open, close, reopenOnceClosed, stayClosed
+        case open, close, bringHere, reopenOnceClosed, stayClosed
     }
 
     /// Whether the popover closed for the very press this click belongs to,
@@ -476,16 +498,19 @@ enum PopoverPresentationDecision {
     /// and counts as shown until that ends: a click meanwhile reopens it, and
     /// one more takes that back. `closedByThisClick` is when the popover
     /// closed by itself as the button went down, which is all the click is
-    /// for, however long the button is held.
+    /// for, however long the button is held. One open on another desktop
+    /// comes to this one.
     static func iconClick(
         isShown: Bool,
         isClosing: Bool,
         reopensWhenClosed: Bool,
-        closedByThisClick: Bool
+        closedByThisClick: Bool,
+        isOnAnotherDesktop: Bool
     ) -> IconClick {
         if closedByThisClick { return .stayClosed }
         if isClosing { return reopensWhenClosed ? .stayClosed : .reopenOnceClosed }
-        return isShown ? .close : .open
+        guard isShown else { return .open }
+        return isOnAnotherDesktop ? .bringHere : .close
     }
 }
 
