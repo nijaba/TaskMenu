@@ -223,7 +223,12 @@ final class TaskListManagementViewTests: XCTestCase {
 
     // MARK: - List picker menu
 
-    private func badges(_ menu: NSMenu) -> [Int?] { menu.items.map { $0.badge?.itemCount } }
+    /// The menu from its first list on: the four views come before the lists.
+    private func itemsFromFirstList(_ menu: NSMenu) -> [NSMenuItem] {
+        Array(menu.items.drop { $0.representedObject is FixedView || $0.isSeparatorItem })
+    }
+
+    private func badges(_ menu: NSMenu) -> [Int?] { itemsFromFirstList(menu).map { $0.badge?.itemCount } }
 
     func testPickerShowsOpenTaskCountsButNoZeroOrUnknownOnes() throws {
         let header = makeHostedHeader()
@@ -265,6 +270,7 @@ final class TaskListManagementViewTests: XCTestCase {
         let header = makeHostedHeader()
         render(header)
         let menu = try XCTUnwrap(header.listPickerMenu)
+        let lists = itemsFromFirstList(menu)
         let counts = PickerCounts()
         var finish: CheckedContinuation<Void, Never>?
         header.openTaskCountOfList = { counts.byListID[$0] }
@@ -276,18 +282,19 @@ final class TaskListManagementViewTests: XCTestCase {
         wait("the refresh to start") { finish != nil }
 
         counts.byListID["list-default"] = 4
-        wait("the first count") { menu.items[0].badge?.itemCount == 4 }
-        XCTAssertEqual(menu.items[1].badge?.stringValue, "…", "still on its way")
+        wait("the first count") { lists[0].badge?.itemCount == 4 }
+        XCTAssertEqual(lists[1].badge?.stringValue, "…", "still on its way")
 
         finish?.resume()
-        wait("the placeholder to go") { menu.items[1].badge == nil }
-        XCTAssertEqual(menu.items[0].badge?.itemCount, 4)
+        wait("the placeholder to go") { lists[1].badge == nil }
+        XCTAssertEqual(lists[0].badge?.itemCount, 4)
     }
 
     func testAnEmptyListLosesItsPlaceholder() throws {
         let header = makeHostedHeader()
         render(header)
         let menu = try XCTUnwrap(header.listPickerMenu)
+        let lists = itemsFromFirstList(menu)
         let counts = PickerCounts()
         var finish: CheckedContinuation<Void, Never>?
         header.openTaskCountOfList = { counts.byListID[$0] }
@@ -297,12 +304,12 @@ final class TaskListManagementViewTests: XCTestCase {
         wait("the refresh to start") { finish != nil }
 
         counts.byListID["list-groceries"] = 0
-        wait("the placeholder to go") { menu.items[1].badge == nil }
-        XCTAssertEqual(menu.items[0].badge?.stringValue, "…")
+        wait("the placeholder to go") { lists[1].badge == nil }
+        XCTAssertEqual(lists[0].badge?.stringValue, "…")
         finish?.resume()
     }
 
-    private func badgeTexts(_ menu: NSMenu) -> [String?] { menu.items.prefix(2).map { $0.badge?.stringValue } }
+    private func badgeTexts(_ menu: NSMenu) -> [String?] { itemsFromFirstList(menu).prefix(2).map { $0.badge?.stringValue } }
 
     func testPickerOffersRenameAndDeleteUnderNewList() throws {
         let header = makeHostedHeader()
