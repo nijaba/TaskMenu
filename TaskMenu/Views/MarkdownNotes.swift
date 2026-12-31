@@ -104,7 +104,9 @@ enum MarkdownNotesRenderer {
                 listStyle(line.indentLevel, markerWidth: markerWidth + 2)
                 var boxAttributes: [NSAttributedString.Key: Any] = [
                     .font: checkboxFont(for: font),
-                    .foregroundColor: isChecked ? NSColor.controlAccentColor : NSColor.secondaryLabelColor
+                    .foregroundColor: isChecked ? NSColor.controlAccentColor : NSColor.secondaryLabelColor,
+                    // Else hovering the box shows its internal address.
+                    .toolTip: isChecked ? "Mark incomplete" : "Mark complete"
                 ]
                 if let url = checkboxURL(boxLocation: box.location) {
                     boxAttributes[.link] = url

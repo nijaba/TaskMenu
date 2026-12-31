@@ -78,6 +78,8 @@
 - The sort button is highlighted and names the current sort in its tooltip whenever a list isn't in plain My order.
 
 ### Fixed
+- Changing a task's notes after ticking a checkbox in them no longer looks like a change made on another device. If the notes really were changed elsewhere, ticking a box asks instead of overwriting them.
+- Back and the format buttons in the task editor now react to clicks just above or below their icons too.
 
 - On Ubuntu a new task Google refuses waits for the list or view it was typed in, also when you have gone to another one meanwhile.
 - **The Extra Large widget no longer shows an empty list.** With some lists of 16 to 22 tasks it had only its title and “+22 more”.

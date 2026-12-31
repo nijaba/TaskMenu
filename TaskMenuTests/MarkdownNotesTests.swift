@@ -500,6 +500,58 @@ final class MarkdownNotesTests: XCTestCase {
         XCTAssertEqual(state.tasks.first?.notes, "- [x] Ship")
     }
 
+    private func settle(until done: () -> Bool) async {
+        for _ in 0..<100 where !done() {
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+    }
+
+    /// The editor's own ticks are not another device's change.
+    func testEditingTheNotesAfterTickingABoxIsNotAConflict() async {
+        let (state, editor) = makeEditor(notes: "- [ ] Ship\n- [ ] Tell")
+        editor.toggleChecklistItem(atBoxLocation: 2)
+        await settle { state.tasks.first?.notes == "- [x] Ship\n- [ ] Tell" }
+        editor.toggleChecklistItem(atBoxLocation: 13)
+        await settle { state.tasks.first?.notes == "- [x] Ship\n- [x] Tell" }
+
+        editor.setNotesMode(.edit, focus: false)
+        editor.notesTextView.string = "- [x] Ship\n- [x] Tell\nDone today"
+        editor.saveTask()
+        await settle { state.tasks.first?.notes?.hasSuffix("Done today") == true }
+
+        XCTAssertEqual(state.tasks.first?.notes, "- [x] Ship\n- [x] Tell\nDone today")
+        XCTAssertEqual(state.pendingEditCount, 0)
+    }
+
+    /// Notes changed on another device while the editor shows the old ones
+    /// go through the queue, which asks, instead of being written over.
+    func testTickingABoxInNotesChangedElsewhereAsksFirst() async {
+        let (state, editor) = makeEditor(notes: "- [ ] Ship")
+        state.tasks[0].notes = "- [ ] Ship\n- [ ] Added on the phone"
+        editor.toggleChecklistItem(atBoxLocation: 2)
+        // Waiting to be sent, or already waiting for an answer.
+        await settle { state.pendingEditCount + state.pendingEditConflicts.count > 0 }
+
+        XCTAssertEqual(state.pendingEditCount + state.pendingEditConflicts.count, 1)
+    }
+
+    /// A later change elsewhere is kept when Done saves something else.
+    func testDoneAfterATickKeepsNotesChangedElsewhere() async {
+        let (state, editor) = makeEditor(notes: "- [ ] Ship")
+        editor.toggleChecklistItem(atBoxLocation: 2)
+        await settle { state.tasks.first?.notes == "- [x] Ship" }
+        try? await Task.sleep(nanoseconds: 50_000_000)
+        state.tasks[0].notes = "Rewritten on the phone"
+
+        editor.titleField.stringValue = "New title"
+        editor.saveTask()
+        await settle { state.tasks.first?.title == "New title" }
+
+        XCTAssertEqual(state.tasks.first?.title, "New title")
+        XCTAssertEqual(state.tasks.first?.notes, "Rewritten on the phone")
+        XCTAssertEqual(state.pendingEditCount, 0)
+    }
+
     /// The View / Edit switch sits right after Back's arrow and does not
     /// move when the formatting buttons appear in Edit.
     func testViewEditSwitchStaysInPlaceAcrossModes() throws {
