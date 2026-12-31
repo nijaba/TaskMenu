@@ -145,10 +145,11 @@ final class RowTitleFieldView: UIView, UITextViewDelegate {
     private func swapFields() {
         spare.text = ""
         spare.isHidden = false
-        spare.becomeFirstResponder()
+        let hasKeyboard = spare.becomeFirstResponder()
         field.isHidden = true
         swap(&field, &spare)
         textChanged()
+        if !hasKeyboard { takeKeyboard(triesLeft: 20) }
     }
 
     override var keyCommands: [UIKeyCommand]? {

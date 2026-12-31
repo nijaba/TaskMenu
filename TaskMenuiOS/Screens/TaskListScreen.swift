@@ -64,7 +64,7 @@ struct TaskListScreen: View {
             .scrollDismissesKeyboard(edit == nil ? .automatic : .never)
             .onChange(of: droppedRows?.map(\.task.id)) { withAnimation { droppedRows = nil } }
             .simultaneousGesture(
-                SpatialTapGesture(coordinateSpace: .named(Self.space)).onEnded { tap in
+                SpatialTapGesture(coordinateSpace: .global).onEnded { tap in
                     if let id = editedRowID, frames.byRow[id]?.contains(tap.location) != true { endEditing() }
                 },
                 including: edit == nil ? .subviews : .all
@@ -159,8 +159,9 @@ struct TaskListScreen: View {
                 // After the rows this opens are there.
                 Task { withAnimation { proxy.scrollTo(state.firstID(ofTask: task.id), anchor: .center) } }
             }
-            // Its place can be far down the list, or change with its parent.
-            .onChange(of: edit.map { "\($0.isNew) \($0.parentID ?? "") \($0.listID)" }) {
+            // Its place can be far down the list, or change with its parent,
+            // and every task added moves it down, under the keyboard at last.
+            .onChange(of: edit.map { "\($0.isNew) \($0.parentID ?? "") \($0.listID) \($0.addedCount)" }) {
                 if edit?.isNew == true { withAnimation { proxy.scrollTo(TaskListRow.newTaskID, anchor: .center) } }
             }
         }
@@ -444,7 +445,7 @@ struct TaskListScreen: View {
         .padding(.leading, indent)
         .frame(maxWidth: .infinity, alignment: .leading)
         .alignmentGuide(.listRowSeparatorLeading) { _ in textStart }
-        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.space)) } action: { [frames] in
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { [frames] in
             frames.byRow[id] = $0
         }
         .onDisappear { [frames] in frames.byRow[id] = nil }
@@ -456,11 +457,14 @@ struct TaskListScreen: View {
         @Bindable var editor = edit.editor
         let baseline = RowTitleField.firstBaseline
         return VStack(alignment: .leading, spacing: 2) {
-            RowTitleField(title: $editor.title, placeholder: edit.isNew ? "New Task" : "Title") {
+            RowTitleField(title: Bindable(edit).title, placeholder: edit.isNew ? "New Task" : "Title") {
                 submit(edit)
             } close: {
                 endEditing()
             }
+            // The list keeps the field of a closed row for the next one, and
+            // a field takes the keyboard only when it is new.
+            .id(edit.id)
             .alignmentGuide(.firstTextBaseline) { _ in baseline }
             if edit.showsNotes {
                 TextField("Notes", text: $editor.notes, axis: .vertical)
@@ -589,6 +593,8 @@ struct TaskListScreen: View {
 /// observed: it changes with every scroll.
 @MainActor
 private final class RowFrames {
+    /// In the window: in the list's own space, a tap and a row differ by the
+    /// height of the bar above.
     var byRow: [String: CGRect] = [:]
 }
 
