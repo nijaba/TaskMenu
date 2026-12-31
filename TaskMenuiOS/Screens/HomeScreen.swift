@@ -6,7 +6,7 @@ struct HomeScreen: View {
     let state: AppState
     @Binding var selection: Selection?
     @Binding var showsSettings: Bool
-    /// Beside the tasks, which have the banner themselves.
+    /// Beside the tasks, which have the banner and New Task themselves.
     let isSidebar: Bool
     let addTask: () -> Void
     let open: (FoundTask) -> Void
@@ -171,8 +171,10 @@ struct HomeScreen: View {
 
     private var bottomBar: some View {
         HStack {
-            if !isSidebar { NewTaskButton(action: addTask) }
-            if !isSidebar { Spacer() }
+            if !isSidebar {
+                NewTaskButton(action: addTask)
+                Spacer()
+            }
             addListButton
             if isSidebar { Spacer() }
         }

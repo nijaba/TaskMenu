@@ -11,13 +11,15 @@ final class TickPause {
         var search: String
         var sort: TaskSortOrder
         var isSortReversed: Bool
+        var showsCompleted: Bool
 
         @MainActor
-        init(state: AppState, pane: TaskListPane) {
+        init(state: AppState, pane: TaskListPane, showsCompleted: Bool = true) {
             selection = state.selection(in: pane)
             search = pane.searchText
             sort = pane.sortOrder
             isSortReversed = pane.isSortReversed
+            self.showsCompleted = showsCompleted
         }
     }
 
@@ -48,16 +50,16 @@ final class TickPause {
     }
 
     /// A tap on the circle of `task`, a row of what the list shows now.
-    func toggle(_ task: TaskItem, in state: AppState, pane: TaskListPane) {
-        let shown = Shown(state: state, pane: pane)
+    func toggle(_ task: TaskItem, in state: AppState, pane: TaskListPane, showsCompleted: Bool = true) {
+        let shown = Shown(state: state, pane: pane, showsCompleted: showsCompleted)
         var hold = hold.flatMap { $0.shown == shown ? $0 : nil }
-            ?? Hold(shown: shown, rows: TaskRows(state: state, pane: pane))
+            ?? Hold(shown: shown, rows: TaskRows(state: state, pane: pane, showsCompleted: showsCompleted))
         let completes = !(hold.completion[task.id] ?? task.isCompleted)
         var changed = [task]
         hold.completion[task.id] = completes
         if completes {
-            // As `AppState.toggleTask` does, also those a search hides.
-            let subtasks = pane.tasks.filter {
+            // As `AppState.toggleTask` does, also those a search or a view hides.
+            let subtasks = state.siblingTasks(ofTaskID: task.id, in: pane).filter {
                 $0.parent == task.id && !(hold.completion[$0.id] ?? $0.isCompleted)
             }
             hold.tickedWithParent[task.id] = subtasks

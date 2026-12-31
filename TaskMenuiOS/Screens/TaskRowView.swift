@@ -63,12 +63,33 @@ struct FoldButton: View {
     }
 }
 
+/// In place of the circle in the row of a new task.
+struct NewTaskMark: View {
+    var isSubtask = false
+    @ScaledMetric(relativeTo: .body) private var size: CGFloat = 23
+    @ScaledMetric(relativeTo: .body) private var subtaskSize: CGFloat = 20
+    @ScaledMetric(relativeTo: .body) private var width: CGFloat = 28
+
+    var body: some View {
+        Image(systemName: "circle.dotted")
+            .font(.system(size: isSubtask ? subtaskSize : size))
+            .foregroundStyle(.secondary)
+            .frame(width: width, alignment: .leading)
+            .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 6 }
+            .accessibilityHidden(true)
+    }
+}
+
 /// The title over the whole width, the notes preview, then a line with the
-/// date.
+/// date and, in a view, the list.
 struct TaskRowText: View {
     let task: TaskItem
     let showsNotes: Bool
+    /// Off under the heading of its day.
+    var showsDate = true
     let isPending: Bool
+    /// In a view: the task's list.
+    var listTag: String?
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
@@ -77,27 +98,48 @@ struct TaskRowText: View {
                 .strikethrough(task.isCompleted)
                 .foregroundStyle(task.isCompleted ? .secondary : .primary)
                 .lineLimit(typeSize.isAccessibilitySize ? nil : 4)
-            if showsNotes, let notes = taskNotesPreview(for: task) {
-                Text(notes)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
-            }
-            let dates = TaskRowDateLabel(row: task)
-            if dates != nil || isPending {
-                let layout = typeSize.isAccessibilitySize
-                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
-                    : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 10))
-                layout { details(dates) }.font(.footnote)
-            }
+            TaskRowDetails(
+                task: task, showsNotes: showsNotes, showsDate: showsDate, isPending: isPending, listTag: listTag
+            )
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
         .accessibilityValue(task.isCompleted ? "Completed" : "")
     }
+}
+
+/// The lines under the title.
+struct TaskRowDetails: View {
+    let task: TaskItem
+    let showsNotes: Bool
+    var showsDate = true
+    let isPending: Bool
+    var listTag: String?
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        if showsNotes, let notes = taskNotesPreview(for: task) {
+            Text(notes)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .lineLimit(2)
+        }
+        if listTag != nil || dates != nil || isPending {
+            let layout = typeSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
+                : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 10))
+            layout { details }.font(.footnote)
+        }
+    }
+
+    private var dates: TaskRowDateLabel? {
+        guard let label = TaskRowDateLabel(row: task) else { return nil }
+        // A deadline is news also under the heading of the day.
+        return showsDate || label.flagTone != nil ? label : nil
+    }
 
     @ViewBuilder
-    private func details(_ dates: TaskRowDateLabel?) -> some View {
+    private var details: some View {
         if let dates {
             HStack(alignment: .firstTextBaseline, spacing: 4) {
                 if let flagTone = dates.flagTone {
@@ -111,6 +153,10 @@ struct TaskRowText: View {
             .fixedSize()
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(dates.spoken)
+        }
+        if let listTag {
+            Text(listTag).foregroundStyle(.secondary).lineLimit(1)
+                .accessibilityLabel("List: \(listTag)")
         }
         if isPending {
             HStack(alignment: .firstTextBaseline, spacing: 4) {

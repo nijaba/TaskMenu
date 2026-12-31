@@ -10,7 +10,7 @@ struct TaskRows {
 
     var isEmpty: Bool { active.isEmpty && completed.isEmpty }
 
-    init(state: AppState, pane: TaskListPane) {
+    init(state: AppState, pane: TaskListPane, showsCompleted: Bool = true) {
         if state.savedView(in: pane)?.show == .completed {
             active = TaskListPresentation.displayRootTasks(from: state, pane: pane).map {
                 TaskListTaskEntry(task: $0, indentLevel: 0, section: .completed, listTag: state.listTag(for: $0, in: pane))
@@ -23,10 +23,11 @@ struct TaskRows {
             ))
             // A completed subtask stays under its open parent, after the open ones.
             let subtasks = TaskListPresentation.displaySubtasks(of: task.id, from: state, pane: pane)
-            active += subtasksWithCompletedLast(subtasks).map {
+            active += subtasksWithCompletedLast(subtasks).filter { showsCompleted || !$0.isCompleted }.map {
                 TaskListTaskEntry(task: $0, indentLevel: 1, section: .active)
             }
         }
+        guard showsCompleted else { return }
         let source = TaskListPresentation.completedSectionSourceTasks(from: state, pane: pane)
         let sourceIDs = Set(source.map(\.id))
         completed = completedTasksForFinalSection(source).map { task in

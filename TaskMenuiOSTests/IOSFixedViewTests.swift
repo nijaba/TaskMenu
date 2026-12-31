@@ -119,6 +119,73 @@ final class IOSFixedViewTests: XCTestCase {
         XCTAssertFalse(rows.active.contains { $0.task.id == task.id })
     }
 
+    /// A view can hide the subtasks a tap on their parent ticks with it.
+    func testASecondTapInTodayAlsoReopensHiddenSubtasks() async throws {
+        await start(showing: .today)
+        let parent = try XCTUnwrap(state.tasks(in: "seeded-long-subtasks").first { $0.id == "long-parent" })
+        var dated = parent
+        dated.due = DateFormatting.formatGoogleTaskDueDate(Date())
+        state.saveEdit(before: parent, after: dated, listID: "seeded-long-subtasks")
+        let task = try XCTUnwrap(rows.active.first { $0.task.id == "long-parent" }?.task)
+        func openCount() -> Int? { state.openTaskCount(ofListID: "seeded-long-subtasks") }
+        func wait(for count: Int) async throws {
+            for _ in 0..<200 where openCount() != count { try await Task.sleep(for: .milliseconds(10)) }
+            XCTAssertEqual(openCount(), count)
+        }
+        let before = try XCTUnwrap(openCount())
+        let pause = TickPause(duration: .seconds(5))
+        pause.toggle(task, in: state, pane: pane)
+        try await wait(for: 0)
+        pause.toggle(task, in: state, pane: pane)
+        try await wait(for: before)
+    }
+
+    // MARK: - Adding
+
+    /// Without a date it would vanish from the view it was typed in.
+    func testATaskAddedInTodayIsForToday() async throws {
+        await start(showing: .today)
+        let edit = try XCTUnwrap(state.newInlineEdit(in: pane))
+        XCTAssertEqual(edit.editor.dueDate, Calendar.current.startOfDay(for: Date()))
+        edit.editor.title = "Typed in Today"
+        XCTAssertTrue(edit.save(in: state, isLast: state.addsAtEnd(in: pane)))
+        XCTAssertEqual(edit.editor.dueDate, Calendar.current.startOfDay(for: Date()), "and so is the next one")
+        XCTAssertTrue(rows.active.contains { $0.task.title == "Typed in Today" })
+        XCTAssertTrue(state.tasks(in: "seeded-list").contains { $0.title == "Typed in Today" })
+    }
+
+    func testATaskAddedInAllGoesLastInItsList() async throws {
+        await start(showing: .all)
+        let edit = try XCTUnwrap(state.newInlineEdit(in: pane))
+        XCTAssertNil(edit.editor.dueDate)
+        edit.setList("seeded-due-dates")
+        edit.editor.title = "Typed in All"
+        edit.save(in: state, isLast: state.addsAtEnd(in: pane))
+        let section = try XCTUnwrap(sections(.all).first { $0.heading == .list("seeded-due-dates") })
+        guard case .task(let last, _)? = section.rows.last else { return XCTFail("no rows") }
+        XCTAssertEqual(last.task.title, "Typed in All")
+    }
+
+    func testCompletedTakesNoNewTask() async {
+        await start(showing: .completed)
+        XCTAssertNil(state.newInlineEdit(in: pane))
+    }
+
+    func testTheNewRowIsUnderItsListsHeading() async throws {
+        await start(showing: .all)
+        func place(_ listID: String) throws -> TaskSection {
+            let made = TaskSection.make(
+                rows.active, in: .all, listID: { self.state.listID(ofTaskID: $0, in: self.pane) },
+                newRow: .init(listID: listID)
+            )
+            return try XCTUnwrap(made.first { $0.rows.contains { $0.id == TaskListRow.newTaskID } })
+        }
+        XCTAssertEqual(try place("seeded-due-dates").heading, .list("seeded-due-dates"))
+        XCTAssertEqual(try place("seeded-empty").rows.count, 1, "a heading of its own")
+        let empty = TaskSection.make([], in: .today, listID: { _ in nil }, newRow: .init(listID: "l"))
+        XCTAssertEqual(rowIDs(empty), [[TaskListRow.newTaskID]])
+    }
+
     // MARK: - The list for new tasks
 
     func testNewTasksGoToThePickedListElseTheDefaultOne() async throws {
@@ -161,6 +228,26 @@ final class IOSFixedViewTests: XCTestCase {
 
         await state.show(.view(FixedView.today.id), in: pane)
         XCTAssertFalse(state.canReorderWithinLists(in: pane), "by date")
+    }
+
+    func testADropStaysInTheTasksList() {
+        func entry(_ id: String, under parent: String? = nil) -> TaskListTaskEntry {
+            TaskListTaskEntry(
+                task: TaskItem(id: id, title: id, status: .needsAction, selfLink: nil, parent: parent, updated: nil),
+                indentLevel: parent == nil ? 0 : 1, section: .active
+            )
+        }
+        // The first list: A, A1, B. The second: C, D, D1.
+        let rows = [entry("A"), entry("A1", under: "A"), entry("B"), entry("C"), entry("D"), entry("D1", under: "D")]
+        let listIDs = ["A": "x", "A1": "x", "B": "x", "C": "y", "D": "y", "D1": "y"]
+        func drop(_ source: Int, _ offset: Int) -> TaskMoveDestination? {
+            taskDropDestination(in: rows, from: source, to: offset, reversed: false, listIDs: listIDs)
+        }
+        XCTAssertEqual(drop(0, 3), TaskMoveDestination(parentID: nil, previousTaskID: "B"))
+        XCTAssertEqual(drop(4, 3), TaskMoveDestination(parentID: nil, previousTaskID: nil), "first in its list")
+        XCTAssertNil(drop(4, 2), "among the other list's tasks")
+        XCTAssertNil(drop(0, 4))
+        XCTAssertNil(drop(5, 2), "under a task of the other list")
     }
 
     // MARK: - Search
