@@ -197,6 +197,15 @@ private final class Device: SettingsSyncHost {
 
     var currentAppSettings: AppSettings { settings }
 
+    /// Never set here; the tests that need it say so.
+    var neverSet: Set<String> = []
+    var untouchedSettings: Set<String> {
+        let now = SettingsText.syncValues(of: settings), comesWith = SettingsText.syncValues(of: SettingsDefaults.settings)
+        return updatedDefaults.union(neverSet.filter { now["setting/\($0)"] == comesWith["setting/\($0)"] })
+    }
+    /// Never set, and with a value an update brought.
+    var updatedDefaults: Set<String> = []
+
     /// Accounts with a cloud of their own; any other uses `cloud`.
     var otherAccounts: [String: SettingsCloud] = [:]
     var settingsSyncAccountIDs = ["100"]
@@ -207,7 +216,11 @@ private final class Device: SettingsSyncHost {
 
     func applyAppSettings(_ new: AppSettings) {
         for field in SettingsText.fields {
-            if let value = field.write(new) { _ = field.read(value, &settings) }
+            if let value = field.write(new) {
+                _ = field.read(value, &settings)
+                neverSet.remove(field.key)
+                updatedDefaults.remove(field.key)
+            }
         }
         for view in new.views ?? [] { save(view) }
     }
@@ -591,6 +604,7 @@ final class SettingsSyncTests: XCTestCase {
         await mac.turnOn()
         await cloud.replace("\nFormat notes as Markdown: off", with: "", in: "Settings for all devices")
         await mac.sync.sync()
+        other.neverSet = Self.allSettings
         await other.turnOn()
         await mac.sync.sync()
         XCTAssertEqual(mac.settings.markdownNotesEnabled, false)
@@ -618,6 +632,74 @@ final class SettingsSyncTests: XCTestCase {
     }
 
     // MARK: The views and settings TaskMenu comes with
+
+    private static let allSettings: Set<String> = Set(SettingsText.fields.map(\.key))
+
+    func testOnlyWhatSomeoneChangedIsInTheList() async {
+        for device in [mac!, other!] { device.neverSet = Self.allSettings }
+        await bothOn()
+        var titles = await cloud.settingsTasks.map(\.title)
+        XCTAssertEqual(titles, ["About this list", "Defaults"])
+
+        mac.settings.textScale = 1.5
+        await syncAll()
+        titles = await cloud.settingsTasks.map(\.title)
+        XCTAssertEqual(Set(titles), ["About this list", "Defaults", "Settings for Macs"])
+        let notes = await cloud.notes("Settings for Macs")
+        XCTAssertEqual(notes, "Text size: 150%")
+        XCTAssertEqual(other.settings.textScale, 1.5)
+        XCTAssertFalse(other.untouchedSettings.contains("textScale"))
+        await assertQuiet()
+    }
+
+    func testAnUpdateWithAnotherDefaultReachesOnlyWhoDidNotChooseOne() async {
+        for device in [mac!, other!] { device.neverSet = Self.allSettings }
+        // Chosen, although TaskMenu comes with it.
+        mac.neverSet.remove("notesPreviewEnabled")
+        await bothOn()
+        let notes = await cloud.notes("Settings for all devices")
+        XCTAssertEqual(notes, "Show notes in the task list: on")
+        // The update: nobody had set Markdown.
+        mac.settings.markdownNotesEnabled = false
+        mac.updatedDefaults = ["markdownNotesEnabled"]
+        await syncAll()
+        XCTAssertEqual(other.settings.markdownNotesEnabled, true)
+        XCTAssertEqual(mac.settings.markdownNotesEnabled, false)
+        await assertQuiet()
+    }
+
+    func testAChosenDefaultIsNotReplacedByADeviceThatNeverSetIt() async {
+        mac.neverSet = Self.allSettings.subtracting(["textScale"])
+        await mac.turnOn()
+        other.neverSet = Self.allSettings
+        other.settings.textScale = 1.15
+        other.updatedDefaults = ["textScale"]
+        await other.turnOn()
+        await syncAll()
+        XCTAssertEqual(mac.settings.textScale, 1)
+        XCTAssertEqual(other.settings.textScale, 1)
+    }
+
+    func testADeviceThatJoinsAddsWhatOnlyItChanged() async {
+        mac.neverSet = Self.allSettings.subtracting(["textScale"])
+        await mac.turnOn()
+        other.neverSet = Self.allSettings
+        other.settings.reduceTransparency = true
+        await other.turnOn()
+        await syncAll()
+        XCTAssertEqual(mac.settings.reduceTransparency, true)
+        await assertQuiet()
+    }
+
+    func testASettingWrittenByHandInANewTask() async {
+        for device in [mac!, other!] { device.neverSet = Self.allSettings }
+        await bothOn()
+        await cloud.add("Settings for Macs", notes: "Text size: 115%")
+        await syncAll()
+        XCTAssertEqual(mac.settings.textScale, 1.15)
+        XCTAssertEqual(other.settings.textScale, 1.15)
+        await assertQuiet()
+    }
 
     /// Any change here needs a higher `SettingsDefaults.version`.
     func testTheDefaultsTask() {
@@ -649,7 +731,8 @@ final class SettingsSyncTests: XCTestCase {
         # Show completed: on
         # Sort: Last modified
         #
-        # These are the settings it comes with. Change yours in the task with that name.
+        # These are the settings it comes with. To change one here, copy its line to a task with the name above it, \
+        without the #. The settings you change in TaskMenu get there by themselves.
         #
         # Settings for all devices
         # Show notes in the task list: on
@@ -751,6 +834,16 @@ final class SettingsSyncTests: XCTestCase {
         XCTAssertEqual(mac.viewNames, [])
         XCTAssertEqual(other.viewNames, [])
         await assertQuiet()
+    }
+
+    func testADeviceThatJoinsLeavesAMistypedLineAlone() async {
+        await mac.turnOn()
+        await cloud.replace("Text size: 100%", with: "Text size: 11x%", in: "Settings for Macs")
+        other.settings.textScale = 1.5
+        await other.turnOn()
+        let notes = await cloud.notes("Settings for Macs")
+        XCTAssertTrue(notes?.contains("Text size: 11x%") == true)
+        XCTAssertEqual(notes?.contains("150%"), false)
     }
 
     // MARK: Which tasks a view shows

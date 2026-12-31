@@ -5823,6 +5823,22 @@ extension AppState: SettingsSyncHost {
         return settings
     }
 
+    var untouchedSettings: Set<String> {
+        let keys = [
+            "notesPreviewEnabled": Constants.UserDefaults.notesPreviewEnabledKey,
+            "markdownNotesEnabled": Constants.UserDefaults.markdownNotesEnabledKey,
+            "menuBarCounter": Constants.UserDefaults.menuBarCounterModeKey,
+            "reduceTransparency": Constants.UserDefaults.reduceTransparencyKey,
+            "textScale": Constants.UserDefaults.taskTextScaleKey
+        ]
+        var untouched = Set(keys.filter { userDefaults.object(forKey: $0.value) == nil }.keys)
+        #if DIRECT_DOWNLOAD_BUILD
+        // Sparkle's own key.
+        if UserDefaults.standard.object(forKey: "SUEnableAutomaticChecks") == nil { untouched.insert("automaticUpdateChecks") }
+        #endif
+        return untouched
+    }
+
     func applyAppSettings(_ settings: AppSettings) {
         if let value = settings.notesPreviewEnabled { notesPreviewEnabled = value }
         if let value = settings.markdownNotesEnabled { markdownNotesEnabled = value }

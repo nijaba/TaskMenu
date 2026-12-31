@@ -127,6 +127,8 @@ struct SettingsSyncRemote {
     var repeated: [(page: SettingsSyncPage, task: TaskItem, isSame: Bool)] = []
     /// View pages without a readable `ID:` line; it is added.
     var pagesWithoutID: Set<SettingsSyncPage> = []
+    /// Settings whose line is there but can't be read.
+    var unreadable: Set<String> = []
     /// Lines nobody could read, for Settings.
     var mistakes: [String] = []
 
@@ -155,6 +157,11 @@ struct SettingsSyncRemote {
             }
             pages[page] = task
             values.merge(read) { $1 }
+            let lineNames = Set(SettingsSyncNotes.lines(of: notes).compactMap(SettingsSyncNotes.name(of:)))
+            for field in SettingsText.fields where page.settingKeys.contains(field.key) {
+                let key = "setting/\(field.key)"
+                if read[key] == nil, lineNames.contains(SettingsText.folded(field.name)) { unreadable.insert(key) }
+            }
             if !hasID { pagesWithoutID.insert(page) }
             mistakes += skipped.map { "\(Self.title(of: task)), \($0)" }
         }
@@ -245,7 +252,12 @@ struct SettingsSyncMerge {
     ///   list then wins where both have a value.
     /// - `refused`: values this device kept although the list says otherwise
     ///   (a setting it can't change); not changes made here.
-    init(base: SettingsSyncValues, local: SettingsSyncValues, remote: SettingsSyncRemote, refused: SettingsSyncValues) {
+    /// - `local`: without the settings nobody has set here.
+    /// - `available`: every setting this build has.
+    init(
+        base: SettingsSyncValues, local: SettingsSyncValues, remote: SettingsSyncRemote, refused: SettingsSyncValues,
+        available: Set<String>
+    ) {
         for key in Set(base.keys).union(local.keys).union(remote.values.keys) {
             guard let page = SettingsSyncPage(key: key) else { continue }
             let old = base[key], mine = local[key], theirs = remote.values[key]
@@ -277,19 +289,19 @@ struct SettingsSyncMerge {
             }
 
             // A value this build lacks is not its business.
-            guard mine != nil else { continue }
+            guard available.contains(key) else { continue }
             if old == nil {
                 merged = theirs ?? mine
             } else {
-                merged = changedHere ? mine : theirs ?? old
+                merged = changedHere && mine != nil ? mine : theirs ?? old
             }
             guard let merged else { continue }
             if merged != mine, !(isKept && merged == old) { toApply[key] = merged }
-            // A line that is missing or mistyped stays so until its setting
-            // changes here; a device that joins doesn't fill it in, which
-            // would change the setting on the others.
+            // A mistyped line, or one someone took out, stays so until its
+            // setting changes here. One that was never there is a setting
+            // nobody had changed, which a device that joins adds.
             let isLeftAlone = theirs == nil && remote.pages[page] != nil
-                && (old == nil || merged == old)
+                && (old == nil ? remote.unreadable.contains(key) : merged == old)
             if merged != theirs, !isLeftAlone { toWrite[key] = merged } else { settled[key] = merged }
         }
     }

@@ -5,6 +5,9 @@ import Observation
 @MainActor
 protocol SettingsSyncHost: AnyObject {
     var currentAppSettings: AppSettings { get }
+    /// Keys of the settings nobody has set here: they are as TaskMenu comes
+    /// with them, and stay out of the list so that an update can change them.
+    var untouchedSettings: Set<String> { get }
     var settingsNames: SettingsNames { get }
     /// Signed in for real, with a connection as far as the app knows.
     var canReachGoogleForSettings: Bool { get }
@@ -353,10 +356,18 @@ final class SettingsSync {
         }
     }
 
+    /// What was set here, by hand or from the list.
+    private static func localValues(of host: any SettingsSyncHost) -> SettingsSyncValues {
+        let untouched = host.untouchedSettings
+        return SettingsText.syncValues(of: host.currentAppSettings).filter { key, _ in
+            !(key.hasPrefix("setting/") && untouched.contains(String(key.dropFirst("setting/".count))))
+        }
+    }
+
     /// Whether this device has values the list lacks.
     var hasChangesToSave: Bool {
         guard let record, let host else { return false }
-        let local = SettingsText.syncValues(of: host.currentAppSettings)
+        let local = Self.localValues(of: host)
         let isChanged = local.contains { key, value in
             record.base[key] != value && record.refused[key] != value
                 && !viewClashes.contains { $0.mineKey == key && $0.mine == value }
@@ -514,7 +525,8 @@ final class SettingsSync {
     ) async throws {
         guard var known = record else { return }
         let names = host.settingsNames
-        var local = SettingsText.syncValues(of: host.currentAppSettings)
+        var local = Self.localValues(of: host)
+        let available = Set(SettingsText.syncValues(of: host.currentAppSettings).keys)
         // A value kept in place of a refused one is a change once it changes.
         known.refused = known.refused.filter { local[$0.key] == $0.value }
         var remote = SettingsSyncRemote(
@@ -528,7 +540,9 @@ final class SettingsSync {
             remote.values[clash.syncedKey] = nil
         }
         if clashes != viewClashes { viewClashes = clashes }
-        let plan = SettingsSyncMerge(base: known.base, local: local, remote: remote, refused: known.refused)
+        let plan = SettingsSyncMerge(
+            base: known.base, local: local, remote: remote, refused: known.refused, available: available
+        )
         mistakes = remote.mistakes
 
         // Here first, without a request in between.
@@ -537,7 +551,7 @@ final class SettingsSync {
         updated.base.merge(plan.settled) { $1 }
         for key in plan.forgotten { updated.base[key] = nil }
         updated.pageTaskIDs = Dictionary(uniqueKeysWithValues: remote.pages.map { ($0.key.id, $0.value.id) })
-        let settledHere = SettingsText.syncValues(of: host.currentAppSettings)
+        let settledHere = Self.localValues(of: host)
         for (key, value) in plan.toApply where !key.hasPrefix("view/") {
             updated.refused[key] = settledHere[key] == value ? nil : settledHere[key]
         }

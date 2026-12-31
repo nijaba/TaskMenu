@@ -1,9 +1,9 @@
 import Foundation
 
 /// What TaskMenu comes with. The views are lines of text in
-/// `Resources/DefaultViews.txt`. Nobody's settings hold a copy of them, only
-/// the views someone changed: an update brings new defaults to everyone else,
-/// and leaves the changed ones alone.
+/// `Resources/DefaultViews.txt`. The settings list holds only the settings and
+/// views someone changed: an update brings new defaults to everyone else, and
+/// leaves the changed ones alone.
 enum SettingsDefaults {
     /// Raise it when a default or a view in the file changes, so that the
     /// "Defaults" task is written again.
@@ -57,7 +57,8 @@ enum SettingsDefaults {
 
             \(views)
 
-            These are the settings it comes with. Change yours in the task with that name.
+            These are the settings it comes with. To change one here, copy its line to a task with the name above it, \
+            without the #. The settings you change in TaskMenu get there by themselves.
 
             \(settings.joined(separator: "\n\n"))
             """

@@ -254,13 +254,22 @@ final class SettingsSyncAppTests: SeveralAccountsTestCase {
     }
 
     /// So an update can change them for everyone who didn't.
-    func testTheFixedViewsNobodyChangedAreNotStoredOrSynced() async {
+    func testWhatNobodyChangedIsNotStoredOrSynced() async {
         let app = makeApp()
         XCTAssertEqual(app.allViews.map(\.name), ["Today", "Scheduled", "All", "Completed"])
         await turnOn(app)
         XCTAssertEqual(app.savedViews, [])
         let titles = await cloud.settingsTasks.map(\.title)
-        XCTAssertEqual(titles, ["About this list", "Defaults", "Settings for all devices", "Settings for Macs"])
+        XCTAssertEqual(titles, ["About this list", "Defaults"])
+        XCTAssertEqual(app.untouchedSettings, [
+            "notesPreviewEnabled", "markdownNotesEnabled", "menuBarCounter", "reduceTransparency", "textScale"
+        ])
+
+        // Chosen, although it is the default.
+        app.setTextSize(1)
+        await app.settingsSync.sync()
+        let notes = await cloud.notes("Settings for Macs")
+        XCTAssertEqual(notes, "Text size: 100%")
     }
 
     func testAChangedFixedViewIsKeptInItsPlaceAndDeletingItBringsTheDefaultBack() async throws {
