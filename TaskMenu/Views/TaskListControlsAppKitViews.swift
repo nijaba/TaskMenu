@@ -784,7 +784,7 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
     private var paneDragStart: NSPoint?
     var onOpenInWindow: (() -> Void)?
     var onToggleKeepOnTop: (() -> Void)?
-    /// In the window: Text Size and the pane commands, listed after Keep on Top.
+    /// Text Size (window only), Show Panes (popover only) and the pane commands.
     var windowMenuExtraItems: (() -> [NSMenuItem])?
     /// Bulk items for the current multi-selection, listed first in "…".
     var selectionMenuItems: (() -> [NSMenuItem])?
@@ -875,17 +875,16 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
             menu.addItem(ClosureMenuItem(title: "Open in Window") { [weak self] in
                 self?.onOpenInWindow?()
             })
-            menu.addItem(.separator())
         case let .keepOnTop(isOn):
             let item = ClosureMenuItem(title: "Keep on Top") { [weak self] in
                 self?.onToggleKeepOnTop?()
             }
             item.state = isOn ? .on : .off
             menu.addItem(item)
-            let extras = windowMenuExtraItems?() ?? []
-            if !extras.isEmpty {
-                extras.forEach(menu.addItem)
-            }
+        }
+        let extras = windowMenuExtraItems?() ?? []
+        extras.forEach(menu.addItem)
+        if windowMenuItem != .none || !extras.isEmpty {
             menu.addItem(.separator())
         }
 

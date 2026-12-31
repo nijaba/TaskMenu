@@ -483,7 +483,8 @@ final class AppState {
         windowPaneLayout.listLeaves.map { listPane(for: $0.paneID) }
     }
 
-    /// The resizable window's panes: splits, roles and shares. Persisted.
+    /// The panes of the resizable window, and of the popover while
+    /// `popoverShowsPanes`: splits, roles and shares. Persisted.
     /// Change it through the `AppState+WindowPanes` methods, which keep its
     /// rules and give new list panes a list.
     var windowPaneLayout: WindowPaneLayout {
@@ -721,8 +722,16 @@ final class AppState {
         }
     }
 
+    /// The popover shows the window's panes (`windowPaneLayout`) instead of
+    /// one list or two. Persisted; off until the user picks Show Panes.
+    var popoverShowsPanes: Bool {
+        didSet {
+            userDefaults.set(popoverShowsPanes, forKey: Constants.UserDefaults.popoverShowsPanesKey)
+        }
+    }
+
     /// Whether the popover was dragged to another size than its usual one,
-    /// with one list or with two; `resetPopoverSizes()` undoes both.
+    /// with one list, two or panes; `resetPopoverSizes()` undoes them all.
     private(set) var hasCustomPopoverSize: Bool
 
     #if os(macOS)
@@ -742,18 +751,37 @@ final class AppState {
             ?? TaskMenuMetrics.minimumPopoverSize(sideBySide: !sideBySide).width
         storePopoverSize(size, sideBySide: sideBySide)
         storePopoverSize(CGSize(width: otherWidth, height: size.height), sideBySide: !sideBySide)
-        hasCustomPopoverSize = [false, true].contains { storedPopoverSize(sideBySide: $0) != nil }
+        updateHasCustomPopoverSize()
+    }
+
+    /// The size the popover was dragged to with panes: a height of its own
+    /// too, for stacked lists. The popover grows it to what the panes need.
+    var popoverPanesSize: CGSize? { storedPopoverSize(forKey: Constants.UserDefaults.popoverPanesSizeKey) }
+
+    func setPopoverPanesSize(_ size: CGSize) {
+        userDefaults.set([Double(size.width), Double(size.height)], forKey: Constants.UserDefaults.popoverPanesSizeKey)
+        updateHasCustomPopoverSize()
+    }
+
+    private func updateHasCustomPopoverSize() {
+        hasCustomPopoverSize = popoverPanesSize != nil
+            || [false, true].contains { storedPopoverSize(sideBySide: $0) != nil }
     }
 
     func resetPopoverSizes() {
         for sideBySide in [false, true] {
             userDefaults.removeObject(forKey: Self.popoverSizeKey(sideBySide: sideBySide))
         }
+        userDefaults.removeObject(forKey: Constants.UserDefaults.popoverPanesSizeKey)
         hasCustomPopoverSize = false
     }
 
     private func storedPopoverSize(sideBySide: Bool) -> CGSize? {
-        guard let sides = userDefaults.array(forKey: Self.popoverSizeKey(sideBySide: sideBySide)) as? [Double],
+        storedPopoverSize(forKey: Self.popoverSizeKey(sideBySide: sideBySide))
+    }
+
+    private func storedPopoverSize(forKey key: String) -> CGSize? {
+        guard let sides = userDefaults.array(forKey: key) as? [Double],
               sides.count == 2, sides.allSatisfy({ $0.isFinite && $0 > 0 })
         else { return nil }
         return CGSize(width: sides[0], height: sides[1])
@@ -1621,9 +1649,9 @@ final class AppState {
         self.sideBySideListsEnabled = userDefaults.object(
             forKey: Constants.UserDefaults.sideBySideListsEnabledKey
         ) as? Bool ?? false
-        self.hasCustomPopoverSize = [false, true].contains {
-            userDefaults.object(forKey: Self.popoverSizeKey(sideBySide: $0)) != nil
-        }
+        let popoverSizeKeys = [false, true].map { Self.popoverSizeKey(sideBySide: $0) } + [Constants.UserDefaults.popoverPanesSizeKey]
+        self.hasCustomPopoverSize = popoverSizeKeys.contains { userDefaults.object(forKey: $0) != nil }
+        self.popoverShowsPanes = userDefaults.bool(forKey: Constants.UserDefaults.popoverShowsPanesKey)
         self.reduceTransparency = userDefaults.bool(forKey: Constants.UserDefaults.reduceTransparencyKey)
         self.isPopoverPinned = userDefaults.bool(forKey: Constants.UserDefaults.popoverPinnedKey)
         self.windowKeepsOnTop = userDefaults.object(

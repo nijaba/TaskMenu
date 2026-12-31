@@ -1019,11 +1019,11 @@ final class TaskListAppKitViewController: NSViewController {
     /// (the pane commands).
     /// Internal so tests can read the window's "…" menu additions.
     func windowMenuExtraItems() -> [NSMenuItem] {
-        guard isInResizableWindow else { return [] }
-        return [TaskWindowMenuItems.textSizeItem(appState: appState)] + (paneMenuItems?() ?? [])
+        let textSize = isInResizableWindow ? [TaskWindowMenuItems.textSizeItem(appState: appState)] : []
+        return textSize + (paneMenuItems?() ?? [])
     }
 
-    /// Set by the window: the pane commands for this pane's "…" menu.
+    /// The pane commands for this pane's "…" menu, and the popover's Show Panes.
     var paneMenuItems: (() -> [NSMenuItem])?
 
     // MARK: - Window Panes

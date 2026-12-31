@@ -352,6 +352,10 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
                 break
             }
         }
+        // `--popover-panes` shows that layout in the popover stand-in.
+        if arguments.contains("--popover-panes") {
+            state.popoverShowsPanes = true
+        }
         // `--text-size <percent>` (e.g. 150) starts the window at that text
         // size, snapped to the nearest step, for screenshots.
         if let flagIndex = arguments.firstIndex(of: "--text-size"),
