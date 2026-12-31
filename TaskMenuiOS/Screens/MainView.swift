@@ -12,6 +12,8 @@ struct MainView: View {
     /// `--list` of the testing mode, until the lists are there.
     @State private var requestedListID: String?
     @State private var compactColumn = NavigationSplitViewColumn.sidebar
+    @State private var columnVisibility = NavigationSplitViewVisibility.automatic
+    @State private var hasRoomForSidebar = false
     /// `selection` when the app was last used, for the next launch.
     @AppStorage("lastShownList") private var lastShown: String?
     /// Until the lists are there for the first time.
@@ -30,16 +32,29 @@ struct MainView: View {
     private var isStack: Bool { sizeClass != .regular }
 
     var body: some View {
-        NavigationSplitView(preferredCompactColumn: $compactColumn) {
+        NavigationSplitView(columnVisibility: $columnVisibility, preferredCompactColumn: $compactColumn) {
             HomeScreen(state: state, selection: $selection, showsSettings: $showsSettings, isSidebar: !isStack)
+                .navigationSplitViewColumnWidth(MainLayout.sidebarWidth)
         } detail: {
             tasks
+        }
+        // Without the keyboard, which would make a window look wide.
+        .background {
+            GeometryReader { proxy in
+                Color.clear.onChange(of: MainLayout.hasRoomForSidebar(in: proxy.size), initial: true) { _, hasRoom in
+                    hasRoomForSidebar = hasRoom
+                    columnVisibility = hasRoom ? .all : .detailOnly
+                }
+            }
+            .ignoresSafeArea()
         }
         .sheet(isPresented: $showsSettings) { SettingsScreen(state: state) }
         .onChange(of: selection) { previous, selection in
             lastShown = selection?.stored
             guard let selection else { return }
             compactColumn = .detail
+            // It covers most of the list.
+            if !isStack, !hasRoomForSidebar { columnVisibility = .detailOnly }
             if selection != state.selection(in: pane) {
                 Task { await state.show(selection, in: pane) }
             } else if previous == nil {
@@ -107,5 +122,17 @@ struct MainView: View {
         }
         showsSettings = false
         selection = target.selection
+    }
+}
+
+/// How the lists and the tasks share the window.
+enum MainLayout {
+    static let sidebarWidth: CGFloat = 320
+    static let minListWidth: CGFloat = 320
+
+    /// Whether the sidebar fits beside the tasks. Upright it stays behind its
+    /// button.
+    static func hasRoomForSidebar(in window: CGSize) -> Bool {
+        window.width > window.height && window.width >= sidebarWidth + minListWidth
     }
 }
