@@ -12,7 +12,10 @@ final class IOSTaskDetailsTests: XCTestCase {
     override func setUp() async throws {
         api = ServerTasksAPI(
             taskLists: TestingWindowTasksAPI.seededLists,
-            tasksByListID: TestingWindowTasksAPI.seededTasksByListID()
+            // Stamped as Google does: conflicts are found by that stamp.
+            tasksByListID: TestingWindowTasksAPI.seededTasksByListID().mapValues { tasks in
+                tasks.map { $0.with(updated: .some(ServerTasksAPI.baseUpdated)) }
+            }
         )
         let suiteName = "IOSTaskDetailsTests"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
