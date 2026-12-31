@@ -55,6 +55,14 @@ final class IOSMarkdownNotesTests: XCTestCase {
         XCTAssertNotNil(MarkdownText.preview(of: line))
     }
 
+    /// Both styles hide the same markers.
+    func testBoldAndItalicAtOnceDoesNotCrash() throws {
+        let text = try XCTUnwrap(MarkdownText.blocks(in: "***both***").first).text
+        XCTAssertEqual(String(text.characters), "both")
+        XCTAssertEqual(try intent(of: "both", in: text), [.stronglyEmphasized, .emphasized])
+        XCTAssertEqual(MarkdownText.preview(of: "***both***").map { String($0.characters) }, "both")
+    }
+
     // MARK: - Preview
 
     func testPreviewFollowsTheMacsRules() throws {
