@@ -27,6 +27,24 @@ final class NewTaskField {
     private let notesButton = NewTaskField.button("format-justify-left-symbolic", "Notes")
     private let line = Box(orientation: .horizontal, spacing: 2)
     private let notes = TextBox(name: "Notes", lines: 2...6)
+    /// What was typed for a task.
+    private struct Draft {
+        var title: String
+        var notes: String
+        var day: Date?
+        var pickedListID: String?
+    }
+
+    /// The list or saved view shown, which a new task goes to.
+    private enum Place: Hashable {
+        case list(String?)
+        case view(UUID)
+    }
+
+    /// Tasks Google refused that wait for their own place: under another list,
+    /// Return would add them there.
+    private var refused: [Place: Draft] = [:]
+    private var shownPlace: Place?
     private var pickedListID: String?
     private var width = 0
     /// Nothing left to type or a click elsewhere: called to put it away.
@@ -97,6 +115,10 @@ final class NewTaskField {
 
     /// Where the next task goes.
     func show() {
+        if shownPlace != place {
+            shownPlace = place
+            putBack()
+        }
         let target = state.addTargetTitle(in: pane, selectedTaskIDs: selectedTaskIDs(), pickedListID: pickedListID)
         let text = target.map { "Add a task to \($0)" } ?? "Add a task"
         title.placeholderText = text
@@ -168,31 +190,42 @@ final class NewTaskField {
             if isEmpty { onDone() } else { focus() }
             return
         }
-        let typedNotes = notes.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let day = date.date
-        let picked = pickedListID
+        let draft = Draft(
+            title: typed, notes: notes.text.trimmingCharacters(in: .whitespacesAndNewlines),
+            day: date.date, pickedListID: pickedListID
+        )
+        let place = place
         let selected = selectedTaskIDs()
         // First: a field that is hidden with the focus in it loses it.
         focus()
         empty()
         Task {
             let task = await state.addTask(
-                title: typed,
-                notes: typedNotes.isEmpty ? nil : typedNotes,
-                due: day.map { DateFormatting.formatGoogleTaskDueDate($0) },
-                in: pane, toList: picked, selectedTaskIDs: selected
+                title: draft.title,
+                notes: draft.notes.isEmpty ? nil : draft.notes,
+                due: draft.day.map { DateFormatting.formatGoogleTaskDueDate($0) },
+                in: pane, toList: draft.pickedListID, selectedTaskIDs: selected
             )
-            if let task { onAdded(task) }
+            if let task { return onAdded(task) }
             // Google refused it: everything is still there to try again.
-            guard task == nil, isEmpty else { return }
-            title.text = typed
-            notes.text = typedNotes
-            notes.widget.visible = !typedNotes.isEmpty
-            date.date = day
-            pickedListID = picked
-            showDetails()
+            refused[place] = draft
+            if place == self.place { putBack() }
             show()
         }
+    }
+
+    private var place: Place { pane.selectedViewID.map(Place.view) ?? .list(pane.selectedListId) }
+
+    /// Fills the field with the task refused here, unless something else is
+    /// typed: then it waits for the next time.
+    private func putBack() {
+        guard isEmpty, let draft = refused.removeValue(forKey: place) else { return }
+        title.text = draft.title
+        notes.text = draft.notes
+        notes.widget.visible = !draft.notes.isEmpty
+        date.date = draft.day
+        pickedListID = draft.pickedListID
+        showDetails()
     }
 
     private func openLists() {

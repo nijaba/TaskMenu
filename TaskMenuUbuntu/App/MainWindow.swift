@@ -126,7 +126,10 @@ final class MainWindow {
     /// desktop, for a click outside the app; without one GNOME says "TaskMenu
     /// is ready" instead.
     func present(token: String? = nil) {
+        let opens = !window.visible
         window.present(token: token)
+        // On with the task left open there.
+        if opens, isPanel { panes.focusOpenTask() }
     }
 
     /// The panel, by a click on its icon.

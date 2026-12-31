@@ -137,6 +137,11 @@ final class TaskPanes {
         return [column, lists[.primary]?.pages].compactMap { $0 }.first(where: \.hasEditor)
     }
 
+    func focusOpenTask() {
+        let pages = [column] + shownLists.map(\.pages)
+        pages.first(where: \.hasEditor)?.focusTitle()
+    }
+
     /// Saves and closes what `new` has no place for.
     private func leave(_ old: WindowPaneLayout, for new: WindowPaneLayout) {
         if new.editorLeaf == nil { column.close() }
