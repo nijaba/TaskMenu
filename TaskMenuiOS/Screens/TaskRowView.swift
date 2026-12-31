@@ -63,37 +63,80 @@ struct FoldButton: View {
     }
 }
 
+/// In place of the circle while several tasks are selected, and in the row of
+/// a new task.
+struct SelectionMark: View {
+    let isSelected: Bool
+    var isSubtask = false
+    @ScaledMetric(relativeTo: .body) private var size: CGFloat = 23
+    @ScaledMetric(relativeTo: .body) private var subtaskSize: CGFloat = 20
+    @ScaledMetric(relativeTo: .body) private var width: CGFloat = 28
+
+    var body: some View {
+        // Filled in blue only when selected, also for a completed task.
+        Image(systemName: isSelected ? "checkmark.circle.fill" : "circle.dotted")
+            .font(.system(size: isSubtask ? subtaskSize : size))
+            .foregroundStyle(isSelected ? Color.accentColor : .secondary)
+            .frame(width: width, alignment: .leading)
+            .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 6 }
+            .accessibilityHidden(true)
+    }
+}
+
 /// The title over the whole width, the notes preview, then a line with the
 /// date.
 struct TaskRowText: View {
     let task: TaskItem
     let showsNotes: Bool
+    var formatsNotes = false
+    /// Whether a tap on an address in the title opens it. Not inside a button,
+    /// which takes every tap.
+    var linksTitle = false
     let isPending: Bool
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(task.title)
+            (linksTitle ? Text(TaskLinks.linked(task.title)) : Text(task.title))
                 .strikethrough(task.isCompleted)
                 .foregroundStyle(task.isCompleted ? .secondary : .primary)
                 .lineLimit(typeSize.isAccessibilitySize ? nil : 4)
-            if showsNotes, let notes = taskNotesPreview(for: task) {
-                Text(notes)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
-            }
-            let dates = TaskRowDateLabel(row: task)
-            if dates != nil || isPending {
-                let layout = typeSize.isAccessibilitySize
-                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
-                    : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 10))
-                layout { details(dates) }.font(.footnote)
-            }
+            TaskRowDetails(task: task, showsNotes: showsNotes, formatsNotes: formatsNotes, isPending: isPending)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
         .accessibilityValue(task.isCompleted ? "Completed" : "")
+    }
+}
+
+/// The lines under the title.
+struct TaskRowDetails: View {
+    let task: TaskItem
+    let showsNotes: Bool
+    var formatsNotes = false
+    let isPending: Bool
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    private var notesPreview: AttributedString? {
+        formatsNotes
+            ? task.notes.flatMap(MarkdownText.preview)
+            : taskNotesPreview(for: task).map { AttributedString($0) }
+    }
+
+    var body: some View {
+        if showsNotes, let notes = notesPreview {
+            Text(notes)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .lineLimit(2)
+        }
+        let dates = TaskRowDateLabel(row: task)
+        if dates != nil || isPending {
+            let layout = typeSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
+                : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 10))
+            layout { details(dates) }.font(.footnote)
+        }
     }
 
     @ViewBuilder

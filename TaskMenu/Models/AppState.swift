@@ -844,6 +844,9 @@ final class AppState {
     private var listedAccounts: [SignedInAccount] = []
     /// The account of each list created here that Google has no id for yet.
     @ObservationIgnored private var accountIDByTemporaryListID: [String: String] = [:]
+    /// The accounts of lists that left with a removed account or a refused
+    /// sign-in. What was being typed in one is saved a moment later.
+    @ObservationIgnored private var accountIDByHiddenListID: [String: String] = [:]
     /// Google's account chooser is open for Add Account or Sign In Again.
     private(set) var isAddingAccount = false
     /// Why the last change to the accounts failed, shown in Settings > Account
@@ -1345,6 +1348,7 @@ final class AppState {
         taskStateGeneration += 1
         taskLists.removeAll { listIDs.contains($0.id) }
         for listID in listIDs {
+            accountIDByHiddenListID[listID] = accountID
             taskCacheByListID[listID] = nil
             partiallyCachedListIDs.remove(listID)
             taskSavedAtByListID[listID] = nil
@@ -1775,6 +1779,7 @@ final class AppState {
         heldSignIn = nil
         takenWidgetCompletions = [:]
         accountIDByTemporaryListID = [:]
+        accountIDByHiddenListID = [:]
         accountErrorMessage = nil
         openAccountSessions()
         // Unconditional: sign-out, disconnect, and demo exit all funnel
@@ -2536,12 +2541,14 @@ final class AppState {
     /// order of the direct request that failed first, if there was one.
     private func createTaskOffline(
         title: String,
+        notes: String? = nil,
+        due: String? = nil,
         parentId: String?,
         in listId: String,
         failedRequest: Int? = nil,
         knownIDs: [String]? = nil
     ) -> TaskItem {
-        let task = Self.newTask(title: title, parentId: parentId)
+        let task = Self.newTask(title: title, notes: notes, due: due, parentId: parentId)
         commitTaskChange(to: listId) { tasks in
             tasks = tasksWithCreatedTask(task, in: tasks)
         }
@@ -2550,13 +2557,18 @@ final class AppState {
     }
 
     /// A task Google does not have yet, with a temporary id.
-    private static func newTask(title: String, parentId: String?) -> TaskItem {
+    private static func newTask(
+        title: String,
+        notes: String? = nil,
+        due: String? = nil,
+        parentId: String?
+    ) -> TaskItem {
         TaskItem(
             id: PendingEditQueue.makeTemporaryID(),
             title: title,
-            notes: nil,
+            notes: notes,
             status: .needsAction,
-            due: nil,
+            due: due,
             selfLink: nil,
             parent: parentId,
             position: nil,
@@ -2879,6 +2891,118 @@ final class AppState {
         }
         queueEdit(.update(listID: listId, before: before, after: task))
         await syncDueDateNotificationsIfNeeded()
+    }
+
+    // MARK: - Editing in the list (iOS)
+
+    /// Saves an edit from a row or screen that may be closing, so nothing can
+    /// come back to it: the edit is on disk when this returns, and is then
+    /// sent like one made offline. If Google refuses it, or the task changed
+    /// or vanished there, it waits for review. `before` is the task the edit
+    /// was made on.
+    func saveEdit(before: TaskItem, after: TaskItem, listID: String) {
+        guard isSignedIn, !isDisconnecting, !PendingEditQueue.hasSameFields(before, after) else { return }
+        let edit = PendingEdit.Kind.update(listID: listID, before: before, after: after)
+        if let accountID = accountIDByHiddenListID[listID], !taskLists.contains(where: { $0.id == listID }) {
+            keepForNextSignIn(edit, accountID: accountID)
+            return
+        }
+        commitTaskChange(to: listID) { tasks in
+            if let index = tasks.firstIndex(where: { $0.id == after.id }) {
+                tasks[index] = after
+            }
+        }
+        guard !isDemoMode else {
+            let changesDeadline = PendingEditQueue.changesDeadline(from: before, to: after)
+            Task { [api] in
+                _ = try? await api.updateTask(
+                    listId: listID, taskId: after.id, task: after, changesDeadline: changesDeadline
+                )
+            }
+            return
+        }
+        queueEdit(edit)
+        Task { await syncDueDateNotificationsIfNeeded() }
+    }
+
+    /// Saves an edit in a list that left the screen with its account. One
+    /// that has to sign in again gets the edit then; a removed one never.
+    private func keepForNextSignIn(_ edit: PendingEdit.Kind, accountID: String) {
+        guard let session = accountSessions.first(where: { $0.account?.id == accountID }) else { return }
+        var queue = PendingEditQueue()
+        queue.enqueue(edit)
+        queue.fillAccountIDs { _ in accountID }
+        keptEdits.append(PendingEditSnapshot(accountEmail: session.email, queue: queue, conflicts: []))
+        savePendingEdits()
+    }
+
+    /// Adds a task typed in a list the way `saveEdit` saves an edit. Google
+    /// puts a new task first; `isLast` moves it after its open siblings.
+    /// `added` gets the task, which has a temporary id unless in the demo.
+    func saveNewTask(
+        title: String,
+        notes: String? = nil,
+        due: Date? = nil,
+        deadline: Date? = nil,
+        parentID: String? = nil,
+        listID: String,
+        isLast: Bool = false,
+        added: (@MainActor (TaskItem) -> Void)? = nil
+    ) {
+        let listID = adoptedListIDs[listID] ?? listID
+        guard isSignedIn, !isDisconnecting, taskLists.contains(where: { $0.id == listID }) else { return }
+        let parentID = parentID.map(currentTaskID)
+        let due = due.map { DateFormatting.formatGoogleTaskDueDate($0) }
+        guard !isDemoMode else {
+            Task {
+                await addDemoTask(
+                    title: title, notes: notes, due: due, deadline: deadline,
+                    parentID: parentID, listID: listID, added: added
+                )
+            }
+            return
+        }
+        let siblings = tasksSortedByGooglePosition(
+            tasks(in: listID).filter { $0.parent == parentID && !$0.isCompleted }
+        )
+        let task = createTaskOffline(title: title, notes: notes, due: due, parentId: parentID, in: listID)
+        if isLast, let last = siblings.last, let reordered = tasksReorderedAfterMove(
+            tasks(in: listID), movedTaskID: task.id, newParentID: parentID, previousTaskID: last.id
+        ) {
+            commitTaskChange(to: listID) { $0 = reordered }
+            queueEdit(.move(
+                listID: listID, task: task, parentID: parentID, previousID: last.id, destinationListID: nil
+            ))
+        }
+        // Google takes a deadline only on a task it has.
+        if deadline != nil, let created = tasks(in: listID).first(where: { $0.id == task.id }) {
+            var edited = created
+            edited.deadlineDate = deadline
+            saveEdit(before: created, after: edited, listID: listID)
+        } else if due != nil {
+            Task { await syncDueDateNotificationsIfNeeded() }
+        }
+        if let created = tasks(in: listID).first(where: { $0.id == task.id }) { added?(created) }
+    }
+
+    /// Demo mode has no queue, so there a new task shows a moment later.
+    private func addDemoTask(
+        title: String, notes: String?, due: String?, deadline: Date?, parentID: String?, listID: String,
+        added: (@MainActor (TaskItem) -> Void)?
+    ) async {
+        guard var task = try? await api.createTask(
+            listId: listID, title: title, notes: notes, due: due, parentId: parentID
+        ) else { return }
+        if deadline != nil {
+            task.deadlineDate = deadline
+            _ = try? await api.updateTask(listId: listID, taskId: task.id, task: task, changesDeadline: true)
+        }
+        guard isDemoMode else { return }
+        commitTaskChange(to: listID) { [task] tasks in
+            tasks.removeAll { $0.id == task.id }
+            tasks = tasksWithCreatedTask(task, in: tasks)
+        }
+        added?(task)
     }
 
     func deleteTask(_ task: TaskItem, in pane: TaskListPane? = nil) async {
@@ -3560,9 +3684,14 @@ final class AppState {
     /// tasks right away, then refreshes that list for every pane showing it.
     func selectList(_ listId: String, in pane: TaskListPane? = nil) async {
         let pane = pane ?? primaryPane
+        selectListWithoutRefresh(listId, in: pane)
+        await refreshTasks(in: pane)
+    }
+
+    /// Shows `listId` at once, with its tasks as last loaded.
+    func selectListWithoutRefresh(_ listId: String, in pane: TaskListPane) {
         setSelectedList(listId, in: pane)
         showCachedTasks(of: listId, in: pane)
-        await refreshTasks(in: pane)
     }
 
     private func handleError(_ error: Error) {

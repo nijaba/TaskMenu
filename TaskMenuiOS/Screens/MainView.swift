@@ -12,6 +12,8 @@ struct MainView: View {
     @State private var selection: Selection?
     /// The task whose details are open.
     @State private var selectedTaskID: String?
+    /// New Task on the lists screen: the list starts with a row to type in.
+    @State private var wantsNewTask = false
     @State private var showsSettings: Bool
     /// `--list` of the testing mode, until the lists are there.
     @State private var requestedListID: String?
@@ -223,8 +225,22 @@ struct MainView: View {
             selection: $selection,
             showsSettings: $showsSettings,
             isSidebar: layout == .panes,
-            showsChevrons: layout == .stack
+            showsChevrons: layout == .stack,
+            addTask: addTask
         )
+    }
+
+    /// Into the list for new tasks, ready to type.
+    private func addTask() {
+        guard let list = state.newTaskList else { return }
+        openTask.save(in: state)
+        let pane = state.primaryPane
+        pane.searchText = ""
+        // At once, so that the row opens in this list and not in the last one.
+        state.selectListWithoutRefresh(list.id, in: pane)
+        selection = .list(list.id)
+        wantsNewTask = true
+        Task { await state.refreshTasks(in: pane) }
     }
 
     @ViewBuilder
@@ -234,6 +250,7 @@ struct MainView: View {
             TaskListScreen(
                 state: state, pane: pane, openTask: openTask, picks: isSecond ? secondPicks : picks,
                 selectedTaskID: isSecond ? $secondTaskID : $selectedTaskID,
+                wantsNewTask: isSecond ? .constant(false) : $wantsNewTask,
                 takesKeys: !showsTwoLists || isSecond == isSecondInUse,
                 showsTwoLists: twoListsSwitch,
                 choose: showsTwoLists ? { choose($0, isSecond: isSecond) } : nil
