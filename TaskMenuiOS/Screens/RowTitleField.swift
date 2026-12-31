@@ -143,12 +143,14 @@ final class RowTitleFieldView: UIView, UITextViewDelegate {
     }
 
     private func swapFields() {
-        spare.text = ""
-        spare.isHidden = false
-        let hasKeyboard = spare.becomeFirstResponder()
-        field.isHidden = true
+        // First: letting go of the keyboard, the old field can still take a
+        // correction, which must not reach the next title.
         swap(&field, &spare)
+        field.text = ""
+        field.isHidden = false
         textChanged()
+        let hasKeyboard = field.becomeFirstResponder()
+        spare.isHidden = true
         if !hasKeyboard { takeKeyboard(triesLeft: 20) }
     }
 

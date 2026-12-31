@@ -12,7 +12,7 @@ for the full design; this file tracks what actually exists in this folder.
   just `TaskListWidget()`.
 - `TaskListWidget.swift` - the `Widget` itself: `AppIntentConfiguration`
   wiring `TaskListWidgetConfigurationIntent` to `TaskListWidgetProvider` and
-  `TaskListWidgetView`, `.supportedFamilies([.systemSmall, .systemMedium, .systemLarge])`.
+  `TaskListWidgetView`, `.supportedFamilies([.systemSmall, .systemMedium, .systemLarge, .systemExtraLarge])`.
 - `TaskListWidgetConfiguration.swift` - `TaskListEntity` (`AppEntity`,
   identity is the Google list id, display representation is title-only),
   `TaskListEntityQuery` (`EntityQuery`, thin wrapper around
@@ -24,7 +24,7 @@ for the full design; this file tracks what actually exists in this folder.
 - `TaskListWidgetProvider.swift` - `AppIntentTimelineProvider`. Wires
   `TaskWidgetTimelineLoader` (`TaskMenu/WidgetSupport/`, Foundation-only) to
   WidgetKit's `Context`/`Timeline`, and is the one place that maps
-  `WidgetFamily` to a row budget (`TaskWidgetProjectionConstants.{small,medium,large}RowBudget`)
+  `WidgetFamily` to a row budget (`TaskWidgetProjectionConstants.{small,medium,large,extraLarge}RowBudget`)
   so `TaskWidgetProjection` never has to import WidgetKit. `placeholder(in:)`
   and `snapshot(for:in:)` in preview context never touch I/O; `snapshot`
   otherwise reads the cache only; `timeline(for:in:)` is live-first with
@@ -35,12 +35,15 @@ for the full design; this file tracks what actually exists in this folder.
   family with zero I/O.
 - `TaskListWidgetView.swift` - pure SwiftUI rendering of one
   `TaskListWidgetEntry`: no file/Keychain/network access, only `Link`s (via
-  `TaskWidgetDeepLink.url(forListID:)`) and `Button(intent:)`s backed by
-  `CompleteTaskIntent`. Covers every required state (placeholder/sample,
+  `TaskWidgetDeepLink.url(forListID:)`) and `Toggle(isOn:intent:)`s backed by
+  `CompleteTaskIntent` (a toggle, so the system ticks it on the click while
+  the intent runs). Covers every required state (placeholder/sample,
   signed out, first-run/no cache, configured list unavailable, empty list,
   populated, populated stale/offline) and carries `#Preview` fixtures for
   signed-out, empty, offline-cache, overdue, subtasks, truncated,
-  list-unavailable, and no-cache, across all three families.
+  list-unavailable, and no-cache, across small, medium and large. Extra Large
+  puts the list in two columns once it does not fit in one, and has previews
+  for subtasks, truncated and the sample content.
 - `CompleteTaskIntent.swift` - the interactive completion `AppIntent`
   (`openAppWhenRun = false`). Carries `listID`/`taskID` (untrusted, used only
   for API path/query construction) and a display-only `taskTitle`. All
@@ -48,7 +51,8 @@ for the full design; this file tracks what actually exists in this folder.
   `TaskWidgetCompletionCoordinator` (`TaskMenu/WidgetSupport/`); this file
   only wires that coordinator to `AppIntent` and calls
   `WidgetCenter.shared.reloadTimelines(ofKind:)`/`TaskWidgetChangeSignal().post()`
-  after (and only after) the coordinator reports `sharedStateChanged`.
+  after the coordinator reports `sharedStateChanged`. After a failure that
+  changed nothing it only reloads, so the ticked circle opens again.
 - `Info.plist` - `NSExtensionPointIdentifier` = `com.apple.widgetkit-extension`,
   plus `APP_GROUP_IDENTIFIER`, `KEYCHAIN_ACCESS_GROUP`, and
   `GOOGLE_CLIENT_ID` build-setting placeholders. Deliberately carries no

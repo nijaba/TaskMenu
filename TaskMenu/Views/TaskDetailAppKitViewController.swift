@@ -33,6 +33,14 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
     /// The pane this editor was pushed from; every read and mutation goes
     /// through it, so the second pane's editor never touches the first's list.
     private let pane: TaskListPane
+    /// The task's own list, which a view mixes with others.
+    private var listID: String? { appState.listID(ofTaskID: task.id, in: pane) }
+    /// All of the task's subtasks, those a view hides included.
+    private var subtasks: [TaskItem] {
+        tasksSortedByGooglePosition(
+            appState.siblingTasks(ofTaskID: task.id, in: pane).filter { $0.parent == task.id }
+        )
+    }
     private var task: TaskItem
     private let onDismiss: () -> Void
     /// Back button label; defaults to the list title. A subtask editor pushed
@@ -52,7 +60,7 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
     /// Internal so tests can type into it before a save or move.
     let titleField = TaskTitleField()
     /// Internal so tests can read and type into the notes.
-    let notesTextView = MarkdownNotesTextView()
+    let notesTextView = NSTextView()
     /// Whether this editor formats notes as Markdown (#42), read once at
     /// load so a Settings change never swaps controls under the cursor.
     let formatsMarkdown: Bool
@@ -63,14 +71,6 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
     private var notesSource: String
     /// Internal so tests can switch modes and inspect the header.
     private(set) var notesModeControl: NSSegmentedControl?
-    /// Shown in Edit only.
-    private(set) var formatButtons: NSStackView?
-    /// Heading, Bullet List, Link and Code: buttons only when the header has
-    /// room for the whole set; otherwise they stay in the "Aa" menu.
-    private var wideFormatButtons: [NSView] = []
-    /// Whether the header shows every format button rather than B, I,
-    /// checklist and "Aa" (#42). Follows the header's width.
-    private(set) var showsAllFormatButtons = false
     private var defaultLinkTextAttributes: [NSAttributedString.Key: Any] = [:]
     private let notesPlaceholderLabel = TaskMenuAppKit.label(
         "Notes",
@@ -86,11 +86,9 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
     /// refreshes and the fields don't, so what the user changed is judged
     /// against this.
     private let openedTask: TaskItem
-    /// The notes this editor opened with or sent by ticking a box. Any
-    /// other notes on the task were written elsewhere; see `savedBaseline`.
-    private var ownNotes: Set<String?>
-    /// The last of them known to be saved.
-    private var savedNotes: String?
+    /// The list the task was opened from: a save as the pane changes to
+    /// another list still goes there.
+    private let openedListID: String?
     /// Internal so tests can inspect the list picker's items and state.
     let listPopup = NSPopUpButton(frame: .zero, pullsDown: false)
     private let subtaskScrollView = NSScrollView()
@@ -107,9 +105,8 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
     var dueDatePicker: NSDatePicker? { dueDateField.picker }
     var dueDateClearButton: NSButton? { dueDateField.clearButton }
     /// The open calendar, of either date row.
-    private(set) weak var calendarPicker: NSDatePicker?
-    private var calendarOverlay: NSView?
-    private weak var calendarField: TaskDetailDateField?
+    var calendarPicker: NSDatePicker? { calendarOverlay?.picker }
+    private var calendarOverlay: TaskCalendarOverlay?
     private(set) weak var backButton: NSButton?
     /// Internal so tests can press it and check where it sits.
     private(set) weak var deleteButton: NSButton?
@@ -143,8 +140,7 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         self.deadlineField = TaskDetailDateField(date: task.deadlineDate, calendarLabel: "Choose a deadline")
         self.originalDeadline = task.deadlineDate
         self.openedTask = task
-        self.ownNotes = [task.notes]
-        self.savedNotes = task.notes
+        self.openedListID = appState.listID(ofTaskID: task.id, in: self.pane)
         self.backTitle = backTitle
         self.formatsMarkdown = appState.markdownNotesEnabled
         self.textScale = CGFloat(appState.taskTextScale)
@@ -231,23 +227,8 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         TaskLinkText.applyLinks(to: notesTextView, appResolver: linkOpener.appResolver)
     }
 
-    /// Return in a Markdown list starts the next item (or ends the list on
-    /// an empty one).
-    func textView(_ textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
-        guard textView === notesTextView, formatsMarkdown, notesMode == .edit,
-              commandSelector == #selector(NSResponder.insertNewline(_:)),
-              let edit = MarkdownEditing.continueList(in: textView.string, selection: textView.selectedRange())
-        else { return false }
-        applyNotesEdit(edit)
-        return true
-    }
-
     func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
         guard textView === notesTextView else { return false }
-        if let boxLocation = MarkdownNotesRenderer.checkboxLocation(from: link) {
-            toggleChecklistItem(atBoxLocation: boxLocation)
-            return true
-        }
         let url = (link as? URL) ?? (link as? String).flatMap { URL(string: $0) }
         guard let url else { return false }
         // Handled either way: a cancelled app link must not fall through to
@@ -257,25 +238,21 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
     }
 
     private func header() -> NSView {
-        let container = TaskDetailHeaderView()
-        container.onLayout = { [weak self] width in
-            self?.fitFormatButtons(toHeaderWidth: width)
-        }
+        let container = NSView()
         container.translatesAutoresizingMaskIntoConstraints = false
 
         let stack = NSStackView()
         stack.orientation = .horizontal
         stack.alignment = .centerY
-        stack.spacing = formatsMarkdown ? Self.markdownHeaderSpacing : 8
+        stack.spacing = 8
         container.addSubview(stack)
         TaskMenuAppKit.pin(
             stack,
             to: container,
-            insets: NSEdgeInsets(top: 9, left: formatsMarkdown ? Self.markdownHeaderLeftInset : 10, bottom: 8, right: 10)
+            insets: NSEdgeInsets(top: 9, left: 10, bottom: 8, right: 10)
         )
 
-        let backName = backTitle ?? appState.selectedList(in: pane)?.title ?? "Tasks"
-        let backButton = TaskMenuActionButton(title: formatsMarkdown ? "" : backName, symbolName: "chevron.left", pointSize: 12, weight: .medium, accessibilityDescription: "Back") { [weak self] in
+        let backButton = TaskMenuActionButton(title: backTitle ?? appState.paneTitle(pane), symbolName: "chevron.left", pointSize: 12, weight: .medium, accessibilityDescription: "Back") { [weak self] in
             self?.onDismiss()
         }
         backButton.imagePosition = .imageLeading
@@ -286,8 +263,7 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         stack.addArrangedSubview(backButton)
         self.backButton = backButton
 
-        let spacer = TaskMenuAppKit.spacer()
-        stack.addArrangedSubview(spacer)
+        stack.addArrangedSubview(TaskMenuAppKit.spacer())
 
         // An icon, because the 320 pt header also holds Back, the View / Edit
         // switch and Done. It sits right beside Done, so it asks first.
@@ -327,20 +303,10 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
             return container
         }
 
-        // The View / Edit switch takes the title's place (#42), right after
-        // Back, and stays put in both modes: the formatting buttons appear
-        // to its right in Edit. Back is its arrow alone (the list or parent
-        // name is its tooltip) so all of it fits the 320 pt popover.
-        backButton.imagePosition = .imageOnly
-        backButton.toolTip = backName
-        backButton.setAccessibilityLabel("Back to \(backName)")
-        NSLayoutConstraint.activate([
-            backButton.widthAnchor.constraint(equalToConstant: Self.markdownBackWidth),
-            backButton.heightAnchor.constraint(equalToConstant: Self.headerIconHeight)
-        ])
-        // One gap between the spacer's neighbours, not two.
-        stack.setCustomSpacing(0, after: spacer)
-
+        // The View / Edit switch takes the title's place (#42). Back gives up
+        // a little width so the centered switch always clears it in the
+        // 320 pt popover.
+        backButton.widthAnchor.constraint(lessThanOrEqualToConstant: 90).isActive = true
         let modeControl = NSSegmentedControl(
             labels: ["View", "Edit"],
             trackingMode: .selectOne,
@@ -349,138 +315,17 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         )
         modeControl.controlSize = .small
         modeControl.segmentStyle = .rounded
+        modeControl.translatesAutoresizingMaskIntoConstraints = false
         modeControl.setAccessibilityLabel("Notes mode")
         modeControl.setToolTip("Show the notes formatted", forSegment: 0)
-        modeControl.setToolTip("Edit the notes as Markdown text", forSegment: 1)
-        stack.insertArrangedSubview(modeControl, at: 1)
-
-        let formatButtons = makeFormatButtons()
-        // Before the trash and Done.
-        stack.insertArrangedSubview(formatButtons, at: stack.arrangedSubviews.count - 2)
-        self.formatButtons = formatButtons
+        modeControl.setToolTip("Edit the notes as plain text", forSegment: 1)
+        container.addSubview(modeControl)
+        NSLayoutConstraint.activate([
+            modeControl.centerXAnchor.constraint(equalTo: container.centerXAnchor),
+            modeControl.centerYAnchor.constraint(equalTo: stack.centerYAnchor)
+        ])
         notesModeControl = modeControl
         return container
-    }
-
-    private func makeFormatButtons() -> NSStackView {
-        let stack = NSStackView()
-        stack.orientation = .horizontal
-        stack.alignment = .centerY
-        stack.spacing = 2
-        // The Bool marks the buttons shown only when the header is wide.
-        let buttons: [(String, String, Bool, () -> Void)] = [
-            ("bold", "Bold (⌘B)", false, { [weak self] in self?.applyNotesFormat(.bold) }),
-            ("italic", "Italic (⌘I)", false, { [weak self] in self?.applyNotesFormat(.italic) }),
-            ("textformat.size", "Heading", true, { [weak self] in self?.applyNotesFormat(.line(.heading)) }),
-            ("list.bullet", "Bullet List", true, { [weak self] in self?.applyNotesFormat(.line(.bullet)) }),
-            ("checklist", "Checklist", false, { [weak self] in self?.applyNotesFormat(.line(.checklist)) }),
-            ("link", "Link (⌘K)", true, { [weak self] in self?.applyNotesFormat(.link) }),
-            ("chevron.left.forwardslash.chevron.right", "Code", true, { [weak self] in self?.applyNotesFormat(.code) })
-        ]
-        for (symbol, label, wideOnly, action) in buttons {
-            let button = TaskMenuActionButton(
-                symbolName: symbol,
-                pointSize: 12,
-                weight: .medium,
-                accessibilityDescription: label,
-                onPress: action
-            )
-            button.contentTintColor = .labelColor
-            button.toolTip = label
-            button.widthAnchor.constraint(equalToConstant: 22).isActive = true
-            button.heightAnchor.constraint(equalToConstant: Self.headerIconHeight).isActive = true
-            stack.addArrangedSubview(button)
-            if wideOnly {
-                button.isHidden = true
-                wideFormatButtons.append(button)
-            }
-        }
-        // "Aa" with a small chevron: it opens a menu.
-        let more = TaskMenuActionButton(
-            title: "Aa",
-            symbolName: "chevron.down",
-            pointSize: 7,
-            weight: .bold,
-            accessibilityDescription: "More formatting"
-        )
-        more.imagePosition = .imageTrailing
-        more.font = .systemFont(ofSize: 12, weight: .medium)
-        more.onPress = { [weak self, weak more] in
-            guard let self, let more else { return }
-            self.formatMenu().popUp(positioning: nil, at: NSPoint(x: 0, y: more.bounds.maxY + 4), in: more)
-        }
-        more.contentTintColor = .labelColor
-        more.widthAnchor.constraint(equalToConstant: 32).isActive = true
-        more.heightAnchor.constraint(equalToConstant: Self.headerIconHeight).isActive = true
-        stack.addArrangedSubview(more)
-        return stack
-    }
-
-    /// Between the header's groups. With 8 pt, Edit with the trash is wider
-    /// than the popover.
-    private static let markdownHeaderSpacing: CGFloat = 5
-
-    /// Back's arrow is only about 10 pt wide. Its button takes some of the
-    /// header's left margin, for a bigger click area in the same space.
-    private static let markdownHeaderLeftInset: CGFloat = 4
-    private static let markdownBackWidth: CGFloat = 16
-
-    /// The icons are about 10 pt tall; the buttons are as tall as the trash,
-    /// so a click just above or below an icon counts.
-    private static let headerIconHeight: CGFloat = 22
-
-    /// Room the whole button set needs beyond the narrow one: four more
-    /// 22 pt buttons and their 2 pt spacing.
-    static let wideFormatButtonsExtraWidth: CGFloat = 4 * (22 + 2)
-
-    /// Shows the whole format set when the header has room for it next to
-    /// Back, View / Edit and Done; B, I, checklist and "Aa" otherwise.
-    /// Internal so tests can call it with a width.
-    func fitFormatButtons(toHeaderWidth width: CGFloat) {
-        guard let formatButtons, let modeControl = notesModeControl else { return }
-        let backWidth = Self.markdownBackWidth + Self.markdownHeaderSpacing
-        let doneWidth = doneButton?.fittingSize.width ?? 50
-        let narrowFormatsWidth = showsAllFormatButtons
-            ? formatButtons.fittingSize.width - Self.wideFormatButtonsExtraWidth
-            : formatButtons.fittingSize.width
-        // Header insets (left and 10), the 24 pt trash, and the gaps after View /
-        // Edit, the formats and the trash.
-        let needed = Self.markdownHeaderLeftInset + 10 + 24 + backWidth + modeControl.fittingSize.width + 3 * Self.markdownHeaderSpacing
-            + narrowFormatsWidth + Self.wideFormatButtonsExtraWidth + doneWidth
-        let showsAll = width >= needed
-        guard showsAll != showsAllFormatButtons else { return }
-        showsAllFormatButtons = showsAll
-        wideFormatButtons.forEach { $0.isHidden = !showsAll }
-    }
-
-    /// The "Aa" menu: the formats without a button of their own (Checklist
-    /// always has one; Heading, Bullet List, Link and Code when the header
-    /// is wide).
-    func formatMenu() -> NSMenu {
-        let menu = NSMenu()
-        let buttonFormats: Set<String> = showsAllFormatButtons ? ["Heading", "Bullet List", "Link…", "Code"] : []
-        let items: [(String, String, NSEvent.ModifierFlags, TaskDetailNotesFormat)] = [
-            ("Heading", "", [], .line(.heading)),
-            ("Bullet List", "", [], .line(.bullet)),
-            ("Numbered List", "", [], .line(.numbered)),
-            ("Quote", "", [], .line(.quote)),
-            ("Link…", "k", [.command], .link),
-            ("Code", "", [], .code),
-            ("Strikethrough", "x", [.command, .shift], .strikethrough)
-        ]
-        for (title, key, modifiers, format) in items where !buttonFormats.contains(title) {
-            let item = NSMenuItem(title: title, action: #selector(formatMenuItemChosen(_:)), keyEquivalent: key)
-            item.keyEquivalentModifierMask = modifiers
-            item.target = self
-            item.representedObject = TaskDetailNotesFormatBox(format)
-            menu.addItem(item)
-        }
-        return menu
-    }
-
-    @objc private func formatMenuItemChosen(_ sender: NSMenuItem) {
-        guard let box = sender.representedObject as? TaskDetailNotesFormatBox else { return }
-        applyNotesFormat(box.format)
     }
 
     @objc private func notesModeChanged(_ sender: NSSegmentedControl) {
@@ -496,7 +341,6 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         }
         notesMode = mode
         notesModeControl?.selectedSegment = mode == .view ? 0 : 1
-        formatButtons?.isHidden = mode == .view
 
         // Undo history belongs to the raw text; the formatted copy is not an edit.
         notesTextView.undoManager?.removeAllActions(withTarget: notesTextView)
@@ -532,7 +376,7 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         notesTextView.isEditable = false
         notesTextView.isSelectable = true
         // Rendered links carry their own color and underline; the view adds
-        // only the pointing hand, so checkboxes don't turn blue.
+        // only the pointing hand.
         notesTextView.linkTextAttributes = [.cursor: NSCursor.pointingHand]
         notesTextView.textStorage?.setAttributedString(MarkdownNotesRenderer.render(
             notesSource,
@@ -568,85 +412,6 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
     /// The notes as they would be saved, whichever mode shows them.
     var currentNotesText: String {
         notesMode == .edit ? notesTextView.string : notesSource
-    }
-
-    /// Ticks or unticks a checklist item clicked in View and saves the notes
-    /// right away, like a completion; other unsaved fields wait for Done.
-    /// Internal so tests can click a box without a mouse.
-    func toggleChecklistItem(atBoxLocation boxLocation: Int) {
-        guard notesMode == .view, !isClosing,
-              let updated = MarkdownEditing.toggleCheckbox(in: notesSource, boxLocation: boxLocation)
-        else { return }
-        notesSource = updated
-        renderNotesView()
-        let baseline = savedBaseline()
-        var edited = baseline
-        let notes = updated.trimmingCharacters(in: .whitespacesAndNewlines)
-        edited.notes = notes.isEmpty ? nil : notes
-        ownNotes.insert(edited.notes)
-        Task { [weak self, appState, pane, edited] in
-            let outcome = await appState.updateTask(edited, openedAs: baseline, in: pane)
-            if outcome == .saved { self?.savedNotes = edited.notes }
-        }
-    }
-
-    /// What a save compares against: the task as it was opened, but with the
-    /// notes a ticked box has saved since. Otherwise typing in the notes after
-    /// a tick would look like a conflict with another device.
-    private func savedBaseline() -> TaskItem {
-        var baseline = openedTask
-        baseline.notes = savedNotes
-        // A tick may still be on its way, or have failed: then what the list
-        // shows is what the next save starts from.
-        if let current = pane.tasks.first(where: { $0.id == task.id }), ownNotes.contains(current.notes) {
-            baseline.notes = current.notes
-        }
-        return baseline
-    }
-
-    /// Applies a formatting button, menu item or shortcut to the notes.
-    /// Internal so tests can drive it. Switches to Edit first if needed.
-    func applyNotesFormat(_ format: TaskDetailNotesFormat) {
-        guard formatsMarkdown else { return }
-        if notesMode != .edit {
-            setNotesMode(.edit, focus: true)
-        }
-        if view.window != nil, view.window?.firstResponder !== notesTextView {
-            view.window?.makeFirstResponder(notesTextView)
-        }
-        let text = notesTextView.string
-        let selection = notesTextView.selectedRange()
-        applyNotesEdit(MarkdownEditing.edit(for: format, in: text, selection: selection))
-    }
-
-    /// Replaces text through the text view so the change is undoable and
-    /// reaches the delegate like typing does.
-    private func applyNotesEdit(_ edit: MarkdownTextEdit) {
-        guard notesTextView.shouldChangeText(in: edit.range, replacementString: edit.replacement) else { return }
-        notesTextView.textStorage?.replaceCharacters(
-            in: edit.range,
-            with: NSAttributedString(string: edit.replacement, attributes: plainNotesAttributes)
-        )
-        notesTextView.didChangeText()
-        notesTextView.setSelectedRange(edit.selection)
-        notesTextView.scrollRangeToVisible(edit.selection)
-    }
-
-    /// ⌘B, ⌘I, ⌘K and ⇧⌘X while typing in the notes.
-    private func handleNotesShortcut(_ event: NSEvent) -> Bool {
-        guard formatsMarkdown, notesMode == .edit else { return false }
-        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-        let key = event.charactersIgnoringModifiers?.lowercased() ?? ""
-        let format: TaskDetailNotesFormat
-        switch (flags, key) {
-        case ([.command], "b"): format = .bold
-        case ([.command], "i"): format = .italic
-        case ([.command], "k"): format = .link
-        case ([.command, .shift], "x"): format = .strikethrough
-        default: return false
-        }
-        applyNotesFormat(format)
-        return true
     }
 
     private func content() -> NSView {
@@ -727,9 +492,6 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         scrollView.drawsBackground = false
 
         defaultLinkTextAttributes = notesTextView.linkTextAttributes ?? [:]
-        notesTextView.onKeyEquivalent = { [weak self] event in
-            self?.handleNotesShortcut(event) ?? false
-        }
         notesTextView.string = task.notes ?? ""
         notesTextView.font = .systemFont(ofSize: 13 * textScale)
         notesPlaceholderLabel.font = .systemFont(ofSize: 13 * textScale)
@@ -842,15 +604,15 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         let menu = NSMenu()
         menu.autoenablesItems = false
         // Google can't move a task to another account's list.
-        let destinationIDs = Set(appState.moveDestinationLists(in: pane).map(\.id))
-        let lists = appState.taskLists.filter { $0.id == pane.selectedListId || destinationIDs.contains($0.id) }
+        let destinationIDs = Set(appState.moveDestinationLists(for: task, in: pane).map(\.id))
+        let lists = appState.taskLists.filter { $0.id == listID || destinationIDs.contains($0.id) }
         for list in lists {
             let item = NSMenuItem(title: list.title, action: nil, keyEquivalent: "")
             item.representedObject = list.id
             menu.addItem(item)
         }
         listPopup.menu = menu
-        if let index = lists.firstIndex(where: { $0.id == pane.selectedListId }) {
+        if let index = lists.firstIndex(where: { $0.id == listID }) {
             listPopup.selectItem(at: index)
         }
         listPopup.controlSize = .small
@@ -865,7 +627,7 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
 
     @objc private func listPopupChanged(_ sender: NSPopUpButton) {
         guard let listID = sender.selectedItem?.representedObject as? String,
-              listID != pane.selectedListId
+              listID != self.listID
         else { return }
         moveTask(toList: listID)
     }
@@ -875,14 +637,13 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
     func moveTask(toList destinationListID: String) {
         closeCalendar()
         let edited = editedTaskFromFields()
-        let baseline = savedBaseline()
-        let hasUnsavedEdits = !PendingEditQueue.hasSameFields(edited, baseline)
+        let hasUnsavedEdits = !PendingEditQueue.hasSameFields(edited, openedTask)
         isClosing = true
-        Task { [appState, pane, onDismiss, changesDeadline, baseline] in
+        Task { [appState, pane, onDismiss, changesDeadline, openedTask] in
             if hasUnsavedEdits {
                 let outcome = await appState.updateTask(
                     edited,
-                    openedAs: baseline,
+                    openedAs: openedTask,
                     changesDeadline: changesDeadline,
                     in: pane
                 )
@@ -950,7 +711,7 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
 
         // The add row leads the section, so existing subtasks start below it.
         var index = 1
-        for child in subtasksWithCompletedLast(appState.subtasks(of: task.id, in: pane)) {
+        for child in subtasksWithCompletedLast(subtasks) {
             insertSubtaskRow(subtaskRow(for: child), at: index)
             index += 1
         }
@@ -1139,7 +900,7 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
     private func observeAppState() {
         appStateObserver.observe { [appState, pane, task] in
             _ = pane.tasks
-            _ = appState.subtasks(of: task.id, in: pane)
+            _ = appState.siblingTasks(ofTaskID: task.id, in: pane)
         } onChange: { [weak self] in
             self?.syncTaskFromAppState()
             self?.renderSubtasks()
@@ -1186,7 +947,7 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
     }
 
     private func syncTaskFromAppState() {
-        guard let updated = pane.tasks.first(where: { $0.id == task.id }) else { return }
+        guard let updated = appState.siblingTasks(ofTaskID: task.id, in: pane).first(where: { $0.id == task.id }) else { return }
         task = updated
     }
 
@@ -1209,88 +970,23 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         }
     }
 
-    /// Shows the graphical calendar inside the detail view rather than in an
-    /// `NSPopover`. A nested popover would live in its own window, which both
-    /// the status item's `.transient` popover and its outside-click monitors
-    /// treat as a click elsewhere, closing the whole task detail mid-edit.
     func openCalendar(for field: TaskDetailDateField) {
         guard !isCalendarOpen, let date = field.date, let anchor = field.calendarButton else { return }
 
-        let scrim = TaskDetailCalendarScrimView()
-        scrim.translatesAutoresizingMaskIntoConstraints = false
-        scrim.onClickOutside = { [weak self] in
-            self?.closeCalendar()
+        calendarOverlay = TaskCalendarOverlay(
+            date: date,
+            anchor: anchor,
+            host: view,
+            horizontalInset: TaskDetailViewMetrics.horizontalInset
+        ) { [weak field] date in
+            field?.choose(date)
+        } onClose: { [weak self] in
+            self?.calendarOverlay = nil
         }
-
-        let panel = NSVisualEffectView()
-        panel.material = .popover
-        panel.blendingMode = .withinWindow
-        panel.state = .active
-        panel.wantsLayer = true
-        panel.layer?.cornerRadius = 8
-        panel.layer?.borderWidth = 1
-        panel.layer?.borderColor = NSColor.separatorColor.cgColor
-        panel.translatesAutoresizingMaskIntoConstraints = false
-
-        let calendar = NSDatePicker()
-        calendar.datePickerElements = .yearMonthDay
-        calendar.datePickerStyle = .clockAndCalendar
-        calendar.drawsBackground = false
-        calendar.isBordered = false
-        calendar.dateValue = date
-        calendar.target = self
-        calendar.action = #selector(calendarChanged(_:))
-        calendar.translatesAutoresizingMaskIntoConstraints = false
-
-        panel.addSubview(calendar)
-        scrim.addSubview(panel)
-        view.addSubview(scrim, positioned: .above, relativeTo: nil)
-
-        NSLayoutConstraint.activate([
-            scrim.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            scrim.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            scrim.topAnchor.constraint(equalTo: view.topAnchor),
-            scrim.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-
-            calendar.leadingAnchor.constraint(equalTo: panel.leadingAnchor, constant: 10),
-            calendar.trailingAnchor.constraint(equalTo: panel.trailingAnchor, constant: -10),
-            calendar.topAnchor.constraint(equalTo: panel.topAnchor, constant: 10),
-            calendar.bottomAnchor.constraint(equalTo: panel.bottomAnchor, constant: -10),
-
-            panel.topAnchor.constraint(equalTo: anchor.bottomAnchor, constant: 6),
-            panel.trailingAnchor.constraint(
-                lessThanOrEqualTo: view.trailingAnchor,
-                constant: -TaskDetailViewMetrics.horizontalInset
-            ),
-            panel.leadingAnchor.constraint(
-                greaterThanOrEqualTo: view.leadingAnchor,
-                constant: TaskDetailViewMetrics.horizontalInset
-            )
-        ])
-
-        // Prefer right-alignment with the calendar button, but let the
-        // inset constraints above win if that would overflow the popover.
-        let preferredTrailing = panel.trailingAnchor.constraint(equalTo: anchor.trailingAnchor)
-        preferredTrailing.priority = .defaultHigh
-        preferredTrailing.isActive = true
-
-        calendarOverlay = scrim
-        calendarPicker = calendar
-        calendarField = field
-        view.window?.makeFirstResponder(calendar)
     }
 
     func closeCalendar() {
-        guard let overlay = calendarOverlay else { return }
-        overlay.removeFromSuperview()
-        calendarOverlay = nil
-        calendarPicker = nil
-        calendarField = nil
-    }
-
-    @objc private func calendarChanged(_ sender: NSDatePicker) {
-        calendarField?.choose(sender.dateValue)
-        closeCalendar()
+        calendarOverlay?.close()
     }
 
     /// Whether the user set, moved or cleared the deadline. An untouched one
@@ -1306,7 +1002,7 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         isClosingFromReturn = false
         // A move that was waiting for the save did not happen.
         if let index = listPopup.itemArray.firstIndex(where: {
-            $0.representedObject as? String == pane.selectedListId
+            $0.representedObject as? String == listID
         }) {
             listPopup.selectItem(at: index)
         }
@@ -1362,14 +1058,14 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
     @objc func saveTask() {
         guard !isClosing else { return }
         let updatedTask = editedTaskFromFields()
-        let baseline = savedBaseline()
         isClosing = true
-        Task { [appState, pane, onDismiss, changesDeadline, baseline] in
+        Task { [appState, pane, onDismiss, changesDeadline, openedTask, openedListID] in
             let outcome = await appState.updateTask(
                 updatedTask,
-                openedAs: baseline,
+                openedAs: openedTask,
                 changesDeadline: changesDeadline,
-                in: pane
+                in: pane,
+                openedInListID: openedListID
             )
             if outcome == .deadlineRefused {
                 self.keepEditingAfterRefusedDeadline()
@@ -1379,20 +1075,43 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         }
     }
 
+    /// Saves typed changes as the editor goes away for a clicked reminder.
+    /// Does nothing when nothing changed, or once Done, Delete or a move is
+    /// under way.
+    func saveIfEdited() {
+        guard !isClosing else { return }
+        let edited = editedTaskFromFields()
+        guard changesDeadline || !PendingEditQueue.hasSameFields(edited, openedTask) else { return }
+        isClosing = true
+        Task { [appState, pane, changesDeadline, openedTask, openedListID] in
+            let outcome = await appState.updateTask(
+                edited, openedAs: openedTask, changesDeadline: changesDeadline, in: pane, openedInListID: openedListID
+            )
+            guard outcome == .deadlineRefused else { return }
+            // Nothing is left to come back to: save the rest of the edit
+            // without the deadline. The error strip says why it is missing.
+            var rest = edited
+            rest.deadline = openedTask.deadline
+            await appState.updateTask(
+                rest, openedAs: openedTask, in: pane, openedInListID: openedListID, keepsDeadlineRefusal: true
+            )
+        }
+    }
+
     /// The trash button: asks on the popover's question card, because a
     /// deleted task can't be brought back.
     private func askToDeleteTask() {
         guard !isClosing else { return }
         closeCalendar()
-        let listID = pane.selectedListId
+        let listID = self.listID
         let alert = TaskDetailEditing.deleteAlert(
             title: TaskDetailEditing.effectiveTitle(fieldText: titleField.stringValue, existingTitle: task.title),
-            subtaskCount: appState.subtasks(of: task.id, in: pane).count
+            subtaskCount: subtasks.count
         )
         appState.alerts.present(alert) { [weak self] button in
             // A refresh can move the pane to another list meanwhile, where
             // this task isn't.
-            guard let self, button.role == .destructive, pane.selectedListId == listID else { return }
+            guard let self, button.role == .destructive, self.listID == listID else { return }
             deleteTask()
         }
     }
@@ -1531,23 +1250,6 @@ final class TaskDetailDateField: NSObject {
 
     @objc private func toggleCalendar() {
         onToggleCalendar?(self)
-    }
-}
-
-/// Transparent full-bleed layer behind the date rows' calendar. It stays inside
-/// the detail view's own window so dismissing the calendar never reads as a
-/// click outside the status item popover. Clicks that the calendar itself does
-/// not consume land here and close it.
-@MainActor
-final class TaskDetailCalendarScrimView: NSView {
-    var onClickOutside: (() -> Void)?
-
-    override func mouseDown(with event: NSEvent) {
-        onClickOutside?()
-    }
-
-    override func rightMouseDown(with event: NSEvent) {
-        onClickOutside?()
     }
 }
 
@@ -1790,37 +1492,4 @@ final class TaskDetailRootView: NSStackView {
 enum TaskDetailNotesMode: Equatable, Sendable {
     case view
     case edit
-}
-
-/// Carries a format through `NSMenuItem.representedObject`.
-private final class TaskDetailNotesFormatBox: NSObject {
-    let format: TaskDetailNotesFormat
-    init(_ format: TaskDetailNotesFormat) {
-        self.format = format
-    }
-}
-
-/// The notes text view: formatting shortcuts reach it before the menu bar.
-@MainActor
-final class MarkdownNotesTextView: NSTextView {
-    var onKeyEquivalent: ((NSEvent) -> Bool)?
-
-    override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        if window?.firstResponder === self, isEditable, onKeyEquivalent?(event) == true {
-            return true
-        }
-        return super.performKeyEquivalent(with: event)
-    }
-}
-
-/// The editor's header row; reports its width after each layout so the
-/// format buttons can fit it.
-@MainActor
-final class TaskDetailHeaderView: NSView {
-    var onLayout: ((CGFloat) -> Void)?
-
-    override func layout() {
-        super.layout()
-        onLayout?(bounds.width)
-    }
 }

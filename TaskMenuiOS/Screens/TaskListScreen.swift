@@ -342,7 +342,7 @@ struct TaskListScreen: View {
         // Subtasks stay in their parent's list.
         let lists = edit.isNew
             ? (edit.parentID == nil ? state.listsForNewTask(in: pane) : [])
-            : (task != nil && task?.parent == nil ? state.moveDestinationLists(in: pane) : [])
+            : task.map { $0.parent == nil ? state.moveDestinationLists(for: $0, in: pane) : [] } ?? []
         return EditBar(
             editor: edit.editor,
             showsNotes: edit.showsNotes,
@@ -390,9 +390,9 @@ struct TaskListScreen: View {
         withAnimation { picks.startSelecting() }
     }
 
-    /// Subtasks only move with their parent.
+    /// None for subtasks alone, which only move with their parent.
     private func destinations(for tasks: [TaskItem]) -> [TaskList] {
-        tasks.contains { $0.parent == nil } ? state.moveDestinationLists(in: pane) : []
+        state.moveDestinationLists(for: tasks, in: pane)
     }
 
     private func move(_ tasks: [TaskItem], to list: TaskList) {
@@ -649,7 +649,7 @@ struct TaskListScreen: View {
                 Button(command.title) { move(task, by: command) }
             }
         }
-        let destinations = task.parent == nil ? state.moveDestinationLists(in: pane) : []
+        let destinations = task.parent == nil ? state.moveDestinationLists(for: task, in: pane) : []
         if !destinations.isEmpty {
             Menu("Move to List", systemImage: "list.bullet") {
                 ForEach(destinations) { list in
