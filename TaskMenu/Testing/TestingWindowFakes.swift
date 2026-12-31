@@ -137,7 +137,8 @@ actor TestingWindowTasksAPI: TasksAPIProtocol {
                     title: title,
                     notes: nil,
                     status: .needsAction,
-                    due: nil,
+                    // So the views have something from this account.
+                    due: index == 0 ? DateFormatting.formatGoogleTaskDueDate(Date()) : nil,
                     selfLink: nil,
                     parent: nil,
                     position: String(format: "%020d", index),
