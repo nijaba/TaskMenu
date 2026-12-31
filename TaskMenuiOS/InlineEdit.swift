@@ -19,6 +19,15 @@ final class InlineEdit: Identifiable {
     var showsNotes = false
     /// The date a new task starts with, see `FixedView.newTaskDueDate`.
     private let firstDueDate: Date?
+    /// How many tasks were added from this row. Each one moves it down.
+    private(set) var addedCount = 0
+
+    /// The title of `editor`. Return replaces that one, and what is typed
+    /// before the row is drawn again belongs to the new one.
+    var title: String {
+        get { editor.title }
+        set { editor.title = newValue }
+    }
 
     /// Types in `task`.
     init(task: TaskItem, listID: String, shownIn: Selection?) {
@@ -101,6 +110,7 @@ final class InlineEdit: Identifiable {
         )
         editor = Self.blank(listID: listID, dueDate: firstDueDate)
         showsNotes = false
+        addedCount += 1
         return true
     }
 }
