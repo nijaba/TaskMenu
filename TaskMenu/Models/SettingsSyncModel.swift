@@ -395,6 +395,9 @@ enum SettingsSyncNotes {
         for line in new where !isList(line) && !old.contains(line) {
             set(String(line.prefix { $0 != ":" }), value(of: line), in: &lines)
         }
+        // Said, not left out: a missing line changes nothing elsewhere.
+        if before.show != .all, view.show == .all { set("Show", "all", in: &lines) }
+        if before.includesEveryAccount, !view.includesEveryAccount { set("All accounts", "off", in: &lines) }
         guard before.members != view.members else { return }
         let start = lines.firstIndex(where: isList)
         lines.removeAll(where: isList)
@@ -415,7 +418,7 @@ enum SettingsSyncNotes {
 
     private static let viewLines: Set<String> = [
         "view", "id", "sort", "reverse order", "show completed", "search", "list", "all lists of account",
-        "new tasks go to"
+        "new tasks go to", "show", "all accounts"
     ]
 
     private static func joined(_ lines: [String]) -> String {

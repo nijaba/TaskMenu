@@ -617,6 +617,49 @@ final class SettingsSyncTests: XCTestCase {
         XCTAssertEqual(lists.count, 1)
     }
 
+    // MARK: Which tasks a view shows
+
+    func testAViewLikeEachFixedOneReachesTheOtherDevice() async {
+        for fixed in FixedView.allCases {
+            var copy = SavedView(
+                id: UUID(), name: "My \(fixed.name)", members: [], searchText: "",
+                showsCompleted: fixed.view.showsCompleted, sort: fixed.view.sort, defaultListID: nil
+            )
+            copy.show = fixed.view.show
+            copy.includesEveryAccount = true
+            mac.save(copy)
+        }
+        await bothOn()
+        XCTAssertEqual(other.viewNames, ["My All", "My Completed", "My Scheduled", "My Today"])
+        for name in other.viewNames { XCTAssertEqual(other.view(name), mac.view(name)) }
+        let notes = await cloud.notes("View: My Today")
+        XCTAssertTrue(notes?.contains("\nShow: due today\nAll accounts: on") == true)
+        XCTAssertNil(SettingsSyncPresentation.mistakes(of: other.sync))
+        await assertQuiet()
+    }
+
+    func testAViewOfAllAccountsWrittenByHandNeedsNoList() async {
+        await bothOn()
+        await cloud.add("Mine", notes: "View: Mine\nshow: Due Today\nall accounts: yes")
+        await mac.sync.sync()
+        XCTAssertEqual(mac.view("Mine")?.show, .dueToday)
+        XCTAssertEqual(mac.view("Mine")?.includesEveryAccount, true)
+    }
+
+    func testShowingEverythingAgainReachesTheOtherDevice() async {
+        var mine = view("Mine")
+        mine.show = .scheduled
+        mine.includesEveryAccount = true
+        mac.save(mine)
+        await bothOn()
+        mac.change("Mine") { $0.show = .all; $0.includesEveryAccount = false }
+        await mac.sync.sync()
+        await other.sync.sync()
+        XCTAssertEqual(other.view("Mine")?.show, .all)
+        XCTAssertEqual(other.view("Mine")?.includesEveryAccount, false)
+        await assertQuiet()
+    }
+
     // MARK: The task that explains the list
 
     func testTheListStartsWithATaskThatExplainsIt() async {
