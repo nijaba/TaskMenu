@@ -7,6 +7,7 @@ struct SettingsScreen: View {
     @Environment(\.openURL) private var openURL
     @Environment(\.scenePhase) private var scenePhase
     @State private var confirmsSignOut = false
+    /// iOS doesn't let the app show any.
     @State private var notificationsAreOff = false
     @AppStorage(BackgroundRefresh.isOnKey) private var refreshesInBackground = true
 
@@ -53,7 +54,7 @@ struct SettingsScreen: View {
                         Text(account.displayName)
                         if account.needsSignIn {
                             Text("Needs to sign in again").font(.footnote).foregroundStyle(.red)
-                        } else if state.hasSeveralAccounts, account.isDefault {
+                        } else if account.isDefault {
                             Text("Default").font(.footnote).foregroundStyle(.secondary)
                         }
                     }
@@ -82,9 +83,9 @@ struct SettingsScreen: View {
         state.moveAccount(state.accounts[index].id, to: offset > index ? offset - 1 : offset)
     }
 
+    /// Demo mode reminds of nothing.
     private var tasksSection: some View {
         Section {
-            // Demo mode reminds of nothing.
             if !state.isDemoMode {
                 Toggle("Due date notifications", isOn: $state.dueDateNotificationsEnabled)
                 if state.dueDateNotificationsEnabled, notificationsAreOff {
