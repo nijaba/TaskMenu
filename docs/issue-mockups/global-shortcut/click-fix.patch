@@ -1,0 +1,68 @@
+From c04af1e766764802a08deb5dc1850f63333818aa Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 31 Dec 2026 01:56:47 +0000
+Subject: [PATCH] fixup! Open and close the popover from any app with a
+ keyboard shortcut (#67)
+
+---
+ TaskMenu/StatusBarController.swift           | 12 +++++++++++-
+ TaskMenuTests/MenuBarWindowChromeTests.swift | 12 ++++++++++++
+ 2 files changed, 23 insertions(+), 1 deletion(-)
+
+diff --git a/TaskMenu/StatusBarController.swift b/TaskMenu/StatusBarController.swift
+index d566400..3acac71 100644
+--- a/TaskMenu/StatusBarController.swift
++++ b/TaskMenu/StatusBarController.swift
+@@ -296,8 +296,9 @@ final class StatusBarController: NSObject {
+             outsideClickMonitors.append(localMonitor)
+         }
+ 
+-        if let globalMonitor = NSEvent.addGlobalMonitorForEvents(matching: eventMask, handler: { [weak self] _ in
++        if let globalMonitor = NSEvent.addGlobalMonitorForEvents(matching: eventMask, handler: { [weak self] event in
+             MainActor.assumeIsolated {
++                guard PopoverClickHandling.isInAnotherApp(windowNumber: event.windowNumber) else { return }
+                 self?.closePopoverIfClickIsOutside(eventWindow: nil)
+             }
+         }) {
+@@ -504,6 +505,15 @@ enum PopoverClickHandling {
+         return NSMouseInRect(pointer, reach, false) && !NSMouseInRect(pointer, content, false)
+     }
+ 
++    /// Whether a click the global monitor reports really is in another app.
++    /// Once TaskMenu has given the keyboard back to the app in front, macOS
++    /// reports clicks in our own windows there too, after the local monitor
++    /// has already judged them.
++    @MainActor
++    static func isInAnotherApp(windowNumber: Int) -> Bool {
++        NSApp.window(withWindowNumber: windowNumber) == nil
++    }
++
+     static func shouldClosePopover(
+         eventWindow: NSWindow?,
+         popoverWindow: NSWindow?,
+diff --git a/TaskMenuTests/MenuBarWindowChromeTests.swift b/TaskMenuTests/MenuBarWindowChromeTests.swift
+index 0601296..9852d20 100644
+--- a/TaskMenuTests/MenuBarWindowChromeTests.swift
++++ b/TaskMenuTests/MenuBarWindowChromeTests.swift
+@@ -150,6 +150,18 @@ final class MenuBarWindowChromeTests: XCTestCase {
+         ))
+     }
+ 
++    /// The global monitor can report clicks in the popover too, which must
++    /// not close it.
++    func testOnlyClicksOutsideOurWindowsAreInAnotherApp() {
++        let window = NSWindow(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: false)
++        window.isReleasedWhenClosed = false
++        defer { window.close() }
++
++        XCTAssertGreaterThan(window.windowNumber, 0)
++        XCTAssertFalse(PopoverClickHandling.isInAnotherApp(windowNumber: window.windowNumber))
++        XCTAssertTrue(PopoverClickHandling.isInAnotherApp(windowNumber: 0))
++    }
++
+     /// A press meant for an edge, to drag it, may land a little outside it.
+     func testAPressJustOutsideAnEdgeCountsAsMissingIt() {
+         let content = NSRect(x: 100, y: 200, width: 320, height: 480)
+-- 
+2.43.0
+
