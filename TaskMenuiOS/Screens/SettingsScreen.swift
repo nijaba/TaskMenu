@@ -1,9 +1,14 @@
 import SwiftUI
+import UserNotifications
 
 struct SettingsScreen: View {
     @Bindable var state: AppState
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
+    @Environment(\.scenePhase) private var scenePhase
     @State private var confirmsSignOut = false
+    /// iOS doesn't let the app show any.
+    @State private var notificationsAreOff = false
 
     var body: some View {
         NavigationStack {
@@ -45,7 +50,7 @@ struct SettingsScreen: View {
                         Text(account.displayName)
                         if account.needsSignIn {
                             Text("Needs to sign in again").font(.footnote).foregroundStyle(.red)
-                        } else if state.hasSeveralAccounts, account.isDefault {
+                        } else if account.isDefault {
                             Text("Default").font(.footnote).foregroundStyle(.secondary)
                         }
                     }
@@ -74,11 +79,27 @@ struct SettingsScreen: View {
         state.moveAccount(state.accounts[index].id, to: offset > index ? offset - 1 : offset)
     }
 
+    /// Demo mode reminds of nothing.
     private var tasksSection: some View {
-        Section("Tasks") {
-            // Demo mode reminds of nothing.
-            if !state.isDemoMode { Toggle("Due date notifications", isOn: $state.dueDateNotificationsEnabled) }
+        Section {
+            if !state.isDemoMode {
+                Toggle("Due date notifications", isOn: $state.dueDateNotificationsEnabled)
+                if state.dueDateNotificationsEnabled, notificationsAreOff {
+                    Button("Allow Notifications in Settings…") {
+                        if let url = URL(string: UIApplication.openNotificationSettingsURLString) { openURL(url) }
+                    }
+                }
+            }
             Toggle("Show notes in lists", isOn: $state.notesPreviewEnabled)
+        } header: {
+            Text("Tasks")
+        } footer: {
+            if !state.isDemoMode { Text("Notifications come at 9:00 on the day a task is scheduled.") }
+        }
+        // Also when coming back from the Settings app.
+        .task(id: scenePhase) {
+            let settings = await UNUserNotificationCenter.current().notificationSettings()
+            notificationsAreOff = settings.authorizationStatus == .denied
         }
     }
 
