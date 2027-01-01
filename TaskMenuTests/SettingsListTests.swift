@@ -159,6 +159,39 @@ final class SettingsListTests: XCTestCase {
         XCTAssertEqual(state.taskLists.map(\.id), ordinary)
     }
 
+    /// The Mac's editor stays open on the task, and saves through its pane.
+    func testAnEditorLeftOpenOnAHiddenListSavesToIt() async throws {
+        let state = makeState()
+        state.settingsSync.showsList = true
+        await state.loadTaskLists()
+        await state.selectList("b-settings")
+        let task = try XCTUnwrap(state.primaryPane.tasks.first { $0.id == "s2" })
+        func save(_ notes: String, over opened: TaskItem) async -> TaskItem {
+            var edited = opened
+            edited.notes = notes
+            let outcome = await state.updateTask(edited, openedAs: opened, openedInListID: "b-settings")
+            XCTAssertEqual(outcome, .saved)
+            return edited
+        }
+
+        state.settingsSync.showsList = false
+        XCTAssertEqual(state.primaryPane.selectedListId, "a1")
+        let saved = await save("Typed while hidden", over: task)
+        let subtask = await state.addSubtask(title: "Subtask", parentId: "s2")
+        XCTAssertNotNil(subtask)
+
+        // Shown again, with the pane still on another list.
+        state.settingsSync.showsList = true
+        _ = await save("Typed after", over: saved)
+
+        let calls = await apiA.recordedCalls() + apiB.recordedCalls()
+        XCTAssertEqual(calls.filter { $0.hasPrefix("updateTask:") }, ["updateTask:b-settings", "updateTask:b-settings"])
+        XCTAssertEqual(calls.filter { $0.hasPrefix("createTask:") }, ["createTask:b-settings"])
+        let tasks = try await apiB.listTasks(listId: "b-settings", showCompleted: true, showHidden: true)
+        XCTAssertEqual(tasks.first { $0.id == "s2" }?.notes, "Typed after")
+        XCTAssertNil(state.errorMessage)
+    }
+
     func testAnEditInTheListTakesEffectHereByItself() async throws {
         let state = makeState()
         state.settingsSync.turnOn(accountID: D.accountB)

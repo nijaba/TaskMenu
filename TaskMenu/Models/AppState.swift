@@ -993,8 +993,13 @@ final class AppState {
 
     /// The list `taskID` belongs to as `pane` shows it. In a view also for a
     /// task the view hides (completed, or moved out of its lists), which can
-    /// still be open in an editor.
+    /// still be open in an editor. A settings list's task is found there even
+    /// after the list was hidden and the pane moved on.
     func listID(ofTaskID taskID: String, in pane: TaskListPane) -> String? {
+        let settingsListID = taskCacheByListID.first { listID, tasks in
+            settingsSync.isSettingsList(listID) && tasks.contains { $0.id == taskID }
+        }?.key
+        if let settingsListID { return settingsListID }
         guard pane.selectedViewID != nil else { return pane.selectedListId }
         return pane.viewListIDByTaskID[taskID]
             ?? taskLists.first { taskCacheByListID[$0.id]?.contains { $0.id == taskID } == true }?.id
@@ -6824,7 +6829,8 @@ extension AppState: SettingsSyncHost {
     /// Shows or hides the settings lists beside the lists already here, whose
     /// own fetch brings them otherwise. Panes on one that goes move to
     /// another list; what is still being typed or sent there is not lost:
-    /// `session(forListID:)` knows a hidden one's account.
+    /// `session(forListID:)` knows a hidden one's account, and its tasks stay
+    /// in the cache for a screen still open on one.
     func settingsListsChanged() {
         guard isSignedIn, !isDemoMode, !taskLists.isEmpty else { return }
         var shown: [TaskList] = []
@@ -6852,7 +6858,11 @@ extension AppState: SettingsSyncHost {
         if isNew { sortTaskListsByAccount() }
         guard isNew || !gone.isEmpty else { return }
         let hasToLoad = visiblePanes.contains { pane in pane.selectedListId.map(gone.contains) ?? false }
+        let stillOnGoogle = taskCacheByListID.filter { listID, _ in
+            gone.contains(listID) && settingsSync.isSettingsList(listID) && !partiallyCachedListIDs.contains(listID)
+        }
         dropLists(gone)
+        taskCacheByListID.merge(stillOnGoogle) { $1 }
         scheduleTaskCacheSave()
         if hasToLoad { Task { [weak self] in await self?.refreshTasks() } }
     }
