@@ -2644,9 +2644,10 @@ final class TaskListOutlineView: NSOutlineView {
     override func keyDown(with event: NSEvent) {
         let modifiers = event.modifierFlags.intersection([.command, .option, .control])
         if modifiers.isEmpty,
-           let command = TaskListKeyboardCommands.command(forKeyCode: event.keyCode),
-           onSelectionCommand?(command) == true {
-            return
+           let command = TaskListKeyboardCommands.command(forKeyCode: event.keyCode) {
+            // Held down, Space would tick and untick the tasks over and over.
+            if command == .toggleCompletion, event.isARepeat { return }
+            if onSelectionCommand?(command) == true { return }
         }
         if TaskListKeyboardCommands.isActivationKeyCode(event.keyCode), selectedRow >= 0 {
             onActivateSelectedRow?()

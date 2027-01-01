@@ -253,6 +253,20 @@ final class MultiSelectTests: XCTestCase {
         XCTAssertEqual(task("today-walk", in: state)?.isCompleted, true)
     }
 
+    func testAHeldSpaceTicksOnlyOnce() async throws {
+        let state = await WindowTestSupport.makeSignedInState(userDefaults: isolated.defaults)
+        let list = await makeList(state: state)
+        list.selectTasks(withIDs: ["today-standup"])
+        try outline(in: list).keyDown(with: key(49, " "))
+        let held = try XCTUnwrap(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
+            characters: " ", charactersIgnoringModifiers: " ", isARepeat: true, keyCode: 49
+        ))
+        try outline(in: list).keyDown(with: held)
+        await WindowTestSupport.settle()
+        XCTAssertEqual(task("today-standup", in: state)?.isCompleted, true)
+    }
+
     func testDeleteKeyAsksFirst() async throws {
         let state = await WindowTestSupport.makeSignedInState(userDefaults: isolated.defaults)
         var asked: [Int] = []
