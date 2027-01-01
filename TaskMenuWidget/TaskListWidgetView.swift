@@ -197,7 +197,7 @@ private struct TaskListPane: View {
                             #if os(iOS)
                             // One view, and none without a footer: the space
                             // around the spacer would cost a task.
-                            if hasFooter(hiddenRows: rowCount - arrangement.visibleCount) {
+                            if !arrangement.hidesFooter, hasFooter(hiddenRows: rowCount - arrangement.visibleCount) {
                                 VStack(spacing: 0) {
                                     Spacer(minLength: 0)
                                     footer(hiddenRows: rowCount - arrangement.visibleCount)
@@ -205,7 +205,9 @@ private struct TaskListPane: View {
                                 }
                             }
                             #else
-                            footer(hiddenRows: rowCount - arrangement.visibleCount)
+                            if !arrangement.hidesFooter {
+                                footer(hiddenRows: rowCount - arrangement.visibleCount)
+                            }
                             #endif
                         }
                     }
@@ -324,6 +326,7 @@ private struct TaskListPane: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(2)
             }
+            .environment(\.widgetTextScale, messageScale)
         case .accountRemoved:
             messageBody(systemImage: "person.crop.circle.badge.xmark", text: "Account removed — edit widget")
         case .listUnavailable:
@@ -343,22 +346,29 @@ private struct TaskListPane: View {
         }
     }
 
-    @ViewBuilder
+    /// The small size has no room for a whole sentence in Extra Large: Large there.
+    private var messageScale: Double {
+        family == .systemSmall ? min(textScale, 21.0 / 17) : textScale
+    }
+
     private func messageBody(systemImage: String, text: String) -> some View {
-        if let deepLinkURL {
-            Link(destination: deepLinkURL) {
+        Group {
+            if let deepLinkURL {
+                Link(destination: deepLinkURL) {
+                    Label(text, systemImage: systemImage)
+                        .scaledFont(14)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                }
+                .accessibilityLabel(text)
+            } else {
                 Label(text, systemImage: systemImage)
                     .scaledFont(14)
                     .foregroundStyle(.secondary)
                     .lineLimit(2)
             }
-            .accessibilityLabel(text)
-        } else {
-            Label(text, systemImage: systemImage)
-                .scaledFont(14)
-                .foregroundStyle(.secondary)
-                .lineLimit(2)
         }
+        .environment(\.widgetTextScale, messageScale)
     }
 
     private func rows(_ rows: ArraySlice<TaskWidgetProjectedRow>) -> some View {
@@ -544,6 +554,7 @@ private struct TaskListWidgetRowView: View {
                 Text(dueText)
                     .scaledFont(12)
                     .foregroundStyle(dueColor)
+                    .lineLimit(1)
             }
         }
 

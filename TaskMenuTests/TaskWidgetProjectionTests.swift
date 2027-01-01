@@ -254,6 +254,21 @@ final class TaskWidgetProjectionTests: XCTestCase {
         XCTAssertEqual(most, [12, 12, 10, 8, 6])
     }
 
+    /// Extra Large text in the Mac's medium widget: one task and both footer
+    /// lines need 145 points of its 124, the task alone 95.
+    func testATaskGoesBeforeTheFooterWhenBothDoNotFit() {
+        func layouts(_ pattern: String, height: Double) -> [TaskWidgetArrangement] {
+            TaskWidgetArrangements.candidates(
+                rows: columnRows(pattern), remainderCount: 0, showsLastUpdated: true, allowsTwoColumns: false,
+                rowSpacing: 4, height: height, textScale: 28.0 / 17, isMemoryLimited: false
+            )
+        }
+        let bare = TaskWidgetArrangement(visibleCount: 1, hidesFooter: true)
+        XCTAssertEqual(layouts("RRRRR", height: 124).suffix(2), [bare, TaskWidgetArrangement(visibleCount: 0)])
+        XCTAssertFalse(layouts("RRRRR", height: 300).contains(bare))
+        XCTAssertFalse(layouts("RRRRR", height: 20).contains(bare))
+    }
+
     func testSmallTextHasABiggerRowBudget() {
         XCTAssertEqual([3, 6, 10].map(TaskWidgetProjectionConstants.smallTextRowBudget), [4, 7, 12])
     }

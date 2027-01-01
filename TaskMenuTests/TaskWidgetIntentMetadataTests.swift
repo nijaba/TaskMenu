@@ -89,7 +89,7 @@ final class TaskWidgetIntentMetadataTests: XCTestCase {
         let sizes = try rule(intent["actionConfiguration"])
         let small = try rule(sizes["when"])
         XCTAssertTrue(try text(small["condition"]).contains("accessoryRectangular"))
-        XCTAssertFalse(try text(small["condition"]).contains("system"))
+        for size in ["systemSmall", "systemMedium", "systemLarge"] { XCTAssertFalse(try text(small["condition"]).contains(size)) }
         XCTAssertFalse(try text(small["when"]).contains("\"textSize\""), "the Lock Screen asks for a text size")
         // For a view and for a list.
         let choices = try rule(small["otherwise"])

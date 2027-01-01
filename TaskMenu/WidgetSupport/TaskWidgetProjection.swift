@@ -113,6 +113,8 @@ enum TaskWidgetColumns {
 struct TaskWidgetArrangement: Hashable, Sendable {
     let visibleCount: Int
     var firstColumnCount: Int? = nil
+    /// The last one with a task, for when a task and the footer don't fit together.
+    var hidesFooter = false
 }
 
 /// The few layouts the widget's view has to try. `ViewThatFits` builds every
@@ -165,7 +167,7 @@ enum TaskWidgetArrangements {
         }
         func estimatedHeight(_ arrangement: TaskWidgetArrangement) -> Double {
             let visible = rows.prefix(arrangement.visibleCount)
-            let footer = footerHeight(visibleCount: arrangement.visibleCount)
+            let footer = arrangement.hidesFooter ? 0 : footerHeight(visibleCount: arrangement.visibleCount)
             let content = if let first = arrangement.firstColumnCount {
                 max(rowsHeight(visible.prefix(first)), rowsHeight(visible.dropFirst(first)) + footer)
             } else {
@@ -198,6 +200,10 @@ enum TaskWidgetArrangements {
             } else if safe >= maxMeasured {
                 measured = possible.prefix(maxMeasured - 1) + [possible[safe]]
             }
+        } else if !rows.isEmpty, footerHeight(visibleCount: 1) > 0 {
+            // Big text in a low widget: a task is worth more than the footer.
+            let bare = TaskWidgetArrangement(visibleCount: 1, hidesFooter: true)
+            if estimatedHeight(bare) <= height + tolerance * errorScale { measured.append(bare) }
         }
         return measured + [TaskWidgetArrangement(visibleCount: 0)]
     }
