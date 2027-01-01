@@ -116,6 +116,33 @@ final class AccountRowIconTests: XCTestCase {
         XCTAssertEqual(state.paneAccount(pane)?.iconName, "briefcase")
     }
 
+    func testTheAddFieldHasTheIconOfTheAccountItNames() async throws {
+        let mixed = await showing(bothAccounts)
+        let list = try XCTUnwrap(mixed.taskLists.first { $0.accountID == D.accountB })
+        let account = mixed.addTargetAccount(in: mixed.primaryPane, selectedTaskIDs: [], pickedListID: list.id)
+        XCTAssertEqual(account?.iconName, "briefcase")
+        let field = TaskQuickAddView()
+        field.render(listTitle: "Inbox")
+        XCTAssertNil(field.targetAccountIcon)
+        field.accountForTarget = { _ in account }
+        field.refreshPlaceholder()
+        XCTAssertEqual(field.targetAccountIcon?.accessibilityDescription, "briefcase")
+
+        let single = await showing([SavedViewAccountMember(accountID: D.accountB, includesAllLists: true, listIDs: [])])
+        XCTAssertNil(single.addTargetAccount(in: single.primaryPane, selectedTaskIDs: []), "it names only the list")
+    }
+
+    func testNewListInAnAccountHasItsIcon() throws {
+        var home = AccountSummary(id: D.accountB, email: D.emailB, isDefault: false, needsSignIn: false)
+        home.iconName = "house"
+        let other = AccountSummary(id: D.accountA, email: D.emailA, isDefault: true, needsSignIn: false)
+        let header = TaskListHeaderView()
+        header.render(listTitle: "Chores", taskLists: [], selectedListID: nil, sortOrder: .myOrder,
+                      isLoading: false, accounts: [other, home])
+        let items = try XCTUnwrap(header.listPickerMenu).items.filter { $0.title.hasPrefix("New List in") }
+        XCTAssertEqual(items.map { $0.image?.accessibilityDescription }, ["person", "house"])
+    }
+
     func testAMixedViewShowsNoAccountInTheHeader() async {
         let state = await showing(bothAccounts)
         XCTAssertNil(state.paneAccount(state.primaryPane))

@@ -215,10 +215,9 @@ final class ListPaneView {
     func show() {
         let view = state.savedView(in: pane)
         pickerTitle.text = state.selectedList(in: pane) == nil && view == nil ? "TaskMenu" : state.paneTitle(pane)
-        let account = view == nil ? state.paneAccount(pane) : nil
+        let account = state.paneAccount(pane)
         picker.tooltipText = account.map { $0.shortName == nil ? $0.displayName : "\($0.displayName) · \($0.email ?? "")" }
-        pickerBadge.widget.visible = account != nil
-        pickerBadge.show(iconName: account?.iconName, colorHex: account?.colorHex)
+        pickerBadge.show(account)
 
         // A saved view brings its own filter.
         if pane.searchText != shownSearch {
@@ -803,7 +802,11 @@ final class ListPaneView {
                 ) { [weak self] in self?.select(viewID: id) }
             case .separator: menu.separator()
             case let .newList(accountID, title):
-                menu.item(title) { [weak self] in self?.askForNewList(accountID: accountID) }
+                // Named only with two or more accounts.
+                let account = state.accounts.first { $0.id == accountID }
+                menu.item(title, badge: account.map { AccountBadge($0) }) { [weak self] in
+                    self?.askForNewList(accountID: accountID)
+                }
             case let .newView(title):
                 menu.item(title) { [weak self] in self?.editView(nil) }
             }

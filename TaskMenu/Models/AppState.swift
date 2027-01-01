@@ -957,11 +957,19 @@ final class AppState {
     /// accounts, else the list's title.
     func addTargetTitle(in pane: TaskListPane, selectedTaskIDs: [String], pickedListID: String? = nil) -> String? {
         guard let list = addTarget(in: pane, selectedTaskIDs: selectedTaskIDs, pickedListID: pickedListID) else { return nil }
+        guard let account = addTargetAccount(in: pane, selectedTaskIDs: selectedTaskIDs, pickedListID: pickedListID) else {
+            return list.title
+        }
+        return "\(list.title) · \(account.displayName)"
+    }
+
+    /// The account `addTargetTitle` names, for its icon; nil when it names
+    /// none.
+    func addTargetAccount(in pane: TaskListPane, selectedTaskIDs: [String], pickedListID: String? = nil) -> AccountSummary? {
         guard viewResolution(in: pane)?.spansAccounts == true,
-              let accountID = list.accountID,
-              let account = accountDisplayName(forAccountID: accountID)
-        else { return list.title }
-        return "\(list.title) · \(account)"
+              let accountID = addTarget(in: pane, selectedTaskIDs: selectedTaskIDs, pickedListID: pickedListID)?.accountID
+        else { return nil }
+        return accounts.first { $0.id == accountID }
     }
 
     func setViewSort(_ sort: SavedViewSort, in pane: TaskListPane) {

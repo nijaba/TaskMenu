@@ -413,6 +413,30 @@ enum AccountBadge {
         return image
     }
 
+    static func icon(of account: AccountSummary, pointSize: CGFloat = 11) -> NSImage? {
+        icon(account.iconName, colorHex: account.colorHex, pointSize: pointSize)
+    }
+
+    /// The account's icon, then `name`, for a control whose own image is
+    /// taken, such as a checkbox.
+    static func title(_ name: String, of account: AccountSummary, font: NSFont) -> NSAttributedString {
+        let title = NSMutableAttributedString()
+        if let image = icon(of: account) {
+            let attachment = NSTextAttachment()
+            attachment.image = image
+            attachment.bounds = NSRect(
+                x: 0, y: (font.capHeight - image.size.height) / 2, width: image.size.width, height: image.size.height
+            )
+            title.append(NSAttributedString(attachment: attachment))
+            title.append(NSAttributedString(string: " "))
+        }
+        title.append(NSAttributedString(string: name))
+        title.addAttributes(
+            [.font: font, .foregroundColor: NSColor.labelColor], range: NSRange(location: 0, length: title.length)
+        )
+        return title
+    }
+
     /// A small filled circle in the account's color, for menus.
     static func dot(colorHex: String?, diameter: CGFloat = 8) -> NSImage? {
         guard let colorHex, let color = NSColor(accountHex: colorHex) else { return nil }
@@ -444,6 +468,7 @@ enum AccountListGroups {
             item.isEnabled = false
             item.toolTip = toolTip
             item.image = AccountBadge.icon(iconName, colorHex: colorHex, pointSize: 11)
+            item.alwaysShowsImage()
             return item
         }
     }

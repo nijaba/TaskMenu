@@ -36,6 +36,16 @@ final class AccountBadge {
         }
     }
 
+    convenience init(_ account: AccountSummary) {
+        self.init(iconName: account.iconName, colorHex: account.colorHex)
+    }
+
+    /// The icon, or none for nil.
+    func show(_ account: AccountSummary?) {
+        widget.visible = account != nil
+        show(iconName: account?.iconName, colorHex: account?.colorHex)
+    }
+
     func show(iconName: String?, colorHex: String?) {
         drawing.path = gsk_path_parse(Self.drawings[AccountIcon.resolved(iconName)] ?? "")
         drawing.color = Self.color(colorHex)

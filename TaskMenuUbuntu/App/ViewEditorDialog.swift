@@ -19,6 +19,7 @@ final class ViewEditorDialog {
     private let showsCompleted = Switch()
     private let target = Button()
     private let targetTitle = Label("").halign(.start).hexpand()
+    private let targetBadge = AccountBadge(iconName: nil, colorHex: nil)
     private let targetRow = Box(orientation: .horizontal, spacing: 12)
     private let save = Button(label: "Save").cssClass(.suggestedAction)
     private var checks: [(check: CheckButton, state: @MainActor (SavedViewDraft) -> SavedViewDraft.Check)] = []
@@ -81,7 +82,9 @@ final class ViewEditorDialog {
         isReversed.active = draft.isSortReversed
         showsCompleted.active = draft.showsCompleted
 
-        target.child = targetTitle
+        let targetContent = Box(orientation: .horizontal, spacing: 6)
+        targetContent.appendAll([targetBadge.widget, targetTitle])
+        target.child = targetContent
         targetTitle.ellipsize = .end
         target.onClicked { [weak self] in self?.openTargets() }
         targetRow.appendAll([Label("Add new tasks to"), target])
@@ -119,7 +122,7 @@ final class ViewEditorDialog {
             if showsAccounts {
                 let account = state.accounts.first { $0.id == accountID }
                 let line = Box(orientation: .horizontal, spacing: 6)
-                if let account { line.append(AccountBadge(iconName: account.iconName, colorHex: account.colorHex).widget) }
+                if let account { line.append(AccountBadge(account).widget) }
                 line.append(Label(account?.displayName ?? "Google Account").cssClass(.heading))
                 addCheck(to: box, title: account?.displayName ?? "Google Account", child: line, indent: 0) {
                     $0.check(of: accountID)
@@ -170,16 +173,20 @@ final class ViewEditorDialog {
         }
         let chosen = draft.chosenLists
         targetRow.visible = chosen.count > 1
-        targetTitle.text = chosen.first { $0.id == draft.resolvedDefaultListID }.map(self.title) ?? ""
+        let list = chosen.first { $0.id == draft.resolvedDefaultListID }
+        targetTitle.text = list.map(self.title) ?? ""
+        targetBadge.show(list.flatMap(account(named:)))
         save.sensitive = draft.canSave
     }
 
     private func title(of list: TaskList) -> String {
-        let spansAccounts = Set(draft.chosenLists.map(\.accountID)).count > 1
-        guard spansAccounts, let account = list.accountID.flatMap(state.accountDisplayName(forAccountID:)) else {
-            return list.title
-        }
-        return "\(list.title) · \(account)"
+        account(named: list).map { "\(list.title) · \($0.displayName)" } ?? list.title
+    }
+
+    /// The account `title(of:)` names: only where the view has several.
+    private func account(named list: TaskList) -> AccountSummary? {
+        guard Set(draft.chosenLists.map(\.accountID)).count > 1 else { return nil }
+        return state.accounts.first { $0.id == list.accountID }
     }
 
     private func openTargets() {

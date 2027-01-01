@@ -96,6 +96,8 @@ struct TaskRowText: View {
     let isPending: Bool
     /// In a view: the task's list.
     var listTag: String?
+    /// The account `listTag` names, unless the row shows its icon already.
+    var tagAccount: AccountSummary?
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
@@ -106,7 +108,7 @@ struct TaskRowText: View {
                 .lineLimit(typeSize.isAccessibilitySize ? nil : 4)
             TaskRowDetails(
                 task: task, showsNotes: showsNotes, formatsNotes: formatsNotes, showsDate: showsDate,
-                isPending: isPending, listTag: listTag
+                isPending: isPending, listTag: listTag, tagAccount: tagAccount
             )
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -123,6 +125,7 @@ struct TaskRowDetails: View {
     var showsDate = true
     let isPending: Bool
     var listTag: String?
+    var tagAccount: AccountSummary?
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
@@ -169,8 +172,12 @@ struct TaskRowDetails: View {
             .accessibilityLabel(dates.spoken)
         }
         if let listTag {
-            Text(listTag).foregroundStyle(.secondary).lineLimit(1)
-                .accessibilityLabel("List: \(listTag)")
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                if let tagAccount { AccountIconImage(account: tagAccount).imageScale(.small) }
+                Text(listTag).foregroundStyle(.secondary).lineLimit(1)
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("List: \(listTag)")
         }
         if isPending {
             HStack(alignment: .firstTextBaseline, spacing: 4) {
@@ -195,6 +202,34 @@ struct AccountIconImage: View {
     }
 }
 
+/// An account's name after its icon, for menus and pickers. They draw a symbol
+/// in their own color, so the icon is a picture in the account's.
+struct AccountLabel: View {
+    let title: String
+    let account: AccountSummary
+
+    init(_ title: String? = nil, account: AccountSummary) {
+        self.title = title ?? account.displayName
+        self.account = account
+    }
+
+    var body: some View {
+        Label {
+            Text(title)
+        } icon: {
+            if let image {
+                Image(uiImage: image)
+            }
+        }
+    }
+
+    private var image: UIImage? {
+        let color = account.colorHex.flatMap(Color.init(hex:)).map { UIColor($0) } ?? .secondaryLabel
+        return UIImage(systemName: AccountIcon.resolved(account.iconName))?
+            .withTintColor(color, renderingMode: .alwaysOriginal)
+    }
+}
+
 extension TaskRowDateLabel {
     /// As on the Mac, but a completed task is not overdue.
     init?(row task: TaskItem, now: Date = Date()) {
@@ -216,6 +251,19 @@ private extension TaskRowDateLabel.Tone {
         case .dueToday: .accentColor
         case .deadlineSoon: .readableOrange
         case .overdue: .red
+        }
+    }
+}
+
+/// An account over its lists, in a menu or a picker.
+struct ListSectionHeader: View {
+    let section: ListSection
+
+    var body: some View {
+        if let account = section.account {
+            AccountLabel(account: account)
+        } else {
+            Text(section.title ?? "")
         }
     }
 }

@@ -31,6 +31,7 @@ The iOS app target, in SwiftUI. It has only screens and launch code: `AppState`,
 
 ## Notes
 
+- With two or more accounts, wherever an account's name is shown its icon is too: `AccountIconImage` beside text, `AccountLabel` in menus and pickers. The title of a list, or of a saved view of one account, has it as well (`AppState.titleAccount(in:)`). The bar's own title takes no image, so a principal item (`BarTitle`) replaces it there, with the same menu when two lists are shown.
 - The rows take the date from the Mac's `TaskRowDateLabel`: when one changes, look at the other. The date, the list and the notes are under the title, the fold arrow is at the end.
 - A list's title is a row of the list, in the color of the view, and moves into the bar when it scrolls away.
 - From iOS 26, New Task is a + beside search: at the bottom on iPhone, at the top on iPad. While the list scrolls down the row shrinks to a pill on iPhone and the whole bar at the top goes on iPad, as in Safari (`BarShrink`), but not with VoiceOver or Switch Control, and not during a search. Before iOS 26 search is at the top on iPhone, and New Task keeps its strip.

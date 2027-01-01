@@ -1786,6 +1786,10 @@ final class TaskListAppKitViewController: NSViewController {
                 guard let self else { return listTitle }
                 return appState.addTargetTitle(in: pane, selectedTaskIDs: addTargetSelection, pickedListID: picked) ?? listTitle
             }
+            quickAddView.accountForTarget = { [weak self] picked in
+                guard let self else { return nil }
+                return appState.addTargetAccount(in: pane, selectedTaskIDs: addTargetSelection, pickedListID: picked)
+            }
             quickAddView.render(
                 listTitle: appState.viewDefaultList(in: pane)?.title ?? listTitle,
                 targetLists: appState.viewResolution(in: pane)?.lists ?? [],
@@ -1793,6 +1797,7 @@ final class TaskListAppKitViewController: NSViewController {
             )
         } else {
             quickAddView.titleForTarget = nil
+            quickAddView.accountForTarget = nil
             quickAddView.render(listTitle: listTitle)
         }
         if renderedAddFieldPlace != addFieldPlace {

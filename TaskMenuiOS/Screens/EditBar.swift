@@ -46,8 +46,10 @@ struct EditBar: View {
             .opacity(indentation == nil ? 0.35 : 1)
             Menu {
                 ForEach(lists) { section in
-                    Section(section.title ?? "") {
+                    Section {
                         ForEach(section.lists) { list in Button(list.title) { choose(list) } }
+                    } header: {
+                        ListSectionHeader(section: section)
                     }
                 }
             } label: {
