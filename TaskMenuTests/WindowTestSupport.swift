@@ -97,6 +97,29 @@ enum WindowTestSupport {
         return found
     }
 
+    /// Ticks the task open in `editor`, which takes its row out of `list`, and
+    /// undoes it: the row is back and selected.
+    static func assertUndoneTickSelectsTheRow(
+        of editor: TaskDetailAppKitViewController, in list: TaskListAppKitViewController,
+        file: StaticString = #filePath, line: UInt = #line
+    ) async {
+        func wait(_ what: String, until condition: () -> Bool) async {
+            let deadline = Date().addingTimeInterval(3)
+            while !condition() {
+                guard Date() < deadline else { return XCTFail("timed out waiting for \(what)", file: file, line: line) }
+                try? await Task.sleep(nanoseconds: 10_000_000)
+            }
+        }
+        XCTAssertEqual(list.selectedTaskIDs, [editor.taskID], file: file, line: line)
+        editor.toggleDone()
+        await wait("the row to leave") { list.outlivesRow(editor) && list.selectedTaskIDs.isEmpty }
+        editor.toggleDone()
+        await wait("the row to be selected again") { list.selectedTaskIDs == [editor.taskID] }
+        await settle()
+        XCTAssertFalse(editor.titleField.isCrossedOut, file: file, line: line)
+        XCTAssertEqual(list.selectedTaskIDs, [editor.taskID], file: file, line: line)
+    }
+
     /// The circle and the title together span `width`; the title has the rest
     /// of it after the circle and the 6 pt gap.
     static func assertTitleRow(

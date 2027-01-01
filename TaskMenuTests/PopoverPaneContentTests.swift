@@ -121,6 +121,18 @@ final class PopoverPaneContentTests: XCTestCase {
         XCTAssertNil(paneHeader.editorControls, "\"Editor\" comes back with the placeholder")
     }
 
+    func testUndoingATickInTheEditorPaneSelectsTheRowAgain() async throws {
+        let state = await WindowTestSupport.makeSignedInState(userDefaults: isolated.defaults)
+        let content = try await showPanes(state: state, size: NSSize(width: 800, height: 600))
+        let list = try XCTUnwrap(WindowTestSupport.listControllers(in: content).first)
+        let editor = try XCTUnwrap(editorPane(in: content))
+        list.selectTasks(withIDs: ["today-walk"])
+        await settle(content)
+        let detail = try XCTUnwrap(editor.detail)
+        await WindowTestSupport.assertUndoneTickSelectsTheRow(of: detail, in: list)
+        XCTAssertTrue(editor.detail === detail, "the same editor stays open")
+    }
+
     /// × on one task, then typing in the next before the save lands.
     func testALateSaveLeavesTheNextTasksTextAlone() async throws {
         let state = await WindowTestSupport.makeSignedInState(userDefaults: isolated.defaults)
