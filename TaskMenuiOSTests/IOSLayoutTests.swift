@@ -53,4 +53,14 @@ final class MainLayoutTests: XCTestCase {
         hold.set(false, for: second)
         XCTAssertFalse(hold.isHeld)
     }
+
+    @MainActor
+    func testWhatAWidgetAsksForWaitsUntilTheSheetIsClosed() {
+        let requests = OpenRequests()
+        let target = OpenRequests.Target(selection: .list("l"))
+        requests.target = target
+        XCTAssertNil(requests.take(isHeld: true))
+        XCTAssertEqual(requests.take(isHeld: false), target)
+        XCTAssertNil(requests.take(isHeld: false), "only once")
+    }
 }

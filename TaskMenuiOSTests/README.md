@@ -14,6 +14,7 @@ Tests of the iOS app target, run in a Simulator. Shared behavior is tested in `T
 - `IOSLinksTests.swift` - addresses in titles and plain notes that a tap opens.
 - `IOSOfflineReminderTests.swift` - opening on the saved tasks, reminders for every list, a tapped reminder, the refresh in the background, a lost sign-in.
 - `IOSStatusTests.swift` - what the line under the title says, and the two versions of a conflict.
+- `IOSWidgetTests.swift` - what the app does for its widget: opening a tapped list, the shared counts, taking over tasks ticked offline, and the sample tasks of testing mode.
 - `IOSKeychainTests.swift` - a sign-in survives relaunches in the Simulator's real Keychain. Needs a signed test host, which the Simulator's default signing gives.
 
 The target also compiles `AppStateTaskCacheTests.swift` and the test doubles of `TaskMenuTests` listed in `project.yml`.

@@ -15,6 +15,9 @@ struct LaunchOptions: Equatable {
     var hasConflict = false
     /// `--reminders`: real notifications for the made-up tasks.
     var hasReminders = false
+    /// `--widget-offline`: only the widget cannot reach Google, so a task
+    /// ticked there waits for the app.
+    var isWidgetOffline = false
     /// `--accounts 2`: a second fake account, `work@example.com`.
     var hasTwoAccounts = false
     /// `--expired-account`: Google refuses the second account's sign-in.
@@ -46,6 +49,7 @@ extension LaunchOptions {
         isOffline = arguments.contains("--offline")
         hasConflict = arguments.contains("--conflict")
         hasReminders = arguments.contains("--reminders")
+        isWidgetOffline = arguments.contains("--widget-offline")
         isSecondAccountExpired = arguments.contains("--expired-account")
         hasTwoAccounts = isSecondAccountExpired || value(of: "--accounts") == "2"
         opensSettings = arguments.contains("--settings")
