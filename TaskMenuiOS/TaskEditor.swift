@@ -62,14 +62,16 @@ final class TaskEditor {
     }
 
     /// Saves the changes, if any. They are safe when this returns, see
-    /// `AppState.saveEdit`.
-    func save(in state: AppState) {
+    /// `AppState.saveEdit`. Returns the changed task.
+    @discardableResult
+    func save(in state: AppState) -> TaskItem? {
         let (live, listID) = state.locateTask(original.id, lastListID: listID)
-        guard let updated = changed(live ?? original) else { return }
+        guard let updated = changed(live ?? original) else { return nil }
         state.saveEdit(before: live ?? original, after: updated, listID: listID)
         original = updated
         originalDueDate = dueDate
         originalDeadline = deadline
+        return updated
     }
 
     /// Ticks or unticks the checklist box at `location` in the notes, and saves.
@@ -98,6 +100,8 @@ final class TaskDraft {
     /// The notes as typed instead of formatted.
     var editsNotes: Bool
     fileprivate(set) var isClosed = false
+    /// The open subtasks that were ticked with the task.
+    @ObservationIgnored private var tickedWithTask: [String] = []
 
     init(task: TaskItem, listID: String) {
         editor = TaskEditor(task: task, listID: listID)
@@ -109,6 +113,29 @@ final class TaskDraft {
         editor.save(in: state)
         editor.addSubtask(newSubtask, in: state)
         newSubtask = ""
+    }
+
+    /// The circle of the open task: saves what is typed, then ticks or unticks
+    /// `task`. Unticking undoes a tick made here, with the subtasks it ticked.
+    /// A subtask title still being typed stays where it is.
+    func toggleDone(_ task: TaskItem, listID: String, in state: AppState, pane: TaskListPane) {
+        let saved = editor.save(in: state)
+        let task = state.currentTask(task.id, inList: listID) ?? task
+        let subtasks = state.subtasks(of: task.id, inList: state.syncedListIDs[listID] ?? listID)
+        var changed = [task]
+        if task.isCompleted {
+            let ticked = Set(tickedWithTask.map { state.syncedTaskIDs[$0] ?? $0 })
+            changed += subtasks.filter { $0.isCompleted && ticked.contains($0.id) }
+            tickedWithTask = []
+        } else {
+            tickedWithTask = subtasks.filter { !$0.isCompleted }.map(\.id)
+        }
+        for task in changed {
+            Task {
+                await state.finishSaving(saved)
+                await state.toggleTask(task, in: pane, listID: listID)
+            }
+        }
     }
 }
 
@@ -149,6 +176,13 @@ final class OpenTask {
 }
 
 extension AppState {
+    /// To wait for before ticking a task `TaskEditor.save` just saved. In the
+    /// demo that edit only shows once it is sent, and a tick made before then
+    /// would send the old title again.
+    func finishSaving(_ saved: TaskItem?) async {
+        if isDemoMode, let saved { _ = await updateTask(saved) }
+    }
+
     /// A task by its ID, also when that is the temporary one it had before
     /// Google created it.
     func currentTask(_ id: String, inList listID: String) -> TaskItem? {

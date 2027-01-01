@@ -97,6 +97,7 @@ struct TaskListScreen: View {
         .navigationBarTitleDisplayMode(.inline)
         .modifier(TitleMenu(state: state, pane: pane, choose: choose))
         .onChange(of: selectedTaskID) { if selectedTaskID != nil { picks.clear() } }
+        .onChange(of: openTaskID) { _, id in openRowFrame = id.flatMap { frames.byRow[$0] } }
         .onChange(of: keys?.pressCount) { performKeys(on: shown) }
         .onChange(of: picks.wantsCursor) { picks.placeCursor(in: shown.map(\.id)) }
         .toolbar { toolbar(shown) }
@@ -206,7 +207,8 @@ struct TaskListScreen: View {
             }
         } else if edit != nil {
             ToolbarItem(placement: .confirmationAction) {
-                Button("Done", systemImage: "checkmark") { endEditing() }
+                // Not a checkmark: that would look like marking the task done.
+                Button("Hide Keyboard", systemImage: "keyboard.chevron.compact.down") { endEditing() }
             }
         } else {
             ToolbarItem(placement: .primaryAction) {
@@ -281,9 +283,10 @@ struct TaskListScreen: View {
     /// sight; to the left of the row where there is no room for that, as in the
     /// right one of two lists.
     private var detailsPlace: (anchor: CGRect, opensRight: Bool) {
-        // `frames` is not observed: this has the details follow their row.
-        _ = openRowFrame
-        guard var row = openTaskID.flatMap({ frames.byRow[$0] }) else {
+        // `frames` is not observed: `openRowFrame` has the details follow their
+        // row, and stay where it was when it goes, as a ticked one does.
+        let lastFrame = openRowFrame
+        guard var row = openTaskID.flatMap({ frames.byRow[$0] ?? lastFrame }) else {
             return (CGRect(x: 0, y: 0, width: 200, height: 60), true)
         }
         let room = windowWidth - row.minX - Self.detailsWidth - 40
@@ -457,8 +460,14 @@ struct TaskListScreen: View {
 
     private var showsCompleted: Bool { state.savedView(in: pane)?.showsCompleted ?? listsShowCompleted }
 
+    /// In the row being typed in, this also saves the text and ends the typing.
     private func toggle(_ task: TaskItem) {
-        tickPause.toggle(task, in: state, pane: pane, showsCompleted: showsCompleted)
+        var saved: TaskItem?
+        if let edit, edit.edits(task.id, in: state) {
+            self.edit = nil
+            saved = edit.editor.save(in: state)
+        }
+        tickPause.toggle(task, in: state, pane: pane, showsCompleted: showsCompleted, saved: saved)
     }
 
     /// The title and, under it, whose list this is, in the list itself, so it

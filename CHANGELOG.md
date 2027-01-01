@@ -118,6 +118,7 @@
 - Opening a task's editor no longer leaves a blank strip on the left of the popover, or pushes two side-by-side lists sideways: the editor fills its list's full width.
 
 ### Changed
+- **Mark a task done while you edit it, on iPhone and iPad.** Details has the task's circle beside its title: a tap saves what you typed and marks the task done, and a second tap undoes it, with the subtasks it ticked. In the list, the circle of the row you are typing in now also ends the typing. The blue checkmark that saved and closed looked like marking the task done: in Details it is now an ×, in the list a button that puts the keyboard away. Both still save.
 - **The separate window is gone.** The Mac's menu bar panel now does its work: pin it to keep it open, drag it bigger, and split it into panes. Open in Window and Keep on Top are no longer in the “…” menu.
 - **Brought in crazytan's 1.9.0**, listed below. Where both had the same feature, this version now uses crazytan's.
 - **The list of your Google accounts is also saved in the form crazytan's version will use**, so either one can read it. You stay signed in to every account.
