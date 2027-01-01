@@ -3110,6 +3110,18 @@ final class AppState {
         return await fetchQuietly(listIDs, includingSelectedList: includingSelectedList) { $0.loadsEveryList }
     }
 
+    /// The Mac's list picker opened: with the menu-bar count and the reminders
+    /// both off, nothing else fetches the lists its numbers need. Only those
+    /// never fetched, one by one; `onCount` runs after each.
+    func fetchMissingPickerCounts(onCount: @MainActor () -> Void) async {
+        // The older of two answers for one list could land last.
+        await menuBarCountRefreshTask?.value
+        onCount()
+        for listID in ordinaryLists.map(\.id) where taskCacheByListID[listID] == nil && !PendingEditQueue.isTemporaryID(listID) {
+            if await fetchQuietly([listID], includingSelectedList: false, while: { _ in true }) { onCount() }
+        }
+    }
+
     /// The fetches of `refreshMenuBarCounts` and `refreshShownQuietly`, while
     /// `isNeeded`. `skipsUnchanged` leaves a list Google sends unchanged
     /// alone: nothing to draw, save or hand to the widget.
