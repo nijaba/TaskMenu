@@ -87,9 +87,11 @@ actor WidgetGoogleAccessTokenProvider: AccessTokenProviding {
     private func performRefresh(refreshToken: String, location: GoogleCredentialLocation) async throws -> String {
         do {
             let result = try await refresher.refresh(refreshToken: refreshToken)
+            try requireCurrent(refreshToken, at: location)
             persist(result: result, at: location)
             return result.accessToken
         } catch GoogleTokenRefresherError.definitiveRejection {
+            try requireCurrent(refreshToken, at: location)
             // Only this sign-in: other accounts keep their items. An account
             // keeps its profile and index entry, as in the app.
             let accounts = GoogleAccountKeychain(keychain: keychain)
@@ -103,6 +105,16 @@ actor WidgetGoogleAccessTokenProvider: AccessTokenProviding {
         } catch GoogleTokenRefresherError.transient(let apiError) {
             throw apiError
         }
+    }
+
+    /// Throws when TaskMenu signed out, or signed in again, while Google was
+    /// answering: the answer belongs to a sign-in that is gone.
+    private func requireCurrent(_ refreshToken: String, at location: GoogleCredentialLocation) throws {
+        let stored = try keychain.readString(key: Self.key(SharedConstants.Keychain.refreshTokenKey, location))
+        guard let stored, !stored.isEmpty else { throw APIError.unauthorized }
+        // `.unauthorized` would delete the new sign-in, and a network error
+        // would queue the tap as if offline.
+        guard stored == refreshToken else { throw CancellationError() }
     }
 
     private func persist(result: GoogleTokenRefresherResult, at location: GoogleCredentialLocation) {
