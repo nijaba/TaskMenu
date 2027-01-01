@@ -11,16 +11,18 @@ struct TaskListWidgetEntry: TimelineEntry {
     let content: TaskWidgetEntryContent
     /// The list beside it, in a wide Extra Large widget set to show two.
     var secondContent: TaskWidgetEntryContent? = nil
+    /// "Text Size", for both lists.
+    var textSize = WidgetTextSize.standard
 
     /// `TaskListWidgetProvider.placeholder(in:)`: fictional sample content,
     /// faithful to `family`, with no I/O.
-    static func placeholder(family: WidgetFamily) -> TaskListWidgetEntry {
-        let rowBudget = TaskListWidgetProvider.rowBudget(for: family)
+    static func placeholder(family: WidgetFamily, textSize: WidgetTextSize = .standard) -> TaskListWidgetEntry {
+        let rowBudget = TaskListWidgetProvider.rowBudget(for: family, textSize: textSize)
         #if os(iOS)
         let content = TaskWidgetEntryContent.todaySample(rowBudget: rowBudget)
         #else
         let content = TaskWidgetEntryContent.placeholderSample(rowBudget: rowBudget)
         #endif
-        return TaskListWidgetEntry(date: Date(), family: family, content: content)
+        return TaskListWidgetEntry(date: Date(), family: family, content: content, textSize: textSize)
     }
 }

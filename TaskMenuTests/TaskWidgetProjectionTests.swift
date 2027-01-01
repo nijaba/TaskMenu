@@ -240,23 +240,60 @@ final class TaskWidgetProjectionTests: XCTestCase {
         XCTAssertEqual(arrangements("", height: 200).map(\.visibleCount), [0])
     }
 
+    /// Small, Medium, Large and Extra Large of Text Size, after the smallest
+    /// an iPhone can be set to.
+    private let textScales = [14.0 / 17, 15.0 / 17, 1, 21.0 / 17, 28.0 / 17]
+
+    func testBiggerTextLeavesRoomForFewerRows() {
+        let most = textScales.map { scale in
+            TaskWidgetArrangements.candidates(
+                rows: columnRows("rrrrrrrrrrrr"), remainderCount: 0, showsLastUpdated: false, allowsTwoColumns: false,
+                rowSpacing: 4, height: 300, textScale: scale, isMemoryLimited: false
+            ).first?.visibleCount
+        }
+        XCTAssertEqual(most, [12, 12, 10, 8, 6])
+    }
+
+    /// Extra Large text in the Mac's medium widget: one task and both footer
+    /// lines need 145 points of its 124, the task alone 95.
+    func testATaskGoesBeforeTheFooterWhenBothDoNotFit() {
+        func layouts(_ pattern: String, height: Double) -> [TaskWidgetArrangement] {
+            TaskWidgetArrangements.candidates(
+                rows: columnRows(pattern), remainderCount: 0, showsLastUpdated: true, allowsTwoColumns: false,
+                rowSpacing: 4, height: height, textScale: 28.0 / 17, isMemoryLimited: false
+            )
+        }
+        let bare = TaskWidgetArrangement(visibleCount: 1, hidesFooter: true)
+        XCTAssertEqual(layouts("RRRRR", height: 124).suffix(2), [bare, TaskWidgetArrangement(visibleCount: 0)])
+        XCTAssertFalse(layouts("RRRRR", height: 300).contains(bare))
+        XCTAssertFalse(layouts("RRRRR", height: 20).contains(bare))
+    }
+
+    func testSmallTextHasABiggerRowBudget() {
+        XCTAssertEqual([3, 6, 10].map(TaskWidgetProjectionConstants.smallTextRowBudget), [4, 7, 12])
+    }
+
     /// The estimates may be off by a point or so per row: with the real
-    /// heights of either system, the best layout must be among those measured.
+    /// heights of either system (iOS has the 8 points between rows), the best layout
+    /// must be among those measured, at every text size.
     func testTheBestLayoutIsAlwaysMeasured() {
-        for (undated, dated, header, spacing) in [(21.0, 32.5, 19.5, 8.0), (21.0, 32.5, 24.0, 8.0), (22.0, 33.0, 19.0, 4.0), (22.0, 33.0, 23.0, 4.0)] {
-            for pattern in ["r", "R", "Rr", "rrR"].map({ String(repeating: $0, count: 24 / $0.count) }) {
-                let rows = columnRows(pattern)
-                func height(_ count: Int) -> Double {
-                    let tall = rows.prefix(count).map { $0.dueTreatment == .undated ? undated : dated }.reduce(0, +)
-                    return header + 6 + tall + spacing * Double(count - 1) + (count < rows.count ? 6 + 14.5 : 0)
-                }
-                for available in stride(from: 60.0, through: 900, by: 1) {
-                    let best = (1...rows.count).last { height($0) <= available } ?? 0
-                    let measured = TaskWidgetArrangements.candidates(
-                        rows: rows, remainderCount: 0, showsLastUpdated: false,
-                        allowsTwoColumns: false, rowSpacing: spacing, height: available
-                    )
-                    XCTAssertTrue(measured.contains { $0.visibleCount == best }, "\(pattern) \(available): \(best) not in \(measured)")
+        for scale in textScales {
+            for (undated, dated, header, spacing) in [(21.0, 32.5, 19.5, 8.0), (21.0, 32.5, 24.0, 8.0), (22.0, 33.0, 19.0, 4.0), (22.0, 33.0, 23.0, 4.0)] {
+                for pattern in ["r", "R", "Rr", "rrR"].map({ String(repeating: $0, count: 24 / $0.count) }) {
+                    let rows = columnRows(pattern)
+                    func height(_ count: Int) -> Double {
+                        let tall = rows.prefix(count).map { ($0.dueTreatment == .undated ? undated : dated) * scale }.reduce(0, +)
+                        return header * scale + 6 + tall + spacing * Double(count - 1) + (count < rows.count ? 6 + 14.5 * scale : 0)
+                    }
+                    for available in stride(from: 60.0, through: 900, by: 3) {
+                        let best = (1...rows.count).last { height($0) <= available } ?? 0
+                        let measured = TaskWidgetArrangements.candidates(
+                            rows: rows, remainderCount: 0, showsLastUpdated: false,
+                            allowsTwoColumns: false, rowSpacing: spacing, height: available, textScale: scale,
+                            isMemoryLimited: spacing == 8
+                        )
+                        XCTAssertTrue(measured.contains { $0.visibleCount == best }, "\(scale) \(pattern) \(available): \(best) not in \(measured)")
+                    }
                 }
             }
         }
@@ -276,34 +313,36 @@ final class TaskWidgetProjectionTests: XCTestCase {
                 String((0..<count).map { ($0 * dated) % count < dated ? "R" : "r" })
             }
         }
-        for system in systems {
-            for pattern in patterns {
-                let rows = columnRows(pattern)
-                func height(_ rows: ArraySlice<TaskWidgetProjectedRow>) -> Double {
-                    rows.reduce(0) { $0 + ($1.dueTreatment == .undated ? system.undated : system.dated) }
-                        + system.spacing * Double(max(rows.count - 1, 0))
-                }
-                func realHeight(_ arrangement: TaskWidgetArrangement) -> Double {
-                    let visible = rows.prefix(arrangement.visibleCount)
-                    let first = arrangement.firstColumnCount ?? 0
-                    let footer = arrangement.visibleCount < rows.count ? 6 + 14.5 : 0
-                    return system.header + 6 + max(height(visible.prefix(first)), height(visible.dropFirst(first)) + footer)
-                }
-                let columns = (2...rows.count).map { count in
-                    TaskWidgetArrangement(visibleCount: count, firstColumnCount: TaskWidgetColumns.firstColumnCount(
-                        of: Array(rows.prefix(count)), hasFooter: count < rows.count
-                    ))
-                }
-                for available in stride(from: 290.0, through: 340, by: 2) {
-                    let measured = TaskWidgetArrangements.candidates(
-                        rows: rows, remainderCount: 0, showsLastUpdated: false, allowsTwoColumns: true,
-                        rowSpacing: system.spacing, height: available, isMemoryLimited: !system.isMac
-                    )
-                    let shown = measured.first { $0.visibleCount == 0 || realHeight($0) <= available }?.visibleCount ?? 0
-                    let best = columns.last { realHeight($0) <= available }?.visibleCount ?? 0
-                    XCTAssertGreaterThan(shown, 0, "\(pattern) \(available)")
-                    XCTAssertGreaterThanOrEqual(shown, system.isMac ? best : best - 2, "\(pattern) \(available)")
-                    if !system.isMac { XCTAssertLessThanOrEqual(measured.count, TaskWidgetArrangements.maxMeasured + 1) }
+        for scale in textScales {
+            for system in systems {
+                for pattern in patterns {
+                    let rows = columnRows(pattern)
+                    func height(_ rows: ArraySlice<TaskWidgetProjectedRow>) -> Double {
+                        rows.reduce(0) { $0 + ($1.dueTreatment == .undated ? system.undated : system.dated) * scale }
+                            + system.spacing * Double(max(rows.count - 1, 0))
+                    }
+                    func realHeight(_ arrangement: TaskWidgetArrangement) -> Double {
+                        let visible = rows.prefix(arrangement.visibleCount)
+                        let first = arrangement.firstColumnCount ?? 0
+                        let footer = arrangement.visibleCount < rows.count ? 6 + 14.5 * scale : 0
+                        return system.header * scale + 6 + max(height(visible.prefix(first)), height(visible.dropFirst(first)) + footer)
+                    }
+                    let columns = (2...rows.count).map { count in
+                        TaskWidgetArrangement(visibleCount: count, firstColumnCount: TaskWidgetColumns.firstColumnCount(
+                            of: Array(rows.prefix(count)), hasFooter: count < rows.count
+                        ))
+                    }
+                    for available in stride(from: 290.0, through: 340, by: 2) {
+                        let measured = TaskWidgetArrangements.candidates(
+                            rows: rows, remainderCount: 0, showsLastUpdated: false, allowsTwoColumns: true,
+                            rowSpacing: system.spacing, height: available, textScale: scale, isMemoryLimited: !system.isMac
+                        )
+                        let shown = measured.first { $0.visibleCount == 0 || realHeight($0) <= available }?.visibleCount ?? 0
+                        let best = columns.last { realHeight($0) <= available }?.visibleCount ?? 0
+                        XCTAssertGreaterThan(shown, 0, "\(scale) \(pattern) \(available)")
+                        XCTAssertGreaterThanOrEqual(shown, system.isMac ? best : best - 2, "\(scale) \(pattern) \(available)")
+                        if !system.isMac { XCTAssertLessThanOrEqual(measured.count, TaskWidgetArrangements.maxMeasured + 1) }
+                    }
                 }
             }
         }

@@ -287,7 +287,8 @@ targets:
     platform: iOS
     sources:
       - path: TaskMenuWidget
-        excludes: ["README.md", "Info.plist", "*.entitlements"]
+        excludes: ["README.md", "Info.plist", "*.entitlements", "MacWidgetTextSize.swift"]
+      - path: TaskMenuiOSWidget/WidgetTextSize.swift
       - path: TaskMenu/WidgetSupport
         excludes: ["README.md"]
       - path: TaskMenuiOS/FixedViewLook.swift

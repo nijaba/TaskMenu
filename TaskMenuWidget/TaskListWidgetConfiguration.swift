@@ -389,6 +389,15 @@ struct TaskListWidgetConfigurationIntent: WidgetConfigurationIntent {
     @Parameter(title: "Reverse Order", default: false)
     var sortReversed: Bool
 
+    // A widget placed before this setting existed gets the default.
+    #if os(iOS)
+    @Parameter(title: "Text Size", default: .device)
+    var textSize: WidgetTextSize
+    #else
+    @Parameter(title: "Text Size", default: .medium)
+    var textSize: WidgetTextSize
+    #endif
+
     /// A saved view keeps its own sort, so its widget shows only "Show".
     /// The "view:" must stay a string literal: Xcode extracts this summary
     /// into the extension's metadata at build time and drops any other
@@ -402,21 +411,14 @@ struct TaskListWidgetConfigurationIntent: WidgetConfigurationIntent {
     /// there is `TaskWidgetSecondSourceEntity.phone`, whose "phone" leaves it
     /// out. A widget added before that keeps the setting until None is chosen
     /// in it, as a rule sees the stored choice. The sort is for every list the
-    /// widget shows, so it is there when either is a list.
+    /// widget shows, so it is there when either is a list. Text Size is for
+    /// every size but the Lock Screen's. Keep `#if` out of this rule: Xcode 26
+    /// then can't read it ("must have a compile-time static value").
     static var parameterSummary: some ParameterSummary {
         When(widgetFamily: .oneOf, [
             .systemSmall, .systemMedium, .accessoryInline, .accessoryCircular, .accessoryRectangular,
         ]) {
-            When(\.$show, identifier: .hasPrefix, "view:") {
-                Summary("Show \(\.$show)")
-            } otherwise: {
-                Summary("Show \(\.$show)") {
-                    \.$sortOrder
-                    \.$sortReversed
-                }
-            }
-        } otherwise: {
-            When(\.$second, identifier: .equalTo, "phone") {
+            When(widgetFamily: .oneOf, [.accessoryInline, .accessoryCircular, .accessoryRectangular]) {
                 When(\.$show, identifier: .hasPrefix, "view:") {
                     Summary("Show \(\.$show)")
                 } otherwise: {
@@ -427,15 +429,43 @@ struct TaskListWidgetConfigurationIntent: WidgetConfigurationIntent {
                 }
             } otherwise: {
                 When(\.$show, identifier: .hasPrefix, "view:") {
+                    Summary("Show \(\.$show)") {
+                        \.$textSize
+                    }
+                } otherwise: {
+                    Summary("Show \(\.$show)") {
+                        \.$sortOrder
+                        \.$sortReversed
+                        \.$textSize
+                    }
+                }
+            }
+        } otherwise: {
+            When(\.$second, identifier: .equalTo, "phone") {
+                When(\.$show, identifier: .hasPrefix, "view:") {
+                    Summary("Show \(\.$show)") {
+                        \.$textSize
+                    }
+                } otherwise: {
+                    Summary("Show \(\.$show)") {
+                        \.$sortOrder
+                        \.$sortReversed
+                        \.$textSize
+                    }
+                }
+            } otherwise: {
+                When(\.$show, identifier: .hasPrefix, "view:") {
                     When(\.$second, identifier: .hasPrefix, "list:") {
                         Summary("Show \(\.$show)") {
                             \.$second
                             \.$sortOrder
                             \.$sortReversed
+                            \.$textSize
                         }
                     } otherwise: {
                         Summary("Show \(\.$show)") {
                             \.$second
+                            \.$textSize
                         }
                     }
                 } otherwise: {
@@ -443,6 +473,7 @@ struct TaskListWidgetConfigurationIntent: WidgetConfigurationIntent {
                         \.$second
                         \.$sortOrder
                         \.$sortReversed
+                        \.$textSize
                     }
                 }
             }
@@ -457,7 +488,8 @@ struct TaskListWidgetConfigurationIntent: WidgetConfigurationIntent {
         account: TaskAccountEntity? = nil,
         list: TaskListEntity?,
         sortOrder: TaskWidgetSortOrderOption = .myOrder,
-        sortReversed: Bool = false
+        sortReversed: Bool = false,
+        textSize: WidgetTextSize = .standard
     ) {
         self.show = show
         self.second = second
@@ -465,5 +497,6 @@ struct TaskListWidgetConfigurationIntent: WidgetConfigurationIntent {
         self.list = list
         self.sortOrder = sortOrder
         self.sortReversed = sortReversed
+        self.textSize = textSize
     }
 }

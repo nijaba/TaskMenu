@@ -9,7 +9,9 @@ for the full design; this file tracks what actually exists in this folder.
 The iPhone and iPad widget, `TaskMenuiOSWidget`, compiles the same folder with
 its own Info.plist and entitlements. What differs is in `#if os(iOS)`: the
 Lock Screen sizes, rows that link to their task, the count of a list's open
-tasks in the header, bigger tap targets, and contents marked private.
+tasks in the header, bigger tap targets, and contents marked private. Its
+`WidgetTextSize` is its own file, in `TaskMenuiOSWidget/`, and the Mac's
+`MacWidgetTextSize.swift` is left out of it.
 
 ## Files
 
@@ -55,6 +57,15 @@ tasks in the header, bigger tap targets, and contents marked private.
   On the Mac it first asks `TaskWidgetReplacementGuard` to quit a process left
   over from a replaced build; `CompleteTaskIntent` runs inside the guard's
   `whileTicking`, so a tick is always saved first.
+- `MacWidgetTextSize.swift` and `TaskMenuiOSWidget/WidgetTextSize.swift` -
+  "Text Size" in Edit Widget, for every size but the Lock Screen's: Small,
+  Medium (the default on the Mac), Large and Extra Large, in the same
+  proportions on both. iOS starts with Same as Device, up to Extra Large. An
+  older widget gets the default.
+- `WidgetTextScale.swift` - `scaledFont(_:weight:)`, the only font the views
+  may use, and the `widgetTextScale` it follows. `TaskWidgetArrangements`
+  takes the same scale to estimate how many tasks fit, and Small has a bigger
+  row budget (`TaskListWidgetProvider.rowBudget`).
 - `WidgetServices.swift` - the snapshot store, Keychain and API client that
   every type here uses; in an iOS Debug build, the sample ones while the app
   is in testing mode (`WidgetTestingMode`).
