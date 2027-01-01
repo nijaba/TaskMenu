@@ -62,7 +62,8 @@ enum SettingsDefaults {
             TaskMenu writes this task and ignores what it says.
 
             These are the views it comes with, on all your devices. To change one, copy its lines \
-            to a new task in this list, without the #. Your view then stays as it is when TaskMenu is updated. Delete \
+            to the notes of a new task in this list, without the #. Keep the name after View: as it is, because it says \
+            which view you change; with another name you make a new view. Your view then stays as it is when TaskMenu is updated. Delete \
             that task to get the default back.
 
             \(commented(views).trimmingCharacters(in: .whitespacesAndNewlines))

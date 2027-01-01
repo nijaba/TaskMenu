@@ -473,7 +473,9 @@ enum SettingsSyncNotes {
         spaces don't matter.
         - A line that starts with # is a note for yourself. TaskMenu doesn't read it.
         - To get a default back, type the value that \u{201C}Defaults\u{201D} shows. Removing the line changes nothing.
-        - Each view is a task of its own. Delete the task to delete the view.
+        - Each view is a task of its own. Its name is what follows View: in the task's notes, such as View: This week. \
+        TaskMenu doesn't read the task's title.
+        - To rename a view, change that line and leave the ID line as it is. To delete a view, delete its task.
         - Names, colors, icons and the order of your accounts are in the task \u{201C}Accounts\u{201D}.
         - TaskMenu skips a line it can't read, and names it in Settings, under Sync.
         """

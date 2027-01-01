@@ -708,6 +708,26 @@ final class SettingsSyncTests: XCTestCase {
         await assertQuiet()
     }
 
+    /// As "About this list" and "Defaults" say.
+    func testTheViewLineGivesAViewItsName() async {
+        mac.save(view("Week"))
+        await bothOn()
+        await cloud.replace("View: Week\n", with: "View: Errands\n", in: "View: Week")
+        await syncAll()
+        XCTAssertEqual(mac.viewNames, ["Errands"])
+        XCTAssertEqual(other.viewNames, ["Errands"])
+        await cloud.edit("View: Week") { $0.title = "anything" }
+        await syncAll()
+        XCTAssertEqual(mac.viewNames, ["Errands"])
+
+        // A default's lines under another name are a new view.
+        await cloud.add("copied", notes: "View: My day\nShow: due today\nAll accounts: on\nSort: Due date")
+        await syncAll()
+        XCTAssertEqual(Set(mac.viewNames), ["Errands", "My day"])
+        XCTAssertNil(mac.settings.views?.first { FixedView(id: $0.id) != nil })
+        XCTAssertNil(SettingsSyncPresentation.mistakes(of: mac.sync))
+    }
+
     func testACopiedViewIsNamedAsAMistakeAndNothingIsDeleted() async {
         mac.save(view("Week"))
         await bothOn()
@@ -826,7 +846,8 @@ final class SettingsSyncTests: XCTestCase {
         TaskMenu writes this task and ignores what it says.
 
         These are the views it comes with, on all your devices. To change one, copy its lines \
-        to a new task in this list, without the #. Your view then stays as it is when TaskMenu is updated. Delete \
+        to the notes of a new task in this list, without the #. Keep the name after View: as it is, because it says \
+        which view you change; with another name you make a new view. Your view then stays as it is when TaskMenu is updated. Delete \
         that task to get the default back.
 
         #View: Today
@@ -1027,7 +1048,9 @@ final class SettingsSyncTests: XCTestCase {
         spaces don't matter.
         - A line that starts with # is a note for yourself. TaskMenu doesn't read it.
         - To get a default back, type the value that \u{201C}Defaults\u{201D} shows. Removing the line changes nothing.
-        - Each view is a task of its own. Delete the task to delete the view.
+        - Each view is a task of its own. Its name is what follows View: in the task's notes, such as View: This week. \
+        TaskMenu doesn't read the task's title.
+        - To rename a view, change that line and leave the ID line as it is. To delete a view, delete its task.
         - Names, colors, icons and the order of your accounts are in the task \u{201C}Accounts\u{201D}.
         - TaskMenu skips a line it can't read, and names it in Settings, under Sync.
         """)
