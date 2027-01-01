@@ -48,6 +48,7 @@ final class NotesFormatBar {
             buttons.append((button, format))
             line.append(button)
         }
+        more.addCSSClass("format-button")
         more.tooltipText = "More formatting"
         // The text keeps the focus, and with it the selection.
         gtk_widget_set_focus_on_click(more.widgetPointer, 0)

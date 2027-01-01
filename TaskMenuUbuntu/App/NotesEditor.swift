@@ -6,6 +6,14 @@ import Foundation
 /// buttons and keys that write the Markdown.
 @MainActor
 final class NotesEditor {
+    /// As low as the Mac's small switch and buttons: GNOME's own are 34 high.
+    static let styles = """
+        .notes-modes > button { font-size: 85%; font-weight: normal; min-height: 0; padding: 2px 10px; }
+        .notes-modes > button:first-child { border-radius: 6px 0 0 6px; }
+        .notes-modes > button:last-child { border-radius: 0 6px 6px 0; }
+        .format-button { min-width: 16px; min-height: 22px; padding: 0 5px; border-radius: 6px; }
+        """
+
     let widget = Box(orientation: .vertical, spacing: 6)
     private let box = TextBox(name: "Notes", lines: 3...12)
     private var typed: TextView { box.typed }
@@ -24,7 +32,8 @@ final class NotesEditor {
         stack.addNamed(formatted.widget, name: "view")
 
         edit.setGroup(view)
-        let modes = Box(orientation: .horizontal).cssClass(.linked)
+        let modes = Box(orientation: .horizontal).cssClass(.linked).valign(.center)
+        modes.addCSSClass("notes-modes")
         modes.appendAll([view, edit])
         bar.appendAll([modes, format.widget])
         bar.visible = isFormatting
