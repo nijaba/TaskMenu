@@ -220,6 +220,7 @@ struct HomeScreen: View {
             }
             .padding(.horizontal, 20)
             .transition(.opacity)
+            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         }
     }
 

@@ -8,6 +8,11 @@ struct BarShrink: Equatable {
     private var turn: CGFloat?
     /// Less than this is a finger that rests, not a scroll.
     private static let slack: CGFloat = 12
+    /// The list must be this far down before the bar goes: more than the bar's
+    /// own room. Else the list would be at its top, or fit, without the bar,
+    /// which would bring the bar back, and so on without end.
+    private static let room: CGFloat = 80
+    private var top: CGFloat?
 
     /// The list's own offsets: how far it is under the bar must not matter,
     /// since that changes with the bar.
@@ -22,14 +27,22 @@ struct BarShrink: Equatable {
     mutating func scroll(to position: Position) {
         guard position.end > position.top, position.offset > position.top else {
             self = BarShrink()
+            turn = position.top
             return
         }
+        if let top, top != position.top {
+            // The bar came or went, which is no scroll.
+            self.top = position.top
+            turn = position.offset
+            return
+        }
+        top = position.top
         // The list bounces past its end, and the end moves as the bar changes
         // its size. Neither is a scroll.
         let offset = min(position.offset, position.end)
-        let turn = min(self.turn ?? position.top, position.end)
+        let turn = min(self.turn ?? position.offset, position.end)
         let distance = isSmall ? turn - offset : offset - turn
-        if distance >= Self.slack {
+        if distance >= Self.slack, isSmall || offset - position.top > Self.room {
             isSmall.toggle()
             self.turn = offset
         } else {
@@ -100,7 +113,10 @@ private struct ShrinksBar: ViewModifier {
                 guard !stays else { return }
                 var next = shrink
                 next.scroll(to: position)
-                if next.isSmall != shrink.isSmall { withAnimation(.snappy) { shrink = next } } else { shrink = next }
+                // The system moves the iPad's bar itself; a second animation
+                // has the list hop.
+                let animates = next.isSmall != shrink.isSmall && BarStyle.isPhone
+                withAnimation(animates ? .snappy : nil) { shrink = next }
             }
             .onChange(of: stays) { if stays { shrink = BarShrink() } }
     }
