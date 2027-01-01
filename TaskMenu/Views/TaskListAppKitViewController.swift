@@ -356,6 +356,7 @@ final class TaskListAppKitViewController: NSViewController {
             // None on Completed, whose number only grows.
             appState.view(withID: id).flatMap { $0.show == .completed ? nil : appState.openTaskCount(of: $0) }
         }
+        headerView.onFetchMissingCounts = { [weak appState] in await appState?.fetchMissingPickerCounts(onCount: $0) }
         headerView.onOpenSettings = onOpenSettings
         headerView.onRefresh = { [appState, pane] in
             Task {

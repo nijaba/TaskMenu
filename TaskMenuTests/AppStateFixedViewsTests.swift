@@ -69,6 +69,24 @@ final class AppStateFixedViewsTests: XCTestCase {
 
     private func rootIDs(_ state: AppState) -> [String] { state.rootTasks.map(\.id) }
 
+    /// The Mac with the menu-bar count and the reminders off: nothing but the
+    /// open picker asks for the lists off screen.
+    func testThePickerFetchesTheListsItsCountsLack() async {
+        let state = makeState()
+        state.menuBarCounterMode = .off
+        await state.loadTaskLists()
+        XCTAssertNil(state.openTaskCount(of: state.view(.all)))
+
+        var allCounts: [Int?] = []
+        await state.fetchMissingPickerCounts { allCounts.append(state.openTaskCount(of: state.view(.all))) }
+
+        XCTAssertEqual(allCounts, [nil, nil, 7])
+        let calls = await apiA.recordedCalls() + apiB.recordedCalls()
+        await state.fetchMissingPickerCounts {}
+        let later = await apiA.recordedCalls() + apiB.recordedCalls()
+        XCTAssertEqual(later, calls)
+    }
+
     func testTodayMergesEveryAccountOverdueFirst() async {
         let state = await showing(.today)
         XCTAssertEqual(rootIDs(state), ["a2-late", "a1-today", "a2-sub", "b1-today"])

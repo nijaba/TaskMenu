@@ -609,7 +609,10 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
                 )
                 item.target = self
                 item.state = view.id == selectedViewID ? .on : .off
-                item.image = TaskMenuAppKit.symbol(view.symbolName, pointSize: 12)
+                item.image = TaskMenuAppKit.symbol(
+                    // A plain checkmark is how a menu marks the chosen item.
+                    view == .completed ? "checkmark.circle" : view.symbolName, pointSize: 12
+                )
                 item.alwaysShowsImage()
                 viewIDsByItem[ObjectIdentifier(item)] = view.id
                 menu.addItem(item)
@@ -651,8 +654,24 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
     var openTaskCountOfList: ((String) -> Int?)?
     var openTaskCountOfView: ((UUID) -> Int?)?
 
+    /// Fetches what the counts lack, and runs its argument after each list.
+    var onFetchMissingCounts: ((@escaping @MainActor () -> Void) async -> Void)?
+
     /// Counted as the picker opens, so it needs no redraw when tasks change.
     func menuNeedsUpdate(_ menu: NSMenu) {
+        showCounts(in: menu)
+    }
+
+    func menuWillOpen(_ menu: NSMenu) {
+        Task { [weak self, weak menu] in
+            await self?.onFetchMissingCounts? {
+                guard let self, let menu else { return }
+                showCounts(in: menu)
+            }
+        }
+    }
+
+    private func showCounts(in menu: NSMenu) {
         for item in menu.items {
             let count: Int? = if let viewID = viewIDsByItem[ObjectIdentifier(item)] {
                 openTaskCountOfView?(viewID)
