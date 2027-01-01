@@ -52,6 +52,15 @@ final class IOSTwoListsTests: XCTestCase {
         XCTAssertNil(state.openTask(id, in: state.primaryPane))
     }
 
+    func testEachSideCanShowAView() async throws {
+        let state = await makeState()
+        await state.show(.view(FixedView.all.id), in: state.secondaryPane)
+        XCTAssertEqual(state.selection(in: state.primaryPane), .list("seeded-list"))
+        XCTAssertEqual(state.selection(in: state.secondaryPane), .view(FixedView.all.id))
+        let id = try XCTUnwrap(state.secondaryPane.tasks.first { state.listID(ofTaskID: $0.id, in: state.secondaryPane) == "work-projects" }?.id)
+        XCTAssertEqual(state.openTask(id, in: state.secondaryPane)?.listID, "work-projects")
+    }
+
     func testATickOnTheRightChangesTheTaskThere() async throws {
         let state = await makeState()
         let pane = state.secondaryPane

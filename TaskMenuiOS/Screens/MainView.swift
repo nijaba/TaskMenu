@@ -8,15 +8,17 @@ struct MainView: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Environment(\.scenePhase) private var scenePhase
-    /// The highlighted list. Nil on iPhone while the lists screen shows.
+    /// The highlighted list or view. Nil on iPhone while the lists screen shows.
     @State private var selection: Selection?
     /// The task whose details are open.
     @State private var selectedTaskID: String?
     /// New Task on the lists screen: the list starts with a row to type in.
     @State private var wantsNewTask = false
     @State private var showsSettings: Bool
-    /// `--list` of the testing mode, until the lists are there.
-    @State private var requestedListID: String?
+    /// A search result to scroll to in its list.
+    @State private var revealedTaskID: String?
+    /// `--list` or `--view` of the testing mode, until the lists are there.
+    @State private var requested: Selection?
     /// `--task`, until its list is there.
     @State private var requestedTaskID: String?
     @State private var openTask = OpenTask()
@@ -42,7 +44,7 @@ struct MainView: View {
         self.state = state
         self.openRequests = openRequests
         _showsSettings = State(initialValue: options.opensSettings)
-        _requestedListID = State(initialValue: options.listID)
+        _requested = State(initialValue: options.view.map { .view($0.id) } ?? options.listID.map(Selection.list))
         _requestedTaskID = State(initialValue: options.taskID)
         _requestedSecondListID = State(initialValue: options.secondListID)
     }
@@ -124,9 +126,10 @@ struct MainView: View {
             followSelectedTask()
             openRequestedTask()
         }
+        // A view can hide the open task, so its tasks alone are not enough.
         .onChange(of: selectedTaskID.flatMap { state.openTask($0, in: state.primaryPane)?.task.id }) { followSelectedTask() }
         .onChange(of: state.taskLists, initial: true) {
-            openRequestedLists()
+            openRequested()
             openTarget()
         }
     }
@@ -240,21 +243,35 @@ struct MainView: View {
             showsSettings: $showsSettings,
             isSidebar: layout == .panes,
             showsChevrons: layout == .stack,
-            addTask: addTask
+            addTask: addTask,
+            open: open
         )
     }
 
     /// Into the list for new tasks, ready to type.
     private func addTask() {
         guard let list = state.newTaskList else { return }
-        openTask.save(in: state)
-        let pane = state.primaryPane
-        pane.searchText = ""
-        // At once, so that the row opens in this list and not in the last one.
-        state.selectListWithoutRefresh(list.id, in: pane)
-        selection = .list(list.id)
+        go(to: .list(list.id))
         wantsNewTask = true
-        Task { await state.refreshTasks(in: pane) }
+    }
+
+    /// A search result: its details, over its list.
+    private func open(_ found: FoundTask) {
+        revealedTaskID = found.task.id
+        go(to: .list(found.list.id))
+        selectedTaskID = found.task.id
+    }
+
+    /// At once from the saved tasks. `AppState` goes first, so that following
+    /// `selection` finds nothing to change, and a new row opens in this list
+    /// and not in the last one.
+    private func go(to target: Selection) {
+        openTask.save(in: state)
+        state.showSaved(target, in: state.primaryPane)
+        selection = target
+        // `selection` may be the same as before.
+        if layout == .panes, !hasRoomForSidebar { columnVisibility = .detailOnly }
+        Task { await state.refreshTasks(in: state.primaryPane) }
     }
 
     @ViewBuilder
@@ -265,6 +282,7 @@ struct MainView: View {
                 state: state, pane: pane, openTask: openTask, picks: isSecond ? secondPicks : picks,
                 selectedTaskID: isSecond ? $secondTaskID : $selectedTaskID,
                 wantsNewTask: isSecond ? .constant(false) : $wantsNewTask,
+                revealedTaskID: isSecond ? .constant(nil) : $revealedTaskID,
                 takesKeys: !showsTwoLists || isSecond == isSecondInUse,
                 showsTwoLists: twoListsSwitch,
                 choose: showsTwoLists ? { choose($0, isSecond: isSecond) } : nil
@@ -311,7 +329,7 @@ struct MainView: View {
     /// or that list is gone and another one took its place. Only the stack can
     /// also be on the lists screen; the other layouts always show a list.
     private func reopenLastList() {
-        guard layout == .stack, selection == nil, requestedListID == nil, openRequests.target == nil,
+        guard layout == .stack, selection == nil, requested == nil, openRequests.target == nil,
               let shown, lastShown == shown.stored else { return }
         selection = shown
         compactColumn = .detail
@@ -324,21 +342,22 @@ struct MainView: View {
         if currentID != id { selectedTaskID = currentID }
     }
 
-    private func openRequestedLists() {
+    private func openRequested() {
         func isLoaded(_ id: String) -> Bool { state.taskLists.contains { $0.id == id } }
         if let id = requestedSecondListID, isLoaded(id) {
             requestedSecondListID = nil
             choose(.list(id), isSecond: true)
         }
-        if let id = requestedListID, isLoaded(id) {
-            requestedListID = nil
-            selection = .list(id)
-        }
-        openRequestedTask()
+        guard let requested, !state.taskLists.isEmpty else { return }
+        if case .list(let id) = requested, !isLoaded(id) { return }
+        self.requested = nil
+        selection = requested
+        // Else once its tasks show.
+        if requested == shown { openRequestedTask() }
     }
 
     private func openRequestedTask() {
-        guard let id = requestedTaskID, requestedListID == nil,
+        guard let id = requestedTaskID, requested == nil,
               state.openTask(id, in: state.primaryPane) != nil else { return }
         requestedTaskID = nil
         selectedTaskID = id
@@ -350,16 +369,15 @@ struct MainView: View {
     private func openTarget() {
         guard !state.taskLists.isEmpty, let target = openRequests.take(isHeld: hold.isHeld) else { return }
         let pane = state.primaryPane
+        switch target.selection {
+        case .list(let id): guard state.taskLists.contains(where: { $0.id == id }) else { return }
+        case .view(let id): guard state.view(withID: id) != nil else { return }
+        }
         openTask.save(in: state)
         showsSettings = false
         // At once from the saved tasks. `AppState` goes first, so that
         // following `selection` finds nothing to change.
-        switch target.selection {
-        case .list(let id):
-            guard state.taskLists.contains(where: { $0.id == id }) else { return }
-            pane.searchText = ""
-            state.selectListWithoutRefresh(id, in: pane)
-        }
+        state.showSaved(target.selection, in: pane)
         selection = target.selection
         // Also when that list was on screen already, under the lists.
         if layout == .panes, !hasRoomForSidebar { columnVisibility = .detailOnly }

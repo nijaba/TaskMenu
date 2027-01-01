@@ -263,7 +263,7 @@ private struct DetailsHost: View {
     var body: some View {
         TaskListScreen(
             state: state, pane: state.primaryPane, openTask: openTask, picks: TaskPicks(),
-            selectedTaskID: $model.taskID, wantsNewTask: .constant(false)
+            selectedTaskID: $model.taskID, wantsNewTask: .constant(false), revealedTaskID: .constant(nil)
         )
         .onChange(of: model.taskID) {
             guard model.taskID == nil, let next = model.nextTaskID else { return }

@@ -26,10 +26,7 @@ struct ListMenu: View {
                 Toggle("Reverse order", isOn: Binding { pane.isSortReversed } set: { state.setSortReversed($0, in: pane) })
                 Toggle("Show completed", isOn: $showsCompleted)
             }
-            // Only on an iPad, in a window with room for both.
-            if let showsTwoLists {
-                Section { Toggle("Show Two Lists", systemImage: "rectangle.split.2x1", isOn: showsTwoLists) }
-            }
+            TwoListsToggle(isOn: showsTwoLists)
             if let list = state.selectedList(in: pane) {
                 Section {
                     Button("Rename List…") {
@@ -65,6 +62,30 @@ struct ListMenu: View {
             Button("Delete", role: .destructive) { Task { await state.deleteTaskList(summary.listID) } }
         } message: { summary in
             Text(TaskListManagementPresentation.deleteAlert(for: summary).message)
+        }
+    }
+}
+
+/// The "…" menu of a view, which is always sorted the same way.
+struct ViewMenu: View {
+    var showsTwoLists: Binding<Bool>?
+    let select: () -> Void
+
+    var body: some View {
+        Menu("View Options", systemImage: "ellipsis") {
+            Button("Select Tasks", systemImage: "checkmark.circle", action: select)
+            TwoListsToggle(isOn: showsTwoLists)
+        }
+    }
+}
+
+/// Only on an iPad, in a window with room for both.
+private struct TwoListsToggle: View {
+    let isOn: Binding<Bool>?
+
+    var body: some View {
+        if let isOn {
+            Section { Toggle("Show Two Lists", systemImage: "rectangle.split.2x1", isOn: isOn) }
         }
     }
 }

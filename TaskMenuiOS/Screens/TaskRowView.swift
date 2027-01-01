@@ -84,7 +84,7 @@ struct SelectionMark: View {
 }
 
 /// The title over the whole width, the notes preview, then a line with the
-/// date.
+/// date and, in a view, the list.
 struct TaskRowText: View {
     let task: TaskItem
     let showsNotes: Bool
@@ -92,7 +92,11 @@ struct TaskRowText: View {
     /// Whether a tap on an address in the title opens it. Not inside a button,
     /// which takes every tap.
     var linksTitle = false
+    /// Off under the heading of its day.
+    var showsDate = true
     let isPending: Bool
+    /// In a view: the task's list.
+    var listTag: String?
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
@@ -101,7 +105,10 @@ struct TaskRowText: View {
                 .strikethrough(task.isCompleted)
                 .foregroundStyle(task.isCompleted ? .secondary : .primary)
                 .lineLimit(typeSize.isAccessibilitySize ? nil : 4)
-            TaskRowDetails(task: task, showsNotes: showsNotes, formatsNotes: formatsNotes, isPending: isPending)
+            TaskRowDetails(
+                task: task, showsNotes: showsNotes, formatsNotes: formatsNotes, showsDate: showsDate,
+                isPending: isPending, listTag: listTag
+            )
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
@@ -114,8 +121,11 @@ struct TaskRowDetails: View {
     let task: TaskItem
     let showsNotes: Bool
     var formatsNotes = false
+    var showsDate = true
     let isPending: Bool
+    var listTag: String?
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.today) private var today
 
     private var notesPreview: AttributedString? {
         formatsNotes
@@ -130,17 +140,22 @@ struct TaskRowDetails: View {
                 .foregroundStyle(.secondary)
                 .lineLimit(2)
         }
-        let dates = TaskRowDateLabel(row: task)
-        if dates != nil || isPending {
+        if listTag != nil || dates != nil || isPending {
             let layout = typeSize.isAccessibilitySize
                 ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
                 : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 10))
-            layout { details(dates) }.font(.footnote)
+            layout { details }.font(.footnote)
         }
     }
 
+    private var dates: TaskRowDateLabel? {
+        guard let label = TaskRowDateLabel(row: task, now: today) else { return nil }
+        // A deadline is news also under the heading of the day.
+        return showsDate || label.flagTone != nil ? label : nil
+    }
+
     @ViewBuilder
-    private func details(_ dates: TaskRowDateLabel?) -> some View {
+    private var details: some View {
         if let dates {
             HStack(alignment: .firstTextBaseline, spacing: 4) {
                 if let flagTone = dates.flagTone {
@@ -154,6 +169,10 @@ struct TaskRowDetails: View {
             .fixedSize()
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(dates.spoken)
+        }
+        if let listTag {
+            Text(listTag).foregroundStyle(.secondary).lineLimit(1)
+                .accessibilityLabel("List: \(listTag)")
         }
         if isPending {
             HStack(alignment: .firstTextBaseline, spacing: 4) {

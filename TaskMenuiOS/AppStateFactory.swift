@@ -40,6 +40,7 @@ enum AppStateFactory {
             ? FileTaskCacheStore(directoryURL: FileManager.default.temporaryDirectory
                 .appendingPathComponent("TaskMenu.TestingWindow.TaskCache.\(UUID().uuidString)"))
             : NoOpTaskCacheStore()
+        let widgetStore = widgetStore(for: options)
         let queueAPI = options.hasConflict ? QueueTestingWindowTasksAPI() : nil
         let api: any TasksAPIProtocol = if let queueAPI {
             queueAPI
@@ -48,7 +49,6 @@ enum AppStateFactory {
         } else {
             TestingWindowTasksAPI()
         }
-        let widgetStore = widgetStore(for: options)
         let hasAccounts = !options.isSignedOut && !options.isDemo && !options.isOffline && !options.hasConflict
         let state = AppState(
             authService: GoogleAuthService(keychain: TestingWindowKeychainService(), legacyKeychain: nil),
