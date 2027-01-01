@@ -822,49 +822,60 @@ final class SettingsSyncTests: XCTestCase {
     /// Any change here needs a higher `SettingsDefaults.version`.
     func testTheDefaultsTask() {
         XCTAssertEqual(SettingsDefaults.taskNotes, """
-        # Version 1
-        # TaskMenu writes this task and ignores what it says.
-        #
-        # These are the views it comes with, on iPhone and iPad and in their widgets. To change one, copy its lines \
+        Version 2
+        TaskMenu writes this task and ignores what it says.
+
+        These are the views it comes with, on all your devices. To change one, copy its lines \
         to a new task in this list, without the #. Your view then stays as it is when TaskMenu is updated. Delete \
         that task to get the default back.
-        #
-        # View: Today
-        # Show: due today
-        # All accounts: on
-        # Sort: Due date
-        #
-        # View: Scheduled
-        # Show: scheduled
-        # All accounts: on
-        # Sort: Due date
-        #
-        # View: All
-        # Show: open
-        # All accounts: on
-        # Sort: By list
-        #
-        # View: Completed
-        # Show: completed
-        # All accounts: on
-        # Show completed: on
-        # Sort: Last modified
-        #
-        # These are the settings it comes with. To change one here, copy its line to a task with the name above it, \
-        without the #. The settings you change in TaskMenu get there by themselves.
-        #
-        # Settings for all devices
-        # Show notes in the task list: on
-        # Format notes as Markdown: on
-        #
-        # Settings for Macs
-        # Show in menu bar: Off
-        # Reduce transparency: off
-        # Keep on Top: on
-        # Text size: 100%
-        # Window shortcut: Option Shift Command T (key 17)
-        # Automatically check for updates: on
+
+        #View: Today
+        #Show: due today
+        #All accounts: on
+        #Sort: Due date
+
+        #View: Scheduled
+        #Show: scheduled
+        #All accounts: on
+        #Sort: Due date
+
+        #View: All
+        #Show: open
+        #All accounts: on
+        #Sort: By list
+
+        #View: Completed
+        #Show: completed
+        #All accounts: on
+        #Show completed: on
+        #Sort: Last modified
+
+        These are the settings it comes with. To change one here, copy its line to the task named above it \
+        (make that task if it isn't there), without the #. The settings you change in TaskMenu get there by themselves.
+
+        In the task \u{201C}Settings for all devices\u{201D}
+        #Show notes in the task list: on
+        #Format notes as Markdown: on
+
+        In the task \u{201C}Settings for Macs\u{201D}
+        #Show in menu bar: Off
+        #Reduce transparency: off
+        #Keep on Top: on
+        #Text size: 100%
+        #Window shortcut: Option Shift Command T (key 17)
+        #Automatically check for updates: on
         """)
+    }
+
+    /// An older version takes a task with such a line for settings.
+    func testTheExplainingTasksHaveNoLineThatLooksLikeASetting() {
+        let names = Set(SettingsText.fields.map { SettingsText.folded($0.name) } + ["view", "account", "account order", "id"])
+        for notes in [SettingsSyncNotes.about, SettingsDefaults.taskNotes] {
+            for line in SettingsSyncNotes.lines(of: notes) {
+                XCTAssertFalse(names.contains(SettingsSyncNotes.name(of: line) ?? ""), line)
+                XCTAssertFalse(line.hasPrefix("# "), "TaskMenu shows a heading: \(line)")
+            }
+        }
     }
 
     func testTheDefaultsTaskIsNeverRead() async {
@@ -1008,6 +1019,17 @@ final class SettingsSyncTests: XCTestCase {
         XCTAssertEqual(notes, """
         TaskMenu keeps your settings here so they are the same on all your devices. If you delete this list, the \
         sync turns off. Your settings and tasks stay.
+
+        The list holds only what you changed. The task \u{201C}Defaults\u{201D} shows everything else: what TaskMenu comes with.
+
+        TaskMenu writes this list by itself, but you can also change it by hand:
+        - Each line is one setting: its name, a colon and its value, such as Text size: 115%. Capitals and extra \
+        spaces don't matter.
+        - A line that starts with # is a note for yourself. TaskMenu doesn't read it.
+        - To get a default back, type the value that \u{201C}Defaults\u{201D} shows. Removing the line changes nothing.
+        - Each view is a task of its own. Delete the task to delete the view.
+        - Names, colors, icons and the order of your accounts are in the task \u{201C}Accounts\u{201D}.
+        - TaskMenu skips a line it can't read, and names it in Settings, under Sync.
         """)
         let count = await cloud.settingsTasks.filter { $0.title == "About this list" }.count
         XCTAssertEqual(count, 1)
