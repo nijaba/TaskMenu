@@ -78,9 +78,11 @@ extension TaskEditor {
 }
 
 extension AppState {
-    /// The open task and its list, by the ID it was opened with.
+    /// The open task and its list, by the ID it was opened with. In a view also
+    /// when the view doesn't show it, as after a tick.
     func openTask(_ id: String, in pane: TaskListPane) -> (task: TaskItem, listID: String)? {
-        guard let listID = pane.selectedListId, let task = currentTask(id, inList: listID) else { return nil }
+        let id = adoptedTaskIDs[id] ?? id
+        guard let listID = listID(ofTaskID: id, in: pane), let task = currentTask(id, inList: listID) else { return nil }
         return (task, listID)
     }
 }

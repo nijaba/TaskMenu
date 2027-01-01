@@ -28,6 +28,8 @@ struct LaunchOptions: Equatable {
     var secondListID: String?
     /// `--task <id>`: opens the details of that task of the list.
     var taskID: String?
+    /// `--view <name>`: opens a view: today, scheduled, all or completed.
+    var view: FixedView?
 
     static let unitTestHost = LaunchOptions(isTesting: true, isSignedOut: true)
 }
@@ -51,5 +53,6 @@ extension LaunchOptions {
         showsTwoLists = arguments.contains("--side-by-side")
         secondListID = value(of: "--secondary-list")
         taskID = value(of: "--task")
+        view = value(of: "--view").flatMap { name in FixedView.allCases.first { $0.name.lowercased() == name } }
     }
 }

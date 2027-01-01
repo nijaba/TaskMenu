@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The tasks of one list, which are typed right in the list.
+/// The tasks of one list or view, which are typed right in the list.
 struct TaskListScreen: View {
     let state: AppState
     @Bindable var pane: TaskListPane
@@ -10,15 +10,19 @@ struct TaskListScreen: View {
     @Binding var selectedTaskID: String?
     /// Set to start typing a new task as soon as the list is there.
     @Binding var wantsNewTask: Bool
+    /// Set to scroll to a task as soon as the list is there.
+    @Binding var revealedTaskID: String?
     /// Of two lists, the one used last gets the keys.
     var takesKeys = true
     /// Set where a second list has room.
     var showsTwoLists: Binding<Bool>?
     /// Set with two lists on screen: the title then picks what this one shows.
     var choose: ((Selection) -> Void)?
-    @AppStorage("showsCompletedTasks") private var showsCompleted = true
+    @AppStorage("showsCompletedTasks") private var listsShowCompleted = true
     /// Whether the completed tasks show at the end.
-    @AppStorage("expandsCompletedTasks") private var expandsCompleted = false
+    @AppStorage("expandsCompletedTasks") private var keepsCompletedExpanded = false
+    /// The list whose completed tasks opened to scroll to one of them.
+    @State private var expandedToReveal: Selection?
     @State private var tasksToDelete: [TaskItem] = []
     @State private var isSearchOpen = false
     @Environment(KeyCommands.self) private var keys: KeyCommands?
@@ -43,7 +47,21 @@ struct TaskListScreen: View {
 
     nonisolated private static let space = "task-list"
 
-    private var title: String { state.selectedList(in: pane)?.title ?? "" }
+    private var title: String { state.selection(in: pane) == nil ? "" : state.paneTitle(pane) }
+
+    private var fixedView: FixedView? { state.fixedView(in: pane) }
+
+    /// The headings change at midnight even if the tasks stay the same.
+    private var now: Date { pane.viewDay ?? state.now }
+
+    /// A view says itself which tasks it has.
+    private var showsCompleted: Bool { fixedView != nil || listsShowCompleted || expandsForRevealed }
+
+    private var expandsForRevealed: Bool {
+        expandedToReveal != nil && expandedToReveal == state.selection(in: pane)
+    }
+
+    private var expandsCompleted: Bool { keepsCompletedExpanded || expandsForRevealed }
 
     var body: some View {
         let held = tickPause.rows(for: TickPause.Shown(state: state, pane: pane, showsCompleted: showsCompleted))
@@ -94,7 +112,7 @@ struct TaskListScreen: View {
     private func withBars(_ content: some View, shown: [TaskItem]) -> some View {
         content
             .refreshable { await state.refreshShownList(in: pane) }
-            .searchable(text: $pane.searchText, isPresented: $isSearchOpen, prompt: "Search this list")
+            .searchable(text: $pane.searchText, isPresented: $isSearchOpen, prompt: fixedView == nil ? "Search this list" : "Search this view")
             // With two lists the title is also the menu of lists.
             .navigationTitle(
                 picks.isSelecting ? selectionTitle(shown) : (choose != nil || isTitleHidden ? title : "")
@@ -127,9 +145,9 @@ struct TaskListScreen: View {
             }
             .deleteConfirmation(
                 of: tasksToDelete,
-                haveSubtasks: pane.selectedListId.map { listID in
-                    tasksToDelete.contains { !state.subtasks(of: $0.id, inList: listID).isEmpty }
-                } ?? false,
+                haveSubtasks: tasksToDelete.contains { task in
+                    state.listID(ofTaskID: task.id, in: pane).map { !state.subtasks(of: task.id, inList: $0).isEmpty } ?? false
+                },
                 isPresented: Binding { !tasksToDelete.isEmpty } set: { if !$0 { tasksToDelete = [] } }
             ) { [tasksToDelete] in
                 if picks.isSelecting { withAnimation { picks.clear() } }
@@ -144,33 +162,52 @@ struct TaskListScreen: View {
 
     private func list(_ rows: TaskRows, active: [TaskListTaskEntry], isHeld: Bool) -> some View {
         let parentIDs = pane.isSearching ? [] : rows.parentIDs
-        let activeRows = TaskListRow.rows(
-            droppedRows ?? active,
-            rowID: state.firstID(ofTask:),
-            newRow: edit.flatMap { $0.isNew ? TaskListRow.NewRow(parentID: $0.parentID) : nil }
+        let sections = TaskSection.make(
+            droppedRows ?? active, in: fixedView, now: now,
+            listID: { state.listID(ofTaskID: $0, in: pane) },
+            rowID: { state.firstID(ofTask: $0) },
+            newRow: edit.flatMap { $0.isNew ? TaskSection.NewRow(listID: $0.listID, parentID: $0.parentID) : nil }
         )
         return ScrollViewReader { proxy in
             List {
                 header
-                ForEach(activeRows) {
-                    switch $0 {
-                    case .task(let entry, let id): row(entry, id: id, isParent: parentIDs.contains(entry.task.id))
-                    case .newTask: if let edit { newTaskRow(edit) }
+                ForEach(sections) { section in
+                    if let heading = section.heading { headingRow(heading, isFirst: section.start == 0) }
+                    ForEach(section.rows) {
+                        switch $0 {
+                        case .task(let entry, let id):
+                            row(entry, id: id, heading: section.heading, isParent: parentIDs.contains(entry.task.id))
+                        case .newTask: if let edit { newTaskRow(edit) }
+                        }
                     }
+                    // While typing the rows are not in their places.
+                    .onMove(perform: canDrag && edit == nil && !picks.isSelecting
+                        ? { source, offset in
+                            move(
+                                active, from: IndexSet(source.map { $0 + section.start }),
+                                to: offset + section.start, isHeld: isHeld
+                            )
+                        }
+                        : nil)
                 }
-                // While typing the rows are not in their places.
-                .onMove(perform: canDrag && edit == nil && !picks.isSelecting
-                    ? { source, offset in move(active, from: source, to: offset, isHeld: isHeld) }
-                    : nil)
                 if !rows.completed.isEmpty {
                     completedHeader(count: rows.completed.count)
                     if expandsCompleted || pane.isSearching {
-                        ForEach(rows.completed, id: \.task.id) { row($0, id: $0.task.id, isParent: false) }
+                        ForEach(rows.completed, id: \.task.id) { row($0, id: $0.task.id, heading: nil, isParent: false) }
                     }
                 }
             }
             .onChange(of: picks.cursor) {
                 if let cursor = picks.cursor { withAnimation { proxy.scrollTo(state.firstID(ofTask: cursor)) } }
+            }
+            // Known once the list on screen is the task's own.
+            .onChange(of: revealedTaskID.flatMap { id in pane.tasks.first { $0.id == id } }, initial: true) { _, task in
+                guard let task, pane.selectedListId != nil else { return }
+                revealedTaskID = nil
+                if let parentID = task.parent { pane.expandTask(parentID) }
+                if task.isCompleted { expandedToReveal = state.selection(in: pane) }
+                // After the rows this opens are there.
+                Task { withAnimation { proxy.scrollTo(state.firstID(ofTask: task.id), anchor: .center) } }
             }
             // Its place can be far down the list, or change with its parent,
             // and every task added moves it down, under the keyboard at last.
@@ -203,10 +240,14 @@ struct TaskListScreen: View {
             }
         } else {
             ToolbarItem(placement: .primaryAction) {
-                ListMenu(
-                    state: state, pane: pane, showsCompleted: $showsCompleted, showsTwoLists: showsTwoLists,
-                    select: select
-                )
+                if fixedView == nil {
+                    ListMenu(
+                        state: state, pane: pane, showsCompleted: $listsShowCompleted, showsTwoLists: showsTwoLists,
+                        select: select
+                    )
+                } else {
+                    ViewMenu(showsTwoLists: showsTwoLists, select: select)
+                }
             }
         }
     }
@@ -227,7 +268,7 @@ struct TaskListScreen: View {
             }
         } else if let edit {
             editBar(edit)
-        } else {
+        } else if fixedView != .completed {
             HStack {
                 NewTaskButton(action: startNewTask).disabled(state.listsForNewTask(in: pane).isEmpty)
                 Spacer(minLength: 0)
@@ -296,7 +337,7 @@ struct TaskListScreen: View {
         guard edit?.edits(task.id, in: state) != true else { return }
         endEditing()
         picks.clear()
-        guard let listID = pane.selectedListId else { return }
+        guard let listID = state.listID(ofTaskID: task.id, in: pane) else { return }
         edit = InlineEdit(task: task, listID: listID, shownIn: state.selection(in: pane))
     }
 
@@ -432,8 +473,7 @@ struct TaskListScreen: View {
             withAnimation { picks.startSelecting(Set(rows.map(\.id))) }
         case .endSelection: withAnimation { picks.clear() }
         default:
-            // As in the menu: on the list's own order.
-            guard let move = command.move, tasks.count == 1, canDrag, applies(move, to: tasks[0]) else { return }
+            guard let move = command.move, tasks.count == 1, canUseMoveCommands, applies(move, to: tasks[0]) else { return }
             self.move(tasks[0], by: move)
         }
     }
@@ -450,6 +490,7 @@ struct TaskListScreen: View {
             if choose == nil {
                 Text(title)
                     .font(.largeTitle.bold())
+                    .foregroundStyle(fixedView?.color ?? .primary)
                     .accessibilityAddTraits(.isHeader)
                     .onGeometryChange(for: Bool.self) { $0.frame(in: .named(Self.space)).maxY < 0 } action: {
                         isTitleHidden = $0
@@ -475,13 +516,33 @@ struct TaskListScreen: View {
         return state.accounts.first { $0.id == accountID }
     }
 
+    private func headingRow(_ heading: FixedViewHeading, isFirst: Bool) -> some View {
+        let title: String = if case .list(let id) = heading {
+            state.taskLists.first { $0.id == id }.map(state.rowTag(for:)) ?? ""
+        } else {
+            heading.title(now: now) ?? ""
+        }
+        return Text(title)
+            .font(.title3.bold())
+            .accessibilityAddTraits(.isHeader)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .listRowInsets(EdgeInsets(top: isFirst ? 6 : 20, leading: 16, bottom: 4, trailing: 16))
+            .listRowSeparator(.hidden)
+            .moveDisabled(true)
+    }
+
     private func completedHeader(count: Int) -> some View {
         let isOpen = expandsCompleted || pane.isSearching
         return HStack {
             Text("\(count) completed").foregroundStyle(.secondary)
             Spacer()
             if !pane.isSearching {
-                Button(isOpen ? "Hide" : "Show") { withAnimation { expandsCompleted.toggle() } }
+                Button(isOpen ? "Hide" : "Show") {
+                    withAnimation {
+                        keepsCompletedExpanded = !isOpen
+                        expandedToReveal = nil
+                    }
+                }
                     .buttonStyle(.borderless)
                     .accessibilityLabel(isOpen ? "Hide completed tasks" : "Show completed tasks")
             }
@@ -493,7 +554,9 @@ struct TaskListScreen: View {
 
     // MARK: - Rows
 
-    private func row(_ entry: TaskListTaskEntry, id: String, isParent: Bool) -> some View {
+    private func row(
+        _ entry: TaskListTaskEntry, id: String, heading: FixedViewHeading?, isParent: Bool
+    ) -> some View {
         let task = entry.task
         let edited = edit?.edits(task.id, in: state) == true ? edit : nil
         return rowLayout(id: id, indentLevel: entry.indentLevel) {
@@ -504,14 +567,16 @@ struct TaskListScreen: View {
             }
         } text: {
             if let edited {
-                editedText(edited, task: task)
+                editedText(edited, task: task, listTag: entry.listTag)
             } else {
                 TaskRowText(
                     task: task,
                     showsNotes: state.notesPreviewEnabled,
                     formatsNotes: state.markdownNotesEnabled,
                     linksTitle: true,
-                    isPending: isWaiting(task)
+                    showsDate: showsDate(under: heading),
+                    isPending: isWaiting(task),
+                    listTag: heading.isList ? nil : entry.listTag
                 )
                 .contentShape(.rect)
                 .onTapGesture { startEditing(task) }
@@ -567,7 +632,7 @@ struct TaskListScreen: View {
         rowLayout(id: TaskListRow.newTaskID, indentLevel: edit.parentID == nil ? 0 : 1) {
             SelectionMark(isSelected: false, isSubtask: edit.parentID != nil)
         } text: {
-            editedText(edit, task: edit.editor.original)
+            editedText(edit, task: edit.editor.original, listTag: nil)
         } end: {
             if edit.hasTitle {
                 infoButton {
@@ -605,8 +670,8 @@ struct TaskListScreen: View {
         .listRowInsets(TaskRowMetrics.insets)
     }
 
-    /// The title and notes as fields, over the date as it will be.
-    private func editedText(_ edit: InlineEdit, task: TaskItem) -> some View {
+    /// The title and notes as fields, over the date and list as they will be.
+    private func editedText(_ edit: InlineEdit, task: TaskItem, listTag: String?) -> some View {
         @Bindable var editor = edit.editor
         let baseline = RowTitleField.firstBaseline
         return VStack(alignment: .leading, spacing: 2) {
@@ -629,7 +694,8 @@ struct TaskListScreen: View {
                 task: edit.shown(task),
                 showsNotes: state.notesPreviewEnabled && !edit.showsNotes,
                 formatsNotes: state.markdownNotesEnabled,
-                isPending: !edit.isNew && isWaiting(task)
+                isPending: !edit.isNew && isWaiting(task),
+                listTag: listTag
             )
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -638,15 +704,25 @@ struct TaskListScreen: View {
     /// Only while it can't be sent: online that is a matter of a second.
     private func isWaiting(_ task: TaskItem) -> Bool { state.isOffline && state.isPending(taskID: task.id) }
 
+    /// The heading of a single day says the date already.
+    private func showsDate(under heading: FixedViewHeading?) -> Bool {
+        switch heading {
+        case .today, .tomorrow, .day: false
+        case .overdue, .list, nil: true
+        }
+    }
+
     @ViewBuilder
     private func menu(for entry: TaskListTaskEntry) -> some View {
         let task = entry.task
         Button("Details", systemImage: "info.circle") { openDetails(of: task) }
         // Google has one level of subtasks, and none under a done task.
-        if entry.section == .active, entry.indentLevel == 0, task.parent == nil, !task.isCompleted {
+        // Today and Scheduled don't show them under their task.
+        if entry.section == .active, entry.indentLevel == 0, task.parent == nil, !task.isCompleted,
+           fixedView == nil || fixedView == .all {
             Button("Add Subtask", systemImage: "plus") { startNewTask(under: task) }
         }
-        if canDrag {
+        if canUseMoveCommands {
             ForEach(TaskMoveCommand.allCases.filter { applies($0, to: task) }, id: \.self) { command in
                 Button(command.title) { move(task, by: command) }
             }
@@ -676,9 +752,12 @@ struct TaskListScreen: View {
         ) != nil
     }
 
-    /// Indent or outdent, whichever `task` can do; only in Google's own order.
+    /// They work on one list's own order, so not in a view.
+    private var canUseMoveCommands: Bool { state.canReorderTasks(in: pane) && !pane.isSearching }
+
+    /// Indent or outdent, whichever `task` can do.
     private func indentCommand(for task: TaskItem) -> TaskMoveCommand? {
-        guard canDrag else { return nil }
+        guard canUseMoveCommands else { return nil }
         return [.makeSubtask, .moveOutOfParent].first { applies($0, to: task) }
     }
 
@@ -691,7 +770,9 @@ struct TaskListScreen: View {
     }
 
     /// Search hides rows, so a drop between two results has no clear place.
-    private var canDrag: Bool { state.canReorderTasks(in: pane) && !pane.isSearching }
+    private var canDrag: Bool {
+        (state.canReorderTasks(in: pane) || state.canReorderWithinLists(in: pane)) && !pane.isSearching
+    }
 
     private func move(_ rows: [TaskListTaskEntry], from source: IndexSet, to offset: Int, isHeld: Bool) {
         var dropped = rows
@@ -700,7 +781,8 @@ struct TaskListScreen: View {
         // Held rows are not in their real places.
         guard !isHeld, let source = source.first,
               let destination = taskDropDestination(
-                in: rows, from: source, to: offset, reversed: pane.isSortReversed
+                in: rows, from: source, to: offset, reversed: fixedView == nil && pane.isSortReversed,
+                listIDs: fixedView == nil ? nil : pane.viewListIDByTaskID
               )
         else { return }
         Task {
@@ -715,8 +797,14 @@ struct TaskListScreen: View {
         switch EmptyTaskList.reason(in: state, pane: pane) {
         case .loading: ProgressView()
         case .noSearchResults: ContentUnavailableView.search(text: pane.searchText)
-        case .noTasks: ContentUnavailableView("No Tasks", systemImage: "checkmark.circle")
-        case .notLoaded: CantLoadView(title: "Can't Load This List") { await state.refreshShownList(in: pane) }
+        case .noTasks:
+            ContentUnavailableView(
+                fixedView == .completed ? "No Completed Tasks" : "No Tasks", systemImage: "checkmark.circle"
+            )
+        case .notLoaded:
+            CantLoadView(title: fixedView == nil ? "Can't Load This List" : "Can't Load This View") {
+                await state.refreshShownList(in: pane)
+            }
         }
     }
 }
@@ -730,7 +818,7 @@ private final class RowFrames {
     var byRow: [String: CGRect] = [:]
 }
 
-/// The lists under the title of one of two lists.
+/// The views and lists under the title of one of two lists.
 private struct TitleMenu: ViewModifier {
     let state: AppState
     let pane: TaskListPane
@@ -739,6 +827,12 @@ private struct TitleMenu: ViewModifier {
     func body(content: Content) -> some View {
         if let choose {
             content.toolbarTitleMenu {
+                Picker("Views", selection: selection(choose)) {
+                    ForEach(FixedView.allCases, id: \.self) {
+                        Label($0.name, systemImage: $0.symbolName).tag(Selection.view($0.id) as Selection?)
+                    }
+                }
+                .pickerStyle(.inline)
                 ForEach(ListSections.make(taskLists: state.taskLists, accounts: state.accounts)) { section in
                     // This menu shows no headings, so the account goes with the name.
                     Picker(section.title ?? "Lists", selection: selection(choose)) {
@@ -757,4 +851,8 @@ private struct TitleMenu: ViewModifier {
     private func selection(_ choose: @escaping (Selection) -> Void) -> Binding<Selection?> {
         Binding { state.selection(in: pane) } set: { if let selection = $0 { choose(selection) } }
     }
+}
+
+private extension FixedViewHeading? {
+    var isList: Bool { if case .list? = self { true } else { false } }
 }
