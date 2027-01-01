@@ -26,6 +26,7 @@ struct RootView: View {
         .task { for await _ in TaskWidgetChangeSignal().changes() { widgetChanges += 1 } }
         .onChange(of: widgetChanges) {
             needsRefresh = true
+            state.widgetDidChangeTasks()
             if scenePhase == .active { state.importWidgetCompletions() }
             refreshIfNeeded()
         }
