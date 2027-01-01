@@ -45,6 +45,12 @@ enum Questions {
         return await ask(title, detail: detail, choices: [choice], over: parent) == choice.id
     }
 
+    /// Asked before anything typed is lost.
+    static func discard(_ title: String, detail: String, button: String = "Discard", over parent: Widget) async -> Bool {
+        let choice = Choice(id: "discard", title: button, appearance: .destructive)
+        return await ask(title, detail: detail, choices: [choice], cancelTitle: "Keep Editing", over: parent) == choice.id
+    }
+
     /// The text typed; nil when canceled or blank.
     static func text(_ title: String, initial: String = "", button: String, over parent: Widget) async -> String? {
         let dialog = AlertDialog(heading: title, body: nil)

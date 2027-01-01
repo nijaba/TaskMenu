@@ -53,6 +53,8 @@ final class MainWindow {
     }
     private var lastRefresh = Date.distantPast
     private var isClosing = false
+    /// This one and the panel.
+    var windows: @MainActor () -> [MainWindow] = { [] }
     /// While the panel is dragged to another size.
     private var isDragged = false
     /// The size given to the panel, and for what.
@@ -574,11 +576,28 @@ final class MainWindow {
         window.visible = false
     }
 
-    /// Ends the app, once what is typed is saved.
+    var hasNewTask: Bool { panes.hasNewTask }
+
+    /// Ends the app, once what is typed is saved. A new task has to be added
+    /// for that, so it asks.
     func quitApp() {
+        guard !isClosing else { return }
+        guard let typing = windows().first(where: \.hasNewTask) else { return endApp() }
+        if !typing.window.visible { typing.present() }
+        Task {
+            let isQuitting = await Questions.discard(
+                "Quit without adding your new task?", detail: "What you typed for it will be lost.",
+                button: "Quit", over: typing.window
+            )
+            if isQuitting { endApp() }
+        }
+    }
+
+    func endApp() {
         guard !isClosing else { return }
         isClosing = true
         saveOpenTask()
+        panes.saveTypedSubtasks()
         rememberSize()
         window.visible = false
         // The window ends the app, and saves what is typed there.

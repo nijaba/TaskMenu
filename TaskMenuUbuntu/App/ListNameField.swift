@@ -3,7 +3,8 @@ import CAdwaita
 import Foundation
 
 /// Takes the place of the list's name in the header while a new list gets its
-/// name, or the list a new one. Return saves, Escape does not.
+/// name, or the list a new one. Return saves, Escape does not, and asks first
+/// when something was typed.
 @MainActor
 final class ListNameField {
     let widget = Entry(placeholder: "List name")
@@ -19,7 +20,8 @@ final class ListNameField {
         widget.visible = false
         widget.onActivate { [weak self] in self?.commit() }
         widget.addKeyboardShortcut(key: .escape) { [weak self] in
-            self?.close()
+            guard let self else { return false }
+            leave {}
             return true
         }
     }
@@ -40,10 +42,33 @@ final class ListNameField {
         }
     }
 
-    func close() {
+    private func close() {
         guard isOpen else { return }
         isOpen = false
         onChanged()
+    }
+
+    private var isTyping: Bool {
+        let title = widget.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return isOpen && !title.isEmpty && title != original
+    }
+
+    /// Closes without saving, then goes on with `action`.
+    func leave(_ action: @escaping @MainActor () -> Void) {
+        guard isTyping else {
+            close()
+            return action()
+        }
+        Task {
+            let isDiscarded = await Questions.discard(
+                original.isEmpty ? "Discard this new list?" : "Discard the new name?",
+                detail: original.isEmpty ? "It hasn't been created yet." : "The list keeps the name “\(original)”.",
+                over: widget
+            )
+            guard isDiscarded else { return }
+            close()
+            action()
+        }
     }
 
     private func commit() {

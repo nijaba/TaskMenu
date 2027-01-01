@@ -9,6 +9,8 @@ final class ViewEditorDialog {
     private let viewID: UUID?
     private let onSave: @MainActor (SavedView) -> Void
     private var draft: SavedViewDraft
+    /// As the dialog opened.
+    private var original: SavedViewDraft
     private let dialog = Adwaita.Dialog()
     private let name = Entry(placeholder: "View name")
     private let filter = Entry(placeholder: "Only tasks containing…")
@@ -31,6 +33,7 @@ final class ViewEditorDialog {
             view: view, taskLists: state.taskLists, knownAccountIDs: Set(state.accounts.map(\.id)),
             isShared: state.settingsSync.isOn
         )
+        original = draft
     }
 
     func present(over parent: Widget) {
@@ -49,6 +52,9 @@ final class ViewEditorDialog {
         scroll.setPolicy(horizontal: .never, vertical: .automatic)
         dialog.child = ToolbarView(content: scroll, topBar: header)
         save.onClicked { [self] in saveView() }
+        // Cancel, Escape and the dialog's other ways out.
+        dialog.canClose = false
+        dialog.onCloseAttempt { [weak self] in self?.leave() }
         // Keeps this object as long as the dialog is open.
         dialog.onClosed { [self] in checks = [] }
         show()
@@ -185,15 +191,32 @@ final class ViewEditorDialog {
         menu.open(from: target)
     }
 
-    private func saveView() {
-        guard draft.canSave else { return }
+    private func takeOptions() {
         draft.sort = SavedViewSort.allCases[sort.selected]
         draft.isSortReversed = isReversed.active
         draft.showsCompleted = showsCompleted.active
+    }
+
+    /// Without saving, which it asks about when something changed.
+    private func leave() {
+        takeOptions()
+        guard draft != original else { return dialog.forceClose() }
+        Task {
+            let isDiscarded = await Questions.discard(
+                viewID == nil ? "Discard this new view?" : "Discard your changes to this view?",
+                detail: viewID == nil ? "It hasn't been saved yet." : "They haven't been saved yet.", over: dialog
+            )
+            if isDiscarded { dialog.forceClose() }
+        }
+    }
+
+    private func saveView() {
+        guard draft.canSave else { return }
+        takeOptions()
         draft.searchText = draft.searchText.trimmingCharacters(in: .whitespacesAndNewlines)
         let view = draft.makeView(id: viewID ?? UUID())
         state.saveView(view)
-        _ = dialog.close()
+        dialog.forceClose()
         onSave(view)
     }
 }

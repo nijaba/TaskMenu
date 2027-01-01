@@ -91,6 +91,8 @@ final class EditorSubtasks {
         widget.onMap { [weak self] in self?.fitRows() }
     }
 
+    var isTyping: Bool { !newSubtask.text.allSatisfy(\.isWhitespace) }
+
     /// Adds what is typed. The field stays ready for the next one.
     func add() {
         let title = newSubtask.text

@@ -171,6 +171,12 @@ final class TaskSectionView {
         for case .newSubtask(let field) in rows.values { field.focus() }
     }
 
+    /// What is typed for a new subtask, which the field gives up.
+    func takeTypedSubtask() -> String {
+        for case .newSubtask(let field) in rows.values { return field.takeTyped() }
+        return ""
+    }
+
     // MARK: - Selection
 
     var selectedIDs: [String] {

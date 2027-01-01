@@ -2,13 +2,18 @@ import Adwaita
 import Foundation
 
 /// The open task: title, notes, dates, list and subtasks.
-/// Saves when it closes, like the iPhone app, so nothing typed is lost.
+/// Saves when it closes, like the iPhone app, so nothing typed is lost. The
+/// circle by the title marks the task done without closing it. Only Escape
+/// leaves without saving, and asks first.
 @MainActor
 final class TaskEditorView {
     private let state: AppState
-    private let editor: TaskEditor
+    private let draft: TaskDraft
+    private var editor: TaskEditor { draft.editor }
     private let onClose: @MainActor () -> Void
     private let title = TaskTitleField()
+    private let check = CheckButton().cssClass(.selectionMode).valign(.start)
+    private var isUpdatingCheck = false
     private let notes: NotesEditor
     private lazy var details = EditorDetails(
         onDate: { [weak self] in self?.saveFields() },
@@ -21,6 +26,8 @@ final class TaskEditorView {
         onOpen: { [weak self] in self?.openSubtask($0) },
         onToggle: { [weak self] in self?.toggleSubtask($0) }
     )
+    private var opened: OpenedFields
+    private var isAsking = false
     private var following: Observing?
     private var isClosed = false
     private var textScale = 1.0
@@ -35,7 +42,8 @@ final class TaskEditorView {
         self.state = state
         self.onClose = onClose
         taskID = state.firstID(ofTask: task.id)
-        editor = TaskEditor(task: task, listID: listID)
+        draft = TaskDraft(task: task, listID: listID)
+        opened = OpenedFields(task)
         notes = NotesEditor(isFormatting: state.markdownNotesEnabled)
     }
 
@@ -62,6 +70,30 @@ final class TaskEditorView {
         onClose()
     }
 
+    /// Escape: closes without what was typed since the task was opened, which
+    /// it asks about first. Ticks, subtasks and a move are done already.
+    func drop(over parent: Widget, then closed: @escaping @MainActor () -> Void) {
+        guard !isClosed, !isAsking else { return }
+        take()
+        guard opened.differs(from: editor) || subtasks?.isTyping ?? false else {
+            close()
+            return closed()
+        }
+        isAsking = true
+        Task { @MainActor in
+            let isDiscarded = await Questions.discard(
+                "Discard your changes?", detail: "The task goes back to how it was when you opened it.", over: parent
+            )
+            isAsking = false
+            guard isDiscarded, !isClosed else { return }
+            opened.restore(editor, in: state)
+            isClosed = true
+            following?.stop()
+            onClose()
+            closed()
+        }
+    }
+
     func focusTitle() { title.focus() }
 
     /// Keeps what is typed, also while it stays open.
@@ -78,7 +110,7 @@ final class TaskEditorView {
         editor.save(in: state)
     }
 
-    /// The trash button beside Done.
+    /// The trash button in the header.
     func askToDelete(over parent: Widget) {
         let count = state.tasks(in: editor.listID).count { $0.parent == editor.original.id }
         Task { @MainActor in
@@ -102,10 +134,40 @@ final class TaskEditorView {
             if isPage { close() } else { save() }
         }
 
+        check.addCSSClass("task-check")
+        // In line with the title's first line, inside its frame.
+        check.marginTop = 4
+        check.onToggled { [weak self] in
+            guard let self, !isUpdatingCheck else { return }
+            toggleDone()
+        }
+        let line = Box(orientation: .horizontal, spacing: 8)
+        line.appendAll([check, title.widget.hexpand()])
+
         let box = Box(orientation: .vertical, spacing: 10).margins(12)
-        box.appendAll([title.widget, notes.widget, details.widget])
+        box.appendAll([line, notes.widget, details.widget])
         if let subtasks { box.append(subtasks.widget) }
         return box
+    }
+
+    /// Saves what is typed, then marks the task done or not done. It stays
+    /// open, and a second click undoes the first, with the subtasks it ticked.
+    private func toggleDone() {
+        saveFields()
+        // Saved on purpose: Escape doesn't take it back.
+        opened = OpenedFields(editor.original)
+        let (task, listID) = state.locateTask(editor.original.id, lastListID: editor.listID)
+        guard !isClosed, let task else { return }
+        draft.toggleDone(task, listID: listID, in: state, pane: state.detachedPane(listID: listID))
+    }
+
+    private func showDone(_ task: TaskItem) {
+        isUpdatingCheck = true
+        defer { isUpdatingCheck = false }
+        check.active = task.isCompleted
+        check.tooltipText = task.isCompleted ? "Mark as Not Done" : "Mark as Done"
+        check.setAccessibleLabel(task.isCompleted ? "Completed: \(task.title)" : "Complete \(task.title)")
+        title.isCrossedOut = task.isCompleted
     }
 
     /// Saves, then moves the task and closes, as on the Mac.
@@ -146,10 +208,12 @@ final class TaskEditorView {
             Task { @MainActor in self.following?.stop(); self.onClose() }
             return
         }
+        showDone(task)
         details.showList(of: task, listID: listID, in: state)
         subtasks?.show(of: task, listID: listID)
         guard task != editor.original else { return }
         take()
+        opened.follow(from: editor.original, to: task)
         editor.follow(task)
         show()
     }

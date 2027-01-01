@@ -136,7 +136,7 @@ final class NewTaskField {
         title.cursorPosition = title.text.count
     }
 
-    private var isEmpty: Bool { title.text.isEmpty && notes.text.isEmpty && date.date == nil }
+    var isEmpty: Bool { title.text.isEmpty && notes.text.isEmpty && date.date == nil }
 
     private func showDetails() {
         let isOffered = !isEmpty || notes.widget.visible
@@ -176,12 +176,23 @@ final class NewTaskField {
         show()
     }
 
-    /// False when there was nothing to clear.
+    /// Escape. False when there was nothing to clear.
     private func clear() -> Bool {
-        let hadText = !isEmpty || notes.widget.visible
+        guard isEmpty else {
+            Task {
+                let isDiscarded = await Questions.discard(
+                    "Discard this new task?", detail: "It hasn't been added to a list yet.", over: widget
+                )
+                guard isDiscarded else { return focus() }
+                empty()
+                onDone()
+            }
+            return true
+        }
+        let hadNotes = notes.widget.visible
         empty()
         onDone()
-        return hadText
+        return hadNotes
     }
 
     private func add() {

@@ -79,6 +79,7 @@ private final class Session {
             headerbar.cramped > windowhandle > box { padding-left: 0; padding-right: 2px; }
             .drop-list { background: alpha(@accent_bg_color, 0.12); }
             .task-title { font-weight: 500; }
+            .task-title.done, .task-title.done text { color: alpha(currentColor, 0.55); }
             .format-button { min-width: 20px; padding-left: 6px; padding-right: 6px; }
             .menu-item { font-weight: normal; padding: 4px 8px; min-height: 22px; }
             \(MainWindow.textScaleStyles)
@@ -104,7 +105,9 @@ private final class Session {
         }
         let panel = MainWindow(
             application: application, state: state, options: options, desktop: desktop, isPanel: true
-        ) { [weak window] in window?.quitApp() }
+        ) { [weak window] in window?.endApp() }
+        let windows: @MainActor () -> [MainWindow] = { [weak window, weak panel] in [window, panel].compactMap { $0 } }
+        (window.windows, panel.windows) = (windows, windows)
         self.state = state
         self.window = window
         self.panel = panel

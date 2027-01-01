@@ -7,11 +7,17 @@ import Foundation
 @MainActor
 final class TaskTitleField {
     private let box = TextBox(name: "Title", lines: 1...3, keepsHeight: true)
+    /// GTK's text field takes no line from CSS.
+    private lazy var line = box.typed.buffer.createTag(name: nil)
     var onReturn: @MainActor () -> Void = {}
 
     init() {
         box.typed.addCSSClass("task-title")
-        box.typed.buffer.onChanged { [weak self] in self?.removeLineBreaks() }
+        line.strikethrough = true
+        box.typed.buffer.onChanged { [weak self] in
+            self?.crossOut()
+            self?.removeLineBreaks()
+        }
         let keys = EventControllerKey()
         // Before the text field takes Return.
         keys.propagationPhase = .capture
@@ -28,6 +34,21 @@ final class TaskTitleField {
     var text: String {
         get { box.text }
         set { box.text = Self.singleParagraph(newValue) }
+    }
+
+    /// For a task that is done.
+    var isCrossedOut = false {
+        didSet {
+            guard isCrossedOut != oldValue else { return }
+            if isCrossedOut { box.typed.addCSSClass("done") } else { box.typed.removeCSSClass("done") }
+            crossOut()
+        }
+    }
+
+    private func crossOut() {
+        let buffer = box.typed.buffer
+        let all = 0..<buffer.charCount
+        if isCrossedOut { buffer.applyTag(line, in: all) } else { buffer.removeTag(line, in: all) }
     }
 
     func focus() { box.focus() }

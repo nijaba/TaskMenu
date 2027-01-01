@@ -65,6 +65,7 @@ final class ListPaneView {
     private var openCompletedRows: Set<String> = []
     /// The task with the field for new subtasks under it, by its row's ID.
     private var newSubtaskRow: String?
+    private var newSubtaskListID = ""
     /// The rows of new tasks, to light up once they show.
     private var newRows: Set<String> = []
     private var lastShown: TaskHold.Shown?
@@ -231,6 +232,7 @@ final class ListPaneView {
         // Another list, search or sort shows at once.
         let isSame = shown == lastShown
         if shown.listID != lastShown?.listID || shown.view?.id != lastShown?.view?.id {
+            saveTypedSubtask()
             (openCompletedRows, newSubtaskRow, newRows) = ([], nil, [])
         }
         lastShown = shown
@@ -493,7 +495,10 @@ final class ListPaneView {
     private func open(_ id: String) {
         guard let (task, listID) = listAndTask(id) else { return }
         // Its editor has a field for subtasks of its own.
-        if !window.hasEditorPane { closeSubtaskField() }
+        if !window.hasEditorPane {
+            saveTypedSubtask()
+            closeSubtaskField()
+        }
         window.open(task, listID: listID, in: self)
     }
 
@@ -634,11 +639,13 @@ final class ListPaneView {
     // MARK: - New subtasks
 
     private func openSubtaskField(under id: String) {
-        guard let (task, _) = listAndTask(id) else { return }
+        guard let (task, listID) = listAndTask(id) else { return }
+        saveTypedSubtask()
         closeSearch()
         pane.searchText = ""
         pane.expandTask(task.id)
         newSubtaskRow = state.firstID(ofTask: task.id)
+        newSubtaskListID = listID
         show()
         // A menu that closes gives the focus back first.
         Task {
@@ -646,6 +653,19 @@ final class ListPaneView {
             active.focusSubtaskField()
         }
     }
+
+    /// Before its field goes some other way than by Escape.
+    func saveTypedSubtask() {
+        guard let newSubtaskRow else { return }
+        let title = active.takeTypedSubtask()
+        guard !title.isEmpty else { return }
+        let (parent, listID) = state.locateTask(newSubtaskRow, lastListID: newSubtaskListID)
+        guard let parent else { return }
+        state.saveNewTask(title: title, parentID: parent.id, listID: listID, isLast: true)
+    }
+
+    /// Typed for a task that is not added yet.
+    var hasNewTask: Bool { !newTask.isEmpty }
 
     private func closeSubtaskField() {
         guard newSubtaskRow != nil else { return }
@@ -801,17 +821,19 @@ final class ListPaneView {
     }
 
     private func select(_ listID: String) {
-        nameField.close()
-        closeSearch()
-        clearSelection()
-        Task { await state.selectList(listID, in: pane) }
+        nameField.leave { [self] in
+            closeSearch()
+            clearSelection()
+            Task { await state.selectList(listID, in: pane) }
+        }
     }
 
     private func select(viewID: UUID) {
-        nameField.close()
-        closeSearch()
-        clearSelection()
-        Task { await state.selectView(viewID, in: pane) }
+        nameField.leave { [self] in
+            closeSearch()
+            clearSelection()
+            Task { await state.selectView(viewID, in: pane) }
+        }
     }
 
     private func editView(_ view: SavedView?) {

@@ -2,7 +2,8 @@ import Adwaita
 import CAdwaita
 
 /// The editors that slide over a list, or that fill the column beside it, as on
-/// the Mac: a task's, and a subtask's over its parent's. Going back saves.
+/// the Mac: a task's, and a subtask's over its parent's. Going back saves;
+/// Escape drops what was typed, after a question.
 @MainActor
 final class EditorPages {
     private struct Open {
@@ -24,6 +25,8 @@ final class EditorPages {
     var prepareHeader: @MainActor (HeaderBar) -> Void = { _ in }
     /// The last one closed.
     var onEmpty: @MainActor () -> Void = {}
+    /// Escape closed the last one.
+    var onEscaped: @MainActor () -> Void = {}
     private var showsStartButtons = true
     private var showsEndButtons = true
 
@@ -35,6 +38,8 @@ final class EditorPages {
         self.prepare = prepare
         showsStartButtons = !isColumn
         widget.add(NavigationPage(child: root, title: isColumn ? "Task" : "Tasks"))
+        widget.popOnEscape = false
+        widget.addKeyboardShortcut("Escape") { [weak self] in self?.escape() ?? false }
         widget.onPopped { [weak self] page in self?.popped(page) }
     }
 
@@ -68,10 +73,17 @@ final class EditorPages {
         prepare(scroll)
         let header = HeaderBar()
         prepareHeader(header)
-        let done = Button(label: "Done").cssClass(.suggestedAction)
-        done.tooltipText = "Save and close"
-        done.onClicked { [weak editor] in editor?.close() }
-        header.packEnd(done)
+        // Not "Done" or a checkmark: that looks like marking the task done. It
+        // stands where Back would, away from the window's own close button. A
+        // subtask's page goes back to its parent instead.
+        if open.isEmpty {
+            header.showBackButton = false
+            let close = Button(iconName: "window-close-symbolic").cssClass(.flat)
+            close.tooltipText = "Save and close"
+            close.setAccessibleLabel("Close")
+            close.onClicked { [weak editor] in editor?.close() }
+            header.packStart(close)
+        }
         let trash = Button(iconName: "user-trash-symbolic").cssClass(.flat)
         trash.tooltipText = "Delete Task"
         trash.setAccessibleLabel("Delete Task")
@@ -83,7 +95,10 @@ final class EditorPages {
         page.canPop = !takesPlace
         open.append(Open(page: page, header: header, content: scroll, editor: editor, task: task, listID: listID))
         showWindowButtons(start: showsStartButtons, end: showsEndButtons)
-        if takesPlace { withoutSlide { widget.push(page) } } else { widget.push(page) }
+        if takesPlace { return withoutSlide { widget.push(page) } }
+        widget.push(page)
+        // Not the circle before it, which Space would tick.
+        editor.focusTitle()
     }
 
     private func withoutSlide(_ change: () -> Void) {
@@ -104,6 +119,14 @@ final class EditorPages {
         last.editor.close()
         // An editor whose task was deleted is done already, and says so later.
         closed(last.task.id)
+    }
+
+    private func escape() -> Bool {
+        guard let last = open.last else { return false }
+        last.editor.drop(over: widget) { [weak self] in
+            if let self, !hasEditor { onEscaped() }
+        }
+        return true
     }
 
     func save() { open.forEach { $0.editor.save() } }

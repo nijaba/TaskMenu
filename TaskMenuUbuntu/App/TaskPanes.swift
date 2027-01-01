@@ -314,12 +314,12 @@ final class TaskPanes {
             guard let self, window.isPanel, !showsPanes else { return }
             Task { if !self.column.hasEditor { self.layOut() } }
         }
+        column.onEscaped = { [weak self] in
+            if let self, showsPanes || !window.isPanel { activeList.view.focusTasks() }
+        }
         column.widget.addKeyboardShortcut("Escape") { [weak self] in
-            guard let self, window.isPanel else { return false }
-            guard column.hasEditor else { return window.closePanel() }
-            column.close()
-            if showsPanes { activeList.view.focusTasks() }
-            return true
+            guard let self, !column.hasEditor else { return false }
+            return window.closePanel()
         }
         prepareEditorHeader(noTaskHeader)
         return frame
@@ -368,6 +368,11 @@ final class TaskPanes {
         column.save()
         lists.values.forEach { $0.pages.save() }
     }
+
+    /// Typed for a task that is not added yet.
+    var hasNewTask: Bool { lists.values.contains { $0.view.hasNewTask } }
+
+    func saveTypedSubtasks() { lists.values.forEach { $0.view.saveTypedSubtask() } }
 
     func closeEditors() {
         column.close()

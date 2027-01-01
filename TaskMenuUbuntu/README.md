@@ -62,7 +62,10 @@ and no password store. It also takes `--demo`, `--signed-out`, `--offline`,
   `TaskEditorView` edits a task beside the list or over it, both in `EditorPages`,
   with `TaskTitleField`, `NotesEditor` (over `NotesFormatBar` and
   `FormattedNotes`), `EditorDetails` (the dates, each a `DateButton`, and the
-  list) and `EditorSubtasks`. `TextBox` is a field whose text wraps, and
+  list) and `EditorSubtasks`. Its circle is the iPhone's `TaskDraft.toggleDone`.
+  Every way out of it saves but Escape, which puts back `OpenedFields` after a
+  question. Nothing typed is dropped without asking (`Questions.discard`); keep
+  that for new fields too. `TextBox` is a field whose text wraps, and
   `NotesMarkup` turns links and Markdown
   into Pango markup. `ViewEditorDialog`, `SettingsSyncQuestions`,
   `ShortcutsDialog`, `AccountBadge`, `SignInPage`, `Questions`,
