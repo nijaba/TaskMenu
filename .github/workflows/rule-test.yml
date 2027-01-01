@@ -51,19 +51,19 @@ jobs:
           import AppIntents
           import SwiftUI
           @main struct TestApp: App { var body: some Scene { WindowGroup { Text("x") } } }
-          struct Item: AppEntity {
+          struct Choice: AppEntity {
               let id: String
-              static let typeDisplayRepresentation: TypeDisplayRepresentation = "Item"
-              static let defaultQuery = ItemQuery()
+              static let typeDisplayRepresentation: TypeDisplayRepresentation = "Choice"
+              static let defaultQuery = ChoiceQuery()
               var displayRepresentation: DisplayRepresentation { DisplayRepresentation(title: "\(id)") }
           }
-          struct ItemQuery: EntityQuery {
-              func entities(for identifiers: [String]) async throws -> [Item] { identifiers.map { Item(id: $0) } }
-              func suggestedEntities() async throws -> [Item] { [] }
+          struct ChoiceQuery: EntityQuery {
+              func entities(for identifiers: [String]) async throws -> [Choice] { identifiers.map { Choice(id: $0) } }
+              func suggestedEntities() async throws -> [Choice] { [] }
           }
           struct TestIntent: WidgetConfigurationIntent {
               static let title: LocalizedStringResource = "Test"
-              @Parameter(title: "Show") var show: Item?
+              @Parameter(title: "Show") var show: Choice?
               @Parameter(title: "Sort", default: false) var sortOrder: Bool
               @Parameter(title: "Size", default: false) var textSize: Bool
               static var parameterSummary: some ParameterSummary {
