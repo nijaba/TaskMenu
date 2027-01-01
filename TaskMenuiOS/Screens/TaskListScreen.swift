@@ -652,6 +652,13 @@ struct TaskListScreen: View {
                     withAnimation { pane.toggleCollapsed(task.id) }
                 }
             }
+            // The iPad has the room to show the way in on every row.
+            if edited == nil, !BarStyle.isPhone {
+                infoButton("Details of \(task.title)") { openDetails(of: task) }
+                    .tint(.secondary)
+                    // Keeps its room, so that no title wraps anew.
+                    .opacity(picks.isSelecting ? 0 : 1)
+            }
         }
         // Takes every tap on the row, also on links and arrows.
         .overlay {
@@ -776,11 +783,18 @@ struct TaskListScreen: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func infoButton(_ action: @escaping () -> Void) -> some View {
-        Button("Details", systemImage: "info.circle", action: action)
-            .labelStyle(.iconOnly)
-            .font(.title3)
-            .buttonStyle(.borderless)
+    private func infoButton(_ label: String = "Details", action: @escaping () -> Void) -> some View {
+        // On iPad the row is lower than a finger: the space around counts too.
+        let room: CGFloat = BarStyle.isPhone ? 0 : 8
+        return Button(action: action) {
+            Image(systemName: "info.circle")
+                .font(.title3)
+                .padding(room)
+                .contentShape(.rect)
+        }
+        .buttonStyle(.borderless)
+        .padding(-room)
+        .accessibilityLabel(label)
     }
 
     /// Only while it can't be sent: online that is a matter of a second.
