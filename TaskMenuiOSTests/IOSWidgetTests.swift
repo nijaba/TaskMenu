@@ -25,6 +25,14 @@ final class IOSWidgetTests: XCTestCase {
         XCTAssertEqual(requests.target, .init(selection: .list("l")))
     }
 
+    func testATapOpensItsView() throws {
+        for view in FixedView.allCases {
+            let requests = OpenRequests()
+            requests.open(try XCTUnwrap(TaskWidgetDeepLink.url(for: view)))
+            XCTAssertEqual(requests.target, .init(selection: .view(view.id)))
+        }
+    }
+
     func testOtherLinksOpenNothing() throws {
         let requests = OpenRequests()
         for link in ["https://example.com", "taskmenu://widget/list?id=", "taskmenu://settings"] {
