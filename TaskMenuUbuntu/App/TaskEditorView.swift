@@ -146,8 +146,9 @@ final class TaskEditorView {
         line.appendAll([check, title.widget.hexpand()])
 
         let box = Box(orientation: .vertical, spacing: 10).margins(12)
-        box.appendAll([line, notes.widget, details.widget])
+        box.append(line)
         if let subtasks { box.append(subtasks.widget) }
+        box.appendAll([notes.widget, details.widget])
         return box
     }
 

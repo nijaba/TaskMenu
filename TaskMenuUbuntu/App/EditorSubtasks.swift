@@ -49,6 +49,8 @@ final class EditorSubtasks {
 
     /// Rows that stay in view when there is little height, and scroll there.
     private static let fewestRows = 2
+    /// Rows shown when there is room; the rest scroll and the notes get it.
+    private static let mostRows = 5
 
     let widget = Box(orientation: .vertical, spacing: 6)
     private let state: AppState
@@ -85,9 +87,10 @@ final class EditorSubtasks {
         scroll.visible = false
         scroll.setPolicy(horizontal: .never, vertical: .automatic)
         scroll.propagateNaturalHeight = true
-        widget.appendAll([
-            Label("Subtasks").halign(.start).cssClass(.captionHeading).cssClass(.dimLabel), newSubtask, scroll,
-        ])
+        // A step in from the title above, the circles a little more.
+        newSubtask.marginStart = 12
+        scroll.marginStart = 18
+        widget.appendAll([newSubtask, scroll])
         widget.onMap { [weak self] in self?.fitRows() }
     }
 
@@ -132,8 +135,10 @@ final class EditorSubtasks {
         guard let row = shownIDs.first.flatMap({ rows[$0] }) else { return }
         var height: CInt = 0
         gtk_widget_measure(row.widget.widgetPointer, GTK_ORIENTATION_VERTICAL, -1, nil, &height, nil, nil)
-        let all = height * CInt(shownIDs.count)
-        scroll.setContentHeight(min(all, height * CInt(Self.fewestRows))...max(all, 1))
+        let count = shownIDs.count
+        scroll.setContentHeight(
+            height * CInt(min(count, Self.fewestRows))...max(height * CInt(min(count, Self.mostRows)), 1)
+        )
     }
 
     private func makeRow(_ id: String) -> Row {
