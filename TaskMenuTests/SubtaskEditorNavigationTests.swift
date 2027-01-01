@@ -641,6 +641,28 @@ final class SubtaskEditorNavigationTests: XCTestCase {
         XCTAssertEqual(saved.map(\.title), ["First", "Second"])
     }
 
+    /// × while the task is being deleted closes, and sends nothing more for it.
+    func testCloseDuringADeleteSavesNothing() async throws {
+        let api = SlowEditsTasksAPI()
+        let state = await makeState(api: api)
+        let list = makeList(state)
+        list.presentTaskDetail(for: try task(state, "today-review"))
+        let editor = try XCTUnwrap(list.detailController)
+        await api.setEditDelay(.milliseconds(200))
+        editor.titleField.stringValue = "Changed"
+        editor.openAddSubtaskField()
+        editor.addSubtaskField?.stringValue = "Half typed"
+
+        editor.deleteTask()
+        editor.saveAndClose()
+        XCTAssertNil(list.detailController)
+        await wait("the delete") { !state.tasks.contains { $0.id == "today-review" } }
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        let saved = await api.updatedTasks
+        XCTAssertEqual(saved.map(\.title), [])
+        XCTAssertFalse(state.tasks.contains { $0.title == "Half typed" })
+    }
+
     /// Return in a subtask's editor saves it and goes back to the parent.
     /// A second Return, during that save or once the parent shows (a held
     /// key), must not save or close the parent.

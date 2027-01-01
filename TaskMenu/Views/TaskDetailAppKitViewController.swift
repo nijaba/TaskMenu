@@ -57,6 +57,7 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
     /// Set once ×, Back, Delete or a list move has started: the editor closes
     /// when that lands, so no subtask editor may open over it meanwhile.
     private(set) var isClosing = false
+    private var isDeleting = false
     /// Set when Return in the title started the save that closes the
     /// editor. A subtask editor closed that way hands focus to its parent's
     /// editor, not its title, so a held Return does not save the parent too.
@@ -209,8 +210,9 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
     /// list switches to another task or goes away. Does nothing when the
     /// title, notes, due day and deadline are unchanged.
     func saveIfEdited() {
-        guard isViewLoaded else { return }
-        // Delete and a move take care of what is typed themselves.
+        // An edit of a task being deleted has nowhere to go.
+        guard isViewLoaded, !isDeleting else { return }
+        // A move takes care of what is typed itself.
         if !isClosing { addSubtask() }
         guard hasUnsavedChanges else { return }
         let edited = editedTaskFromFields()
@@ -280,7 +282,7 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         guard !isClosing else {
             // Pressed again while it saves: the save goes on without the
             // editor, with what was typed meanwhile.
-            addSubtask()
+            if !isDeleting { addSubtask() }
             saveIfEdited()
             onDismiss()
             return
@@ -1705,6 +1707,7 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         guard !isClosing else { return }
         closeCalendar()
         isClosing = true
+        isDeleting = true
         Task { [appState, pane, task] in
             await appState.deleteTask(task, in: pane)
             onDismiss()
