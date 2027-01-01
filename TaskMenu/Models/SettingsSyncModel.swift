@@ -458,11 +458,24 @@ enum SettingsSyncNotes {
     static let maxLength = 8192
 
     /// A task that tells people who see the list in Google's own apps what it
-    /// is. It holds no setting, and every version leaves it alone.
+    /// is and how to write in it. It holds no setting, and every version leaves
+    /// it alone; an older one only if no line starts with "View:", "Account:"
+    /// or a setting's name.
     static let aboutTitle = "About this list"
     static let about = """
         TaskMenu keeps your settings here so they are the same on all your devices. If you delete this list, the \
         sync turns off. Your settings and tasks stay.
+
+        The list holds only what you changed. The task \u{201C}Defaults\u{201D} shows everything else: what TaskMenu comes with.
+
+        TaskMenu writes this list by itself, but you can also change it by hand:
+        - Each line is one setting: its name, a colon and its value, such as Text size: 115%. Capitals and extra \
+        spaces don't matter.
+        - A line that starts with # is a note for yourself. TaskMenu doesn't read it.
+        - To get a default back, type the value that \u{201C}Defaults\u{201D} shows. Removing the line changes nothing.
+        - Each view is a task of its own. Delete the task to delete the view.
+        - Names, colors, icons and the order of your accounts are in the task \u{201C}Accounts\u{201D}.
+        - TaskMenu skips a line it can't read, and names it in Settings, under Sync.
         """
 
     static func isAbout(_ task: TaskItem) -> Bool {
