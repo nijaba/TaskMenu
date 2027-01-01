@@ -9,6 +9,7 @@ Tests of the iOS app target, run in a Simulator. Shared behavior is tested in `T
 - `IOSTaskDetailsTests.swift` - the open task: its draft, saving once, ticking a box and then typing, conflicts.
 - `IOSMarkdownNotesTests.swift` - formatted notes, the preview, the notes field with its format buttons, ticking a box.
 - `IOSLinksTests.swift` - addresses in titles and plain notes that a tap opens.
+- `IOSWidgetTests.swift` - what the app does for its widget: opening a tapped list, the shared counts, taking over tasks ticked offline, and the sample tasks of testing mode.
 - `IOSKeychainTests.swift` - a sign-in survives relaunches in the Simulator's real Keychain. Needs a signed test host, which the Simulator's default signing gives.
 
 The target also compiles `AppStateTaskCacheTests.swift` and the test doubles of `TaskMenuTests` listed in `project.yml`.
