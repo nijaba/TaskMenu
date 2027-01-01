@@ -39,8 +39,8 @@ Part of #57 and #58. The four views from #82, Today, Scheduled, All and Complete
 
 ## Tests
 
-- All 127 tests of the iOS app pass on an iPhone 18 Pro and an 11-inch iPad simulator with iOS 27.2. Nothing builds with warnings.
-- Mac app: 1,775 tests, 8 skipped, 1 failed: `testAListNamesTheNewDayAtMidnight` from #90. It asks for a time zone that does not exist when it runs before 06:00 GMT, and passes later in the day. After your two commits that followed #92, only the 203 tests of `AppStateFixedViewsTests`, `AppStateBehaviorTests` and `AppStateTaskCacheTests` ran again; all pass.
+- All 127 tests of the iOS app pass on an iPhone simulator with iOS 27.2 and with iOS 26.2, and on an 11-inch iPad with iOS 27.2. Nothing builds with warnings.
+- Mac app: 1,775 tests, 8 skipped, 1 failed: `testAListNamesTheNewDayAtMidnight`, which you have fixed since. After the commits that followed #92, only the 203 tests of `AppStateFixedViewsTests`, `AppStateBehaviorTests` and `AppStateTaskCacheTests` ran again; all pass.
 - Tried in the simulator with two test accounts: search and its results, adding in Today and All, dragging in All, undoing a tick, the default list, and iPad upright and on its side, in light and dark.
 - Not tried: a real device or a real Google account.
 
