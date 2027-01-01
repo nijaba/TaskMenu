@@ -79,6 +79,12 @@
 - The sort button is highlighted and names the current sort in its tooltip whenever a list isn't in plain My order.
 
 ### Fixed
+- Signing out while a widget is renewing its access to Google no longer leaves a token in the Keychain.
+- "Today" and "Tomorrow" in the task rows change at midnight, also when nothing else does, for example in a popover that stays open overnight.
+- In the calendar, a grey day of the month before or after can be clicked.
+- Reminders no longer come from an old saved copy of a list. A list that is not shown gives reminders once it has been fetched.
+- In All, on iPhone, iPad and Ubuntu, a task can be dropped next to an open subtask whose parent is completed.
+- At the largest text sizes, the four views on the iPhone's home screen are below each other, so their names are not cut off.
 - Switching lists right after adding or changing a task no longer leaves the new list empty or out of date until the next refresh.
 - On iPhone and iPad, a quick second tap unticks a checkbox in the notes, words typed fast in a list in the notes are no longer lost, and on iPad a task's details open beside it instead of jumping there.
 - On iPhone and iPad, letters typed right after Return in a new task are no longer lost, and the next empty row no longer stays behind the keyboard.

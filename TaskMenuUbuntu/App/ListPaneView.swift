@@ -247,7 +247,8 @@ final class ListPaneView {
         lastShown = shown
         let parents = rows.parentIDs
         let folded = isFiltering ? [] : pane.collapsedTaskIDs
-        _ = pane.viewDay
+        // Rows say "Today", and the window can stay open overnight.
+        _ = (pane.viewDay, state.shownDay)
         let now = Date()
         let headed = state.viewWithHeadings(in: pane)
         // By `state`: a task just ticked is no longer among the view's.

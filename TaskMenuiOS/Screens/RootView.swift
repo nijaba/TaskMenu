@@ -1,5 +1,11 @@
 import SwiftUI
 
+extension EnvironmentValues {
+    /// The start of today. What names days reads it, so that it is drawn again
+    /// when the day changes, even if no task did.
+    @Entry var today = Calendar.current.startOfDay(for: Date())
+}
+
 /// Sign-in, or the lists and tasks. Refreshes on launch and each time the app
 /// comes back from the background.
 struct RootView: View {
@@ -20,6 +26,7 @@ struct RootView: View {
                 SignInView(state: state)
             }
         }
+        .environment(\.today, state.shownDay)
         .onOpenURL { openRequests.open($0) }
         // A task ticked in a widget, also under Notification Center, where the
         // app is only inactive. Counted, because a long task like this one

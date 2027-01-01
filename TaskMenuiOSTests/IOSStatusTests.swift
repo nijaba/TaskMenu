@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 @testable import TaskMenu
 
@@ -74,4 +75,42 @@ final class IOSStatusTests: XCTestCase {
         XCTAssertTrue(all[firstDone...].allSatisfy(\.task.isCompleted), "open ones first")
         XCTAssertEqual(Set(all.map(\.id)).count, all.count)
     }
+
+    func testARowNamesTheNewDay() async throws {
+        let state = AppStateFactory.testing(LaunchOptions(arguments: ["TaskMenu", "--testing-window"]))
+        await state.refreshEverything()
+        await state.selectList("seeded-due-dates")
+        let task = try XCTUnwrap(state.tasks.first { $0.id == "due-today" })
+        func host(_ day: ShownDay) -> UIHostingController<DayHost<TaskRowDetails>> {
+            UIHostingController(rootView: DayHost(
+                day: day, content: TaskRowDetails(task: task, showsNotes: false, isPending: false)
+            ))
+        }
+        // "Today" and "Yesterday" differ in width.
+        func width(_ host: UIHostingController<DayHost<TaskRowDetails>>) -> CGFloat {
+            host.sizeThatFits(in: CGSize(width: 1000, height: 1000)).width
+        }
+        let day = ShownDay()
+        let row = host(day)
+        let before = width(row)
+        day.today = try XCTUnwrap(Calendar.current.date(byAdding: .day, value: 1, to: day.today))
+        let expected = width(host(day))
+        XCTAssertNotEqual(before, expected)
+        for _ in 0..<400 where width(row) != expected { try await Task.sleep(for: .milliseconds(25)) }
+        XCTAssertEqual(width(row), expected)
+    }
+}
+
+@MainActor
+@Observable
+private final class ShownDay {
+    var today = Calendar.current.startOfDay(for: Date())
+}
+
+/// Passes the day down as `RootView` does; `content` itself stays the same.
+private struct DayHost<Content: View>: View {
+    let day: ShownDay
+    let content: Content
+
+    var body: some View { content.environment(\.today, day.today) }
 }

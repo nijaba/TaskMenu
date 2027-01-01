@@ -861,8 +861,14 @@ final class AppState {
         userDefaults.set(listID, forKey: Constants.UserDefaults.newTaskListIDKey)
     }
 
+    /// The start of today. What names or counts days reads it, so that it is
+    /// drawn again when the day changes, even if no task did.
+    private(set) var shownDay = Calendar.current.startOfDay(for: Date())
+
     /// The day changed: Today and the overdue tasks are others now.
     func updateViewsForNewDay() {
+        let today = Calendar.current.startOfDay(for: Date())
+        if shownDay != today { shownDay = today }
         for pane in visiblePanes where pane.selectedViewID != nil { rebuildView(in: pane) }
     }
 
@@ -4606,7 +4612,9 @@ final class AppState {
         if let listID {
             targetListIDs = [listID]
         } else if remindsAboutEveryList {
-            targetListIDs = ordinaryLists.map(\.id).filter { taskCacheByListID[$0] != nil }
+            targetListIDs = ordinaryLists.map(\.id).filter { listID in
+                taskCacheByListID[listID] != nil && (isUpToDate(listID) || isOnScreen(listID))
+            }
         } else {
             for pane in visiblePanes {
                 if let id = pane.selectedListId, !targetListIDs.contains(id) {
@@ -4635,6 +4643,19 @@ final class AppState {
                 accountName: accountName
             )
         }
+    }
+
+    /// Whether a list's tasks came from Google, in this session and since the
+    /// connection last returned. An older copy may have tasks that were
+    /// finished elsewhere, so it gives no new reminders: the sweep syncs the
+    /// list once it is fetched.
+    private func isUpToDate(_ listID: String) -> Bool {
+        !savedOnlyListIDs.contains(listID) && !staleListIDs.contains(listID)
+    }
+
+    /// By itself: a list that only a view shows waits for its fetch too.
+    private func isOnScreen(_ listID: String) -> Bool {
+        visiblePanes.contains { $0.selectedListId == listID }
     }
 
     /// Lists deleted elsewhere are never synced again, so their reminders

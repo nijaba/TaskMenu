@@ -299,9 +299,11 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
         // The preview line count is in the key so turning previews on or off
         // reloads every row (and its height) instead of diffing; so is the
         // reverse flag, which reorders every root like a sort change does, and
-        // a view's day, as every row may name its date differently.
-        let viewDay = savedView == nil ? nil : pane.viewDay?.timeIntervalSinceReferenceDate
-        let contextKey = "\(pane.selectedListId ?? "")|\(viewKey)|\(viewDay ?? 0)|\(completedRowsShown)|\(pane.searchText)|\(pane.sortOrder.rawValue)|\(pane.isSortReversed)|\(notesPreviewMaxLines)|\(formatsMarkdownPreviews)"
+        // the day, as every row may name its date differently: a popover
+        // pinned open can see midnight pass.
+        let viewDay = savedView == nil ? nil : pane.viewDay
+        let day = (viewDay ?? Calendar.current.startOfDay(for: Date())).timeIntervalSinceReferenceDate
+        let contextKey = "\(pane.selectedListId ?? "")|\(viewKey)|\(day)|\(completedRowsShown)|\(pane.searchText)|\(pane.sortOrder.rawValue)|\(pane.isSortReversed)|\(notesPreviewMaxLines)|\(formatsMarkdownPreviews)"
         let animated = hasRenderedOnce
             && contextKey == lastRenderContextKey
             && window != nil

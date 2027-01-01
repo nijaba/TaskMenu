@@ -217,4 +217,26 @@ final class FixedViewsInterfaceTests: XCTestCase {
         XCTAssertTrue(texts.contains("a2-hidden"))
         _ = page
     }
+
+    /// A pinned popover stays open overnight, with nothing to draw it again.
+    func testAListNamesTheNewDayAtMidnight() async throws {
+        let zone = NSTimeZone.default
+        defer { NSTimeZone.default = zone }
+        // Starts where it is past 22:00 and goes two hours east, which is the
+        // next day. Counted from this Mac's own zone, midnight can be further
+        // away than time zones go (18 hours from GMT).
+        let hourInGMT = Int(Date().timeIntervalSince1970) / 3600 % 24
+        let offset = hourInGMT < 10 ? -2 - hourInGMT : 22 - hourInGMT
+        NSTimeZone.default = try XCTUnwrap(TimeZone(secondsFromGMT: offset * 3600))
+        let (_, page) = await makePage()
+        XCTAssertTrue(try rowTexts(page).contains { $0.contains("Today") })
+        NSTimeZone.default = try XCTUnwrap(TimeZone(secondsFromGMT: (offset + 2) * 3600))
+
+        NotificationCenter.default.post(name: .NSCalendarDayChanged, object: nil)
+
+        for _ in 0..<80 where try rowTexts(page).contains(where: { $0.contains("Today") }) {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        XCTAssertFalse(try rowTexts(page).contains { $0.contains("Today") })
+    }
 }
