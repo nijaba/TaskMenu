@@ -32,7 +32,7 @@ A view needs every list, and the app reloads the widget each time it saves one. 
 
 ## Tests
 
-- iPhone simulator (iOS 26.2, Xcode 26.6): all 144 tests pass.
+- iPhone simulator (iOS 26.2, Xcode 26.6): all tests pass.
 - Mac, full suite: 1,805 of 1,813 tests pass and none fail. The other 8 are skipped, because they need a signed app, the real Keychain or a Google account, or only record test data.
 - The Mac, App Store and iPhone builds have no warnings.
 
