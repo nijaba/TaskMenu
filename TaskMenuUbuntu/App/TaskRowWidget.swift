@@ -28,6 +28,9 @@ struct TaskRowModel: Equatable {
     let isPending: Bool
     /// In a saved view: the task's list, and its account when there are several.
     let tag: String?
+    /// Of the account that the tag names.
+    let tagIcon: String?
+    let tagColor: String?
     let accountIcon: String?
     let accountColor: String?
     /// Whether the row starts after its parent's icon, which speaks for both.
@@ -36,7 +39,7 @@ struct TaskRowModel: Equatable {
     let isFolded: Bool?
 
     @MainActor
-    init(entry: TaskListTaskEntry, state: AppState, pane: TaskListPane, isParent: Bool, showsNotes: Bool) {
+    init(entry: TaskListTaskEntry, state: AppState, pane: TaskListPane, isParent: Bool, showsNotes: Bool, showsDate: Bool = true) {
         let task = entry.task
         // Stays the same when Google gives a new task its real ID.
         id = state.firstID(ofTask: task.id)
@@ -51,7 +54,8 @@ struct TaskRowModel: Equatable {
             taskNotesPreview(for: task).map(PangoMarkup.escape)
         }
         notesTooltip = notesMarkup == nil ? nil : task.notes.map(Self.tooltip)
-        let label = TaskRowDateLabel(task: task)
+        // A deadline is news also under the heading of the day.
+        let label = TaskRowDateLabel(task: task).flatMap { showsDate || $0.flagTone != nil ? $0 : nil }
         date = label?.text
         dateTone = task.isCompleted ? .normal : label?.tone ?? .normal
         flagTone = label?.flagTone
@@ -60,6 +64,9 @@ struct TaskRowModel: Equatable {
         isDone = task.isCompleted
         isIndented = entry.indentLevel > 0
         tag = entry.listTag
+        let tagAccount = tag == nil ? nil : state.tagAccount(for: task, in: pane)
+        tagIcon = tagAccount?.iconName
+        tagColor = tagAccount?.colorHex
         accountIcon = entry.account?.iconName
         accountColor = entry.account?.colorHex
         isPastIcon = entry.account == nil && state.rowAccount(for: task, in: pane) != nil
@@ -114,6 +121,8 @@ final class TaskRowWidget {
         context.arc(centerX: 3.5, centerY: 3.5, radius: 3.5, startAngle: 0, endAngle: 2 * .pi)
     }
     private let tag = Label("").cssClass(.caption).cssClass(.dimLabel).valign(.center)
+    private let tagBadge = AccountBadge(iconName: nil, colorHex: nil, size: 12)
+    private let tagBox = Box(orientation: .horizontal, spacing: 4)
     private let badge = AccountBadge(iconName: nil, colorHex: nil)
     /// Its text is the task's title, for a drop in another app.
     var dragSource: DragSource?
@@ -137,7 +146,8 @@ final class TaskRowWidget {
         notes.wrap = true
         notes.pangoWrapMode = PANGO_WRAP_WORD_CHAR
         tag.ellipsize = .end
-        let line = TaskTitleLine.make(title: title, tag: tag, others: [flag, dot, date, pending]).hexpand()
+        tagBox.appendAll([tagBadge.widget, tag])
+        let line = TaskTitleLine.make(title: title, tag: tagBox, others: [flag, dot, date, pending]).hexpand()
         badge.widget.marginEnd = 4
         check.marginEnd = 8
         for (column, item) in [fold, badge.widget, check, line].enumerated() {
@@ -191,7 +201,9 @@ final class TaskRowWidget {
 
         title.markup = model.titleMarkup
         dragSource?.setTextContent(model.title)
-        tag.visible = model.tag != nil
+        tagBox.visible = model.tag != nil
+        tagBadge.widget.visible = model.tagColor != nil
+        tagBadge.show(iconName: model.tagIcon, colorHex: model.tagColor)
         tag.text = model.tag ?? ""
         tag.tooltipText = model.tag
         badge.widget.visible = model.accountColor != nil

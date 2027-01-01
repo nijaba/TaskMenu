@@ -12,6 +12,8 @@ struct LaunchOptions: Equatable {
     var hasTwoAccounts = false
     /// A saved view over both accounts, opened at the start.
     var showsView = false
+    /// Today, Scheduled, All or Completed, opened at the start.
+    var fixedView: FixedView?
     /// Settings shared by "another device", and with it a view that clashes.
     var syncsSettings = false
     var hasViewClash = false
@@ -51,6 +53,9 @@ struct LaunchOptions: Equatable {
             case "--conflict": hasConflict = true
             case "--accounts": hasTwoAccounts = rest.popFirst() == "2"
             case "--view": (showsView, hasTwoAccounts) = (true, true)
+            case "--fixed-view":
+                let name = rest.popFirst()
+                fixedView = FixedView.allCases.first { $0.name.lowercased() == name }
             case "--settings-sync": (syncsSettings, hasTwoAccounts) = (true, true)
             case "--settings-list": (showsSettingsList, syncsSettings, hasTwoAccounts) = (true, true, true)
             case "--view-clash": hasViewClash = true

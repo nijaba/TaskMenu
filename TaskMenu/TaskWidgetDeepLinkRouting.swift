@@ -18,7 +18,7 @@ extension AppState: DeepLinkAppStateRouting {}
 /// What routing a saved-view link needs besides `DeepLinkAppStateRouting`.
 @MainActor
 protocol DeepLinkViewRouting: AnyObject {
-    var savedViews: [SavedView] { get }
+    func view(withID id: UUID) -> SavedView?
     func selectView(_ id: UUID, in pane: TaskListPane?) async
 }
 
@@ -82,7 +82,7 @@ enum TaskWidgetDeepLinkRouter {
             // A saved view's widget: open TaskMenu on that view.
             if let views = appState as? any DeepLinkViewRouting,
                let viewID = UUID(uuidString: id),
-               views.savedViews.contains(where: { $0.id == viewID }) {
+               views.view(withID: viewID) != nil {
                 await views.selectView(viewID, in: appState.primaryPane)
             }
         }

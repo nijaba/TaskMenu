@@ -32,6 +32,10 @@ enum FixedView: CaseIterable, Sendable {
         }
     }
 
+    /// Finished tasks add up over the years, and on a computer every row takes
+    /// time to draw: Completed shows this many, and as many more each time.
+    static let completedRowLimit = 200
+
     /// Its icon, an SF Symbol.
     var symbolName: String {
         switch self {
@@ -153,6 +157,25 @@ enum FixedViewHeading: Hashable {
     case tomorrow
     case day(Date)
     case list(String)
+
+    /// Of its row: two lists can have the same name.
+    var rowID: String {
+        switch self {
+        case .overdue: "heading:overdue"
+        case .today: "heading:today"
+        case .tomorrow: "heading:tomorrow"
+        case .day(let date): "heading:day-\(date.timeIntervalSinceReferenceDate)"
+        case .list(let listID): "heading:list-\(listID)"
+        }
+    }
+
+    /// The heading of a single day says the date of its tasks already.
+    var saysDate: Bool {
+        switch self {
+        case .today, .tomorrow, .day: true
+        case .overdue, .list: false
+        }
+    }
 
     /// The heading of a task; nil in Completed, which has none.
     static func of(

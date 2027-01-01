@@ -413,6 +413,17 @@ enum AccountBadge {
         return image
     }
 
+    /// The icon beside the account's name.
+    static func imageView(of account: AccountSummary, pointSize: CGFloat) -> NSImageView {
+        let view = NSImageView()
+        view.image = icon(of: account, pointSize: pointSize)
+        view.toolTip = account.displayName
+        view.setAccessibilityElement(false)
+        view.setContentHuggingPriority(.required, for: .horizontal)
+        view.setContentCompressionResistancePriority(.required, for: .horizontal)
+        return view
+    }
+
     static func icon(of account: AccountSummary, pointSize: CGFloat = 11) -> NSImage? {
         icon(account.iconName, colorHex: account.colorHex, pointSize: pointSize)
     }

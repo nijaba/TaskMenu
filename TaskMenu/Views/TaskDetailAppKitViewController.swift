@@ -1002,6 +1002,11 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
     /// The open task's list, also where a view no longer shows the task.
     private var liveListID: String? { openedListID.map { appState.syncedListIDs[$0] ?? $0 } }
     private var liveListTasks: [TaskItem] { liveListID.map { appState.tasks(in: $0) } ?? pane.tasks }
+    /// All of the task's subtasks, those a view leaves out included.
+    private var subtasks: [TaskItem] {
+        let id = appState.syncedTaskIDs[task.id] ?? task.id
+        return tasksSortedByGooglePosition(liveListTasks.filter { $0.parent == id })
+    }
     private var liveTask: TaskItem? {
         let id = appState.syncedTaskIDs[task.id] ?? task.id
         return liveListTasks.first { $0.id == id }
@@ -1280,7 +1285,7 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
 
         // The add row leads the section, so existing subtasks start below it.
         var index = 1
-        for child in subtasksWithCompletedLast(appState.subtasks(of: task.id, in: pane)) {
+        for child in subtasksWithCompletedLast(subtasks) {
             subtaskListStack.insertArrangedSubview(subtaskRow(for: child), at: index)
             index += 1
         }
@@ -1478,9 +1483,9 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
     }
 
     private func observeAppState() {
-        appStateObserver.observe { [appState, pane, task] in
+        appStateObserver.observe { [weak self, pane] in
             _ = pane.tasks
-            _ = appState.subtasks(of: task.id, in: pane)
+            _ = self?.subtasks
         } onChange: { [weak self] in
             self?.syncTaskFromAppState()
             self?.renderSubtasks()
@@ -1645,7 +1650,7 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         let listID = pane.selectedListId
         let alert = TaskDetailEditing.deleteAlert(
             title: TaskDetailEditing.effectiveTitle(fieldText: titleField.stringValue, existingTitle: task.title),
-            subtaskCount: appState.subtasks(of: task.id, in: pane).count
+            subtaskCount: subtasks.count
         )
         alerts.present(alert) { [weak self] button in
             // A refresh can move the pane to another list meanwhile, where

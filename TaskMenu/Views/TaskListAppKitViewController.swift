@@ -76,7 +76,10 @@ final class TaskListAppKitViewController: NSViewController {
     lazy var confirmDeletion: TaskDeleteConfirmation.Ask = { [weak self] tasks, completion in
         guard let self else { return }
         let taskIDs = Set(tasks.map(\.id))
-        let subtaskIDs = Set(tasks.flatMap { self.appState.subtasks(of: $0.id, in: self.pane) }.map(\.id))
+        // Those a view leaves out go too.
+        let subtaskIDs = Set(tasks.flatMap { task in
+            self.appState.siblingTasks(ofTaskID: task.id, in: self.pane).filter { $0.parent == task.id }
+        }.map(\.id))
         TaskDeleteConfirmation.ask(
             about: tasks,
             subtaskCount: subtaskIDs.subtracting(taskIDs).count,
@@ -188,6 +191,9 @@ final class TaskListAppKitViewController: NSViewController {
     var listPickerMenu: NSMenu? { headerView.listPickerMenu }
     private let searchBarView = TaskSearchBarView()
     private let quickAddView = TaskQuickAddView()
+    private let quickAddSeparator = TaskMenuAppKit.separator()
+    /// For tests: no field where nothing can be added.
+    var isQuickAddHidden: Bool { quickAddView.isHidden }
     private let contentView = TaskListContentView()
     /// Under the filter while a view has lists or accounts that are gone.
     private let viewNoteLabel: NSTextField = {
@@ -329,6 +335,7 @@ final class TaskListAppKitViewController: NSViewController {
     /// quick-add focus in `viewDidAppear` never competes with the field.
     override func viewDidDisappear() {
         super.viewDidDisappear()
+        contentView.forgetOlderCompleted()
         quickAddView.dismissCalendar()
         // A name being typed is still there when the popover opens again.
         if !headerView.hasTypedName {
@@ -346,7 +353,8 @@ final class TaskListAppKitViewController: NSViewController {
         }
         headerView.openTaskCountOfList = { [appState] in appState.openTaskCount(ofListID: $0) }
         headerView.openTaskCountOfView = { [appState] id in
-            appState.savedViews.first { $0.id == id }.flatMap { appState.openTaskCount(of: $0) }
+            // None on Completed, whose number only grows.
+            appState.view(withID: id).flatMap { $0.show == .completed ? nil : appState.openTaskCount(of: $0) }
         }
         headerView.onOpenSettings = onOpenSettings
         headerView.onRefresh = { [appState, pane] in
@@ -495,7 +503,6 @@ final class TaskListAppKitViewController: NSViewController {
         listPageView.translatesAutoresizingMaskIntoConstraints = false
 
         let searchSeparator = TaskMenuAppKit.separator()
-        let quickAddSeparator = TaskMenuAppKit.separator()
         listPageView.addArrangedSubview(headerView)
         listPageView.addArrangedSubview(TaskMenuAppKit.separator())
         listPageView.addArrangedSubview(searchBarView)
@@ -1082,7 +1089,7 @@ final class TaskListAppKitViewController: NSViewController {
     /// ⌘N (File > New Task). Reached from the main menu through the responder
     /// chain, so it works from any field on the list page.
     @objc func focusQuickAdd(_ sender: Any?) {
-        guard isShowingListPage else { return }
+        guard isShowingListPage, !quickAddView.isHidden else { return }
         quickAddView.focusField()
     }
 
@@ -1774,6 +1781,7 @@ final class TaskListAppKitViewController: NSViewController {
             viewShowsCompleted: view?.showsCompleted ?? true,
             viewSortReversed: view?.isSortReversed ?? false,
             savedViews: appState.savedViews,
+            fixedViewNames: Dictionary(uniqueKeysWithValues: FixedView.allCases.map { ($0, appState.view($0).name) }),
             selectedViewID: pane.selectedViewID,
             offersSavedViews: appState.isSignedIn,
             paneAccount: appState.paneAccount(pane),
@@ -1801,6 +1809,9 @@ final class TaskListAppKitViewController: NSViewController {
             quickAddView.accountForTarget = nil
             quickAddView.render(listTitle: listTitle)
         }
+        // Nothing can be added to finished tasks.
+        quickAddView.isHidden = view?.show == .completed
+        quickAddSeparator.isHidden = quickAddView.isHidden
         if renderedAddFieldPlace != addFieldPlace {
             renderedAddFieldPlace = addFieldPlace
             putBackRefusedTask()
@@ -1970,6 +1981,8 @@ final class TaskListAppKitViewController: NSViewController {
             _ = pane.selectedListId
             _ = pane.selectedViewID
             _ = appState.savedViews
+            _ = appState.changedFixedViews
+            _ = pane.viewDay
             _ = pane.tasks
             _ = pane.collapsedTaskIDs
             _ = pane.searchText
@@ -2002,6 +2015,7 @@ extension TaskListAppKitViewController: NSMenuItemValidation {
         switch menuItem.action {
         case #selector(focusQuickAdd(_:)), #selector(focusFilterField(_:)):
             return isShowingListPage
+                && (menuItem.action != #selector(focusQuickAdd(_:)) || !quickAddView.isHidden)
         default:
             return true
         }

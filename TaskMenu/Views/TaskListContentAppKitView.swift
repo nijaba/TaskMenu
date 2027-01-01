@@ -12,6 +12,7 @@ enum TaskListRowLayout {
     static let completedGroupRowHeight: CGFloat = 32
     static let completedSubtasksGroupRowHeight: CGFloat = 26
     static let subtaskComposerRowHeight: CGFloat = 32
+    static let headingRowHeight: CGFloat = 28
     static let taskRowHeight: CGFloat = 34
 }
 
@@ -135,6 +136,17 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
     /// In a saved view: each shown task's list, so a drag stays inside its
     /// own list's group. Nil while showing a list.
     private var viewListIDByTaskID: [String: String]?
+    /// In a view: everything in the list of this task, also the subtasks the
+    /// view leaves out. Nil while showing a list.
+    private var viewSiblings: ((String) -> [TaskItem])?
+    /// How many tasks Completed draws; more after each "Show Older".
+    private var completedRowsShown = FixedView.completedRowLimit
+    /// The view and filter `completedRowsShown` is for.
+    private var completedContext = ""
+    private var drawAgain: (() -> Void)?
+    /// False in a view that shows subtasks as rows of their own, where a new
+    /// one would not appear under its parent. The editor still adds them.
+    private var allowsAddingSubtasks = true
     /// False while this pane's sort order shows something other than Google
     /// positions, since drop indices would not map back to positions.
     private var canReorder = true
@@ -227,6 +239,19 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
         addingSubtaskParentID: String? = nil
     ) {
         let pane = pane ?? appState.primaryPane
+        let context = "\(pane.selectedViewID?.uuidString ?? "")|\(pane.searchText)"
+        if context != completedContext {
+            completedContext = context
+            completedRowsShown = FixedView.completedRowLimit
+        }
+        drawAgain = { [weak self, weak appState, weak pane] in
+            guard let self, let appState, let pane else { return }
+            render(
+                appState: appState, pane: pane, showCompleted: showCompleted,
+                expandedCompletedSubtaskParentIDs: expandedCompletedSubtaskParentIDs,
+                addingSubtaskParentID: addingSubtaskParentID
+            )
+        }
         let holdKey = holdKey(
             appState: appState, pane: pane, showCompleted: showCompleted,
             expandedCompletedSubtaskParentIDs: expandedCompletedSubtaskParentIDs,
@@ -235,14 +260,7 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
         var released: [String] = []
         if settleWork != nil {
             if holdKey == lastHoldKey {
-                heldRender = { [weak self, weak appState, weak pane] in
-                    guard let self, let appState, let pane else { return }
-                    render(
-                        appState: appState, pane: pane, showCompleted: showCompleted,
-                        expandedCompletedSubtaskParentIDs: expandedCompletedSubtaskParentIDs,
-                        addingSubtaskParentID: addingSubtaskParentID
-                    )
-                }
+                heldRender = drawAgain
                 return
             }
             // Another list, filter, sort or open group: show it now.
@@ -255,7 +273,6 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
         defer { isRenderingRows = false }
         isSearching = pane.isSearching
         canReorder = appState.canReorderTasks(in: pane)
-        rootsReversed = pane.isSortReversed
         moveCommandTasks = pane.tasks
         // Collapse state is ignored while searching so matching subtasks stay visible.
         let newCollapsedTaskIDs = isSearching ? [] : pane.collapsedTaskIDs
@@ -268,6 +285,12 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
             appState?.moveDestinationLists(for: task, in: pane) ?? []
         }
         viewListIDByTaskID = savedView == nil ? nil : pane.viewListIDByTaskID
+        viewSiblings = savedView == nil ? nil : { [weak appState] taskID in
+            appState?.siblingTasks(ofTaskID: taskID, in: pane) ?? []
+        }
+        // That of the pane's lists says nothing about a view.
+        rootsReversed = savedView == nil && pane.isSortReversed
+        allowsAddingSubtasks = savedView?.show.isFlat != true
         measuredRowWidth = outlineView.bounds.width
         formatsMarkdownPreviews = appState.markdownNotesEnabled
 
@@ -275,8 +298,10 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
         notesPreviewMaxLines = appState.notesPreviewEnabled ? notesPreviewLineLimit : 0
         // The preview line count is in the key so turning previews on or off
         // reloads every row (and its height) instead of diffing; so is the
-        // reverse flag, which reorders every root like a sort change does.
-        let contextKey = "\(pane.selectedListId ?? "")|\(viewKey)|\(pane.searchText)|\(pane.sortOrder.rawValue)|\(pane.isSortReversed)|\(notesPreviewMaxLines)|\(formatsMarkdownPreviews)"
+        // reverse flag, which reorders every root like a sort change does, and
+        // a view's day, as every row may name its date differently.
+        let viewDay = savedView == nil ? nil : pane.viewDay?.timeIntervalSinceReferenceDate
+        let contextKey = "\(pane.selectedListId ?? "")|\(viewKey)|\(viewDay ?? 0)|\(completedRowsShown)|\(pane.searchText)|\(pane.sortOrder.rawValue)|\(pane.isSortReversed)|\(notesPreviewMaxLines)|\(formatsMarkdownPreviews)"
         let animated = hasRenderedOnce
             && contextKey == lastRenderContextKey
             && window != nil
@@ -327,7 +352,7 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
             pane.searchText, pane.sortOrder.rawValue, "\(pane.isSortReversed)",
             pane.collapsedTaskIDs.sorted().joined(separator: ","),
             "\(showCompleted)", expandedCompletedSubtaskParentIDs.sorted().joined(separator: ","),
-            addingSubtaskParentID ?? "",
+            addingSubtaskParentID ?? "", "\(completedRowsShown)",
         ].joined(separator: "\n")
     }
 
@@ -360,7 +385,7 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
             shownCompletion[task.id] = completed
             changed.append(task.id)
             guard completed else { continue }
-            let children = moveCommandTasks.filter {
+            let children = (viewSiblings?(task.id) ?? moveCommandTasks).filter {
                 $0.parent == task.id && !(shownCompletion[$0.id] ?? $0.isCompleted)
             }
             childrenTickedWithParent[task.id] = children
@@ -753,7 +778,8 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
         let task = entry.task
         let menu = NSMenu()
         menu.autoenablesItems = false
-        if entry.section == .active, entry.indentLevel == 0 {
+        // `task.parent` as well: a view can show a subtask as a row of its own.
+        if entry.section == .active, entry.indentLevel == 0, task.parent == nil, allowsAddingSubtasks {
             menu.addItem(ClosureMenuItem(title: "Add Subtask", symbolName: "plus") { [weak self] in
                 self?.onBeginAddSubtask?(task)
             })
@@ -859,6 +885,12 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
 
         let builder = NodeBuilder(previousNodeByKey: previousNodeByKey)
 
+        if let show = appState.savedView(in: pane)?.show, show != .all {
+            nodes = viewNodes(appState: appState, pane: pane, builder: builder)
+            registerNodes(nodes)
+            return
+        }
+
         let activeRoots = TaskListPresentation.incompleteRootTasks(from: appState, pane: pane)
         let activeNodes = activeRoots.map {
             makeActiveNode(for: $0, appState: appState, pane: pane, level: 0, builder: builder, parentKey: nil)
@@ -901,6 +933,49 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
         registerNodes(nodes)
     }
 
+    /// The rows of a fixed view under their headings: days, or lists.
+    /// Completed has none.
+    private func viewNodes(appState: AppState, pane: TaskListPane, builder: NodeBuilder) -> [TaskOutlineNode] {
+        let now = pane.viewDay ?? Date()
+        let headed = appState.viewWithHeadings(in: pane)
+        let all = TaskListPresentation.displayRootTasks(from: appState, pane: pane)
+        let hasOlder = appState.savedView(in: pane)?.show == .completed && all.count > completedRowsShown
+        let sections = FixedViewHeading.sections(hasOlder ? Array(all.prefix(completedRowsShown)) : all) { task in
+            headed.flatMap { FixedViewHeading.of(task, listID: pane.viewListIDByTaskID[task.id], in: $0, now: now) }
+        }
+        let shown = sections.flatMap { section -> [TaskOutlineNode] in
+            let rows = section.items.map {
+                makeActiveNode(
+                    for: $0, appState: appState, pane: pane, level: 0, builder: builder, parentKey: nil,
+                    heading: section.heading
+                )
+            }
+            guard let heading = section.heading else { return rows }
+            let list: (title: String, account: AccountSummary?)? = if case .list(let listID) = heading {
+                appState.heading(ofListID: listID)
+            } else {
+                nil
+            }
+            return [builder.node(
+                kind: .heading(id: heading.rowID, title: list?.title ?? heading.title(now: now) ?? "", account: list?.account),
+                parentKey: nil
+            )] + rows
+        }
+        return hasOlder ? shown + [builder.node(kind: .showOlder, parentKey: nil)] : shown
+    }
+
+    private func showOlder() {
+        completedRowsShown += FixedView.completedRowLimit
+        drawAgain?()
+    }
+
+    /// The popover closed: Completed starts with the latest again.
+    func forgetOlderCompleted() {
+        guard completedRowsShown > FixedView.completedRowLimit else { return }
+        completedRowsShown = FixedView.completedRowLimit
+        drawAgain?()
+    }
+
     private func registerNodes(_ topNodes: [TaskOutlineNode]) {
         func register(_ node: TaskOutlineNode) {
             nodeByKey[node.key] = node
@@ -918,15 +993,18 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
         pane: TaskListPane,
         level: Int,
         builder: NodeBuilder,
-        parentKey: String?
+        parentKey: String?,
+        heading: FixedViewHeading? = nil
     ) -> TaskOutlineNode {
+        // All names the list in its headings.
+        let isUnderItsList = if case .list = heading { true } else { false }
         let entry = TaskListTaskEntry(
             task: task,
             indentLevel: level,
             section: task.isCompleted ? .completed : .active,
             isPending: appState.isPending(taskID: task.id),
-            listTag: appState.listTag(for: task, in: pane),
-                    account: appState.rowAccount(for: task, in: pane)
+            listTag: isUnderItsList ? nil : appState.listTag(for: task, in: pane),
+            account: appState.rowAccount(for: task, in: pane)
         )
         let nodeKey = TaskOutlineNode.key(forTaskID: task.id)
         // While searching, matching completed subtasks render inline instead of
@@ -934,7 +1012,10 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
         var children = TaskListPresentation.displaySubtasks(of: task.id, from: appState, pane: pane)
             .filter { isSearching || !$0.isCompleted }
             .map {
-                makeActiveNode(for: $0, appState: appState, pane: pane, level: level + 1, builder: builder, parentKey: nodeKey)
+                makeActiveNode(
+                    for: $0, appState: appState, pane: pane, level: level + 1, builder: builder, parentKey: nodeKey,
+                    heading: heading
+                )
             }
         // The composer sits directly under the parent row, which is where a
         // newly created subtask lands: the Tasks API makes it the first child.
@@ -979,6 +1060,8 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
         }
         let node = builder.node(kind: .task(entry), parentKey: parentKey)
         node.children = children
+        node.showsDate = heading?.saysDate != true
+        node.tagAccount = entry.listTag == nil ? nil : appState.tagAccount(for: task, in: pane)
         node.isCollapsed = collapsedTaskIDs.contains(task.id)
         return node
     }
@@ -1037,10 +1120,19 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
             image.contentTintColor = .tertiaryLabelColor
             stack.addArrangedSubview(image)
             stack.addArrangedSubview(TaskMenuAppKit.label(
-                "No open tasks",
+                emptyMessage(for: appState.savedView(in: pane)?.show),
                 font: .systemFont(ofSize: 13 * textScale),
                 color: .secondaryLabelColor
             ))
+        }
+    }
+
+    private func emptyMessage(for show: SavedViewFilter?) -> String {
+        switch show {
+        case .dueToday: "Nothing scheduled for today"
+        case .scheduled: "No scheduled tasks"
+        case .completed: "No completed tasks"
+        case .all, .open, nil: "No open tasks"
         }
     }
 
@@ -1147,6 +1239,8 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
             return scaled(TaskListRowLayout.completedSubtasksGroupRowHeight)
         case .subtaskComposer:
             return scaled(TaskListRowLayout.subtaskComposerRowHeight)
+        case .heading, .showOlder:
+            return scaled(TaskListRowLayout.headingRowHeight)
         case .task(let entry):
             return TaskRowNotesPreviewLayout.rowHeight(
                 previewLines: notesPreviewLines(for: entry),
@@ -1276,7 +1370,12 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
             return []
         }
         if viewDropTarget(target, draggedNode: draggedNode) == .refuse { return [] }
-        outlineView.setDropItem(target.parentNode, dropChildIndex: target.childIndex)
+        outlineView.setDropItem(
+            target.parentNode,
+            dropChildIndex: target.parentNode == nil
+                ? rowIndex(ofRootSibling: target.childIndex, draggedNode: draggedNode)
+                : target.childIndex
+        )
         return .move
     }
 
@@ -1332,8 +1431,13 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
             return SavedViewDrop.Neighbor(taskID: id, listID: listID)
         }
         let siblings = activeSiblingNodes(under: target.parentNode)
-        let before = siblings.prefix(target.childIndex).filter { $0 !== draggedNode }
-        let after = siblings.dropFirst(target.childIndex).filter { $0 !== draggedNode }
+        // All has the open subtasks of a finished task among the top-level
+        // rows, and Google places nothing after those there.
+        let isSibling: (TaskOutlineNode) -> Bool = {
+            $0 !== draggedNode && (target.parentNode != nil || $0.task?.parent == nil)
+        }
+        let before = siblings.prefix(target.childIndex).filter(isSibling)
+        let after = siblings.dropFirst(target.childIndex).filter(isSibling)
         return SavedViewDrop.target(
             draggedListID: draggedListID,
             parentListID: target.parentNode?.task.flatMap { viewListIDByTaskID[$0.id] },
@@ -1358,8 +1462,22 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
     /// the sibling group a drag can reorder. Completed rows and the completed
     /// disclosure groups always render after them and are excluded.
     private func activeSiblingNodes(under parentNode: TaskOutlineNode?) -> [TaskOutlineNode] {
-        let candidates = parentNode?.children ?? nodes
-        return Array(candidates.prefix(while: { $0.taskEntry?.section == .active }))
+        // A view has headings among its top-level rows.
+        guard let parentNode else { return nodes.filter { $0.taskEntry?.section == .active } }
+        return Array(parentNode.children.prefix(while: { $0.taskEntry?.section == .active }))
+    }
+
+    /// Where the insertion line goes for a drop between top-level tasks: on
+    /// the dragged task's side of a heading.
+    private func rowIndex(ofRootSibling index: Int, draggedNode: TaskOutlineNode) -> Int {
+        let siblings = activeSiblingNodes(under: nil)
+        func row(of node: TaskOutlineNode) -> Int { nodes.firstIndex { $0 === node } ?? nodes.count }
+        func isInSameList(_ node: TaskOutlineNode) -> Bool {
+            guard let viewListIDByTaskID, let id = node.task?.id, let draggedID = draggedNode.task?.id else { return true }
+            return viewListIDByTaskID[id] == viewListIDByTaskID[draggedID]
+        }
+        if index > 0, isInSameList(siblings[index - 1]) || index == siblings.count { return row(of: siblings[index - 1]) + 1 }
+        return siblings.indices.contains(index) ? row(of: siblings[index]) : 0
     }
 
     private func resolveDropTarget(
@@ -1386,7 +1504,7 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
         // of the top-level active tasks.
         let resolvedIndex = childIndex == NSOutlineViewDropOnItemIndex
             ? rootSiblings.count
-            : min(childIndex, rootSiblings.count)
+            : nodes.prefix(childIndex).count { $0.taskEntry?.section == .active }
 
         // With outline indentation disabled, the gap between an expanded
         // parent row and its first child is proposed as a root drop even
@@ -1433,6 +1551,10 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
         if draggedNode.task?.parent == parentEntry.task.id {
             return true
         }
+        // Also not under a subtask with a row of its own, or with subtasks
+        // that the view leaves out.
+        if parentEntry.task.parent != nil { return false }
+        if let id = draggedNode.task?.id, viewSiblings?(id).contains(where: { $0.parent == id }) == true { return false }
         return parentEntry.indentLevel == 0 && draggedNode.children.isEmpty
     }
 
@@ -1492,9 +1614,15 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
             }
             row.focusField()
             return row
+        case .heading(_, let title, let account):
+            return TaskHeadingCellView(title: title, account: account, textScale: textScale)
+        case .showOlder:
+            return ShowOlderCellView(textScale: textScale) { [weak self] in self?.showOlder() }
         case .task(let entry):
             let row = TaskOutlineTaskCellView(
                 entry: shownEntry(entry),
+                tagAccount: node.tagAccount,
+                showsDate: node.showsDate,
                 isFlashing: entry.section == .active && flashingTaskIDs.contains(entry.task.id),
                 hasChildren: !node.children.isEmpty,
                 isCollapsed: collapsedTaskIDs.contains(entry.task.id),
@@ -1537,6 +1665,8 @@ private final class NodeBuilder {
             existing.kind = kind
             existing.children = []
             existing.isCollapsed = false
+            existing.showsDate = true
+            existing.tagAccount = nil
             return existing
         }
         return TaskOutlineNode(kind: kind, parentKey: parentKey)
@@ -1551,12 +1681,21 @@ private final class TaskOutlineNode: NSObject {
         case completedGroup(count: Int, isExpanded: Bool, followsOpenTasks: Bool)
         case completedSubtasksGroup(parentID: String, count: Int, isExpanded: Bool, indentLevel: Int)
         case subtaskComposer(parentID: String, indentLevel: Int)
+        /// The day or the list over the rows that follow, in a fixed view.
+        /// The account only where the title names it.
+        case heading(id: String, title: String, account: AccountSummary?)
+        /// The button after the last task Completed draws.
+        case showOlder
         case task(TaskListTaskEntry)
     }
 
     var kind: Kind
     var children: [TaskOutlineNode]
     var isCollapsed = false
+    /// False under the heading of the day the task is scheduled for.
+    var showsDate = true
+    /// The account a row's list tag names.
+    var tagAccount: AccountSummary?
     let parentKey: String?
 
     init(kind: Kind, children: [TaskOutlineNode] = [], parentKey: String? = nil) {
@@ -1577,6 +1716,10 @@ private final class TaskOutlineNode: NSObject {
             return "completed-subtasks:\(parentID)"
         case .subtaskComposer(let parentID, _):
             return "subtask-composer:\(parentID)"
+        case .heading(let id, _, _):
+            return id
+        case .showOlder:
+            return "show-older"
         case .task(let entry):
             return key(forTaskID: entry.task.id)
         }
@@ -1598,6 +1741,10 @@ private final class TaskOutlineNode: NSObject {
             // Deliberately free of task state: reloading this row would rebuild
             // the field and drop whatever the user has typed.
             return "composer|\(parentID)|\(indentLevel)"
+        case .heading(_, let title, let account):
+            return "heading|\(title)|\(Self.look(of: account))"
+        case .showOlder:
+            return "show-older"
         case .task(let entry):
             let due = entry.task.due ?? ""
             let deadline = entry.task.deadlineDate.map { "\($0.timeIntervalSinceReferenceDate)" } ?? ""
@@ -1605,8 +1752,12 @@ private final class TaskOutlineNode: NSObject {
             // shows them with their line breaks, so an edit that only moves
             // line breaks still has to reload the row.
             let notes = entry.task.notes ?? ""
-            return "task|\(entry.task.title)|\(notes)|\(entry.task.isCompleted)|\(due)|\(deadline)|\(entry.indentLevel)|\(entry.section)|\(children.isEmpty)|\(isCollapsed)|\(entry.isPending)|\(entry.listTag ?? "")|\(entry.account.map { "\($0.iconName ?? "")\($0.colorHex ?? "")" } ?? "")"
+            return "task|\(entry.task.title)|\(notes)|\(entry.task.isCompleted)|\(due)|\(deadline)|\(entry.indentLevel)|\(entry.section)|\(children.isEmpty)|\(isCollapsed)|\(entry.isPending)|\(entry.listTag ?? "")|\(Self.look(of: entry.account))|\(Self.look(of: tagAccount))|\(showsDate)"
         }
+    }
+
+    private static func look(of account: AccountSummary?) -> String {
+        account.map { "\($0.iconName ?? "")\($0.colorHex ?? "")" } ?? ""
     }
 
     var task: TaskItem? {
@@ -1845,6 +1996,68 @@ private final class SubtaskComposerCellView: NSTableCellView {
     }
 }
 
+/// A day or a list over the tasks that follow it in a fixed view.
+@MainActor
+private final class TaskHeadingCellView: NSTableCellView {
+    init(title: String, account: AccountSummary?, textScale: CGFloat) {
+        super.init(frame: .zero)
+        let label = TaskMenuAppKit.label(
+            title, font: .systemFont(ofSize: 11 * textScale, weight: .semibold), color: .secondaryLabelColor
+        )
+        label.lineBreakMode = .byTruncatingTail
+        label.toolTip = title
+        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let stack = NSStackView(views: [label])
+        stack.orientation = .horizontal
+        stack.alignment = .centerY
+        stack.spacing = 4
+        if let account {
+            stack.insertArrangedSubview(AccountBadge.imageView(of: account, pointSize: 11 * textScale), at: 0)
+        }
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 14),
+            stack.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -14),
+            stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -4 * textScale)
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+}
+
+/// "Show Older" under the finished tasks Completed draws.
+@MainActor
+private final class ShowOlderCellView: NSTableCellView {
+    private let onPress: () -> Void
+
+    init(textScale: CGFloat, onPress: @escaping () -> Void) {
+        self.onPress = onPress
+        super.init(frame: .zero)
+        let button = NSButton(title: "Show Older", target: self, action: #selector(press))
+        button.isBordered = false
+        button.font = .systemFont(ofSize: 12 * textScale)
+        button.contentTintColor = .controlAccentColor
+        button.setAccessibilityLabel("Show older tasks")
+        button.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(button)
+        NSLayoutConstraint.activate([
+            button.centerXAnchor.constraint(equalTo: centerXAnchor),
+            button.centerYAnchor.constraint(equalTo: centerYAnchor)
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    @objc private func press() { onPress() }
+}
+
 @MainActor
 private final class TaskOutlineTaskCellView: NSTableCellView {
     var onToggle: (() -> Void)?
@@ -1852,6 +2065,8 @@ private final class TaskOutlineTaskCellView: NSTableCellView {
     var onOpenLink: ((URL) -> Void)?
 
     private let entry: TaskListTaskEntry
+    private let tagAccount: AccountSummary?
+    private let showsDate: Bool
     private weak var checkButton: NSButton?
     var isToggleEnabled: Bool { checkButton?.isEnabled ?? false }
     private let isFlashing: Bool
@@ -1887,6 +2102,8 @@ private final class TaskOutlineTaskCellView: NSTableCellView {
 
     init(
         entry: TaskListTaskEntry,
+        tagAccount: AccountSummary? = nil,
+        showsDate: Bool = true,
         isFlashing: Bool,
         hasChildren: Bool,
         isCollapsed: Bool,
@@ -1899,6 +2116,8 @@ private final class TaskOutlineTaskCellView: NSTableCellView {
         self.textScale = textScale
         self.formatsMarkdown = formatsMarkdown
         self.entry = entry
+        self.tagAccount = tagAccount
+        self.showsDate = showsDate
         self.isFlashing = isFlashing
         self.hasChildren = hasChildren
         self.isCollapsed = isCollapsed
@@ -2027,10 +2246,16 @@ private final class TaskOutlineTaskCellView: NSTableCellView {
             tag.lineBreakMode = .byTruncatingTail
             tag.toolTip = listTag
             tag.setAccessibilityLabel("List \(listTag)")
+            if let tagAccount {
+                let icon = AccountBadge.imageView(of: tagAccount, pointSize: 10 * textScale)
+                stack.addArrangedSubview(icon)
+                stack.setCustomSpacing(3, after: icon)
+            }
             stack.addArrangedSubview(tag)
         }
 
-        if let dates = TaskRowDateLabel(task: entry.task) {
+        // A deadline is news also under the heading of the day.
+        if let dates = TaskRowDateLabel(task: entry.task), showsDate || dates.flagTone != nil {
             stack.addArrangedSubview(dateView(dates))
         }
 

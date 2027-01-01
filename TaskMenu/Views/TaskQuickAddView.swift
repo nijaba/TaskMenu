@@ -162,6 +162,7 @@ final class TaskQuickAddView: NSView, NSTextViewDelegate {
     }
 
     private func focusFieldNow() {
+        guard !isHidden else { return }
         window?.makeFirstResponder(field)
         // The cursor after what is typed, so the next key does not replace it.
         field.currentEditor()?.selectedRange = NSRange(location: (field.stringValue as NSString).length, length: 0)

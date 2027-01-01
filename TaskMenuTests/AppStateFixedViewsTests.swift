@@ -120,6 +120,43 @@ final class AppStateFixedViewsTests: XCTestCase {
         XCTAssertEqual(next.newTaskList?.id, "a1")
     }
 
+    func testATaskAddedWhereDatesDecideIsForToday() async throws {
+        let today = DateFormatting.formatGoogleTaskDueDate(now)
+        let later = DateFormatting.formatGoogleTaskDueDate(now.addingTimeInterval(4 * 86_400))
+        for (view, due) in [(FixedView.today, today), (.scheduled, today), (.all, nil)] as [(FixedView, String?)] {
+            let state = await showing(view)
+            let added = await state.addTask(title: "New", in: state.primaryPane)
+            XCTAssertEqual(added?.due, due, view.name)
+            let dated = await state.addTask(title: "Dated", due: later, in: state.primaryPane)
+            XCTAssertEqual(dated?.due, later, view.name)
+        }
+    }
+
+    func testAListsHeadingNamesTheAccountOnlyForASharedTitle() async {
+        let state = await showing(.all)
+        XCTAssertEqual(state.heading(ofListID: "a2")?.title, "Errands")
+        XCTAssertNil(state.heading(ofListID: "a2")?.account)
+        XCTAssertEqual(state.heading(ofListID: "b1")?.title, "My Tasks · \(D.emailB)")
+        XCTAssertEqual(state.heading(ofListID: "b1")?.account?.id, D.accountB)
+        XCTAssertNil(state.heading(ofListID: "gone"))
+    }
+
+    func testARowsTagHasTheIconOfTheAccountItNames() async throws {
+        let state = await showing(.today)
+        let late = try XCTUnwrap(state.tasks.first { $0.id == "a2-late" })
+        XCTAssertNil(state.tagAccount(for: late, in: state.primaryPane))
+        let work = try XCTUnwrap(state.tasks.first { $0.id == "b1-today" })
+        XCTAssertEqual(state.tagAccount(for: work, in: state.primaryPane)?.id, D.accountB)
+    }
+
+    func testSiblingsAreAlsoTheTasksAViewLeavesOut() async {
+        let state = await showing(.today)
+        XCTAssertFalse(state.tasks.contains { $0.id == "a2-parent" })
+        let siblings = state.siblingTasks(ofTaskID: "a2-sub", in: state.primaryPane)
+        XCTAssertEqual(Set(siblings.map(\.id)), ["a2-late", "a2-parent", "a2-sub"])
+        XCTAssertEqual(state.primaryPane.viewDay, Calendar.current.startOfDay(for: now))
+    }
+
     func testTheAppItselfNeverChangesAFixedView() async {
         let state = await showing(.today)
         state.setViewSort(.title, in: state.primaryPane)

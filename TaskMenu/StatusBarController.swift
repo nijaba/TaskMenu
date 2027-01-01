@@ -124,6 +124,7 @@ final class StatusBarController: NSObject {
         ) { [weak self] _ in
             Task { @MainActor in
                 self?.updateStatusItemTitle()
+                self?.appState.updateViewsForNewDay()
             }
         }
     }

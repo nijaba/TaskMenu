@@ -72,7 +72,7 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
     /// Current reverse flag, reflected as the "Reverse order" checkmark.
     private var isSortReversed = false
 
-    private let listPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let listPopup = ListPickerButton(frame: .zero, pullsDown: false)
     /// Hosts both the list picker and the inline new-list field so hiding one
     /// never detaches it from the layout (an `NSStackView` drops hidden
     /// arranged subviews, which would change the header height).
@@ -180,6 +180,7 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
         viewShowsCompleted: Bool = true,
         viewSortReversed: Bool = false,
         savedViews: [SavedView] = [],
+        fixedViewNames: [FixedView: String] = [:],
         selectedViewID: UUID? = nil,
         offersSavedViews: Bool = false,
         paneAccount: AccountSummary? = nil,
@@ -196,6 +197,8 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
         updateSortButton()
         lastSelectedListID = selectedListID
         lastSelectedViewID = selectedViewID
+        // The four fixed views have an order of their own.
+        sortButton.superview?.isHidden = selectedViewID.flatMap(FixedView.init(id:)) != nil
         self.paneAccount = paneAccount
         let selectedTitle = taskLists.first { $0.id == selectedListID }?.title
         self.canRenameList = canRenameList
@@ -203,7 +206,8 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
         self.isDefaultList = isDefaultList
         rebuildListMenu(
             taskLists: taskLists, accounts: accounts, selectedListID: selectedListID, pendingListIDs: pendingListIDs,
-            settingsListIDs: settingsListIDs, savedViews: offersSavedViews ? savedViews : nil, selectedViewID: selectedViewID
+            settingsListIDs: settingsListIDs, savedViews: offersSavedViews ? savedViews : nil,
+            fixedViewNames: fixedViewNames, selectedViewID: selectedViewID
         )
         listPopup.attributedTitle = headerTitle(listTitle: listTitle)
         renderAccountBadge()
@@ -542,6 +546,7 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
         pendingListIDs: Set<String>,
         settingsListIDs: Set<String>,
         savedViews: [SavedView]?,
+        fixedViewNames: [FixedView: String],
         selectedViewID: UUID?
     ) {
         representedListIDs = [:]
@@ -598,6 +603,16 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
                 if newListMenuItem == nil {
                     newListMenuItem = item
                 }
+            case .fixedView(let view):
+                let item = NSMenuItem(
+                    title: fixedViewNames[view] ?? view.name, action: #selector(viewMenuItemSelected(_:)), keyEquivalent: ""
+                )
+                item.target = self
+                item.state = view.id == selectedViewID ? .on : .off
+                item.image = TaskMenuAppKit.symbol(view.symbolName, pointSize: 12)
+                item.alwaysShowsImage()
+                viewIDsByItem[ObjectIdentifier(item)] = view.id
+                menu.addItem(item)
             case .view(let id, let title):
                 let item = NSMenuItem(title: title, action: #selector(viewMenuItemSelected(_:)), keyEquivalent: "")
                 item.target = self
@@ -980,6 +995,49 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
         } else {
             listPopup.select(nil)
         }
+    }
+}
+
+/// Opens its menu below itself. A pop-up button puts the chosen item over
+/// itself, and right under the menu bar the items above it, such as Today,
+/// then start out of sight.
+@MainActor
+final class ListPickerButton: NSPopUpButton {
+    /// Replaced in tests, where an open menu would wait for a click.
+    var popUpMenu: (_ menu: NSMenu, _ point: NSPoint, _ view: NSView) -> Void = { menu, point, view in
+        menu.popUp(positioning: nil, at: point, in: view)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        showMenu()
+    }
+
+    override func keyDown(with event: NSEvent) {
+        if event.specialKey == .upArrow || event.specialKey == .downArrow {
+            showMenu()
+        } else {
+            super.keyDown(with: event)
+        }
+    }
+
+    /// Space comes here too.
+    override func performClick(_ sender: Any?) {
+        showMenu()
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        showMenu()
+        return isEnabled
+    }
+
+    override func accessibilityPerformShowMenu() -> Bool {
+        showMenu()
+        return isEnabled
+    }
+
+    private func showMenu() {
+        guard isEnabled, let menu else { return }
+        popUpMenu(menu, NSPoint(x: 0, y: isFlipped ? bounds.maxY + 4 : bounds.minY - 4), self)
     }
 }
 

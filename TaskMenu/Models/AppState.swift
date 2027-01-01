@@ -1076,6 +1076,42 @@ final class AppState {
         )
     }
 
+    func account(of list: TaskList) -> AccountSummary? {
+        guard hasMultipleAccounts else { return nil }
+        return accounts.first { $0.id == list.accountID }
+    }
+
+    /// The account that goes with a list's name among the lists of every
+    /// account, which `SavedViewPresentation.rowTag(for:among:)` names only
+    /// when another account has a list of the same name.
+    func accountNamed(with list: TaskList) -> AccountSummary? {
+        taskLists.contains { $0.title == list.title && $0.accountID != list.accountID } ? account(of: list) : nil
+    }
+
+    /// The account the tag of `task`'s row names in a fixed view. In other
+    /// views the row starts with the icon (`rowAccount`).
+    func tagAccount(for task: TaskItem, in pane: TaskListPane) -> AccountSummary? {
+        // A task just ticked has left the view and still has its row.
+        guard fixedView(in: pane) != nil, let listID = listID(ofTaskID: task.id, in: pane) else { return nil }
+        return taskLists.first { $0.id == listID }.flatMap(accountNamed(with:))
+    }
+
+    /// The heading over a list's tasks in a fixed view: its name, and its
+    /// account's only when another account has a list of the same name.
+    func heading(ofListID listID: String) -> (title: String, account: AccountSummary?)? {
+        guard let list = taskLists.first(where: { $0.id == listID }) else { return nil }
+        let title = SavedViewPresentation.rowTag(
+            for: list, among: ordinaryLists, accountName: list.accountID.flatMap(accountDisplayName(forAccountID:))
+        )
+        return (title, accountNamed(with: list))
+    }
+
+    /// The tasks of the list `taskID` is in, those a view hides included.
+    func siblingTasks(ofTaskID taskID: String, in pane: TaskListPane) -> [TaskItem] {
+        guard pane.selectedViewID != nil else { return pane.tasks }
+        return listID(ofTaskID: taskID, in: pane).map(tasks(in:)) ?? []
+    }
+
     /// The account of `task`'s row in a view that mixes accounts; its icon
     /// goes before the checkbox. Nil in a list, a one-account view or a fixed
     /// view, whose rows name the account only where that is needed.
@@ -1142,6 +1178,9 @@ final class AppState {
         }
         pane.viewListIDByTaskID = listIDByTaskID
         pane.tasks = merged
+        // The same tasks are under other headings the next day.
+        let today = Calendar.current.startOfDay(for: now)
+        if pane.viewDay != today { pane.viewDay = today }
     }
 
     /// Rebuilds the visible view panes that show `listId`.
@@ -3356,6 +3395,9 @@ final class AppState {
             target = addTarget(in: pane, selectedTaskIDs: selectedTaskIDs, pickedListID: overrideListID)?.id
         }
         guard let listId = target else { return nil }
+        // Without a date it would not show up in Today or Scheduled.
+        let due = due ?? savedView(in: pane)?.show.newTaskDueDate(now: currentDate())
+            .map { DateFormatting.formatGoogleTaskDueDate($0) }
         if shouldQueueEdit(to: listId) || shouldQueueCreate(in: listId) {
             return createTaskOffline(title: title, notes: notes, due: due, parentId: nil, in: listId)
         }

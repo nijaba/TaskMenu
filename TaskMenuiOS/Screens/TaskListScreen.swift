@@ -833,10 +833,7 @@ struct TaskListScreen: View {
 
     /// The heading of a single day says the date already.
     private func showsDate(under heading: FixedViewHeading?) -> Bool {
-        switch heading {
-        case .today, .tomorrow, .day: false
-        case .overdue, .list, nil: true
-        }
+        heading?.saysDate != true
     }
 
     @ViewBuilder
