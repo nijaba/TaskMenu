@@ -1,4 +1,4 @@
-From 91a913f0391c0d824e391e99e2c9162d99cc6ae3 Mon Sep 17 00:00:00 2001
+From 0259d5a307849e1a25b3bc8809f58fb712f3cebd Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 31 Dec 2026 23:01:02 +0000
 Subject: [PATCH] Pin the popover the global shortcut opens
@@ -18,10 +18,10 @@ Claude-Session: https://claude.ai/code/session_01WBAus1ogTsrzzTgXtyykxR
  7 files changed, 63 insertions(+), 27 deletions(-)
 
 diff --git a/CHANGELOG.md b/CHANGELOG.md
-index cfd167c..eba0423 100644
+index de5abe2..364f79b 100644
 --- a/CHANGELOG.md
 +++ b/CHANGELOG.md
-@@ -13,7 +13,7 @@
+@@ -14,7 +14,7 @@
  - **Text size** — make the text of your task lists and the task editor bigger or smaller, from 80% to 150%, with ⌘+, ⌘− and ⌘0 or in Settings > Tasks. It is remembered, and the widget keeps its own size.
  - **Select several tasks** — ⌘-click, ⇧-click or ⌘A in the list, then mark them all done, move them to another list or delete them, from the bar that shows at the bottom or with a right-click.
  - **Space and Delete in the list** — with tasks selected, Space marks them done, or not done, and Delete deletes them after asking. The next task is then selected.
@@ -44,7 +44,7 @@ index 5aa1f26..dc180cc 100644
  - Demo mode with sample lists, available before signing in
  - Works offline: your saved lists and tasks open without a connection, and your edits wait in a queue until it returns
 diff --git a/TaskMenu/README.md b/TaskMenu/README.md
-index 557765f..58de7ec 100644
+index f7fb2ee..7dd8c9e 100644
 --- a/TaskMenu/README.md
 +++ b/TaskMenu/README.md
 @@ -5,7 +5,7 @@ This folder is the macOS application target. Launches install an `NSStatusItem`,
@@ -198,7 +198,7 @@ index 79e953b..f0eb20a 100644
  
      /// Whether the popover closed for the very press this click belongs to,
 diff --git a/TaskMenu/Views/SettingsPanes.swift b/TaskMenu/Views/SettingsPanes.swift
-index 81ffaeb..975bb99 100644
+index 1244f6e..11bd636 100644
 --- a/TaskMenu/Views/SettingsPanes.swift
 +++ b/TaskMenu/Views/SettingsPanes.swift
 @@ -207,7 +207,7 @@ private final class GeneralSettingsViewController: SettingsPaneViewController {
