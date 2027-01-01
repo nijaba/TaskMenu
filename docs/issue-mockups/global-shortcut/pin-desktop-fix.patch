@@ -1,4 +1,4 @@
-From 299b508f465ad3cf7a6c3a404dcf934f7c67eb71 Mon Sep 17 00:00:00 2001
+From b6bcf8d8f7267d6248146c5374855680c684e119 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 1 Jan 2027 01:31:09 +0000
 Subject: [PATCH] fixup! Pin the popover the global shortcut opens
@@ -8,7 +8,7 @@ Subject: [PATCH] fixup! Pin the popover the global shortcut opens
  1 file changed, 5 insertions(+)
 
 diff --git a/TaskMenu/StatusBarController.swift b/TaskMenu/StatusBarController.swift
-index f0eb20a..9bc6d6e 100644
+index f0eb20a..8c86798 100644
 --- a/TaskMenu/StatusBarController.swift
 +++ b/TaskMenu/StatusBarController.swift
 @@ -366,7 +366,12 @@ final class StatusBarController: NSObject {
@@ -17,10 +17,10 @@ index f0eb20a..9bc6d6e 100644
          isClosingForIconClick = true
 +        // It isn't done yet: that app gets the keyboard back after the next
 +        // closing.
-+        let appToReturnTo = appToReturnTo
++        let app = appToReturnTo
 +        forgetAppInFront()
          closePopover()
-+        self.appToReturnTo = appToReturnTo
++        appToReturnTo = app
          if popover.isShown {
              reopenOnceClosed()
          } else {
