@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 @testable import TaskMenu
 
@@ -250,6 +251,31 @@ final class IOSFixedViewTests: XCTestCase {
         XCTAssertNil(drop(5, 2), "under a task of the other list")
     }
 
+    // MARK: - Midnight
+
+    func testARowNamesTheNewDay() async throws {
+        await start()
+        await state.show(.list("seeded-due-dates"), in: pane)
+        let task = try XCTUnwrap(state.tasks(in: "seeded-due-dates").first { $0.id == "due-today" })
+        func host(_ day: ShownDay) -> UIHostingController<DayHost<TaskRowDetails>> {
+            UIHostingController(rootView: DayHost(
+                day: day, content: TaskRowDetails(task: task, showsNotes: false, isPending: false)
+            ))
+        }
+        // "Today" and "Yesterday" differ in width.
+        func width(_ host: UIHostingController<DayHost<TaskRowDetails>>) -> CGFloat {
+            host.sizeThatFits(in: CGSize(width: 1000, height: 1000)).width
+        }
+        let day = ShownDay()
+        let row = host(day)
+        let before = width(row)
+        day.today = try XCTUnwrap(Calendar.current.date(byAdding: .day, value: 1, to: day.today))
+        let expected = width(host(day))
+        XCTAssertNotEqual(before, expected)
+        for _ in 0..<80 where width(row) != expected { try await Task.sleep(for: .milliseconds(25)) }
+        XCTAssertEqual(width(row), expected)
+    }
+
     // MARK: - Search
 
     func testTheSearchLooksInEveryList() async throws {
@@ -275,4 +301,18 @@ final class IOSFixedViewTests: XCTestCase {
         XCTAssertEqual(state.findTasks("Standalone due today").first?.task.isCompleted, true)
         XCTAssertEqual(state.selection(in: pane), .list("seeded-list"))
     }
+}
+
+@MainActor
+@Observable
+private final class ShownDay {
+    var today = Calendar.current.startOfDay(for: Date())
+}
+
+/// Passes the day down as `RootView` does; `content` itself stays the same.
+private struct DayHost<Content: View>: View {
+    let day: ShownDay
+    let content: Content
+
+    var body: some View { content.environment(\.today, day.today) }
 }
