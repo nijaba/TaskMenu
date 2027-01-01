@@ -1,3 +1,4 @@
+import Foundation
 import Observation
 
 /// What something outside the screens asks to open, until they do.
@@ -22,5 +23,11 @@ final class OpenRequests {
     func open(identifier: String) {
         guard let (listID, taskID) = DueDateNotificationService.target(ofIdentifier: identifier) else { return }
         target = Target(selection: .list(listID), taskID: taskID)
+    }
+
+    /// A tapped widget.
+    func open(_ url: URL) {
+        guard case .list(let id) = TaskWidgetDeepLink.parse(url) else { return }
+        target = Target(selection: .list(id))
     }
 }

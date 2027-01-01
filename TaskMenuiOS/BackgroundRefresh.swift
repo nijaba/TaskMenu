@@ -30,6 +30,8 @@ enum BackgroundRefresh {
     static func run(_ state: AppState) async {
         guard isOn else { return }
         schedule(for: state)
+        // Ticked in a widget without a connection: sent with the rest.
+        state.importWidgetCompletions()
         await untilCancelled { await state.refreshInBackground() }
     }
 

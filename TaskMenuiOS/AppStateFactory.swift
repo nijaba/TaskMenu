@@ -7,9 +7,13 @@ enum AppStateFactory {
     /// reached Google, are saved on the device. iOS asks to allow
     /// notifications once a task with a date is loaded.
     static func live() -> AppState {
+        #if DEBUG
+        WidgetTestingMode.stop()
+        #endif
         let state = AppState(
             taskCacheStore: FileTaskCacheStore(),
             pendingEditStore: FilePendingEditStore(),
+            widgetPendingCompletions: TaskWidgetPendingCompletionStore(),
             networkMonitor: SystemNetworkPathMonitor(),
             accountProvider: KeychainGoogleAccountProvider()
         )
@@ -36,6 +40,7 @@ enum AppStateFactory {
             ? FileTaskCacheStore(directoryURL: FileManager.default.temporaryDirectory
                 .appendingPathComponent("TaskMenu.TestingWindow.TaskCache.\(UUID().uuidString)"))
             : NoOpTaskCacheStore()
+        let widgetStore = widgetStore(for: options)
         let queueAPI = options.hasConflict ? QueueTestingWindowTasksAPI() : nil
         let api: any TasksAPIProtocol = if let queueAPI {
             queueAPI
@@ -52,8 +57,9 @@ enum AppStateFactory {
             dueDateNotificationService: options.hasReminders
                 ? DueDateNotificationService(defaults: userDefaults) as any DueDateNotificationServicing
                 : NoOpDueDateNotificationService(),
-            widgetSnapshotPublisher: NoOpTaskWidgetSnapshotPublisher(),
+            widgetSnapshotPublisher: TaskWidgetSnapshotPublisher(store: widgetStore),
             taskCacheStore: taskCacheStore,
+            widgetPendingCompletions: widgetStore.pendingCompletions,
             accountProvider: hasAccounts
                 ? TestingWindowAccountProvider(
                     count: options.hasTwoAccounts ? 2 : 1, isSecondExpired: options.isSecondAccountExpired
@@ -92,6 +98,16 @@ enum AppStateFactory {
         await api.editElsewhere(taskID: taskID, in: listID, title: "Edited on another device")
         await api.setOffline(false)
         await state.syncPendingEdits()
+    }
+
+    /// The widget shows the sample tasks too, in Debug builds. Unit tests
+    /// leave it alone.
+    static func widgetStore(for options: LaunchOptions) -> TaskWidgetSnapshotStore {
+        #if DEBUG
+        let isUnitTest = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+        if !isUnitTest { return WidgetTestingMode.start(isOffline: options.isWidgetOffline) }
+        #endif
+        return TaskWidgetSnapshotStore(directoryURL: nil)
     }
 
     /// The lists screen shows each list's open tasks, and every list gets its
