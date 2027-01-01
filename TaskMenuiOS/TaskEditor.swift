@@ -183,6 +183,11 @@ extension AppState {
         if isDemoMode, let saved { _ = await updateTask(saved) }
     }
 
+    /// Subtasks in Google's order, also those a saved view hides.
+    func subtasks(of taskID: String, inList listID: String) -> [TaskItem] {
+        tasksSortedByGooglePosition(tasks(in: listID).filter { $0.parent == taskID })
+    }
+
     /// A task by its ID, also when that is the temporary one it had before
     /// Google created it.
     func currentTask(_ id: String, inList listID: String) -> TaskItem? {

@@ -85,11 +85,6 @@ extension AppState {
         return (task, listID)
     }
 
-    /// Subtasks in Google's order, also those a saved view hides.
-    func subtasks(of taskID: String, inList listID: String) -> [TaskItem] {
-        tasksSortedByGooglePosition(tasks(in: listID).filter { $0.parent == taskID })
-    }
-
     /// The lists a new task can go to here: a view's own, else all.
     func listsForNewTask(in pane: TaskListPane) -> [TaskList] {
         viewResolution(in: pane)?.lists ?? taskLists
