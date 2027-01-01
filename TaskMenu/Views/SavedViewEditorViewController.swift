@@ -183,10 +183,10 @@ final class SavedViewEditorViewController: NSViewController {
         checklistStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
         accountByCheckbox = [:]
         listByCheckbox = [:]
-        let accounts = draft.accountIDs
-        for accountID in accounts {
+        let accountIDs = draft.accountIDs
+        for accountID in accountIDs {
             // One account needs no account row: its lists are the choice.
-            if accounts.count > 1 {
+            if accountIDs.count > 1 {
                 let title = accountID.flatMap { accountEmails[$0] } ?? "Google Account"
                 let box = NSButton(checkboxWithTitle: title, target: self, action: #selector(accountToggled(_:)))
                 box.allowsMixedState = true
@@ -195,7 +195,12 @@ final class SavedViewEditorViewController: NSViewController {
                 case .off: box.state = .off
                 case .mixed: box.state = .mixed
                 }
-                box.font = .systemFont(ofSize: 12, weight: .medium)
+                let font = NSFont.systemFont(ofSize: 12, weight: .medium)
+                box.font = font
+                if let account = accounts.first(where: { $0.id == accountID }) {
+                    box.attributedTitle = AccountBadge.title(title, of: account, font: font)
+                    box.setAccessibilityLabel(title)
+                }
                 accountByCheckbox[ObjectIdentifier(box)] = accountID
                 checklistStack.addArrangedSubview(box)
             }
@@ -205,7 +210,7 @@ final class SavedViewEditorViewController: NSViewController {
                 box.font = .systemFont(ofSize: 12)
                 listByCheckbox[ObjectIdentifier(box)] = list.id
                 let row = NSStackView(views: [box])
-                row.edgeInsets = NSEdgeInsets(top: 0, left: accounts.count > 1 ? 18 : 0, bottom: 0, right: 0)
+                row.edgeInsets = NSEdgeInsets(top: 0, left: accountIDs.count > 1 ? 18 : 0, bottom: 0, right: 0)
                 checklistStack.addArrangedSubview(row)
             }
         }
@@ -259,7 +264,8 @@ final class SavedViewEditorViewController: NSViewController {
         cell.usesItemFromMenu = false
         let shown = NSMenuItem(title: AccountListGroups.title(of: list, among: chosen, accounts: accounts), action: nil, keyEquivalent: "")
         shown.image = accounts.first { $0.id == list.accountID }
-            .flatMap { AccountBadge.icon($0.iconName, colorHex: $0.colorHex, pointSize: 11) }
+            .flatMap { AccountBadge.icon(of: $0) }
+        shown.alwaysShowsImage()
         cell.menuItem = shown
     }
 

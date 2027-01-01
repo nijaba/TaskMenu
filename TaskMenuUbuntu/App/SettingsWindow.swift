@@ -28,6 +28,8 @@ final class SettingsWindow {
     private let shortcutNote = SettingsWindow.text()
     private let sync = Switch()
     private let syncAccountButton = Button()
+    private let syncAccountName = Label("")
+    private let syncAccountBadge = AccountBadge(iconName: nil, colorHex: nil)
     private lazy var syncAccount = Self.row("Keep them in", syncAccountButton)
     private let syncStatus = SettingsWindow.text().cssClass(.dimLabel)
     private let syncMistakes = SettingsWindow.text().cssClass(.error)
@@ -275,6 +277,9 @@ final class SettingsWindow {
                 state.settingsSync.turnOff()
             }
         }
+        let syncAccountContent = Box(orientation: .horizontal, spacing: 6)
+        syncAccountContent.appendAll([syncAccountBadge.widget, syncAccountName])
+        syncAccountButton.child = syncAccountContent
         syncAccountButton.onClicked { [weak self] in self?.openSyncAccounts() }
         choose.onClicked { [weak self] in
             guard let self else { return }
@@ -297,7 +302,9 @@ final class SettingsWindow {
         sync.sensitive = settingsSync.isOn || !accounts.isEmpty
         // Its row in the list goes with it.
         syncAccount.parent?.visible = settingsSync.isOn && accounts.count > 1
-        syncAccountButton.label = accounts.first { $0.id == settingsSync.accountID }?.displayName ?? "Choose…"
+        let syncedAccount = accounts.first { $0.id == settingsSync.accountID }
+        syncAccountName.text = syncedAccount?.displayName ?? "Choose…"
+        syncAccountBadge.show(syncedAccount)
         syncStatus.text = SettingsSyncPresentation.status(of: settingsSync)
         let mistakes = SettingsSyncPresentation.mistakes(of: settingsSync)
         syncMistakes.visible = mistakes != nil
@@ -310,8 +317,16 @@ final class SettingsWindow {
         for button in deletionButtons { deletions.remove(button) }
         deletionButtons = accounts.filter { SettingsSyncPresentation.canDeleteList(of: $0.id, in: settingsSync) }.map {
             account in
-            let button = Button(label: accounts.count > 1
-                ? "Delete Synced Settings from \(account.displayName)…" : "Delete Synced Settings…").halign(.start)
+            let title = accounts.count > 1
+                ? "Delete Synced Settings from \(account.displayName)…" : "Delete Synced Settings…"
+            let button = Button(label: title).halign(.start)
+            if accounts.count > 1 {
+                let content = Box(orientation: .horizontal, spacing: 6)
+                // In the color of the text: the account's own may not show on red.
+                content.appendAll([AccountBadge(iconName: account.iconName, colorHex: "#FFFFFF").widget, Label(title)])
+                button.child = content
+                button.setAccessibleLabel(title)
+            }
             button.addCSSClass(.destructiveAction)
             button.onClicked { [weak self] in self?.askToDeleteList(of: account.id) }
             return button
@@ -323,7 +338,9 @@ final class SettingsWindow {
     private func openSyncAccounts() {
         let menu = MenuPopover()
         for account in state.settingsSyncAccounts {
-            menu.item(account.displayName, isChecked: account.id == state.settingsSync.accountID) { [state] in
+            menu.item(
+                account.displayName, isChecked: account.id == state.settingsSync.accountID, badge: AccountBadge(account)
+            ) { [state] in
                 state.settingsSync.turnOn(accountID: account.id)
             }
         }

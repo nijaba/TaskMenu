@@ -26,6 +26,8 @@ final class NewTaskField {
     private let dateBox = Box(orientation: .horizontal)
     private let notesButton = NewTaskField.button("format-justify-left-symbolic", "Notes")
     private let line = Box(orientation: .horizontal, spacing: 2)
+    /// Of the account the placeholder names.
+    private let badge = AccountBadge(iconName: nil, colorHex: nil)
     private let notes = TextBox(name: "Notes", lines: 2...6)
     /// What was typed for a task.
     private struct Draft {
@@ -62,7 +64,8 @@ final class NewTaskField {
         _ = title.hexpand()
         gtk_editable_set_width_chars(OpaquePointer(title.widgetPointer), 4)
         dateBox.appendAll([date.widget, removeDate])
-        line.appendAll([title, list, dateBox, notesButton])
+        badge.widget.marginEnd = 4
+        line.appendAll([badge.widget, title, list, dateBox, notesButton])
         notes.typed.setAccessibleLabel("Notes for the new task")
         notes.widget.tooltipText = "Ctrl+Return adds the task"
         notes.widget.visible = false
@@ -123,6 +126,7 @@ final class NewTaskField {
         let text = target.map { "Add a task to \($0)" } ?? "Add a task"
         title.placeholderText = text
         title.tooltipText = text
+        badge.show(state.addTargetAccount(in: pane, selectedTaskIDs: selectedTaskIDs(), pickedListID: pickedListID))
         list.visible = pane.selectedViewID != nil && (state.viewResolution(in: pane)?.lists.count ?? 0) > 1
         notes.fitLines()
     }

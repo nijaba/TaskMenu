@@ -20,6 +20,8 @@ struct FoundTask: Identifiable {
     var list: TaskList
     /// Its list's title, with the account if another list has the same one.
     var listTag: String
+    /// The account `listTag` names.
+    var tagAccount: AccountSummary?
     var id: String { list.id + "/" + task.id }
 }
 
@@ -34,7 +36,7 @@ extension AppState {
                 for: list, among: taskLists, accountName: list.accountID.flatMap(accountDisplayName(forAccountID:))
             )
             return tasks(in: list.id).filter { taskMatchesQuery($0, query: query) }
-                .map { FoundTask(task: $0, list: list, listTag: tag) }
+                .map { FoundTask(task: $0, list: list, listTag: tag, tagAccount: accountNamed(with: list)) }
         }
         return found.filter { !$0.task.isCompleted } + found.filter(\.task.isCompleted)
     }
@@ -96,6 +98,31 @@ extension AppState {
             return list.title
         }
         return "\(list.title) · \(account)"
+    }
+
+    func account(of list: TaskList) -> AccountSummary? {
+        guard hasMultipleAccounts else { return nil }
+        return accounts.first { $0.id == list.accountID }
+    }
+
+    /// The account that goes with a list's name among the lists of every
+    /// account, which `SavedViewPresentation.rowTag(for:among:)` names only
+    /// when another account has a list of the same name.
+    func accountNamed(with list: TaskList) -> AccountSummary? {
+        taskLists.contains { $0.title == list.title && $0.accountID != list.accountID } ? account(of: list) : nil
+    }
+
+    /// The account the tag of `task`'s row names in a fixed view. In other
+    /// views the row starts with the icon (`rowAccount`).
+    func tagAccount(for task: TaskItem, in pane: TaskListPane) -> AccountSummary? {
+        guard fixedView(in: pane) != nil, let listID = pane.viewListIDByTaskID[task.id] else { return nil }
+        return taskLists.first { $0.id == listID }.flatMap(accountNamed(with:))
+    }
+
+    /// Whose icon goes beside the title: nil with one account, in a view
+    /// across accounts and in a fixed view.
+    func titleAccount(in pane: TaskListPane) -> AccountSummary? {
+        fixedView(in: pane) == nil ? paneAccount(pane) : nil
     }
 
     /// Under a saved view's name: "4 lists in 2 accounts", or "2 lists in

@@ -83,7 +83,16 @@ struct ReviewChangesSheet: View {
         return VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 4) {
                 Text(review.question).font(.title3.bold())
-                if let place = review.place { Text(place).font(.subheadline).foregroundStyle(.secondary) }
+                if let place = review.place {
+                    HStack(alignment: .firstTextBaseline, spacing: 5) {
+                        if let email = state.accountEmail(for: conflict),
+                           let account = state.accounts.first(where: { $0.email == email }) {
+                            AccountIconImage(account: account)
+                        }
+                        Text(place).foregroundStyle(.secondary)
+                    }
+                    .font(.subheadline)
+                }
             }
             .padding(.horizontal, 4)
             card(review.mine) { resolve(conflict, keepingMine: true) }

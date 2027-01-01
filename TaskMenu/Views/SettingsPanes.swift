@@ -674,6 +674,13 @@ private final class SyncSettingsViewController: SettingsPaneViewController {
                 accountPopUp.removeAllItems()
                 accountPopUp.addItems(withTitles: names)
             }
+            // `addItems` drops a name that is there already.
+            if accountPopUp.numberOfItems == accounts.count {
+                for (item, account) in zip(accountPopUp.itemArray, accounts) {
+                    item.image = AccountBadge.icon(of: account)
+                    item.alwaysShowsImage()
+                }
+            }
             accountPopUp.selectItem(at: accounts.firstIndex { $0.id == sync.accountID } ?? -1)
             accountRow.isHidden = !sync.isOn || accounts.count < 2
             self?.showSyncStatus()
@@ -702,7 +709,7 @@ private final class SyncSettingsViewController: SettingsPaneViewController {
         // Rebuilt only when it says something else, so the keyboard stays
         // where it is.
         let shown = lines.map(\.text) + ["\(hasClashes)", "\(accounts.count > 1)"]
-            + deletable.map { "\($0.id) \($0.displayName)" }
+            + deletable.map { "\($0.id) \($0.displayName) \($0.iconName ?? "") \($0.colorHex ?? "")" }
         guard shown != shownSyncStatus else { return }
         shownSyncStatus = shown
         syncStatus.arrangedSubviews.forEach { $0.removeFromSuperview() }
@@ -723,6 +730,11 @@ private final class SyncSettingsViewController: SettingsPaneViewController {
                 self?.confirmDeleteSettingsList(accountID: account.id)
             }
             button.hasDestructiveAction = true
+            if accounts.count > 1 {
+                button.image = AccountBadge.icon(of: account)
+                button.imagePosition = .imageLeading
+                button.imageHugsTitle = true
+            }
             syncStatus.addArrangedSubview(button)
         }
     }

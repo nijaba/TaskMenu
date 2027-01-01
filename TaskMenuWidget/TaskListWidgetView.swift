@@ -256,6 +256,12 @@ private struct TaskListPane: View {
     /// A view's name has the color of its tile in the app.
     private func headerLabel(_ title: String) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
+            // With two or more accounts, whose list this is.
+            if !isView, let look = content.accountLook, let rgb = look.rgb {
+                Image(systemName: look.iconName)
+                    .foregroundStyle(Color(red: rgb.red, green: rgb.green, blue: rgb.blue))
+                    .accessibilityHidden(true)
+            }
             Text(title)
                 .foregroundStyle(content.fixedView?.color ?? .primary)
                 .widgetAccentable()

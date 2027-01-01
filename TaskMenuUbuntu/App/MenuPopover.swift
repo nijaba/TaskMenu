@@ -79,6 +79,7 @@ final class MenuPopover {
         isPending: Bool = false,
         keys: String? = nil,
         note: String? = nil,
+        badge: AccountBadge? = nil,
         action: @escaping @MainActor () -> Void
     ) {
         var end: [Widget] = []
@@ -91,11 +92,11 @@ final class MenuPopover {
         if let count { end.append(Label("\(count)").cssClass(.dimLabel).cssClass(.numeric)) }
         if let keys { end.append(Label(ShortcutsDialog.name(keys)).cssClass(.dimLabel).cssClass(.caption)) }
         let check = isChecked.map { Image(icon: .custom("object-select-symbolic")).opacity($0 ? 1 : 0) }
-        add(title, before: check, after: end, isEnabled: isEnabled, note: note, action: action)
+        add(title, before: check, badge: badge, after: end, isEnabled: isEnabled, note: note, action: action)
     }
 
     private func add(
-        _ title: String, before: Widget? = nil, after: [Widget] = [], isEnabled: Bool = true, note: String? = nil,
+        _ title: String, before: Widget? = nil, badge: AccountBadge? = nil, after: [Widget] = [], isEnabled: Bool = true, note: String? = nil,
         closes: Bool = true, action: @escaping @MainActor () -> Void
     ) {
         let label = Label(title).halign(.start)
@@ -106,6 +107,7 @@ final class MenuPopover {
         if let note { texts.append(Label(note).halign(.start).cssClass(.caption)) }
         let content = Box(orientation: .horizontal, spacing: 8)
         if let before { content.append(before) }
+        if let badge { content.append(badge.widget) }
         content.append(texts)
         content.appendAll(after)
         let button = Button().cssClass(.flat).sensitive(isEnabled)

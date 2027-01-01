@@ -583,6 +583,11 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
                 let item = NSMenuItem(title: title, action: #selector(newListMenuItemSelected(_:)), keyEquivalent: "")
                 item.target = self
                 item.isEnabled = true
+                // Named only with two or more accounts.
+                if let account = accounts.first(where: { $0.id == accountID }) {
+                    item.image = AccountBadge.icon(of: account)
+                    item.alwaysShowsImage()
+                }
                 menu.addItem(item)
                 newListAccountIDs[ObjectIdentifier(item)] = accountID ?? ""
                 if newListMenuItem == nil {

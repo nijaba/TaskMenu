@@ -35,6 +35,31 @@ final class IOSSavedViewTests: XCTestCase {
         XCTAssertEqual(state.selection, .view(view.id))
     }
 
+    /// A view across accounts shows its icons on the rows instead.
+    func testTheTitleHasTheIconOfItsOnlyAccount() async throws {
+        let pane = state.primaryPane
+        XCTAssertNil(state.titleAccount(in: pane))
+        await state.show(.list("work-team"))
+        XCTAssertEqual(state.titleAccount(in: pane)?.email, "work@example.com")
+        var work = view
+        work.members = Array(view.members.suffix(1))
+        state.saveView(work)
+        await state.show(.view(view.id))
+        XCTAssertEqual(state.titleAccount(in: pane)?.email, "work@example.com")
+        await state.show(.view(FixedView.today.id))
+        XCTAssertNil(state.titleAccount(in: pane))
+    }
+
+    /// A list shared by name is the only one whose tag names its account.
+    func testATagThatNamesAnAccountHasItsIcon() async throws {
+        let list = try XCTUnwrap(state.taskLists.first { $0.id == "work-team" })
+        XCTAssertNil(state.accountNamed(with: list))
+        XCTAssertEqual(state.account(of: list)?.email, "work@example.com")
+        var twin = list
+        twin.title = "Due Dates"
+        XCTAssertEqual(state.accountNamed(with: twin)?.email, "work@example.com")
+    }
+
     /// Searching is for now; the view's own filter comes back.
     func testSearchingDoesNotChangeTheViewsFilter() async {
         var filtered = view

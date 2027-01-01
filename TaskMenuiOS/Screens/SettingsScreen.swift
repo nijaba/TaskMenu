@@ -94,7 +94,7 @@ struct SettingsScreen: View {
                 } set: {
                     sync.turnOn(accountID: $0)
                 }) {
-                    ForEach(accounts) { Text($0.displayName).tag($0.id) }
+                    ForEach(accounts) { AccountLabel(account: $0).tag($0.id) }
                 }
             }
             if let clashes = SettingsSyncPresentation.clashes(of: sync) {
@@ -102,10 +102,13 @@ struct SettingsScreen: View {
                 Button("Choose…") { sync.askAgainAboutClashes() }
             }
             ForEach(accounts.filter { SettingsSyncPresentation.canDeleteList(of: $0.id, in: sync) }) { account in
-                Button(
-                    accounts.count > 1 ? "Delete Synced Settings from \(account.displayName)" : "Delete Synced Settings",
-                    role: .destructive
-                ) { accountOfListToDelete = account.id }
+                Button(role: .destructive) { accountOfListToDelete = account.id } label: {
+                    if accounts.count > 1 {
+                        AccountLabel("Delete Synced Settings from \(account.displayName)", account: account)
+                    } else {
+                        Text("Delete Synced Settings")
+                    }
+                }
             }
         } header: {
             Text("Settings Sync")
@@ -158,15 +161,21 @@ struct SettingsScreen: View {
         Section {
             Picker(selection: Binding { state.newTaskList?.id } set: { state.setNewTaskList($0) }) {
                 ForEach(ListSections.make(taskLists: state.taskLists, accounts: state.accounts).filter { !$0.lists.isEmpty }) { section in
-                    Section(section.title ?? "") {
+                    Section {
                         ForEach(section.lists) { Text($0.title).tag(Optional($0.id)) }
+                    } header: {
+                        ListSectionHeader(section: section)
                     }
                 }
             } label: {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Default list")
-                    if state.hasMultipleAccounts, let account = state.newTaskList?.accountID.flatMap(state.accountDisplayName(forAccountID:)) {
-                        Text(account).font(.footnote).foregroundStyle(.secondary)
+                    if let account = state.newTaskList.flatMap(state.account(of:)) {
+                        HStack(spacing: 4) {
+                            AccountIconImage(account: account)
+                            Text(account.displayName).foregroundStyle(.secondary)
+                        }
+                        .font(.footnote)
                     }
                 }
             }
@@ -291,5 +300,10 @@ struct AccountScreen: View {
         .compactTop()
         .navigationTitle(state.accounts.first { $0.id == accountID }?.displayName ?? "Account")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if state.hasMultipleAccounts, let account = state.accounts.first(where: { $0.id == accountID }) {
+                ToolbarItem(placement: .principal) { BarTitle(title: account.displayName, account: account) }
+            }
+        }
     }
 }

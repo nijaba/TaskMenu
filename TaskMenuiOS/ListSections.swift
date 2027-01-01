@@ -5,6 +5,8 @@ struct ListSection: Identifiable, Equatable {
     let id: String
     /// The account's email or short name; nil in demo mode.
     var title: String?
+    /// Set with two or more accounts, where the title has its icon.
+    var account: AccountSummary?
     var colorHex: String?
     var iconName: String?
     var needsSignIn = false
@@ -30,6 +32,7 @@ enum ListSections {
             ListSection(
                 id: account.id,
                 title: account.displayName,
+                account: account,
                 colorHex: account.colorHex,
                 iconName: AccountIcon.resolved(account.iconName),
                 needsSignIn: account.needsSignIn,

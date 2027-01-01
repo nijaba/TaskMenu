@@ -189,7 +189,8 @@ struct HomeScreen: View {
                 Button { open(found) } label: {
                     TaskRowText(
                         task: found.task, showsNotes: state.notesPreviewEnabled,
-                        formatsNotes: state.markdownNotesEnabled, isPending: false, listTag: found.listTag
+                        formatsNotes: state.markdownNotesEnabled, isPending: false, listTag: found.listTag,
+                        tagAccount: found.tagAccount
                     )
                     .contentShape(.rect)
                 }
@@ -237,7 +238,7 @@ struct HomeScreen: View {
         if state.hasMultipleAccounts {
             Menu("Add List") {
                 ForEach(state.accounts.filter { !$0.needsSignIn }) { account in
-                    Button(account.displayName) { askForNewList(accountID: account.id) }
+                    Button { askForNewList(accountID: account.id) } label: { AccountLabel(account: account) }
                 }
             }
         } else {

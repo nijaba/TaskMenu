@@ -20,6 +20,7 @@ final class TaskQuickAddView: NSView, NSTextViewDelegate {
 
     private let container = NSView()
     private let field = TaskMenuTextField(placeholder: "")
+    private let accountIcon = NSImageView()
     /// In a view: picks another of its lists for the next task only.
     private let targetButton = TaskMenuActionButton(
         symbolName: "list.bullet",
@@ -75,6 +76,12 @@ final class TaskQuickAddView: NSView, NSTextViewDelegate {
     /// default. Unset, the placeholder names the list title.
     var titleForTarget: ((String?) -> String)?
 
+    /// The account `titleForTarget` names, whose icon goes before the field.
+    var accountForTarget: ((String?) -> AccountSummary?)?
+
+    /// For tests: the icon before the field; nil while none shows.
+    var targetAccountIcon: NSImage? { accountIcon.isHidden ? nil : accountIcon.image }
+
     /// The field's placeholder, for tests.
     var placeholder: String { field.placeholderString ?? "" }
 
@@ -115,6 +122,9 @@ final class TaskQuickAddView: NSView, NSTextViewDelegate {
             ?? targetLists.first { $0.id == targetListID }?.title
             ?? defaultTitle
         field.placeholderString = "Add a task to \(title)"
+        let account = accountForTarget?(targetListID)
+        accountIcon.image = account.flatMap { AccountBadge.icon(of: $0) }
+        accountIcon.isHidden = accountIcon.image == nil
     }
 
     /// Built separately so tests can read it. Lists of two or more accounts
@@ -435,6 +445,11 @@ final class TaskQuickAddView: NSView, NSTextViewDelegate {
         field.onEscape = { [weak self] in
             self?.handleEscape()
         }
+        accountIcon.isHidden = true
+        // The placeholder, read out with the field, names the account.
+        accountIcon.setAccessibilityElement(false)
+        accountIcon.setContentHuggingPriority(.required, for: .horizontal)
+        stack.addArrangedSubview(accountIcon)
         stack.addArrangedSubview(field)
         targetButton.isHidden = true
         targetButton.toolTip = "Add the next task to another list of this view"

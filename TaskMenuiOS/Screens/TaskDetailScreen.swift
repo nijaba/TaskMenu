@@ -201,9 +201,10 @@ struct TaskDetailScreen: View {
         draft.save(in: state)
     }
 
-    private func valueRow(_ title: LocalizedStringKey, _ symbol: String, _ value: String) -> some View {
+    private func valueRow(_ title: LocalizedStringKey, _ symbol: String, _ value: String, account: AccountSummary? = nil) -> some View {
         LabeledContent {
             HStack(spacing: 6) {
+                if let account { AccountIconImage(account: account) }
                 Text(value).lineLimit(1)
                 Image(systemName: "chevron.up.chevron.down").imageScale(.small).accessibilityHidden(true)
             }
@@ -236,18 +237,27 @@ struct TaskDetailScreen: View {
 
     @ViewBuilder
     private var listRow: some View {
-        let title = state.taskLists.first { $0.id == listID }
+        let list = state.taskLists.first { $0.id == listID }
+        let account = list.flatMap(state.account(of:))
+        let title = list
             .map { state.title(of: $0, namesAccount: state.hasMultipleAccounts) } ?? ""
         let destinations = state.moveDestinationLists(for: task, in: pane)
         if destinations.isEmpty {
-            LabeledContent { Text(title).lineLimit(1) } label: { rowLabel("List", "list.bullet") }
+            LabeledContent {
+                HStack(spacing: 6) {
+                    if let account { AccountIconImage(account: account) }
+                    Text(title).lineLimit(1)
+                }
+            } label: {
+                rowLabel("List", "list.bullet")
+            }
         } else {
             Menu {
                 ForEach(destinations) { list in
                     Button(list.title) { move(to: list) }
                 }
             } label: {
-                valueRow("List", "list.bullet", title)
+                valueRow("List", "list.bullet", title, account: account)
             }
         }
     }

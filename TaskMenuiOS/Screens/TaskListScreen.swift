@@ -209,6 +209,19 @@ struct TaskListScreen: View {
 
     @ToolbarContentBuilder
     private func toolbar(_ shown: [TaskItem]) -> some ToolbarContent {
+        if !picks.isSelecting, !barTitle.isEmpty, let account = state.titleAccount(in: pane) {
+            // The bar's own title takes no image, so this takes its place.
+            ToolbarItem(placement: .principal) {
+                if let choose {
+                    Menu { PaneChoices(state: state, pane: pane, choose: choose) } label: {
+                        BarTitle(title: barTitle, account: account, opensMenu: true)
+                    }
+                    .tint(.primary)
+                } else {
+                    BarTitle(title: barTitle, account: account)
+                }
+            }
+        }
         if picks.isSelecting {
             ToolbarItem(placement: .topBarLeading) {
                 let all = Set(shown.map(\.id))
@@ -273,13 +286,15 @@ struct TaskListScreen: View {
     /// brings the bar back.
     private var smallTitle: some View {
         Button { barShrink = BarShrink() } label: {
-            Text(state.paneTitle(pane))
-                .font(.footnote)
-                .lineLimit(1)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 4)
-                .frosted()
-                .padding(.bottom, 4)
+            HStack(spacing: 4) {
+                if let account = state.titleAccount(in: pane) { AccountIconImage(account: account) }
+                Text(state.paneTitle(pane)).lineLimit(1)
+            }
+            .font(.footnote)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 4)
+            .frosted()
+            .padding(.bottom, 4)
         }
         .buttonStyle(.plain)
         .frame(maxWidth: .infinity)
@@ -555,10 +570,13 @@ struct TaskListScreen: View {
         let note = state.savedView(in: pane) == nil ? nil : state.viewResolution(in: pane)?.note
         VStack(alignment: .leading, spacing: 2) {
             if choose == nil {
-                Text(state.paneTitle(pane))
-                    .font(.largeTitle.bold())
-                    .foregroundStyle(fixedView?.color ?? .primary)
-                    .accessibilityAddTraits(.isHeader)
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    if let account = state.titleAccount(in: pane) { AccountIconImage(account: account).font(.title2) }
+                    Text(state.paneTitle(pane))
+                        .font(.largeTitle.bold())
+                        .foregroundStyle(fixedView?.color ?? .primary)
+                        .accessibilityAddTraits(.isHeader)
+                }
                     .onGeometryChange(for: Bool.self) { $0.frame(in: .named(Self.space)).maxY < 0 } action: {
                         isTitleHidden = $0
                     }
@@ -585,8 +603,9 @@ struct TaskListScreen: View {
     }
 
     private func headingRow(_ heading: FixedViewHeading, isFirst: Bool) -> some View {
-        let title: String = if case .list(let id) = heading {
-            state.taskLists.first { $0.id == id }.map { list in
+        let list: TaskList? = if case .list(let id) = heading { state.taskLists.first { $0.id == id } } else { nil }
+        let title: String = if case .list = heading {
+            list.map { list in
                 SavedViewPresentation.rowTag(
                     for: list, among: state.taskLists,
                     accountName: list.accountID.flatMap(state.accountDisplayName(forAccountID:))
@@ -595,13 +614,15 @@ struct TaskListScreen: View {
         } else {
             heading.title() ?? ""
         }
-        return Text(title)
-            .font(.title3.bold())
-            .accessibilityAddTraits(.isHeader)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .listRowInsets(EdgeInsets(top: isFirst ? 6 : 20, leading: 16, bottom: 4, trailing: 16))
-            .listRowSeparator(.hidden)
-            .moveDisabled(true)
+        return HStack(alignment: .firstTextBaseline, spacing: 6) {
+            if let account = list.flatMap(state.accountNamed(with:)) { AccountIconImage(account: account) }
+            Text(title).accessibilityAddTraits(.isHeader)
+        }
+        .font(.title3.bold())
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .listRowInsets(EdgeInsets(top: isFirst ? 6 : 20, leading: 16, bottom: 4, trailing: 16))
+        .listRowSeparator(.hidden)
+        .moveDisabled(true)
     }
 
     private func completedHeader(count: Int) -> some View {
@@ -644,7 +665,8 @@ struct TaskListScreen: View {
                     linksTitle: true,
                     showsDate: showsDate(under: heading),
                     isPending: isWaiting(task),
-                    listTag: heading.isList ? nil : entry.listTag
+                    listTag: heading.isList ? nil : entry.listTag,
+                    tagAccount: state.tagAccount(for: task, in: pane)
                 )
                 .contentShape(.rect)
                 .onTapGesture { startEditing(task) }
@@ -789,7 +811,8 @@ struct TaskListScreen: View {
                 showsNotes: state.notesPreviewEnabled && !edit.showsNotes,
                 formatsNotes: state.markdownNotesEnabled,
                 isPending: !edit.isNew && isWaiting(task),
-                listTag: entry?.listTag
+                listTag: entry?.listTag,
+                tagAccount: state.tagAccount(for: task, in: pane)
             )
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -929,6 +952,29 @@ private extension FixedViewHeading? {
     var isList: Bool { if case .list? = self { true } else { false } }
 }
 
+/// The title in the bar with its account's icon, in place of the system's.
+struct BarTitle: View {
+    let title: String
+    let account: AccountSummary
+    var opensMenu = false
+
+    var body: some View {
+        HStack(spacing: 5) {
+            AccountIconImage(account: account).font(.subheadline)
+            Text(title).font(.headline).lineLimit(1)
+            if opensMenu {
+                Image(systemName: "chevron.down.circle.fill")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(title), \(account.displayName)")
+        .accessibilityAddTraits(.isHeader)
+    }
+}
+
 /// The lists and views under the title of one of two lists.
 private struct TitleMenu: ViewModifier {
     let state: AppState
@@ -937,36 +983,47 @@ private struct TitleMenu: ViewModifier {
 
     func body(content: Content) -> some View {
         if let choose {
-            content.toolbarTitleMenu {
-                Picker("Views", selection: selection(choose)) {
-                    ForEach(FixedView.allCases, id: \.self) {
-                        Label($0.name, systemImage: $0.symbolName).tag(Selection.view($0.id) as Selection?)
-                    }
-                }
-                .pickerStyle(.inline)
-                if !state.isDemoMode, !state.savedViews.isEmpty {
-                    Picker("Saved Views", selection: selection(choose)) {
-                        ForEach(state.savedViews) { Text($0.name).tag(Selection.view($0.id) as Selection?) }
-                    }
-                    .pickerStyle(.inline)
-                }
-                ForEach(ListSections.make(taskLists: state.taskLists, accounts: state.accounts)) { section in
-                    // This menu shows no headings, so the account goes with the name.
-                    Picker(section.title ?? "Lists", selection: selection(choose)) {
-                        ForEach(section.lists) { list in
-                            Text(state.title(of: list, namesAccount: state.hasMultipleAccounts))
-                                .tag(Selection.list(list.id) as Selection?)
-                        }
-                    }
-                    .pickerStyle(.inline)
-                }
-            }
+            content.toolbarTitleMenu { PaneChoices(state: state, pane: pane, choose: choose) }
         } else {
             content
         }
     }
+}
 
-    private func selection(_ choose: @escaping (Selection) -> Void) -> Binding<Selection?> {
+private struct PaneChoices: View {
+    let state: AppState
+    let pane: TaskListPane
+    let choose: (Selection) -> Void
+
+    var body: some View {
+        Picker("Views", selection: selection) {
+            ForEach(FixedView.allCases, id: \.self) {
+                Label($0.name, systemImage: $0.symbolName).tag(Selection.view($0.id) as Selection?)
+            }
+        }
+        .pickerStyle(.inline)
+        if !state.isDemoMode, !state.savedViews.isEmpty {
+            Picker("Saved Views", selection: selection) {
+                ForEach(state.savedViews) { Text($0.name).tag(Selection.view($0.id) as Selection?) }
+            }
+            .pickerStyle(.inline)
+        }
+        ForEach(ListSections.make(taskLists: state.taskLists, accounts: state.accounts)) { section in
+            // This menu shows no headings, so the account goes with the name.
+            Picker(section.title ?? "Lists", selection: selection) {
+                ForEach(section.lists) { list in
+                    Group {
+                        let title = state.title(of: list, namesAccount: state.hasMultipleAccounts)
+                        if let account = section.account { AccountLabel(title, account: account) } else { Text(title) }
+                    }
+                    .tag(Selection.list(list.id) as Selection?)
+                }
+            }
+            .pickerStyle(.inline)
+        }
+    }
+
+    private var selection: Binding<Selection?> {
         Binding { state.selection(in: pane) } set: { if let selection = $0 { choose(selection) } }
     }
 }
