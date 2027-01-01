@@ -60,18 +60,20 @@ struct MarkdownNotesView: View {
         }
     }
 
+    // Not a button: a quick second tap on one is lost, see `TaskCheckbox`.
     private func checkbox(_ isChecked: Bool, _ title: String, toggle: @escaping () -> Void) -> some View {
-        Button(action: toggle) {
-            Image(systemName: isChecked ? "checkmark.square.fill" : "square")
-                .imageScale(.large)
-                .foregroundStyle(isChecked ? Color.accentColor : .secondary)
-                // Easier to hit than the box alone.
-                .padding(.vertical, 6)
-                .padding(.trailing, 6)
-                .contentShape(.rect)
-        }
-        .buttonStyle(.borderless)
-        .accessibilityLabel(isChecked ? "Mark \(title) not done" : "Mark \(title) done")
-        .accessibilityRemoveTraits(.isSelected)
+        Image(systemName: isChecked ? "checkmark.square.fill" : "square")
+            .imageScale(.large)
+            .foregroundStyle(isChecked ? Color.accentColor : .secondary)
+            // Easier to hit than the box alone.
+            .padding(.vertical, 6)
+            .padding(.trailing, 6)
+            .contentShape(.rect)
+            .onTapGesture(perform: toggle)
+            .accessibilityElement()
+            .accessibilityLabel(isChecked ? "Mark \(title) not done" : "Mark \(title) done")
+            .accessibilityAddTraits(.isButton)
+            .accessibilityRemoveTraits([.isSelected, .isImage])
+            .accessibilityAction(.default, toggle)
     }
 }
