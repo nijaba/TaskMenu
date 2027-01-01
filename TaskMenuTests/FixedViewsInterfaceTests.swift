@@ -95,7 +95,8 @@ final class FixedViewsInterfaceTests: XCTestCase {
     }
 
     func testThePickerStartsWithTheViewsAndTheirCounts() async throws {
-        let (_, page) = await makePage()
+        // A view has no number until each of its lists was fetched, as All does.
+        let (_, page) = await makePage(showing: .all)
         let menu = try XCTUnwrap(picker(page).menu)
         menu.delegate?.menuNeedsUpdate?(menu)
 
