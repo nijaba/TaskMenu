@@ -210,16 +210,10 @@ struct TaskListScreen: View {
     @ToolbarContentBuilder
     private func toolbar(_ shown: [TaskItem]) -> some ToolbarContent {
         if !picks.isSelecting, !barTitle.isEmpty, let account = state.titleAccount(in: pane) {
-            // The bar's own title takes no image, so this takes its place.
+            // The bar's own title takes no image, so this takes its place. The
+            // system still adds the arrow and the menu of `TitleMenu`.
             ToolbarItem(placement: .principal) {
-                if let choose {
-                    Menu { PaneChoices(state: state, pane: pane, choose: choose) } label: {
-                        BarTitle(title: barTitle, account: account, opensMenu: true)
-                    }
-                    .tint(.primary)
-                } else {
-                    BarTitle(title: barTitle, account: account)
-                }
+                BarTitle(title: barTitle, account: account, opensMenu: choose != nil)
             }
         }
         if picks.isSelecting {
@@ -956,22 +950,17 @@ private extension FixedViewHeading? {
 struct BarTitle: View {
     let title: String
     let account: AccountSummary
+    /// For VoiceOver: the system opens the menu.
     var opensMenu = false
 
     var body: some View {
         HStack(spacing: 5) {
             AccountIconImage(account: account).font(.subheadline)
             Text(title).font(.headline).lineLimit(1)
-            if opensMenu {
-                Image(systemName: "chevron.down.circle.fill")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .accessibilityHidden(true)
-            }
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(title), \(account.displayName)")
-        .accessibilityAddTraits(.isHeader)
+        .accessibilityAddTraits(opensMenu ? [.isHeader, .isButton] : .isHeader)
     }
 }
 

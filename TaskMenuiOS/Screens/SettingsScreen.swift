@@ -104,7 +104,10 @@ struct SettingsScreen: View {
             ForEach(accounts.filter { SettingsSyncPresentation.canDeleteList(of: $0.id, in: sync) }) { account in
                 Button(role: .destructive) { accountOfListToDelete = account.id } label: {
                     if accounts.count > 1 {
-                        AccountLabel("Delete Synced Settings from \(account.displayName)", account: account)
+                        HStack(spacing: 6) {
+                            AccountIconImage(account: account)
+                            Text("Delete Synced Settings from \(account.displayName)")
+                        }
                     } else {
                         Text("Delete Synced Settings")
                     }

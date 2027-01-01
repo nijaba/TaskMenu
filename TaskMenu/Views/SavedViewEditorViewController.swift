@@ -107,6 +107,9 @@ final class SavedViewEditorViewController: NSViewController {
         defaultListPopup.action = #selector(defaultListChanged(_:))
         defaultListPopup.setAccessibilityLabel("Add new tasks to")
         form.addArrangedSubview(defaultListPopup)
+        // A long list or account name is cut short instead of passing the edge.
+        defaultListPopup.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        defaultListPopup.trailingAnchor.constraint(lessThanOrEqualTo: form.trailingAnchor, constant: -12).isActive = true
 
         form.addArrangedSubview(sectionLabel("Sort by"))
         sortPopup.controlSize = .small
