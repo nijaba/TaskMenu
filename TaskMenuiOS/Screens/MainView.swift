@@ -52,8 +52,17 @@ struct MainView: View {
     private var shown: Selection? { state.selection(in: state.primaryPane) }
 
     var body: some View {
-        // A container of its own: on a `Group` the modifiers below would go to
-        // each layout, and a change of layout would close the open task.
+        openingRequests(followingSelection(savingTyped(adoptingLayout(withKeys(layouts)))))
+            .environment(hold)
+            .environment(\.windowWidth, windowSize.width)
+            .sheet(isPresented: $showsSettings) { SettingsScreen(state: state) }
+    }
+
+    // `body` in parts: in one piece it takes the compiler too long.
+
+    /// A container of its own: on a `Group` the modifiers of `body` would go to
+    /// each layout, and a change of layout would close the open task.
+    private var layouts: some View {
         ZStack {
             switch layout {
             case .stack: stack
@@ -61,77 +70,95 @@ struct MainView: View {
             case .panes: panes
             }
         }
-        .environment(hold)
-        .environment(\.windowWidth, windowSize.width)
-        .modifier(KeyInput(
-            keys: keys, isActive: takesKeys, showsList: showsList, showsTwoLists: showsTwoLists, perform: perform
-        ))
-        .modifier(FollowsOpenTask(state: state, pane: state.secondaryPane, taskID: $secondTaskID, picks: secondPicks))
-        .onChange(of: showsTwoLists) { isSecondInUse = false }
-        .onChange(of: state.adoptedTaskIDs) { picks.follow(state.adoptedTaskIDs) }
-        .onChange(of: shown) { picks.clear() }
-        // Without the keyboard, which would make a window look wide.
-        .background {
-            GeometryReader { proxy in
-                Color.clear.onChange(of: proxy.size, initial: true) { _, size in windowSize = size }
+    }
+
+    private func withKeys(_ content: some View) -> some View {
+        content
+            .modifier(KeyInput(
+                keys: keys, isActive: takesKeys, showsList: showsList, showsTwoLists: showsTwoLists, perform: perform
+            ))
+            .modifier(FollowsOpenTask(state: state, pane: state.secondaryPane, taskID: $secondTaskID, picks: secondPicks))
+            .onChange(of: showsTwoLists) { isSecondInUse = false }
+            .onChange(of: state.adoptedTaskIDs) { picks.follow(state.adoptedTaskIDs) }
+            .onChange(of: shown) { picks.clear() }
+    }
+
+    private func adoptingLayout(_ content: some View) -> some View {
+        content
+            // Without the keyboard, which would make a window look wide.
+            .background {
+                GeometryReader { proxy in
+                    Color.clear.onChange(of: proxy.size, initial: true) { _, size in windowSize = size }
+                }
+                .ignoresSafeArea()
             }
-            .ignoresSafeArea()
-        }
-        .onChange(of: hasRoomForSidebar, initial: true) { _, hasRoom in
-            columnVisibility = hasRoom ? .all : .detailOnly
-        }
-        .onChange(of: scenePhase) { _, phase in if phase != .active { openTask.save(in: state) } }
-        .onChange(of: fittingLayout, initial: true) { adoptLayout() }
-        .onChange(of: hold.isHeld) {
-            adoptLayout()
-            openTarget()
-        }
-        .onChange(of: compactColumn) { _, column in
-            if layout == .stack, column == .sidebar { selection = nil }
-        }
-        .onChange(of: openTaskIDs) { _, ids in openTask.close(allBut: ids, in: state) }
-        .onDisappear { openTask.close(allBut: [], in: state) }
-        .sheet(isPresented: $showsSettings) { SettingsScreen(state: state) }
-        // Signing out there counts what is not saved yet.
-        .onChange(of: showsSettings) { _, isShown in if isShown { openTask.save(in: state) } }
-        .onChange(of: selection) { previous, selection in
-            lastShown = selection?.stored
-            if selection == nil { picks.clear() }
-            guard let selection else {
-                if layout == .stack { selectedTaskID = nil }
-                return
+            .onChange(of: hasRoomForSidebar, initial: true) { _, hasRoom in
+                columnVisibility = hasRoom ? .all : .detailOnly
             }
-            if layout == .stack { compactColumn = .detail }
-            // It covers most of the list.
-            if layout == .panes, !hasRoomForSidebar { columnVisibility = .detailOnly }
-            guard selection != shown else {
-                // Coming back to the same list: a search typed there is over.
-                if previous == nil { state.primaryPane.searchText = "" }
-                return
+            .onChange(of: fittingLayout, initial: true) { adoptLayout() }
+            .onChange(of: hold.isHeld) {
+                adoptLayout()
+                openTarget()
             }
-            selectedTaskID = nil
-            Task { await state.show(selection, in: state.primaryPane) }
-        }
-        // The list on screen can go away (deleted elsewhere, account removed);
-        // `AppState` then moves to another one.
-        .onChange(of: shown, initial: true) { followSelection() }
-        .onChange(of: openRequests.target) {
-            guard openRequests.target != nil else { return }
-            // The details close first; `hold` then opens the target.
-            selectedTaskID = nil
-            secondTaskID = nil
-            openTarget()
-        }
-        .onChange(of: state.primaryPane.tasks) {
-            followSelectedTask()
-            openRequestedTask()
-        }
-        // A view can hide the open task, so its tasks alone are not enough.
-        .onChange(of: selectedTaskID.flatMap { state.openTask($0, in: state.primaryPane)?.task.id }) { followSelectedTask() }
-        .onChange(of: state.taskLists, initial: true) {
-            openRequested()
-            openTarget()
-        }
+            .onChange(of: compactColumn) { _, column in
+                if layout == .stack, column == .sidebar { selection = nil }
+            }
+    }
+
+    /// What is typed in an open task.
+    private func savingTyped(_ content: some View) -> some View {
+        content
+            .onChange(of: scenePhase) { _, phase in if phase != .active { openTask.save(in: state) } }
+            .onChange(of: openTaskIDs) { _, ids in openTask.close(allBut: ids, in: state) }
+            .onDisappear { openTask.close(allBut: [], in: state) }
+            // Signing out there counts what is not saved yet.
+            .onChange(of: showsSettings) { _, isShown in if isShown { openTask.save(in: state) } }
+    }
+
+    private func followingSelection(_ content: some View) -> some View {
+        content
+            .onChange(of: selection) { previous, selection in
+                lastShown = selection?.stored
+                if selection == nil { picks.clear() }
+                guard let selection else {
+                    if layout == .stack { selectedTaskID = nil }
+                    return
+                }
+                if layout == .stack { compactColumn = .detail }
+                // It covers most of the list.
+                if layout == .panes, !hasRoomForSidebar { columnVisibility = .detailOnly }
+                guard selection != shown else {
+                    // Coming back to the same list: a search typed there is over.
+                    if previous == nil { state.primaryPane.searchText = "" }
+                    return
+                }
+                selectedTaskID = nil
+                Task { await state.show(selection, in: state.primaryPane) }
+            }
+            // The list on screen can go away (deleted elsewhere, account removed);
+            // `AppState` then moves to another one.
+            .onChange(of: shown, initial: true) { followSelection() }
+            .onChange(of: state.primaryPane.tasks) {
+                followSelectedTask()
+                openRequestedTask()
+            }
+            // A view can hide the open task, so its tasks alone are not enough.
+            .onChange(of: selectedTaskID.flatMap { state.openTask($0, in: state.primaryPane)?.task.id }) { followSelectedTask() }
+    }
+
+    private func openingRequests(_ content: some View) -> some View {
+        content
+            .onChange(of: state.taskLists, initial: true) {
+                openRequested()
+                openTarget()
+            }
+            .onChange(of: openRequests.target) {
+                guard openRequests.target != nil else { return }
+                // The details close first; `hold` then opens the target.
+                selectedTaskID = nil
+                secondTaskID = nil
+                openTarget()
+            }
     }
 
     // MARK: - Layouts
