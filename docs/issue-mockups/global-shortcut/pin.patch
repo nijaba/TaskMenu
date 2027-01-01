@@ -1,4 +1,4 @@
-From 30ee8bda54629247564abf1035ab38ce679f35ba Mon Sep 17 00:00:00 2001
+From c95f6fcb83740150b59a6cdf30be7607e9d248ca Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 31 Dec 2026 23:01:02 +0000
 Subject: [PATCH] Pin the popover the global shortcut opens
@@ -11,11 +11,11 @@ Claude-Session: https://claude.ai/code/session_01WBAus1ogTsrzzTgXtyykxR
  CHANGELOG.md                                  |  2 +-
  README.md                                     |  2 +-
  TaskMenu/README.md                            |  2 +-
- TaskMenu/StatusBarController.swift            | 60 +++++++++++++------
+ TaskMenu/StatusBarController.swift            | 65 ++++++++++++++-----
  TaskMenu/Views/SettingsPanes.swift            |  2 +-
  .../SettingsGlobalShortcutTests.swift         |  6 +-
  .../StatusBarControllerPopoverTests.swift     | 16 ++++-
- 7 files changed, 63 insertions(+), 27 deletions(-)
+ 7 files changed, 68 insertions(+), 27 deletions(-)
 
 diff --git a/CHANGELOG.md b/CHANGELOG.md
 index 94ba1cc..685697e 100644
@@ -57,7 +57,7 @@ index f7fb2ee..7dd8c9e 100644
  - `TaskWidgetDeepLinkRouting.swift` - pure widget deep-link routing: `TaskWidgetDeepLinkRouter` (the routing decision — activate, sign-in gate, bootstrap, select list, present popover — against the small `DeepLinkAppStateRouting`/`DeepLinkPopoverPresenting` protocols `AppState`/`StatusBarController` conform to) and `DeepLinkColdStartBuffer` (holds at most one pending link until the app is ready). No `NSAppleEventManager`, AppKit event plumbing, or live status item — unit-testable with fakes.
  - `TaskMenuMainMenu.swift` - `NSApplication.mainMenu` factory (application/File/Edit menus) and its install helper.
 diff --git a/TaskMenu/StatusBarController.swift b/TaskMenu/StatusBarController.swift
-index 79e953b..f0eb20a 100644
+index 79e953b..8c86798 100644
 --- a/TaskMenu/StatusBarController.swift
 +++ b/TaskMenu/StatusBarController.swift
 @@ -46,6 +46,7 @@ final class StatusBarController: NSObject {
@@ -173,7 +173,20 @@ index 79e953b..f0eb20a 100644
      /// The app clicked in takes over a moment after the click, and with Reduce
      /// Motion the popover has closed before that. Some clicks, such as one on
      /// another menu bar icon, may bring no app forward, so the keyboard still
-@@ -547,7 +565,7 @@ final class StatusBarController: NSObject {
+@@ -348,7 +366,12 @@ final class StatusBarController: NSObject {
+     /// Closes the popover where nobody sees it and opens it on this desktop.
+     private func bringPopoverHere(from button: NSStatusBarButton) {
+         isClosingForIconClick = true
++        // It isn't done yet: that app gets the keyboard back after the next
++        // closing.
++        let app = appToReturnTo
++        forgetAppInFront()
+         closePopover()
++        appToReturnTo = app
+         if popover.isShown {
+             reopenOnceClosed()
+         } else {
+@@ -547,7 +570,7 @@ final class StatusBarController: NSObject {
      /// other, where the screen has room for both.
      func moveOutFromUnderPinnedPopover(_ window: NSWindow) {
          guard isPinned, popover.isShown, let content = popoverContentFrame,
@@ -182,7 +195,7 @@ index 79e953b..f0eb20a 100644
          else { return }
          window.setFrameOrigin(PopoverPinning.origin(of: window.frame, beside: content, in: screen.visibleFrame))
      }
-@@ -671,6 +689,14 @@ enum PopoverPresentationDecision {
+@@ -671,6 +694,14 @@ enum PopoverPresentationDecision {
  
      enum IconClick: Equatable {
          case open, close, bringHere, reopenOnceClosed, stayClosed
