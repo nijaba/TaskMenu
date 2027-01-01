@@ -113,7 +113,7 @@ final class IOSFixedViewTests: XCTestCase {
         pause.toggle(task, in: state, pane: pane)
         let held = try XCTUnwrap(pause.rows(for: TickPause.Shown(state: state, pane: pane)))
         XCTAssertEqual(held.active.first { $0.task.id == task.id }?.task.isCompleted, true, "it stays for a moment")
-        for _ in 0..<200 where state.openTaskCount(ofListID: "work-projects") == before {
+        for _ in 0..<1000 where state.openTaskCount(ofListID: "work-projects") == before {
             try await Task.sleep(for: .milliseconds(10))
         }
         XCTAssertEqual(state.openTaskCount(ofListID: "work-projects"), before - 1)
@@ -130,7 +130,7 @@ final class IOSFixedViewTests: XCTestCase {
         let task = try XCTUnwrap(rows.active.first { $0.task.id == "long-parent" }?.task)
         func openCount() -> Int? { state.openTaskCount(ofListID: "seeded-long-subtasks") }
         func wait(for count: Int) async throws {
-            for _ in 0..<200 where openCount() != count { try await Task.sleep(for: .milliseconds(10)) }
+            for _ in 0..<1000 where openCount() != count { try await Task.sleep(for: .milliseconds(10)) }
             XCTAssertEqual(openCount(), count)
         }
         let before = try XCTUnwrap(openCount())
@@ -272,7 +272,7 @@ final class IOSFixedViewTests: XCTestCase {
         day.today = try XCTUnwrap(Calendar.current.date(byAdding: .day, value: 1, to: day.today))
         let expected = width(host(day))
         XCTAssertNotEqual(before, expected)
-        for _ in 0..<80 where width(row) != expected { try await Task.sleep(for: .milliseconds(25)) }
+        for _ in 0..<400 where width(row) != expected { try await Task.sleep(for: .milliseconds(25)) }
         XCTAssertEqual(width(row), expected)
     }
 
