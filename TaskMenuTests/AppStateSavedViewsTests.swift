@@ -353,22 +353,38 @@ final class AppStateSavedViewsTests: XCTestCase {
         XCTAssertEqual(items.map(\.state), [.off, .on, .off, .off, .off, .off, .off])
     }
 
-    func testTheOverflowMenuInAViewOffersEditAndDelete() {
+    /// At its end, where a list has Rename and Delete.
+    func testThePickerInAViewOffersEditAndDelete() throws {
         let header = TaskListHeaderView()
+        let view = SavedView(
+            id: UUID(), name: "Mine", members: [], searchText: "", showsCompleted: true, sort: .byList, defaultListID: nil
+        )
+        let lists = [TaskList(id: "a1", title: "Inbox", selfLink: nil, updated: nil)]
         header.render(
-            listTitle: "Mine", taskLists: [], selectedListID: nil, sortOrder: .myOrder, isLoading: false,
-            viewSort: .byList
+            listTitle: "Mine", taskLists: lists, selectedListID: nil, sortOrder: .myOrder, isLoading: false,
+            viewSort: .byList, savedViews: [view], selectedViewID: view.id, offersSavedViews: true
         )
         var edited = 0
+        var deleted = 0
         header.onEditView = { edited += 1 }
+        header.onDeleteView = { deleted += 1 }
+        let popup = try XCTUnwrap(WindowTestSupport.descendants(of: NSPopUpButton.self, in: header).first)
 
-        let menu = header.overflowMenu()
-        XCTAssertEqual(Array(menu.items.prefix(2).map(\.title)), ["Edit View…", "Delete View…"])
-        menu.performActionForItem(at: 0)
-        XCTAssertEqual(edited, 1)
+        let menu = try XCTUnwrap(popup.menu)
+        XCTAssertEqual(Array(menu.items.suffix(2).map(\.title)), ["Edit View…", "Delete View…"])
+        XCTAssertFalse(menu.items.contains { $0.title == "Rename List…" })
+        menu.performActionForItem(at: menu.items.count - 2)
+        XCTAssertEqual(popup.selectedItem?.title, "Mine", "the picker keeps the view's name")
+        menu.performActionForItem(at: menu.items.count - 1)
+        XCTAssertEqual(popup.selectedItem?.title, "Mine", "the picker keeps the view's name")
+        XCTAssertEqual([edited, deleted], [1, 1])
+        XCTAssertFalse(header.overflowMenu().items.contains { $0.title.contains("View") }, "“…” is the same as a list's")
 
-        header.render(listTitle: "Inbox", taskLists: [], selectedListID: nil, sortOrder: .myOrder, isLoading: false)
-        XCTAssertFalse(header.overflowMenu().items.contains { $0.title == "Edit View…" }, "lists have no view items")
+        header.render(
+            listTitle: "Inbox", taskLists: lists, selectedListID: "a1", sortOrder: .myOrder, isLoading: false,
+            savedViews: [view], offersSavedViews: true
+        )
+        XCTAssertFalse(try XCTUnwrap(popup.menu).items.contains { $0.title == "Edit View…" }, "lists have no view items")
     }
 
     // MARK: Saving

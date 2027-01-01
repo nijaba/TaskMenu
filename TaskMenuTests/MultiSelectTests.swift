@@ -217,15 +217,16 @@ final class MultiSelectTests: XCTestCase {
 
     // MARK: - Menus
 
-    func testMoreActionsOffersTheBulkItemsToo() async throws {
+    /// The bar and the right-click menu have them; "…" is the same as ever.
+    func testMoreActionsStaysTheSameWithSeveralSelected() async throws {
         let state = await WindowTestSupport.makeSignedInState(userDefaults: isolated.defaults)
         let list = await makeList(state: state)
+        let header = try XCTUnwrap(WindowTestSupport.descendants(of: TaskListHeaderView.self, in: list.view).first)
+        let titles = header.overflowMenu().items.map(\.title)
         list.selectTasks(withIDs: ["today-standup", "today-walk"])
         await WindowTestSupport.settle()
 
-        let header = try XCTUnwrap(WindowTestSupport.descendants(of: TaskListHeaderView.self, in: list.view).first)
-        let titles = header.overflowMenu().items.prefix(4).map(\.title)
-        XCTAssertEqual(titles, ["Mark 2 Done", "Mark 2 Not Done", "Move 2 to", "Delete 2…"])
+        XCTAssertEqual(header.overflowMenu().items.map(\.title), titles)
     }
 
     func testRightClickOnASelectedRowActsOnTheSelection() async throws {

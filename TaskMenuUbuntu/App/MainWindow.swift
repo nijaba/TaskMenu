@@ -31,7 +31,7 @@ final class MainWindow {
     private let pages = Stack()
     private let signInPage: SignInPage
 
-    private var panes: TaskPanes!
+    private(set) var panes: TaskPanes!
     private let page = Box(orientation: .vertical)
     private let statusLine = Box(orientation: .horizontal, spacing: 8)
     private let statusText = Label("").cssClass(.caption).halign(.start).hexpand()
@@ -456,13 +456,27 @@ final class MainWindow {
 
     // MARK: - Menu
 
-    /// What is about the window or panel, in every list's menu.
-    func addWindowItems(for list: ListPaneView, to menu: MenuPopover) {
+    /// What every pane's menu has, a list's, a view's or the editor's, in the
+    /// same order.
+    func addItems(for pane: TaskListPaneID?, to menu: MenuPopover) {
+        addWindowItems(to: menu)
+        if let pane { panes.addItems(for: pane, to: menu) }
+        menu.separator()
+        menu.item("Settings…", keys: "<Control>comma") { [weak self] in self?.openSettings() }
+        menu.item(state.isDemoMode ? "Exit demo" : "Sign out") { [weak self] in
+            guard let self else { return }
+            if state.isDemoMode { return state.exitDemoMode() }
+            Task { await SignOutQuestion.ask(self.state, disconnecting: false, over: self.window) }
+        }
+        menu.item("Quit", keys: "<Control>q") { [weak self] in self?.quitApp() }
+    }
+
+    /// What is about the window or panel.
+    private func addWindowItems(to menu: MenuPopover) {
         guard !isPanel else {
             menu.item("Open in Window") { [desktop] in desktop.open(nil) }
             addTextSizeItem(to: menu)
             addShowPanesItem(to: menu)
-            panes.addItems(for: list, to: menu)
             return
         }
         let canStay = onTop?.isPossible ?? false
@@ -471,12 +485,10 @@ final class MainWindow {
             note: canStay ? nil : "This needs TaskMenu's add-on for GNOME"
         ) { [state] in state.windowKeepsOnTop.toggle() }
         addTextSizeItem(to: menu)
-        panes.addItems(for: list, to: menu)
     }
 
     /// Between the panel's usual one or two lists and the panes.
-    func addShowPanesItem(to menu: MenuPopover) {
-        guard isPanel else { return }
+    private func addShowPanesItem(to menu: MenuPopover) {
         menu.item("Show Panes", isChecked: state.popoverShowsPanes) { [weak self] in
             guard let self else { return }
             saveOpenTask()
@@ -485,7 +497,7 @@ final class MainWindow {
         }
     }
 
-    func addTextSizeItem(to menu: MenuPopover) {
+    private func addTextSizeItem(to menu: MenuPopover) {
         menu.submenu("Text Size") { [state] submenu in
             submenu.item("Bigger", isEnabled: state.canIncreaseWindowTextSize, keys: "<Control>plus") {
                 state.increaseWindowTextSize()
@@ -499,15 +511,6 @@ final class MainWindow {
             submenu.separator()
             submenu.item("Now \(WindowTextScale.percentLabel(state.windowTextScale))", isEnabled: false) {}
         }
-    }
-
-    func addLastItems(to menu: MenuPopover) {
-        menu.item(state.isDemoMode ? "Exit demo" : "Sign out") { [weak self] in
-            guard let self else { return }
-            if state.isDemoMode { return state.exitDemoMode() }
-            Task { await SignOutQuestion.ask(self.state, disconnecting: false, over: self.window) }
-        }
-        menu.item("Quit", keys: "<Control>q") { [weak self] in self?.quitApp() }
     }
 
     /// The panel closes for them unless it is pinned, as on the Mac.

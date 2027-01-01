@@ -593,6 +593,9 @@ final class TaskPopoverViewController: NSViewController {
             editor.paneMenuItems = { [weak self] in
                 self?.paneMenuItems(for: editorLeaf.paneID) ?? []
             }
+            editor.onOpenSettings = { [weak self] in
+                self?.openSettings()
+            }
             addChild(editor)
             editorPane = editor
         }

@@ -339,7 +339,7 @@ final class ListPaneView {
         case .noTasks: empty.title = "No open tasks"
         case .noLists:
             empty.title = "No lists in this view"
-            empty.description = "Choose its lists with Edit View in the menu."
+            empty.description = "Choose its lists with Edit View, at the end of the list menu."
         case .signInAgain(let account):
             empty.title = "\(account) is signed out"
             empty.description = "Sign it in again in Settings."
@@ -808,12 +808,18 @@ final class ListPaneView {
                 menu.item(title) { [weak self] in self?.editView(nil) }
             }
         }
-        addListItems(to: menu)
+        addShownItems(to: menu)
         menu.open(from: picker)
     }
 
-    /// Rename and Delete, for the list shown.
-    private func addListItems(to menu: MenuPopover) {
+    /// Edit and Delete for the view shown, or Rename and Delete for the list.
+    private func addShownItems(to menu: MenuPopover) {
+        if let view = state.savedView(in: pane) {
+            menu.separator()
+            menu.item(SavedViewPresentation.editMenuTitle) { [weak self] in self?.editView(view) }
+            menu.item(SavedViewPresentation.deleteMenuTitle) { [weak self] in self?.delete(view) }
+            return
+        }
         guard pane.selectedViewID == nil, let list = state.selectedList(in: pane) else { return }
         menu.separator()
         menu.item(
@@ -868,8 +874,8 @@ final class ListPaneView {
         }
     }
 
-    /// The Mac's menu, in its order. First come the things that a small window
-    /// here has no buttons or fields for.
+    /// The same in every pane, in the Mac's order. First come the things that a
+    /// small window here has no buttons or fields for.
     private func openMenu() {
         let menu = MenuPopover()
         if !room.hasHeaderButtons {
@@ -879,37 +885,8 @@ final class ListPaneView {
             menu.submenu("Sort by") { addSortItems(to: $0) }
             menu.separator()
         }
-        let view = state.savedView(in: pane)
-        if let view {
-            menu.item("Edit View…") { [weak self] in self?.editView(view) }
-            menu.item("Delete View…") { [weak self] in self?.delete(view) }
-            menu.separator()
-        }
-        addSelectionItems(to: menu)
-        window.addWindowItems(for: self, to: menu)
-        menu.separator()
-        menu.item("Settings…", keys: "<Control>comma") { [weak self] in self?.window.openSettings() }
-        window.addLastItems(to: menu)
+        window.addItems(for: window.panes.id(of: self), to: menu)
         menu.open(from: menuButton)
-    }
-
-    private func addSelectionItems(to menu: MenuPopover) {
-        let tasks = selectedTasks
-        guard tasks.count > 1 else { return }
-        let count = tasks.count
-        for isDone in [true, false] {
-            menu.item("Mark \(count) \(isDone ? "Done" : "Not Done")") { [weak self] in
-                self?.withTasks(tasks) { state, tasks, pane in _ = await state.setTasksCompleted(isDone, tasks, in: pane) }
-            }
-        }
-        let lists = state.bulkMoveDestinations(for: tasks, in: pane)
-        if !lists.isEmpty {
-            menu.submenu("Move \(count) to") { submenu in
-                for list in lists { submenu.item(list.title) { [weak self] in self?.move(tasks, to: list.id) } }
-            }
-        }
-        menu.item("Delete \(count)…") { [weak self] in self?.askToDelete(tasks) }
-        menu.separator()
     }
 
     private func openSortMenu(from button: Widget) {

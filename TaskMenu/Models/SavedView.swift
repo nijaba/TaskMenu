@@ -260,6 +260,8 @@ enum SavedViewDrop {
 enum SavedViewPresentation {
     static let pickerHeader = "Saved Views"
     static let newViewTitle = "New View…"
+    static let editMenuTitle = "Edit View…"
+    static let deleteMenuTitle = "Delete View…"
     static let deleteDetail = "Only the view is deleted. Its lists and tasks stay as they are."
 
     static func deleteTitle(_ view: SavedView) -> String {

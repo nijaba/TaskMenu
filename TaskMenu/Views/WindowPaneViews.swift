@@ -295,6 +295,7 @@ final class WindowEditorPaneViewController: NSViewController {
     private let appState: AppState
     /// The pane commands for the header's "…" menu.
     var paneMenuItems: (() -> [NSMenuItem])?
+    var onOpenSettings: (() -> Void)?
     /// A drag started on the header.
     var onBeginPaneDrag: ((NSEvent) -> Void)?
     var textScale: CGFloat = 1 {
@@ -444,11 +445,25 @@ final class WindowEditorPaneViewController: NSViewController {
         placeholder.isHidden = false
     }
 
+    /// The same menu as a list's. Internal so tests can read it.
+    func overflowMenu() -> NSMenu {
+        var app = PaneMenu.App(
+            isDemoMode: appState.isDemoMode,
+            onOpenSettings: { [weak self] in self?.onOpenSettings?() },
+            onSignOut: { [appState] in PaneMenu.signOut(appState) }
+        )
+        #if DEBUG
+        app.isForcingOffline = appState.forcesOffline
+        app.onToggleForceOffline = { [appState] in appState.forcesOffline.toggle() }
+        #endif
+        return PaneMenu.menu(
+            extras: [TextSizeMenu.item(appState: appState)] + (paneMenuItems?() ?? []),
+            app: app
+        )
+    }
+
     private func showMenu(from button: NSView) {
-        let menu = NSMenu()
-        menu.autoenablesItems = false
-        menu.addItem(TextSizeMenu.item(appState: appState))
-        (paneMenuItems?() ?? []).forEach(menu.addItem)
+        let menu = overflowMenu()
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.height + 4), in: button)
     }
 }
