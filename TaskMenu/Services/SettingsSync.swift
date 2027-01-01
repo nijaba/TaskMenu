@@ -5,6 +5,9 @@ import Observation
 @MainActor
 protocol SettingsSyncHost: AnyObject {
     var currentAppSettings: AppSettings { get }
+    /// Keys of the settings nobody has set here: they are as TaskMenu comes
+    /// with them, and stay out of the list so that an update can change them.
+    var untouchedSettings: Set<String> { get }
     var settingsNames: SettingsNames { get }
     /// Signed in for real, with a connection as far as the app knows.
     var canReachGoogleForSettings: Bool { get }
@@ -36,6 +39,14 @@ struct SettingsSyncRecord: Codable, Equatable {
     /// Lists this device made; of two made at the same time it may only
     /// delete its own.
     var createdListIDs: Set<String> = []
+    /// This device made or cleaned the list and hasn't added
+    /// `SettingsSyncNotes.about` yet.
+    var owesAboutTask: Bool?
+    /// The list holds only what was changed: see `dropDefaults`.
+    var holdsOnlyChanges: Bool?
+    /// Of the "Defaults" task, as last seen or written here. Someone who
+    /// deletes the task gets it back only with other defaults.
+    var defaultsVersion: Int?
     /// Task ID of each page, by `SettingsSyncPage.id`.
     var pageTaskIDs: [String: String] = [:]
     var createdTaskIDs: Set<String> = []
@@ -328,6 +339,7 @@ final class SettingsSync {
 
     /// Whether a list may be deleted: people can add tasks to it in Google.
     private func holdsOnlySettings(_ tasks: [TaskItem]) -> Bool {
+        let tasks = tasks.filter { !SettingsSyncNotes.isAbout($0) && SettingsDefaults.version(of: $0) == nil }
         let read = SettingsSyncRemote(
             tasks: tasks, pageTaskIDs: record?.pageTaskIDs ?? [:], lastGood: [:], names: SettingsNames(), includingMacs: true
         )
@@ -376,6 +388,16 @@ final class SettingsSync {
         postponedClashes = []
     }
 
+    /// Before version 1 of the "Defaults" task, a setting that was written
+    /// anywhere counted as set. `keys` are as TaskMenu comes with them here.
+    /// Returns those with no change waiting for the list, now forgotten: they
+    /// were never anyone's choice, as far as anyone can tell.
+    func forgettingDefaults(_ values: SettingsSyncValues) -> [String] {
+        let forgotten = values.filter { key, value in record?.base[key].map { $0 == value } ?? true }.map(\.key)
+        if record != nil { for key in forgotten { record?.base[key] = nil } }
+        return forgotten
+    }
+
     // MARK: When to sync
 
     /// Watches the app's settings from now on; a change is saved to the list
@@ -418,10 +440,20 @@ final class SettingsSync {
 
     /// This device's shared settings as values. `base` has the accounts it
     /// lacks, which keep their place in the order.
-    private func localValues(of host: any SettingsSyncHost, base: SettingsSyncValues) -> SettingsSyncValues {
+    private func values(of host: any SettingsSyncHost, base: SettingsSyncValues) -> SettingsSyncValues {
         var values = SettingsText.syncValues(of: host.currentAppSettings, includingMacs: includesMacs)
         let key = SettingsSyncAccountOrder.key
         values[key] = SettingsSyncAccountOrder.local(host.accountOrder, base: base[key])
+        return values
+    }
+
+    /// Without the settings nobody set here, except one that stands in for a
+    /// refused value.
+    private func localValues(of host: any SettingsSyncHost, base: SettingsSyncValues) -> SettingsSyncValues {
+        var values = values(of: host, base: base)
+        for key in host.untouchedSettings.map({ "setting/\($0)" }) where record?.refused[key] != values[key] {
+            values[key] = nil
+        }
         return values
     }
 
@@ -500,7 +532,19 @@ final class SettingsSync {
                 tasks = try await api.listTasks(listId: listID, showCompleted: true, showHidden: true)
                 try check(started)
             }
+            try await dropDefaults(from: &tasks, listID: listID, api: api, generation: started)
             try await merge(tasks, listID: listID, api: api, host: host, generation: started)
+            try await updateDefaultsTask(tasks, listID: listID, api: api, generation: started)
+            if record?.owesAboutTask == true {
+                // Last, so that Google shows it on top. Only once: whoever
+                // deletes it doesn't want it.
+                hasWritten = true
+                _ = try await api.createTask(
+                    listId: listID, title: SettingsSyncNotes.aboutTitle, notes: SettingsSyncNotes.about, due: nil, parentId: nil
+                )
+                try check(started)
+                record?.owesAboutTask = nil
+            }
             await deleteOwnSpareList(besides: listID, api: api, accountID: accountID, generation: started)
             guard generation == started else { return }
             record?.lastSync = now()
@@ -541,6 +585,8 @@ final class SettingsSync {
                 foundLists[accountID] = [list]
                 record?.listID = list.id
                 record?.createdListIDs.insert(list.id)
+                record?.owesAboutTask = true
+                record?.holdsOnlyChanges = true
                 return (list.id, [])
             }
             // Asked for by ID too: a list just made may not be listed yet.
@@ -556,6 +602,9 @@ final class SettingsSync {
         if list.id != record?.listID {
             // Joining: nothing is known about this list yet.
             record?.listID = list.id
+            record?.owesAboutTask = nil
+            record?.holdsOnlyChanges = nil
+            record?.defaultsVersion = nil
             record?.base = [:]
             record?.pageTaskIDs = [:]
             record?.createdTaskIDs = []
@@ -578,6 +627,7 @@ final class SettingsSync {
         guard var known = record else { return }
         let names = host.settingsNames
         var local = localValues(of: host, base: known.base)
+        let available = Set(values(of: host, base: known.base).keys)
         // A value kept in place of a refused one is a change once it changes.
         known.refused = known.refused.filter { local[$0.key] == $0.value }
         var remote = SettingsSyncRemote(
@@ -591,7 +641,9 @@ final class SettingsSync {
             remote.values[clash.syncedKey] = nil
         }
         if clashes != viewClashes { viewClashes = clashes }
-        let plan = SettingsSyncMerge(base: known.base, local: local, remote: remote, refused: known.refused)
+        let plan = SettingsSyncMerge(
+            base: known.base, local: local, remote: remote, refused: known.refused, available: available
+        )
         mistakes = remote.mistakes
 
         // Here first, without a request in between.
@@ -600,7 +652,7 @@ final class SettingsSync {
         updated.base.merge(plan.settled) { $1 }
         for key in plan.forgotten { updated.base[key] = nil }
         updated.pageTaskIDs = Dictionary(uniqueKeysWithValues: remote.pages.map { ($0.key.id, $0.value.id) })
-        let settledHere = localValues(of: host, base: known.base.merging(plan.toApply) { $1 })
+        let settledHere = values(of: host, base: known.base.merging(plan.toApply) { $1 })
         for (key, value) in plan.toApply where !key.hasPrefix("view/") {
             updated.refused[key] = settledHere[key] == value ? nil : settledHere[key]
         }
@@ -641,6 +693,60 @@ final class SettingsSync {
             if case .view = page, !isSame { continue }
             try await delete(task, listID: listID, api: api, generation: started)
         }
+    }
+
+    /// Once for a list an older version made, which wrote every setting: the
+    /// ones that are as TaskMenu comes with them go, whoever wrote them, so
+    /// that an update can change them. Their task stays even when it is
+    /// empty: older versions would write a missing one again.
+    private func dropDefaults(
+        from tasks: inout [TaskItem], listID: String, api: any TasksAPIProtocol, generation started: Int
+    ) async throws {
+        guard record?.holdsOnlyChanges != true else { return }
+        // Another device did it: what the list says since then is a choice.
+        if !tasks.contains(where: { SettingsDefaults.version(of: $0) != nil }) {
+            for index in tasks.indices {
+                guard let notes = SettingsSyncNotes.droppingDefaults(from: tasks[index], pageTaskIDs: record?.pageTaskIDs ?? [:])
+                else { continue }
+                var task = tasks[index]
+                task.notes = notes
+                hasWritten = true
+                _ = try await api.updateTask(listId: listID, taskId: task.id, task: task)
+                try check(started)
+                tasks[index] = task
+            }
+            if !tasks.contains(where: SettingsSyncNotes.isAbout) { record?.owesAboutTask = true }
+        }
+        record?.holdsOnlyChanges = true
+    }
+
+    /// Shows people what TaskMenu comes with. A device with an older version
+    /// leaves a newer one's text alone.
+    private func updateDefaultsTask(
+        _ tasks: [TaskItem], listID: String, api: any TasksAPIProtocol, generation started: Int
+    ) async throws {
+        let version = SettingsDefaults.version
+        let found = tasks.filter { SettingsDefaults.version(of: $0) != nil }.sorted { $0.id < $1.id }
+        // Two devices can add one at the same time.
+        for task in found.dropFirst() where record?.createdTaskIDs.contains(task.id) == true {
+            try await delete(task, listID: listID, api: api, generation: started)
+        }
+        if var task = found.first {
+            if let written = SettingsDefaults.version(of: task), written < version {
+                task.notes = SettingsDefaults.taskNotes
+                hasWritten = true
+                _ = try await api.updateTask(listId: listID, taskId: task.id, task: task)
+                try check(started)
+            }
+        } else if (record?.defaultsVersion ?? 0) < version {
+            hasWritten = true
+            let task = try await api.createTask(
+                listId: listID, title: SettingsDefaults.taskTitle, notes: SettingsDefaults.taskNotes, due: nil, parentId: nil
+            )
+            try check(started)
+            record?.createdTaskIDs.insert(task.id)
+        }
+        if record?.defaultsVersion != version { record?.defaultsVersion = version }
     }
 
     private func apply(_ plan: SettingsSyncMerge, to host: any SettingsSyncHost) {

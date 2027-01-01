@@ -120,12 +120,37 @@ final class AppStateFixedViewsTests: XCTestCase {
         XCTAssertEqual(next.newTaskList?.id, "a1")
     }
 
-    func testFixedViewsAreNeverSavedOrChanged() async {
+    func testTheAppItselfNeverChangesAFixedView() async {
         let state = await showing(.today)
-        state.saveView(FixedView.today.view)
         state.setViewSort(.title, in: state.primaryPane)
         XCTAssertTrue(state.savedViews.isEmpty)
+        XCTAssertNil(state.currentAppSettings.views)
         XCTAssertEqual(state.savedView(in: state.primaryPane)?.sort, .dueDate)
+    }
+
+    func testAFixedViewChangedInTheSettingsList() async {
+        let state = await showing(.today)
+        XCTAssertEqual(state.viewWithHeadings(in: state.primaryPane), .today)
+        var mine = FixedView.today.view
+        mine.name = "Now"
+        mine.sort = .title
+        state.saveView(mine)
+        // Not among the views people made.
+        XCTAssertTrue(state.savedViews.isEmpty)
+        XCTAssertEqual(state.currentAppSettings.views, [mine])
+        XCTAssertEqual(state.paneTitle(state.primaryPane), "Now")
+        XCTAssertEqual(state.fixedView(in: state.primaryPane), .today)
+        XCTAssertNil(state.viewWithHeadings(in: state.primaryPane), "no longer by day")
+
+        let next = makeState()
+        await next.loadTaskLists()
+        XCTAssertEqual(next.view(.today), mine)
+
+        // Its task deleted: as TaskMenu comes with it, still on screen.
+        next.deleteView(mine.id)
+        XCTAssertEqual(next.fixedView(in: next.primaryPane), .today)
+        XCTAssertEqual(next.paneTitle(next.primaryPane), "Today")
+        XCTAssertEqual(makeState().view(.today), FixedView.today.view)
     }
 
     func testTheViewReopensAtTheNextLaunch() async {

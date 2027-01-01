@@ -194,25 +194,27 @@ final class SettingsListTests: XCTestCase {
 
     func testAnEditInTheListTakesEffectHereByItself() async throws {
         let state = makeState()
+        // Changed here, so the list holds it: an untouched setting is only in Defaults, which is never read.
+        state.notesPreviewEnabled = false
         state.settingsSync.turnOn(accountID: D.accountB)
         await state.settingsSync.sync()
         state.settingsSync.showsList = true
         await state.loadTaskLists()
         await state.settingsSync.sync()
         await state.selectList("b-settings")
-        XCTAssertTrue(state.notesPreviewEnabled)
-        let page = try XCTUnwrap(state.primaryPane.tasks.first { $0.notes?.contains("Show notes in the task list: on") == true })
+        XCTAssertFalse(state.notesPreviewEnabled)
+        let page = try XCTUnwrap(state.primaryPane.tasks.first { $0.notes?.contains("Show notes in the task list: off") == true })
         var edited = page
         edited.notes = page.notes?.replacingOccurrences(
-            of: "Show notes in the task list: on", with: "Show notes in the task list: off"
+            of: "Show notes in the task list: off", with: "Show notes in the task list: on"
         )
         state.saveEdit(before: page, after: edited, listID: "b-settings")
-        await wait("the setting") { !state.notesPreviewEnabled }
+        await wait("the setting") { state.notesPreviewEnabled }
 
         // And the other way: a setting changed here shows in the open list.
-        state.notesPreviewEnabled = true
+        state.notesPreviewEnabled = false
         await wait("the list") {
-            state.primaryPane.tasks.contains { $0.notes?.contains("Show notes in the task list: on") == true }
+            state.primaryPane.tasks.contains { $0.notes?.contains("Show notes in the task list: off") == true }
         }
     }
 

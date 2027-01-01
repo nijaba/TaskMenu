@@ -25,7 +25,7 @@ struct TaskWidgetViewSnapshot: Codable, Sendable, Equatable, Identifiable {
 
 extension TaskWidgetSnapshot {
     /// A saved view the app shared, or one of the views every account has,
-    /// which are the same everywhere and never shared.
+    /// which are shared only when someone changed them.
     func view(withID id: String) -> TaskWidgetViewSnapshot? {
         views?.first { $0.id == id }
             ?? UUID(uuidString: id).flatMap(FixedView.init(id:)).map { TaskWidgetViewSnapshot($0.view) }
@@ -127,10 +127,11 @@ enum TaskWidgetSourceCatalog {
     static func entries(
         in snapshot: TaskWidgetSnapshot, fixedViews: [FixedView] = [], accountOrder: [String], defaultAccountID: String?
     ) -> [TaskWidgetSourceCatalogEntry] {
-        let views = (snapshot.views ?? []).map(viewEntry)
+        let views = (snapshot.views ?? [])
+            .filter { UUID(uuidString: $0.id).flatMap(FixedView.init(id:)) == nil }.map(viewEntry)
         let lists = TaskWidgetViewLists.ordered(snapshot.lists, accountOrder: accountOrder, defaultAccountID: defaultAccountID)
             .map { listEntry($0, defaultAccountID: defaultAccountID) }
-        return fixedViews.map(fixedEntry) + views + lists
+        return fixedViews.map { fixedEntry($0, in: snapshot) } + views + lists
     }
 
     /// The entries still there, in the order asked; gone ones are dropped.
@@ -138,7 +139,7 @@ enum TaskWidgetSourceCatalog {
         identifiers.compactMap { identifier in
             switch TaskWidgetSource(identifier: identifier) {
             case .view(let id):
-                if let fixed = UUID(uuidString: id).flatMap(FixedView.init(id:)) { return fixedEntry(fixed) }
+                if let fixed = UUID(uuidString: id).flatMap(FixedView.init(id:)) { return fixedEntry(fixed, in: snapshot) }
                 return snapshot.view(withID: id).map(viewEntry)
             case .list(let id):
                 return snapshot.lists.first { $0.id == id }.map { listEntry($0, defaultAccountID: defaultAccountID) }
@@ -163,9 +164,10 @@ enum TaskWidgetSourceCatalog {
         return match.map { listEntry($0, defaultAccountID: defaultAccountID) }
     }
 
-    static func fixedEntry(_ view: FixedView) -> TaskWidgetSourceCatalogEntry {
+    static func fixedEntry(_ view: FixedView, in snapshot: TaskWidgetSnapshot? = nil) -> TaskWidgetSourceCatalogEntry {
         TaskWidgetSourceCatalogEntry(
-            id: TaskWidgetSource.view(view.id.uuidString).identifier, title: view.name, section: .fixedViews
+            id: TaskWidgetSource.view(view.id.uuidString).identifier, 
+            title: snapshot?.view(withID: view.id.uuidString)?.name ?? view.name, section: .fixedViews
         )
     }
 

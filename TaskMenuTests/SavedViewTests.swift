@@ -415,4 +415,24 @@ final class SavedViewTests: XCTestCase {
 
         XCTAssertEqual(Array(entries.prefix(3)), [.header("Saved Views"), .newView(title: "New View…"), .separator])
     }
+
+    /// Only the settings list can set these; the editor must not lose them.
+    func testEditingAViewKeepsWhatTheEditorDoesNotShow() {
+        var mine = view([])
+        mine.show = .dueToday
+        mine.includesEveryAccount = true
+        var draft = SavedViewDraft(view: mine, taskLists: lists)
+        XCTAssertEqual(draft.chosenLists.count, 4)
+        draft.name = "Now"
+        var edited = draft.makeView(id: mine.id)
+        XCTAssertEqual(edited.show, .dueToday)
+        XCTAssertTrue(edited.includesEveryAccount)
+        XCTAssertEqual(edited.members, [])
+        // No longer every list: the ones left are named.
+        draft.setList("b2", included: false)
+        edited = draft.makeView(id: mine.id)
+        XCTAssertFalse(edited.includesEveryAccount)
+        XCTAssertEqual(edited.show, .dueToday)
+        XCTAssertEqual(edited.resolve(taskLists: lists, knownAccountIDs: []).lists.map(\.id), ["a1", "a2", "b1"])
+    }
 }

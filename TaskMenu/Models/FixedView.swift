@@ -2,7 +2,8 @@ import Foundation
 
 /// The four views every account's tasks are in, with nothing to set up:
 /// Today, Scheduled, All and Completed. They are ordinary `SavedView`s that
-/// the app fills in: never saved, never synced, and not to be edited.
+/// the app fills in, and not to be edited there. One that someone changed in
+/// the settings list comes from that (`AppState.view(withID:)`).
 enum FixedView: CaseIterable, Sendable {
     case today, scheduled, all, completed
 
@@ -41,6 +42,8 @@ enum FixedView: CaseIterable, Sendable {
         }
     }
 
+    /// As TaskMenu comes with it. The same as in `Resources/DefaultViews.txt`,
+    /// which the widgets don't have; a test compares the two.
     var view: SavedView {
         SavedView(
             id: id,
@@ -73,12 +76,14 @@ enum FixedView: CaseIterable, Sendable {
         }
     }
 
-    /// The date a task added here gets, or it would not show up.
+    /// Whether `view`, this one as someone changed it, still goes by the same
+    /// days or lists, and so keeps its headings.
+    func keepsHeadings(in view: SavedView) -> Bool {
+        view.show == show && view.sort == sort && !view.isSortReversed
+    }
+
     func newTaskDueDate(now: Date = Date(), calendar: Calendar = .current) -> Date? {
-        switch self {
-        case .today, .scheduled: calendar.startOfDay(for: now)
-        case .all, .completed: nil
-        }
+        show.newTaskDueDate(now: now, calendar: calendar)
     }
 }
 
@@ -109,6 +114,14 @@ enum SavedViewFilter: String, Codable, Sendable, CaseIterable {
 
     func includes(_ task: TaskItem, now: Date = Date(), calendar: Calendar = .current) -> Bool {
         includes(isCompleted: task.isCompleted, dueDate: task.dueDate(in: calendar), now: now, calendar: calendar)
+    }
+
+    /// The date a task added to the view gets, or it would not show up.
+    func newTaskDueDate(now: Date = Date(), calendar: Calendar = .current) -> Date? {
+        switch self {
+        case .dueToday, .scheduled: calendar.startOfDay(for: now)
+        case .all, .open, .completed: nil
+        }
     }
 
     /// Whether a subtask is a row like any other: these go by the task's own

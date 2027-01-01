@@ -150,7 +150,7 @@ struct TaskListScreen: View {
         let parentIDs = pane.isSearching ? [] : rows.parentIDs
         let mixesAccounts = (rows.active + rows.completed).contains { $0.account != nil }
         let sections = TaskSection.make(
-            droppedRows ?? active, in: fixedView,
+            droppedRows ?? active, in: state.viewWithHeadings(in: pane),
             listID: { state.listID(ofTaskID: $0, in: pane) },
             rowID: { state.firstID(ofTask: $0) },
             newRow: edit.flatMap { $0.isNew ? TaskSection.NewRow(listID: $0.listID, parentID: $0.parentID) : nil }
@@ -262,7 +262,7 @@ struct TaskListScreen: View {
             .disabled(state.listsForNewTask(in: pane).isEmpty)
     }
 
-    private var canAddTasks: Bool { fixedView != .completed }
+    private var canAddTasks: Bool { show != .completed }
 
     /// A search keeps its field in sight, also once the keyboard is gone.
     private var isBarSmall: Bool {
@@ -336,6 +336,8 @@ struct TaskListScreen: View {
     }
 
     private var fixedView: FixedView? { state.fixedView(in: pane) }
+    /// Which tasks the view shows; nil in a list.
+    private var show: SavedViewFilter? { state.savedView(in: pane)?.show }
 
     private var barTitle: String {
         // With two lists the title is also the menu of lists.
@@ -842,7 +844,7 @@ struct TaskListScreen: View {
         let task = entry.task
         Button("Details", systemImage: "info.circle") { openDetails(of: task) }
         // Google has one level of subtasks, and none under a done task.
-        if entry.section == .active, entry.indentLevel == 0, task.parent == nil, !task.isCompleted, fixedView.map({ $0 == .all }) ?? true {
+        if entry.section == .active, entry.indentLevel == 0, task.parent == nil, !task.isCompleted, show.map({ $0 == .all || $0 == .open }) ?? true {
             Button("Add Subtask", systemImage: "plus") { startNewTask(under: task) }
         }
         // They work on one list's order, so not in a view.
@@ -913,7 +915,7 @@ struct TaskListScreen: View {
         case .noSearchResults:
             ContentUnavailableView.search(text: pane.searchText)
         case .noTasks:
-            if fixedView == .completed {
+            if show == .completed {
                 ContentUnavailableView("No Completed Tasks", systemImage: "checkmark.circle")
             } else {
                 ContentUnavailableView("No Tasks", systemImage: "checkmark.circle")
@@ -987,7 +989,7 @@ private struct PaneChoices: View {
     var body: some View {
         Picker("Views", selection: selection) {
             ForEach(FixedView.allCases, id: \.self) {
-                Label($0.name, systemImage: $0.symbolName).tag(Selection.view($0.id) as Selection?)
+                Label(state.view($0).name, systemImage: $0.symbolName).tag(Selection.view($0.id) as Selection?)
             }
         }
         .pickerStyle(.inline)
