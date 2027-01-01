@@ -163,6 +163,7 @@ targets:
       - path: TaskMenu/Resources/DefaultViews.txt
       - path: TaskMenu/Views/PendingEditPresentation.swift
       - path: TaskMenu/Views/TaskDates.swift
+      - path: TaskMenu/Views/TaskListManagementPresentation.swift
       - path: TaskMenu/Views/TaskListSections.swift
     settings:
       base:
