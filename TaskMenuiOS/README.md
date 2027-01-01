@@ -24,6 +24,7 @@ It signs in with Google, shows the lists of every account and the tasks of one l
 ## Notes
 
 - The rows take the date from the Mac's `TaskRowDateLabel`: when one changes, look at the other.
+- The settings sync (`SettingsSync`) is Mac only for now: this app hides the "TaskMenu settings" list and never turns the sync on.
 - One window only, since `AppState` has one selected list.
 - `MainView.selection` is separate from `AppState`'s selected list: on iPhone it is nil while the lists show. It is kept in `UserDefaults` (`lastShownList`), so that the next launch opens the same place.
 - A task is added and renamed in its row. Return in a new row adds the task and starts the next one; in an existing row it saves and closes. An empty Return or a tap elsewhere closes the row, and what is still typed is saved. The row belongs to the list it was opened in, also after another list opens. While it is open rows can't be dragged.
