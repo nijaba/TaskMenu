@@ -31,7 +31,7 @@ final class ViewEditorDialog {
         self.onSave = onSave
         viewID = view?.id
         draft = SavedViewDraft(
-            view: view, taskLists: state.taskLists, knownAccountIDs: Set(state.accounts.map(\.id)),
+            view: view, taskLists: state.ordinaryLists, knownAccountIDs: Set(state.accounts.map(\.id)),
             isShared: state.settingsSync.isOn
         )
         original = draft

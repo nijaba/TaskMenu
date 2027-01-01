@@ -103,6 +103,7 @@ let sharedTests = [
     "TaskMenuTests/MockURLProtocol.swift",
     "TaskMenuTests/PendingEditPresentationTests.swift",
     "TaskMenuTests/PendingEditQueueTests.swift",
+    "TaskMenuTests/SettingsListTests.swift",
     "TaskMenuTests/TaskCacheStoreTests.swift",
     "TaskMenuTests/TaskItemModelTests.swift",
     "TaskMenuTests/TaskWidgetDeepLinkTests.swift",

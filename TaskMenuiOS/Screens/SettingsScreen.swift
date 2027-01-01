@@ -8,6 +8,7 @@ struct SettingsScreen: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var confirmsSignOut = false
     @State private var notificationsAreOff = false
+    @State private var versionClicks = VersionClicks()
     @AppStorage(BackgroundRefresh.isOnKey) private var refreshesInBackground = true
     @State private var accountOfListToDelete: String?
 
@@ -62,7 +63,10 @@ struct SettingsScreen: View {
                     Link("Privacy", destination: Constants.privacyURL)
                 } footer: {
                     Text("TaskMenu \(state.currentAppVersionDisplay)")
+                        .contentShape(.rect)
+                        .onTapGesture { if versionClicks.click() { withAnimation { state.settingsSync.showsList = true } } }
                 }
+                if state.settingsSync.showsList { settingsListSection }
             }
             .compactTop()
             .navigationTitle("Settings")
@@ -160,10 +164,21 @@ struct SettingsScreen: View {
         }
     }
 
+    /// Hidden until five taps on the version number above it.
+    private var settingsListSection: some View {
+        Section {
+            Toggle(SettingsSyncPresentation.showListTitle, isOn: Binding { state.settingsSync.showsList } set: { isOn in
+                withAnimation { state.settingsSync.showsList = isOn }
+            })
+        } footer: {
+            Text(SettingsSyncPresentation.showListNote(of: state.settingsSync))
+        }
+    }
+
     private var newTasksSection: some View {
         Section {
             Picker(selection: Binding { state.newTaskList?.id } set: { state.setNewTaskList($0) }) {
-                ForEach(ListSections.make(taskLists: state.taskLists, accounts: state.accounts).filter { !$0.lists.isEmpty }) { section in
+                ForEach(ListSections.make(taskLists: state.ordinaryLists, accounts: state.accounts).filter { !$0.lists.isEmpty }) { section in
                     Section {
                         ForEach(section.lists) { Text($0.title).tag(Optional($0.id)) }
                     } header: {

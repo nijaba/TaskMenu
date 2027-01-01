@@ -96,6 +96,7 @@ enum AppStateFactory {
         if options.syncsSettings, hasTwoAccounts {
             if options.hasViewClash { state.saveView(TestingWindowAccountProvider.clashingView) }
             state.settingsSync.turnOn(accountID: TestingWindowAccountProvider.firstAccountID)
+            state.settingsSync.showsList = options.showsSettingsList
         }
         if let queueAPI {
             Task { await makeConflict(in: state, api: queueAPI) }

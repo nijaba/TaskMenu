@@ -15,6 +15,7 @@ struct LaunchOptions: Equatable {
     /// Settings shared by "another device", and with it a view that clashes.
     var syncsSettings = false
     var hasViewClash = false
+    var showsSettingsList = false
     var asksAboutSync = false
     var showsTwoLists = false
     /// `column` or `lists`, as in the Mac's testing window.
@@ -51,6 +52,7 @@ struct LaunchOptions: Equatable {
             case "--accounts": hasTwoAccounts = rest.popFirst() == "2"
             case "--view": (showsView, hasTwoAccounts) = (true, true)
             case "--settings-sync": (syncsSettings, hasTwoAccounts) = (true, true)
+            case "--settings-list": (showsSettingsList, syncsSettings, hasTwoAccounts) = (true, true, true)
             case "--view-clash": hasViewClash = true
             case "--sync-question": (asksAboutSync, hasTwoAccounts) = (true, true)
             case "--two-lists": showsTwoLists = true

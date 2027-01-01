@@ -384,6 +384,7 @@ targets:
       - path: TaskMenuTests/PendingEditStoreTests.swift
       - path: TaskMenuTests/SavedViewTests.swift
       - path: TaskMenuTests/SearchFilterTests.swift
+      - path: TaskMenuTests/SettingsListTests.swift
       - path: TaskMenuTests/SettingsSyncTests.swift
       - path: TaskMenuTests/SettingsTextTests.swift
       - path: TaskMenuTests/SideBySidePanesTests.swift

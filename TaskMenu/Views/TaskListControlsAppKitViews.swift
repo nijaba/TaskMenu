@@ -175,6 +175,7 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
         isComposingNewList: Bool = false,
         accounts: [AccountSummary] = [],
         pendingListIDs: Set<String> = [],
+        settingsListIDs: Set<String> = [],
         viewSort: SavedViewSort? = nil,
         viewShowsCompleted: Bool = true,
         viewSortReversed: Bool = false,
@@ -202,7 +203,7 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
         self.isDefaultList = isDefaultList
         rebuildListMenu(
             taskLists: taskLists, accounts: accounts, selectedListID: selectedListID, pendingListIDs: pendingListIDs,
-            savedViews: offersSavedViews ? savedViews : nil, selectedViewID: selectedViewID
+            settingsListIDs: settingsListIDs, savedViews: offersSavedViews ? savedViews : nil, selectedViewID: selectedViewID
         )
         listPopup.attributedTitle = headerTitle(listTitle: listTitle)
         renderAccountBadge()
@@ -539,6 +540,7 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
         accounts: [AccountSummary],
         selectedListID: String?,
         pendingListIDs: Set<String>,
+        settingsListIDs: Set<String>,
         savedViews: [SavedView]?,
         selectedViewID: UUID?
     ) {
@@ -573,6 +575,9 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
                     )
                     item.alwaysShowsImage()
                     item.toolTip = PendingEditPresentation.pendingMarkerLabel
+                } else if settingsListIDs.contains(id) {
+                    item.image = TaskMenuAppKit.symbol("gearshape", pointSize: 12)
+                    item.alwaysShowsImage()
                 }
                 menu.addItem(item)
             case .separator:

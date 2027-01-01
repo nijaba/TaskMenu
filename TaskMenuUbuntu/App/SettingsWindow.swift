@@ -59,7 +59,7 @@ final class SettingsWindow {
         add(.tasks, makeTasks(), icon: "view-list-symbolic")
         add(.account, [accounts.widget], icon: "avatar-default-symbolic")
         add(.sync, [makeSyncSection()], icon: "emblem-synchronizing-symbolic")
-        add(.about, [UpdatesSection.makeAbout(state: state), makeKeys(), UpdatesSection.makeSupport()], icon: "help-about-symbolic")
+        add(.about, [updates.makeAbout(), makeKeys(), UpdatesSection.makeSupport()], icon: "help-about-symbolic")
         let tabs = ViewSwitcher()
         tabs.stack = pages
         let header = HeaderBar()

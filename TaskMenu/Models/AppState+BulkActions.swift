@@ -64,7 +64,7 @@ extension AppState {
         let listIDs = Set(tasks.compactMap { listID(ofTaskID: $0.id, in: pane) })
         let accountIDs = Set(listIDs.map { id in taskLists.first { $0.id == id }?.accountID })
         guard accountIDs.count == 1, let accountID = accountIDs.first else { return [] }
-        return taskLists.filter { list in
+        return ordinaryLists.filter { list in
             list.accountID == accountID && !(listIDs.count == 1 && listIDs.contains(list.id))
         }
     }

@@ -31,9 +31,9 @@ extension AppState {
     func findTasks(_ text: String) -> [FoundTask] {
         let query = text.trimmingCharacters(in: .whitespaces).lowercased()
         guard !query.isEmpty else { return [] }
-        let found = taskLists.flatMap { list in
+        let found = ordinaryLists.flatMap { list in
             let tag = SavedViewPresentation.rowTag(
-                for: list, among: taskLists, accountName: list.accountID.flatMap(accountDisplayName(forAccountID:))
+                for: list, among: ordinaryLists, accountName: list.accountID.flatMap(accountDisplayName(forAccountID:))
             )
             return tasks(in: list.id).filter { taskMatchesQuery($0, query: query) }
                 .map { FoundTask(task: $0, list: list, listTag: tag, tagAccount: accountNamed(with: list)) }
@@ -87,9 +87,11 @@ extension AppState {
         return (task, listID)
     }
 
-    /// The lists a new task can go to here: a view's own, else all.
+    /// The lists a new task can go to here: a view's own, else all, of the
+    /// settings lists only the one on screen.
     func listsForNewTask(in pane: TaskListPane) -> [TaskList] {
-        viewResolution(in: pane)?.lists ?? taskLists
+        viewResolution(in: pane)?.lists
+            ?? taskLists.filter { !settingsSync.isSettingsList($0.id) || $0.id == pane.selectedListId }
     }
 
     /// "My Tasks · Work" where lists of several accounts mix.

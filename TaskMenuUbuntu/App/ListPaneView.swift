@@ -663,8 +663,9 @@ final class ListPaneView {
         typedSubtask = ""
         guard !title.isEmpty else { return }
         let (parent, listID) = state.locateTask(newSubtaskRow, lastListID: newSubtaskListID)
-        guard let parent else { return }
-        state.saveNewTask(title: title, parentID: parent.id, listID: listID, isLast: true)
+        // The settings list may just have been hidden, its tasks with it.
+        guard parent != nil || state.isHiddenSettingsList(listID) else { return }
+        state.saveNewTask(title: title, parentID: parent?.id ?? newSubtaskRow, listID: listID, isLast: true)
     }
 
     /// Typed for a task that is not added yet.
@@ -791,7 +792,8 @@ final class ListPaneView {
                 let isShown = pane.selectedViewID == nil && id == pane.selectedListId
                 menu.item(
                     title, isChecked: isShown, count: state.openTaskCount(ofListID: id),
-                    isPending: state.isPending(listID: id)
+                    isPending: state.isPending(listID: id),
+                    iconName: state.settingsSync.isSettingsList(id) ? "emblem-system-symbolic" : nil
                 ) { [weak self] in
                     self?.select(id)
                 }
