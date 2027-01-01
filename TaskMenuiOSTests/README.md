@@ -8,7 +8,7 @@ Tests of the iOS app target, run in a Simulator. Shared behavior is tested in `T
 - `IOSTwoListsTests.swift` - two lists on iPad: each with its own list, search, sort and open task, and which one the keys go to.
 - `IOSPicksTests.swift` - selecting several tasks, the arrow keys, and which keys work when.
 - `IOSTaskEditingTests.swift` - `TaskEditor` against a fake Google (refused, offline, changed or moved meanwhile), where drops land, the date choices, hiding completed tasks.
-- `IOSInlineEditTests.swift` - typing in a row: new tasks one after the other, subtasks, other lists, offline, the demo, the place of the new row, and the title field's keyboard.
+- `IOSInlineEditTests.swift` - typing in a row: new tasks one after the other, subtasks, other lists, offline, the demo, the place of the new row, and the keyboard of the title and notes fields.
 - `IOSTaskDetailsTests.swift` - the open task: its draft, saving once, ticking a box and then typing, conflicts.
 - `IOSMarkdownNotesTests.swift` - formatted notes, the preview, the notes field with its format buttons, ticking a box.
 - `IOSLinksTests.swift` - addresses in titles and plain notes that a tap opens.
