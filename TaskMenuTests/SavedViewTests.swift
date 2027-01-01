@@ -396,6 +396,8 @@ final class SavedViewTests: XCTestCase {
         )
 
         XCTAssertEqual(entries, [
+            .fixedView(.today), .fixedView(.scheduled), .fixedView(.all), .fixedView(.completed),
+            .separator,
             .header("Saved Views"),
             .view(id: saved.id, title: "Mine"),
             .newView(title: "New View…"),
@@ -413,6 +415,42 @@ final class SavedViewTests: XCTestCase {
             savedViews: []
         )
 
-        XCTAssertEqual(Array(entries.prefix(3)), [.header("Saved Views"), .newView(title: "New View…"), .separator])
+        XCTAssertEqual(Array(entries[5..<8]), [.header("Saved Views"), .newView(title: "New View…"), .separator])
+    }
+
+    /// Someone's own "Today" stays beside the fixed one.
+    func testThePickerKeepsAViewNamedLikeAFixedOne() {
+        var mine = view([whole(D.accountA)])
+        mine.name = "Today"
+        let entries = TaskListPicker.entries(
+            taskLists: [list("a1", "Inbox", D.accountA)], accounts: [], savedViews: [mine]
+        )
+        XCTAssertTrue(entries.contains(.fixedView(.today)))
+        XCTAssertTrue(entries.contains(.view(id: mine.id, title: "Today")))
+    }
+
+    func testThePickerLeavesOutTheFixedViewsWithoutLists() {
+        let entries = TaskListPicker.entries(taskLists: [], accounts: [], savedViews: [])
+        XCTAssertEqual(entries.first, .header("Saved Views"))
+    }
+
+    /// Only the settings list can set these; the editor must not lose them.
+    func testEditingAViewKeepsWhatTheEditorDoesNotShow() {
+        var mine = view([])
+        mine.show = .dueToday
+        mine.includesEveryAccount = true
+        var draft = SavedViewDraft(view: mine, taskLists: lists)
+        XCTAssertEqual(draft.chosenLists.count, 4)
+        draft.name = "Now"
+        var edited = draft.makeView(id: mine.id)
+        XCTAssertEqual(edited.show, .dueToday)
+        XCTAssertTrue(edited.includesEveryAccount)
+        XCTAssertEqual(edited.members, [])
+        // No longer every list: the ones left are named.
+        draft.setList("b2", included: false)
+        edited = draft.makeView(id: mine.id)
+        XCTAssertFalse(edited.includesEveryAccount)
+        XCTAssertEqual(edited.show, .dueToday)
+        XCTAssertEqual(edited.resolve(taskLists: lists, knownAccountIDs: []).lists.map(\.id), ["a1", "a2", "b1"])
     }
 }

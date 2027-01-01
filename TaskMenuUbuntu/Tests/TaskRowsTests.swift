@@ -17,6 +17,8 @@ final class TaskRowsTests: XCTestCase {
             case .task(let entry): entry.task.id
             case let .completedSubtasks(parentID, count, isOpen): "\(parentID):\(count)\(isOpen ? " open" : "")"
             case .newSubtask(let parentID): "\(parentID)+"
+            case .showOlder: "older"
+            case .heading(let heading): "[\(heading.title() ?? heading.rowID)]"
             }
         }
     }
@@ -51,6 +53,15 @@ final class TaskRowsTests: XCTestCase {
         XCTAssertEqual(
             names(ListRow.rows(entries, folded: ["a"], open: [], isSearching: false, addingUnder: "b")), ["a", "b", "b+", "b:1", "c"]
         )
+    }
+
+    func testAHeadingIsAboveTheFirstTaskOfItsList() {
+        let rows = ListRow.rows(entries, folded: [], open: [], isSearching: false)
+        XCTAssertEqual(
+            names(ListRow.headed(rows) { .list($0.id == "c" ? "2" : "1") }),
+            ["[heading:list-1]", "a", "a1", "a:2", "b", "b:1", "[heading:list-2]", "c"]
+        )
+        XCTAssertEqual(names(ListRow.headed(rows) { _ in nil }), names(rows), "Completed has none")
     }
 
     // MARK: - Dropping

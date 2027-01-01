@@ -38,6 +38,8 @@ final class TaskListPane: Identifiable {
     var selectedViewID: UUID?
     /// While showing a view: the list each shown task belongs to.
     var viewListIDByTaskID: [String: String] = [:]
+    /// The day the view's headings go by.
+    var viewDay: Date?
     var tasks: [TaskItem] = []
     var searchText: String = ""
     var collapsedTaskIDs: Set<String> = []

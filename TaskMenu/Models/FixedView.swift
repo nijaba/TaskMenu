@@ -2,7 +2,8 @@ import Foundation
 
 /// The four views every account's tasks are in, with nothing to set up:
 /// Today, Scheduled, All and Completed. They are ordinary `SavedView`s that
-/// the app fills in: never saved, never synced, and not to be edited.
+/// the app fills in, and not to be edited there. One that someone changed in
+/// the settings list comes from that (`AppState.view(withID:)`).
 enum FixedView: CaseIterable, Sendable {
     case today, scheduled, all, completed
 
@@ -31,6 +32,10 @@ enum FixedView: CaseIterable, Sendable {
         }
     }
 
+    /// Finished tasks add up over the years, and on a computer every row takes
+    /// time to draw: Completed shows this many, and as many more each time.
+    static let completedRowLimit = 200
+
     /// Its icon, an SF Symbol.
     var symbolName: String {
         switch self {
@@ -41,6 +46,8 @@ enum FixedView: CaseIterable, Sendable {
         }
     }
 
+    /// As TaskMenu comes with it. The same as in `Resources/DefaultViews.txt`,
+    /// which the widgets don't have; a test compares the two.
     var view: SavedView {
         SavedView(
             id: id,
@@ -73,12 +80,14 @@ enum FixedView: CaseIterable, Sendable {
         }
     }
 
-    /// The date a task added here gets, or it would not show up.
+    /// Whether `view`, this one as someone changed it, still goes by the same
+    /// days or lists, and so keeps its headings.
+    func keepsHeadings(in view: SavedView) -> Bool {
+        view.show == show && view.sort == sort && !view.isSortReversed
+    }
+
     func newTaskDueDate(now: Date = Date(), calendar: Calendar = .current) -> Date? {
-        switch self {
-        case .today, .scheduled: calendar.startOfDay(for: now)
-        case .all, .completed: nil
-        }
+        show.newTaskDueDate(now: now, calendar: calendar)
     }
 }
 
@@ -111,6 +120,14 @@ enum SavedViewFilter: String, Codable, Sendable, CaseIterable {
         includes(isCompleted: task.isCompleted, dueDate: task.dueDate(in: calendar), now: now, calendar: calendar)
     }
 
+    /// The date a task added to the view gets, or it would not show up.
+    func newTaskDueDate(now: Date = Date(), calendar: Calendar = .current) -> Date? {
+        switch self {
+        case .dueToday, .scheduled: calendar.startOfDay(for: now)
+        case .all, .open, .completed: nil
+        }
+    }
+
     /// Whether a subtask is a row like any other: these go by the task's own
     /// date, which its parent may not have.
     var isFlat: Bool {
@@ -140,6 +157,25 @@ enum FixedViewHeading: Hashable {
     case tomorrow
     case day(Date)
     case list(String)
+
+    /// Of its row: two lists can have the same name.
+    var rowID: String {
+        switch self {
+        case .overdue: "heading:overdue"
+        case .today: "heading:today"
+        case .tomorrow: "heading:tomorrow"
+        case .day(let date): "heading:day-\(date.timeIntervalSinceReferenceDate)"
+        case .list(let listID): "heading:list-\(listID)"
+        }
+    }
+
+    /// The heading of a single day says the date of its tasks already.
+    var saysDate: Bool {
+        switch self {
+        case .today, .tomorrow, .day: true
+        case .overdue, .list: false
+        }
+    }
 
     /// The heading of a task; nil in Completed, which has none.
     static func of(

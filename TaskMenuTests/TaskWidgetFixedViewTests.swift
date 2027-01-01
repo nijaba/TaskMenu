@@ -99,6 +99,20 @@ final class TaskWidgetFixedViewTests: XCTestCase {
         XCTAssertTrue(today.id.hasPrefix(TaskWidgetSource.viewIdentifierPrefix), "its settings have no sort")
     }
 
+    func testAFixedViewChangedInTheSettingsListIsTheSameInTheWidget() {
+        var mine = FixedView.today.view
+        mine.name = "Now"
+        mine.sort = .title
+        var changed = snapshot
+        changed.views = [TaskWidgetViewSnapshot(mine)]
+        XCTAssertEqual(changed.view(withID: mine.id.uuidString)?.savedView, mine)
+        let entries = TaskWidgetSourceCatalog.entries(
+            in: changed, fixedViews: [.today, .all], accountOrder: ["a", "b"], defaultAccountID: "a"
+        )
+        XCTAssertEqual(entries.prefix(2).map(\.title), ["Now", "All"])
+        XCTAssertFalse(entries.contains { $0.section == .views })
+    }
+
     /// A view from the settings text can show all accounts, or only some tasks.
     func testASavedViewKeepsWhatItShows() {
         XCTAssertEqual(TaskWidgetViewSnapshot(FixedView.scheduled.view).savedView, FixedView.scheduled.view)

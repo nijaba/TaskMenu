@@ -814,14 +814,32 @@ final class AppState {
     /// task's own list and account.
     private(set) var savedViews: [SavedView] = []
 
+    /// Fixed views as the settings list changed them. Apart from the saved
+    /// ones, which people make, edit and delete in the app.
+    private(set) var changedFixedViews: [SavedView] = []
+
     /// A fixed view or a saved one.
     func view(withID id: UUID) -> SavedView? {
-        FixedView(id: id)?.view ?? savedViews.first { $0.id == id }
+        guard let fixed = FixedView(id: id) else { return savedViews.first { $0.id == id } }
+        // The demo has none of the lists a changed one may name.
+        let changed = isDemoMode ? nil : changedFixedViews.first { $0.id == id }
+        return changed ?? SettingsDefaults.view(withID: id) ?? fixed.view
     }
+
+    /// A fixed view as it is now.
+    func view(_ fixed: FixedView) -> SavedView { view(withID: fixed.id) ?? fixed.view }
 
     /// The fixed view `pane` shows, if it shows one.
     func fixedView(in pane: TaskListPane) -> FixedView? {
         pane.selectedViewID.flatMap(FixedView.init(id:))
+    }
+
+    /// The fixed view `pane` shows under its headings; nil also for one that
+    /// was changed so that they no longer fit.
+    func viewWithHeadings(in pane: TaskListPane) -> FixedView? {
+        guard let view = savedView(in: pane), let fixed = FixedView(id: view.id), fixed.keepsHeadings(in: view)
+        else { return nil }
+        return fixed
     }
 
     /// The list picked for tasks added in a fixed view, see `newTaskList`.
@@ -851,11 +869,13 @@ final class AppState {
     /// Adds `view`, or replaces the saved view with its ID, and saves. Panes
     /// showing it update at once.
     func saveView(_ view: SavedView) {
-        guard FixedView(id: view.id) == nil else { return }
         var view = view
         // One of its lists may have reached Google while it was edited.
         view.replaceListIDs(syncedListIDs)
-        if let index = savedViews.firstIndex(where: { $0.id == view.id }) {
+        if FixedView(id: view.id) != nil {
+            // Written by hand in the settings list.
+            changedFixedViews = changedFixedViews.filter { $0.id != view.id } + [view]
+        } else if let index = savedViews.firstIndex(where: { $0.id == view.id }) {
             savedViews[index] = view
         } else {
             savedViews.append(view)
@@ -871,10 +891,20 @@ final class AppState {
         }
     }
 
-    /// Deletes a view; a pane showing it goes back to a list.
+    /// Deletes a view; a pane showing it goes back to a list, or to a fixed
+    /// view as TaskMenu comes with it.
     func deleteView(_ id: UUID) {
         savedViews.removeAll { $0.id == id }
+        changedFixedViews.removeAll { $0.id == id }
         persistSavedViews()
+        if let view = view(withID: id) {
+            for pane in allPanes where pane.selectedViewID == id {
+                pane.searchText = view.searchText
+                rebuildView(in: pane)
+                Task { [weak self] in await self?.refreshTasks(in: pane) }
+            }
+            return
+        }
         for pane in allPanes where pane.selectedViewID == id {
             let listID = pane.id == .primary
                 ? taskLists.first?.id
@@ -1046,6 +1076,42 @@ final class AppState {
         )
     }
 
+    func account(of list: TaskList) -> AccountSummary? {
+        guard hasMultipleAccounts else { return nil }
+        return accounts.first { $0.id == list.accountID }
+    }
+
+    /// The account that goes with a list's name among the lists of every
+    /// account, which `SavedViewPresentation.rowTag(for:among:)` names only
+    /// when another account has a list of the same name.
+    func accountNamed(with list: TaskList) -> AccountSummary? {
+        taskLists.contains { $0.title == list.title && $0.accountID != list.accountID } ? account(of: list) : nil
+    }
+
+    /// The account the tag of `task`'s row names in a fixed view. In other
+    /// views the row starts with the icon (`rowAccount`).
+    func tagAccount(for task: TaskItem, in pane: TaskListPane) -> AccountSummary? {
+        // A task just ticked has left the view and still has its row.
+        guard fixedView(in: pane) != nil, let listID = listID(ofTaskID: task.id, in: pane) else { return nil }
+        return taskLists.first { $0.id == listID }.flatMap(accountNamed(with:))
+    }
+
+    /// The heading over a list's tasks in a fixed view: its name, and its
+    /// account's only when another account has a list of the same name.
+    func heading(ofListID listID: String) -> (title: String, account: AccountSummary?)? {
+        guard let list = taskLists.first(where: { $0.id == listID }) else { return nil }
+        let title = SavedViewPresentation.rowTag(
+            for: list, among: ordinaryLists, accountName: list.accountID.flatMap(accountDisplayName(forAccountID:))
+        )
+        return (title, accountNamed(with: list))
+    }
+
+    /// The tasks of the list `taskID` is in, those a view hides included.
+    func siblingTasks(ofTaskID taskID: String, in pane: TaskListPane) -> [TaskItem] {
+        guard pane.selectedViewID != nil else { return pane.tasks }
+        return listID(ofTaskID: taskID, in: pane).map(tasks(in:)) ?? []
+    }
+
     /// The account of `task`'s row in a view that mixes accounts; its icon
     /// goes before the checkbox. Nil in a list, a one-account view or a fixed
     /// view, whose rows name the account only where that is needed.
@@ -1081,6 +1147,7 @@ final class AppState {
 
     private func persistSavedViews() {
         SavedViewStore.save(savedViews, to: userDefaults)
+        SavedViewStore.save(changedFixedViews, to: userDefaults, key: Constants.UserDefaults.changedFixedViewsKey)
         publishSavedViewsToWidget()
     }
 
@@ -1111,6 +1178,9 @@ final class AppState {
         }
         pane.viewListIDByTaskID = listIDByTaskID
         pane.tasks = merged
+        // The same tasks are under other headings the next day.
+        let today = Calendar.current.startOfDay(for: now)
+        if pane.viewDay != today { pane.viewDay = today }
     }
 
     /// Rebuilds the visible view panes that show `listId`.
@@ -1658,9 +1728,11 @@ final class AppState {
         }
         let savedViews = SavedViewStore.load(from: userDefaults)
         self.savedViews = savedViews
+        let changedFixedViews = SavedViewStore.load(from: userDefaults, key: Constants.UserDefaults.changedFixedViewsKey)
+        self.changedFixedViews = changedFixedViews
         for pane in [primaryPane, secondaryPane] {
             // A view opens with its own filter.
-            pane.searchText = savedViews.first { $0.id == pane.selectedViewID }?.searchText ?? ""
+            pane.searchText = (savedViews + changedFixedViews).first { $0.id == pane.selectedViewID }?.searchText ?? ""
         }
         self.newTaskListID = userDefaults.string(forKey: Constants.UserDefaults.newTaskListIDKey)
         self.menuBarCounterMode = userDefaults.string(forKey: Constants.UserDefaults.menuBarCounterModeKey)
@@ -1729,6 +1801,7 @@ final class AppState {
             self?.networkPathChanged(isSatisfied: isSatisfied)
         }
         assignMissingAccountAppearances()
+        forgetStoredDefaults()
         self.settingsSync.host = self
         self.settingsSync.launched(onNewDevice: !isSignedIn && savedViews.isEmpty && accountAppearances.isEmpty
             && self.accountSessions.allSatisfy { $0.accountID == nil })
@@ -3037,6 +3110,18 @@ final class AppState {
         return await fetchQuietly(listIDs, includingSelectedList: includingSelectedList) { $0.loadsEveryList }
     }
 
+    /// The Mac's list picker opened: with the menu-bar count and the reminders
+    /// both off, nothing else fetches the lists its numbers need. Only those
+    /// never fetched, one by one; `onCount` runs after each.
+    func fetchMissingPickerCounts(onCount: @MainActor () -> Void) async {
+        // The older of two answers for one list could land last.
+        await menuBarCountRefreshTask?.value
+        onCount()
+        for listID in ordinaryLists.map(\.id) where taskCacheByListID[listID] == nil && !PendingEditQueue.isTemporaryID(listID) {
+            if await fetchQuietly([listID], includingSelectedList: false, while: { _ in true }) { onCount() }
+        }
+    }
+
     /// The fetches of `refreshMenuBarCounts` and `refreshShownQuietly`, while
     /// `isNeeded`. `skipsUnchanged` leaves a list Google sends unchanged
     /// alone: nothing to draw, save or hand to the widget.
@@ -3322,6 +3407,9 @@ final class AppState {
             target = addTarget(in: pane, selectedTaskIDs: selectedTaskIDs, pickedListID: overrideListID)?.id
         }
         guard let listId = target else { return nil }
+        // Without a date it would not show up in Today or Scheduled.
+        let due = due ?? savedView(in: pane)?.show.newTaskDueDate(now: currentDate())
+            .map { DateFormatting.formatGoogleTaskDueDate($0) }
         if shouldQueueEdit(to: listId) || shouldQueueCreate(in: listId) {
             return createTaskOffline(title: title, notes: notes, due: due, parentId: nil, in: listId)
         }
@@ -6694,7 +6782,7 @@ final class AppState {
     /// filter text and sort, never emails or short names.
     private func publishSavedViewsToWidget(force: Bool = false) {
         guard !isDemoMode else { return }
-        let views = savedViews.map(TaskWidgetViewSnapshot.init)
+        let views = (savedViews + changedFixedViews).map(TaskWidgetViewSnapshot.init)
         guard force || views != publishedWidgetViews else { return }
         publishedWidgetViews = views
         widgetSnapshotPublisher.publishSavedViews(views)
@@ -6776,12 +6864,48 @@ extension AppState: SettingsSyncHost {
         )
         if !isDemoMode {
             settings.accounts = accountAppearances.isEmpty ? nil : accountAppearances
-            settings.views = savedViews.isEmpty ? nil : savedViews
+            let views = savedViews + changedFixedViews
+            settings.views = views.isEmpty ? nil : views
         }
         #if DIRECT_DOWNLOAD_BUILD
         settings.automaticUpdateChecks = SoftwareUpdateService.shared.automaticallyChecksForUpdates
         #endif
         return settings
+    }
+
+    /// Where each setting is kept, by its key in `SettingsText.fields`.
+    private static let settingKeys = [
+        "notesPreviewEnabled": Constants.UserDefaults.notesPreviewEnabledKey,
+        "markdownNotesEnabled": Constants.UserDefaults.markdownNotesEnabledKey,
+        "menuBarCounter": Constants.UserDefaults.menuBarCounterModeKey,
+        "reduceTransparency": Constants.UserDefaults.reduceTransparencyKey,
+        "windowKeepsOnTop": Constants.UserDefaults.windowKeepsOnTopKey,
+        "windowTextScale": Constants.UserDefaults.windowTextScaleKey,
+        "globalShortcut": Constants.UserDefaults.globalShortcutKey
+    ]
+
+    var untouchedSettings: Set<String> {
+        var untouched = Set(Self.settingKeys.filter { userDefaults.object(forKey: $0.value) == nil }.keys)
+        #if DIRECT_DOWNLOAD_BUILD
+        // Sparkle's own key.
+        if UserDefaults.standard.object(forKey: "SUEnableAutomaticChecks") == nil { untouched.insert("automaticUpdateChecks") }
+        #endif
+        return untouched
+    }
+
+    /// Once, after an older version, which stored settings as the sync brought
+    /// them, chosen or not: those that are as TaskMenu comes with them count
+    /// as never set, so that an update can change them.
+    private func forgetStoredDefaults() {
+        guard !userDefaults.bool(forKey: Constants.UserDefaults.settingsFollowDefaultsKey) else { return }
+        userDefaults.set(true, forKey: Constants.UserDefaults.settingsFollowDefaultsKey)
+        let defaults = SettingsText.syncValues(of: SettingsDefaults.settings, includingMacs: true)
+        let same = SettingsText.syncValues(of: currentAppSettings, includingMacs: true)
+            .filter { $0.key.hasPrefix("setting/") && defaults[$0.key] == $0.value }
+        for key in settingsSync.forgettingDefaults(same) {
+            guard let stored = Self.settingKeys[String(key.dropFirst("setting/".count))] else { continue }
+            userDefaults.removeObject(forKey: stored)
+        }
     }
 
     /// Writes every non-nil field; nil fields are left alone. Accounts and

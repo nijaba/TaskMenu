@@ -70,7 +70,7 @@ tasks in the header, bigger tap targets, and contents marked private. Its
   every type here uses; in an iOS Debug build, the sample ones while the app
   is in testing mode (`WidgetTestingMode`).
 - `LockScreenWidgetView.swift` - the Lock Screen sizes, to read only (iOS).
-- On iOS the Show menu starts with Today, Scheduled and All (`TaskWidgetSourceEntityQuery.fixedViews`), and a new widget shows Today. The header is the name in the view's color and the count; a row has its date at the end and, in a view, its list below; the small size has titles only. The timeline ends at midnight at the latest, when Today changes.
+- The Show menu starts with Today, Scheduled and All (`TaskWidgetSourceEntityQuery.fixedViews`). On iOS a new widget shows Today; on the Mac it shows TaskMenu's selected list. On iOS the header is the name in the view's color and the count; a row has its date at the end and, in a view, its list below; the small size has titles only. The timeline ends at midnight at the latest, when Today changes.
 - `TaskListWidgetEntry.swift` - the `TimelineEntry`: `date`, `family`, and a
   `TaskWidgetEntryContent` (pure data, `TaskMenu/WidgetSupport/`).
   `.placeholder(family:)` builds fictional sample content faithful to the

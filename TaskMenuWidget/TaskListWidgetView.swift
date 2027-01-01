@@ -298,7 +298,7 @@ private struct TaskListPane: View {
             }
         } icon: {
             if isView {
-                Image(systemName: "rectangle.stack")
+                Image(systemName: content.fixedView?.symbolName ?? "rectangle.stack")
             } else if let look = content.accountLook, let rgb = look.rgb {
                 Image(systemName: look.iconName)
                     .foregroundStyle(Color(red: rgb.red, green: rgb.green, blue: rgb.blue))
