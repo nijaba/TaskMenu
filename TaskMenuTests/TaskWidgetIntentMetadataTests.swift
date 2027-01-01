@@ -74,6 +74,32 @@ final class TaskWidgetIntentMetadataTests: XCTestCase {
         XCTAssertTrue(try text(phone["otherwise"]).contains("\"second\""), "an iPad's widget does not ask for a second list")
     }
 
+    /// Every size asks for the text size but the Lock Screen's, which have the
+    /// system's own.
+    func testOnlyTheLockScreenSizesHaveNoTextSize() throws {
+        func rule(_ value: Any?) throws -> [String: Any] {
+            let clause = try XCTUnwrap((value as? [String: Any])?["whenClause"] as? [String: Any])
+            return try XCTUnwrap(clause["wrapper"] as? [String: Any])
+        }
+        func text(_ value: Any?) throws -> String {
+            String(decoding: try JSONSerialization.data(withJSONObject: XCTUnwrap(value)), as: UTF8.self)
+        }
+        let actions = try XCTUnwrap(widgetActionsData()["actions"] as? [String: Any])
+        let intent = try XCTUnwrap(actions["TaskListWidgetConfigurationIntent"] as? [String: Any])
+        let sizes = try rule(intent["actionConfiguration"])
+        let small = try rule(sizes["when"])
+        XCTAssertTrue(try text(small["condition"]).contains("accessoryRectangular"))
+        XCTAssertFalse(try text(small["condition"]).contains("system"))
+        XCTAssertFalse(try text(small["when"]).contains("\"textSize\""), "the Lock Screen asks for a text size")
+        // For a view and for a list.
+        let choices = try rule(small["otherwise"])
+        XCTAssertTrue(try text(choices["when"]).contains("\"textSize\""))
+        XCTAssertTrue(try text(choices["otherwise"]).contains("\"textSize\""))
+        let large = try rule(sizes["otherwise"])
+        XCTAssertTrue(try text(large["when"]).contains("\"textSize\""))
+        XCTAssertTrue(try text(large["otherwise"]).contains("\"textSize\""))
+    }
+
     func testTheShowMenuIsTheFirstSetting() throws {
         let actions = try XCTUnwrap(widgetActionsData()["actions"] as? [String: Any])
         let intent = try XCTUnwrap(actions["TaskListWidgetConfigurationIntent"] as? [String: Any])

@@ -14,6 +14,11 @@ enum TaskWidgetProjectionConstants {
     /// Extra Large, tall: one long column.
     static let extraLargePortraitRowBudget = 24
     static let lockScreenRowBudget = 2
+
+    /// Room for the tasks that only fit with Text Size on Small.
+    static func smallTextRowBudget(_ budget: Int) -> Int {
+        Int((Double(budget) * 17 / 15).rounded(.up))
+    }
 }
 
 /// Compact due-date presentation bucket for one row. Computed with the
@@ -114,7 +119,7 @@ struct TaskWidgetArrangement: Hashable, Sendable {
 /// layout it is given, links and circles included. One per possible row count
 /// took the extension past the about 30 MB iOS allows it once two lists were
 /// side by side: iOS ended it, and the old picture stayed. So the heights are
-/// estimated here (every row is one line in a fixed font size), and the view
+/// estimated here (every row is one line, in a known font size), and the view
 /// only measures the layouts around the estimate.
 enum TaskWidgetArrangements {
     /// How many layouts with rows the view measures, where memory is limited.
@@ -129,6 +134,7 @@ enum TaskWidgetArrangements {
     // Measured with `TaskListWidgetView`'s fonts on iOS 27 and macOS 27: the
     // header is 19 to 24 (its icon varies), a dated row 32.5 or 33, an undated
     // one 21 or 22, so these are in between. Update them with the fonts.
+    // They are for a `textScale` of 1 and grow with it; the spacing does not.
     private static let headerHeight: Double = 20
     private static let headerSpacing: Double = 6
     private static let datedRowHeight: Double = 32.75
@@ -140,21 +146,22 @@ enum TaskWidgetArrangements {
     /// not fit in one. `remainderCount` is what the row budget left out.
     /// Of the layouts with rows one always fits, or the widget would be empty:
     /// each step loses one row, but in two columns it takes two to get shorter.
+    /// `textScale` is the text's size, 1 being the usual one.
     /// When `isMemoryLimited`, that one takes the third one's place.
     static func candidates(
         rows: [TaskWidgetProjectedRow], remainderCount: Int, showsLastUpdated: Bool,
         allowsTwoColumns: Bool, rowSpacing: Double, height: Double, showsRemainder: Bool = true,
-        isMemoryLimited: Bool = true,
+        textScale: Double = 1, isMemoryLimited: Bool = true,
         isTall: (TaskWidgetProjectedRow) -> Bool = { $0.dueTreatment != .undated }
     ) -> [TaskWidgetArrangement] {
         func rowsHeight(_ rows: ArraySlice<TaskWidgetProjectedRow>) -> Double {
-            rows.reduce(0) { $0 + (isTall($1) ? datedRowHeight : undatedRowHeight) }
+            rows.reduce(0) { $0 + (isTall($1) ? datedRowHeight : undatedRowHeight) * textScale }
                 + rowSpacing * Double(max(rows.count - 1, 0))
         }
         func footerHeight(visibleCount: Int) -> Double {
             let lines = (showsLastUpdated ? 1 : 0) 
                 + (showsRemainder && remainderCount + rows.count - visibleCount > 0 ? 1 : 0)
-            return lines == 0 ? 0 : headerSpacing + footerLineHeight * Double(lines)
+            return lines == 0 ? 0 : headerSpacing + footerLineHeight * textScale * Double(lines)
         }
         func estimatedHeight(_ arrangement: TaskWidgetArrangement) -> Double {
             let visible = rows.prefix(arrangement.visibleCount)
@@ -164,7 +171,7 @@ enum TaskWidgetArrangements {
             } else {
                 rowsHeight(visible) + footer
             }
-            return headerHeight + headerSpacing + content
+            return headerHeight * textScale + headerSpacing + content
         }
 
         var all = [TaskWidgetArrangement(visibleCount: rows.count)]
@@ -179,13 +186,18 @@ enum TaskWidgetArrangements {
         } else {
             all += stride(from: rows.count - 1, to: 0, by: -1).map { TaskWidgetArrangement(visibleCount: $0) }
         }
-        let possible = all.filter { $0.visibleCount > 0 && estimatedHeight($0) <= height + tolerance }
+        // Bigger text makes the estimates miss by more.
+        let errorScale = max(textScale, 1)
+        let possible = all.filter { $0.visibleCount > 0 && estimatedHeight($0) <= height + tolerance * errorScale }
         var measured = Array(possible.prefix(maxMeasured))
-        let margin = isMemoryLimited ? safeMarginOnIOS : safeMarginOnMac
-        if let safe = possible.firstIndex(where: { estimatedHeight($0) <= height - margin }), safe >= maxMeasured {
-            measured = isMemoryLimited
-                ? possible.prefix(maxMeasured - 1) + [possible[safe]]
-                : Array(possible.prefix(safe + 1))
+        let margin = (isMemoryLimited ? safeMarginOnIOS : safeMarginOnMac) * errorScale
+        if let safe = possible.firstIndex(where: { estimatedHeight($0) <= height - margin }) {
+            if !isMemoryLimited {
+                // And one more, for many rows that are all a bit taller than estimated.
+                measured = Array(possible.prefix(max(safe + 2, maxMeasured)))
+            } else if safe >= maxMeasured {
+                measured = possible.prefix(maxMeasured - 1) + [possible[safe]]
+            }
         }
         return measured + [TaskWidgetArrangement(visibleCount: 0)]
     }

@@ -10,7 +10,8 @@ import WidgetKit
 /// task opens itself, and the Lock Screen sizes are `LockScreenWidgetView`.
 /// The wide Extra Large shows one list in two columns, or two lists or views
 /// side by side (`TaskListWidgetEntry.secondContent`), where a tap on empty
-/// space opens the list or view on that side.
+/// space opens the list or view on that side. Every font is a `scaledFont`,
+/// which follows Text Size; the Lock Screen sizes don't have that setting.
 struct TaskListWidgetView: View {
     let entry: TaskListWidgetEntry
 
@@ -62,6 +63,7 @@ struct TaskListWidgetView: View {
         }
         .padding(.vertical, verticalPadding)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .textSize(entry.textSize)
         .widgetURL(widgetURL)
         .containerBackground(for: .widget) {
             #if os(macOS)
@@ -81,6 +83,7 @@ private struct TaskListPane: View {
     let content: TaskWidgetEntryContent
     let family: WidgetFamily
     let isPaired: Bool
+    @Environment(\.widgetTextScale) private var textScale
 
     private var isView: Bool { content.viewID != nil }
 
@@ -164,6 +167,7 @@ private struct TaskListPane: View {
             rowSpacing: rowSpacing,
             height: height,
             showsRemainder: showsRemainder,
+            textScale: textScale,
             isMemoryLimited: isMemoryLimited,
             isTall: isTall
         )
@@ -272,7 +276,7 @@ private struct TaskListPane: View {
                     .accessibilityLabel(count == 1 ? "1 task" : "\(count) tasks")
             }
         }
-        .font(.system(size: 16, weight: .bold))
+        .scaledFont(16, weight: .bold)
         .lineLimit(1)
     }
     #else
@@ -285,7 +289,7 @@ private struct TaskListPane: View {
                     .lineLimit(1)
                 if let count = headerCount {
                     Text("\(count)")
-                        .font(.system(size: 13, weight: .semibold))
+                        .scaledFont(13, weight: .semibold)
                         .foregroundStyle(.secondary)
                         .accessibilityLabel(count == 1 ? "1 task" : "\(count) tasks")
                 }
@@ -300,7 +304,7 @@ private struct TaskListPane: View {
                 Image(systemName: "checklist")
             }
         }
-        .font(.system(size: 16, weight: .bold))
+        .scaledFont(16, weight: .bold)
         .lineLimit(1)
     }
     #endif
@@ -316,7 +320,7 @@ private struct TaskListPane: View {
             VStack(alignment: .leading, spacing: 2) {
                 messageBody(systemImage: "rectangle.stack", text: "This view was deleted")
                 Text("Edit the widget to choose what it shows.")
-                    .font(.system(size: 12))
+                    .scaledFont(12)
                     .foregroundStyle(.secondary)
                     .lineLimit(2)
             }
@@ -344,14 +348,14 @@ private struct TaskListPane: View {
         if let deepLinkURL {
             Link(destination: deepLinkURL) {
                 Label(text, systemImage: systemImage)
-                    .font(.system(size: 14))
+                    .scaledFont(14)
                     .foregroundStyle(.secondary)
                     .lineLimit(2)
             }
             .accessibilityLabel(text)
         } else {
             Label(text, systemImage: systemImage)
-                .font(.system(size: 14))
+                .scaledFont(14)
                 .foregroundStyle(.secondary)
                 .lineLimit(2)
         }
@@ -391,7 +395,7 @@ private struct TaskListPane: View {
                 if let deepLinkURL {
                     Link(destination: deepLinkURL) {
                         Text("+\(remainder) more")
-                            .font(.system(size: 12))
+                            .scaledFont(12)
                     }
                     #if os(iOS)
                     .foregroundStyle(.secondary)
@@ -399,7 +403,7 @@ private struct TaskListPane: View {
                     .accessibilityLabel("View \(remainder) more tasks in \(content.listTitle ?? "this list") in TaskMenu")
                 } else {
                     Text("+\(remainder) more")
-                        .font(.system(size: 12))
+                        .scaledFont(12)
                         .foregroundStyle(.secondary)
                 }
             }
@@ -419,7 +423,7 @@ private struct TaskListPane: View {
                 Text("Offline")
             }
         }
-        .font(.system(size: 12))
+        .scaledFont(12)
         .foregroundStyle(.secondary)
     }
 }
@@ -471,17 +475,17 @@ private struct TaskListWidgetRowView: View {
     private var text: some View {
         VStack(alignment: .leading, spacing: 1) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(row.task.title).font(.system(size: 14))
+                Text(row.task.title).scaledFont(14)
                 Spacer(minLength: 0)
                 if showsDetails, let dateText {
                     Text(dateText)
-                        .font(.system(size: 12))
+                        .scaledFont(12)
                         .foregroundStyle(dateColor)
                         .layoutPriority(1)
                 }
             }
             if showsDetails, let listName = row.listName {
-                Text(listName).font(.system(size: 12)).foregroundStyle(.secondary)
+                Text(listName).scaledFont(12).foregroundStyle(.secondary)
             }
         }
         .lineLimit(1)
@@ -521,7 +525,7 @@ private struct TaskListWidgetRowView: View {
             if let look = row.accountLook, let rgb = look.rgb {
                 Spacer(minLength: 4)
                 Image(systemName: look.iconName)
-                    .font(.system(size: 12))
+                    .scaledFont(12)
                     .foregroundStyle(Color(red: rgb.red, green: rgb.green, blue: rgb.blue))
                     .accessibilityHidden(true)
             }
@@ -533,12 +537,12 @@ private struct TaskListWidgetRowView: View {
     private var textContent: some View {
         let rowText = VStack(alignment: .leading, spacing: 1) {
             Text(row.task.title)
-                .font(.system(size: 14))
+                .scaledFont(14)
                 .lineLimit(1)
                 .truncationMode(.tail)
             if let dueText {
                 Text(dueText)
-                    .font(.system(size: 12))
+                    .scaledFont(12)
                     .foregroundStyle(dueColor)
             }
         }
@@ -580,7 +584,7 @@ extension TaskWidgetDueTreatment {
 private struct CompletionCircleStyle: ToggleStyle {
     func makeBody(configuration: Configuration) -> some View {
         Image(systemName: configuration.isOn ? "checkmark.circle.fill" : "circle")
-            .font(.system(size: 18))
+            .scaledFont(18)
             .foregroundStyle(configuration.isOn ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
             #if os(macOS)
             .contentShape(Circle())
@@ -678,6 +682,12 @@ private enum WidgetPreviewFixture {
     static func paired() -> TaskListWidgetEntry {
         var entry = truncated(.systemExtraLarge)
         entry.secondContent = overdue(.systemExtraLarge).content
+        return entry
+    }
+
+    static func sized(_ family: WidgetFamily, _ textSize: WidgetTextSize) -> TaskListWidgetEntry {
+        var entry = overdue(family)
+        entry.textSize = textSize
         return entry
     }
 
@@ -832,5 +842,11 @@ private enum WidgetPreviewFixture {
     TaskListWidget()
 } timeline: {
     WidgetPreviewFixture.paired()
+}
+
+#Preview("Extra Large Text — Medium", as: .systemMedium) {
+    TaskListWidget()
+} timeline: {
+    WidgetPreviewFixture.sized(.systemMedium, .extraLarge)
 }
 #endif
