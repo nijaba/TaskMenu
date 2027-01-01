@@ -31,6 +31,8 @@ enum Constants {
     ].joined(separator: " ")
     static let googleRedirectPath = "/oauth2redirect"
     static let googleRedirectURI = "\(googleRedirectScheme):\(googleRedirectPath)"
+    static let supportURL = URL(string: "https://taskmenu.crazytan.dev/support")!
+    static let privacyURL = URL(string: "https://taskmenu.crazytan.dev/privacy")!
 
     enum Keychain {
         static let service = SharedConstants.Keychain.service
@@ -50,6 +52,8 @@ enum Constants {
         static let taskSortReversedKey = "taskSortReversed"
         static let secondaryTaskSortReversedKey = "secondaryTaskSortReversed"
         static let menuBarCounterModeKey = "menuBarCounterMode"
+        /// `GlobalShortcut` as JSON; absent while there is none.
+        static let globalShortcutKey = "globalShortcut"
         static let reduceTransparencyKey = "reduceTransparency"
         static let sideBySideListsEnabledKey = "sideBySideListsEnabled"
         /// The popover's size as dragged, width and height: with one list, and
