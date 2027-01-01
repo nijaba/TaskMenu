@@ -81,6 +81,7 @@
 ### Fixed
 - Signing out while a widget is renewing its access to Google no longer leaves a token in the Keychain.
 - "Today" and "Tomorrow" in the task rows change at midnight, also when nothing else does, for example in a popover that stays open overnight.
+- Saving an open task whose account was just removed says that it was not saved, instead of sending it to another account.
 - In the calendar, a grey day of the month before or after can be clicked.
 - Reminders no longer come from an old saved copy of a list. A list that is not shown gives reminders once it has been fetched.
 - In All, on iPhone, iPad and Ubuntu, a task can be dropped next to an open subtask whose parent is completed.

@@ -2333,6 +2333,12 @@ final class AppState {
         return !accountSessions.contains { $0.accountID == accountID }
     }
 
+    /// Whether `listID` left with an account that was removed or has to sign
+    /// in again. `api(forListID:)` would ask another account for it.
+    private func hasNoAccount(listID: String) -> Bool {
+        session(forListID: listID) == nil && accountIDByDroppedListID[listID] != nil
+    }
+
     /// The Tasks client for `listID`'s account. Demo mode, one account, and
     /// lists without an account use the client the app started with.
     private func api(forListID listID: String) -> any TasksAPIProtocol {
@@ -3168,6 +3174,8 @@ final class AppState {
             // Captured before the request for the same stale-write reason as
             // `loadTasks(for:into:)`.
             let requestStartedAt = Date()
+            // Its account may have been removed since the sweep began.
+            guard !hasNoAccount(listID: listID) else { continue }
             guard let fetched = try? await api(forListID: listID).listTasks(listId: listID) else { continue }
             guard isSignedIn, isNeeded(self), !Task.isCancelled,
                   taskGeneration(of: listID) == generation,
@@ -3720,6 +3728,11 @@ final class AppState {
         guard !isDisconnecting else { return .failed }
         var task = withCurrentTaskIDs(task)
         let pane = pane ?? primaryPane
+        // The request would go to another account.
+        if let openedInListID, hasNoAccount(listID: syncedListIDs[openedInListID] ?? openedInListID) {
+            errorMessage = "Changes to “\(task.title)” weren’t saved: its list is no longer here."
+            return .failed
+        }
         // The pane may show another list by now.
         let openedListID = openedInListID.map { syncedListIDs[$0] ?? $0 }.flatMap { listID in
             taskCacheByListID[listID]?.contains { $0.id == task.id } == true ? listID : nil

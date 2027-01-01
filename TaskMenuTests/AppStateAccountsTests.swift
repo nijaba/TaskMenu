@@ -353,4 +353,23 @@ final class AppStateAccountsTests: XCTestCase {
         XCTAssertEqual(provider.defaultAccountID, D.accountB)
         XCTAssertEqual(state.accounts.first(where: \.isDefault)?.id, D.accountB)
     }
+
+    /// An editor left open saves to the list it was opened from, whose account
+    /// may have been removed meanwhile.
+    func testASaveToAnAccountThatLeftGoesToNoOther() async throws {
+        let state = makeState()
+        await state.loadTaskLists()
+        await state.selectList("b1")
+        let opened = try XCTUnwrap(state.tasks.first)
+        await state.removeAccount(D.accountB)
+        var edited = opened
+        edited.title = "Changed"
+
+        let outcome = await state.updateTask(edited, openedAs: opened, openedInListID: "b1")
+
+        XCTAssertEqual(outcome, .failed)
+        XCTAssertEqual(state.errorMessage, "Changes to “Changed” weren’t saved: its list is no longer here.")
+        let calls = await apiA.recordedCalls()
+        XCTAssertFalse(calls.contains { $0.hasPrefix("updateTask") })
+    }
 }
