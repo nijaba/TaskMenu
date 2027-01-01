@@ -203,6 +203,18 @@ final class IOSWidgetTests: XCTestCase {
         XCTAssertEqual(store.read().lists.first?.tasks, [])
     }
 
+    func testAWidgetTooEarlyForTheSamplesLeavesThemToTheApp() async throws {
+        try store.write(TaskWidgetSnapshot(
+            generatedAt: Date(), authentication: .signedIn, defaultListID: "work",
+            lists: [TaskWidgetListSnapshot(id: "work", title: "Work", tasks: [])]
+        ))
+        _ = await TaskWidgetTimelineLoader.loadLive(
+            listID: "work", listTitle: nil, sortOrder: .myOrder, rowBudget: 3, store: store,
+            keychain: WidgetTestingKeychain(store: store), api: WidgetTestingAPI(store: store, isOffline: false)
+        )
+        XCTAssertNil(store.read().lists.first?.refreshedAt, "still for the app to fill")
+    }
+
     func testWithoutAConnectionASampleTickWaitsForTheApp() async throws {
         try seedSnapshot()
         let outcome = await TaskWidgetCompletionCoordinator.complete(
