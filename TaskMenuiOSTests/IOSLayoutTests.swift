@@ -112,3 +112,48 @@ final class OpenTaskTests: XCTestCase {
         XCTAssertTrue(openTask.draft(second.id, task: second, listID: listID) === draft)
     }
 }
+
+final class BarShrinkTests: XCTestCase {
+    private func small(_ offsets: [CGFloat], end: CGFloat = 1000, top: CGFloat = 0) -> Bool {
+        var shrink = BarShrink()
+        for offset in offsets { shrink.scroll(to: .init(offset: offset, top: top, end: end)) }
+        return shrink.isSmall
+    }
+
+    func testScrollingDownShrinksTheBarAndUpBringsItBack() {
+        XCTAssertFalse(small([0, 8]), "a resting finger")
+        XCTAssertTrue(small([0, 8, 16]))
+        XCTAssertTrue(small([0, 300, 295]), "a resting finger")
+        XCTAssertFalse(small([0, 300, 295, 280]))
+        XCTAssertTrue(small([0, 300, 280, 300]), "down again")
+        XCTAssertFalse(small([0, 300, 0]), "at the top")
+    }
+
+    func testAListThatFitsKeepsTheBar() {
+        XCTAssertFalse(small([0, 40], end: 0))
+        XCTAssertFalse(small([0, 40], end: -200))
+    }
+
+    /// Else the bar would flicker at the end of the list.
+    func testTheBounceAtTheEndAndTheNewEndAreNoScroll() {
+        XCTAssertTrue(small([0, 1000, 1080, 1000]))
+        var shrink = BarShrink()
+        shrink.scroll(to: .init(offset: 0, top: 0, end: 1000))
+        shrink.scroll(to: .init(offset: 1000, top: 0, end: 1000))
+        shrink.scroll(to: .init(offset: 960, top: 0, end: 960))
+        XCTAssertTrue(shrink.isSmall, "the smaller bar moved the end")
+    }
+
+    /// On iPad the bar is at the top, over the list.
+    func testTheRoomLeftByABarAtTheTopIsNoScroll() {
+        XCTAssertFalse(small([-116, -110], top: -116))
+        var shrink = BarShrink()
+        shrink.scroll(to: .init(offset: -116, top: -116, end: 1000))
+        shrink.scroll(to: .init(offset: -90, top: -116, end: 1000))
+        XCTAssertTrue(shrink.isSmall)
+        shrink.scroll(to: .init(offset: -20, top: -50, end: 1000))
+        XCTAssertTrue(shrink.isSmall, "the bar is gone")
+        shrink.scroll(to: .init(offset: -50, top: -50, end: 1000))
+        XCTAssertFalse(shrink.isSmall, "at the top")
+    }
+}

@@ -118,6 +118,7 @@
 - Opening a task's editor no longer leaves a blank strip on the left of the popover, or pushes two side-by-side lists sideways: the editor fills its list's full width.
 
 ### Changed
+- **More room for tasks on iPhone and iPad.** New Task is now a + beside search, in one frosted row at the bottom on iPhone (iOS 26 and later) and at the top on iPad. On iPhone the row shrinks to a small pill while you scroll down and is back when you scroll up; the pill still adds and searches. On iPad the top row moves out of the way in the same way, as in Safari. The home screen's New Task and Add List do the same.
 - **The separate window is gone.** The Mac's menu bar panel now does its work: pin it to keep it open, drag it bigger, and split it into panes. Open in Window and Keep on Top are no longer in the “…” menu.
 - **Brought in crazytan's 1.9.0**, listed below. Where both had the same feature, this version now uses crazytan's.
 - **The list of your Google accounts is also saved in the form crazytan's version will use**, so either one can read it. You stay signed in to every account.

@@ -21,6 +21,7 @@ struct TaskListScreen: View {
     @AppStorage("expandsCompletedTasks") private var expandsCompleted = false
     @State private var tasksToDelete: [TaskItem] = []
     @State private var isSearchOpen = false
+    @State private var barShrink = BarShrink()
     @Environment(KeyCommands.self) private var keys: KeyCommands?
     @Environment(\.scenePhase) private var scenePhase
     /// The rows as just dropped, for one update. The list shows that order by
@@ -90,6 +91,8 @@ struct TaskListScreen: View {
 
     private func withBars(_ content: some View, shown: [TaskItem]) -> some View {
         content
+        .shrinksBar($barShrink)
+        .onChange(of: state.selection(in: pane)) { barShrink = BarShrink() }
         .refreshable { await state.refreshShownList(in: pane) }
         .searchable(text: $pane.searchText, isPresented: $isSearchOpen, prompt: searchPrompt)
         .navigationTitle(picks.isSelecting ? selectionTitle(shown) : barTitle)
@@ -100,6 +103,8 @@ struct TaskListScreen: View {
         .onChange(of: keys?.pressCount) { performKeys(on: shown) }
         .onChange(of: picks.wantsCursor) { picks.placeCursor(in: shown.map(\.id)) }
         .toolbar { toolbar(shown) }
+        .toolbar { searchRow }
+        .toolbar(isBarSmall ? .hidden : .automatic, for: BarStyle.placement)
         .safeAreaInset(edge: .bottom) { bottomBar(shown) }
         .holdsLayout(while: !tasksToDelete.isEmpty || edit != nil || selectedTaskID != nil)
     }
@@ -216,11 +221,39 @@ struct TaskListScreen: View {
                     ListMenu(state: state, pane: pane, showsCompleted: $listsShowCompleted, showsTwoLists: showsTwoLists, select: select)
                 }
             }
+            if !BarStyle.isPhone, canAddTasks {
+                ToolbarItem(placement: .primaryAction) { newTaskButton }
+            }
         }
     }
 
-    /// New Task, the buttons for the row being typed in, or the actions on
-    /// the selected tasks.
+    /// Search and New Task in one row at the bottom, on iPhone.
+    @ToolbarContentBuilder
+    private var searchRow: some ToolbarContent {
+        if #available(iOS 26, *), BarStyle.floats {
+            DefaultToolbarItem(kind: .search, placement: .bottomBar)
+            if canAddTasks, !picks.isSelecting, edit == nil {
+                ToolbarSpacer(.fixed, placement: .bottomBar)
+                ToolbarItem(placement: .bottomBar) { newTaskButton }
+            }
+        }
+    }
+
+    private var newTaskButton: some View {
+        Button("New Task", systemImage: "plus", action: startNewTask)
+            .tint(.accentColor)
+            .disabled(state.listsForNewTask(in: pane).isEmpty)
+    }
+
+    private var canAddTasks: Bool { fixedView != .completed }
+
+    /// A search keeps its field in sight, also once the keyboard is gone.
+    private var isBarSmall: Bool {
+        barShrink.isSmall && edit == nil && !picks.isSelecting && !isSearchOpen && !pane.isSearching
+    }
+
+    /// The buttons for the row being typed in, the actions on the selected
+    /// tasks, or what is left of the search row while scrolling.
     @ViewBuilder
     private func bottomBar(_ shown: [TaskItem]) -> some View {
         if picks.isSelecting {
@@ -235,7 +268,18 @@ struct TaskListScreen: View {
             }
         } else if let edit {
             editBar(edit)
-        } else if fixedView != .completed {
+        } else if isBarSmall, BarStyle.floats {
+            SmallBar {
+                if canAddTasks {
+                    SmallBarButton(title: "New Task", symbol: "plus", action: startNewTask)
+                        .disabled(state.listsForNewTask(in: pane).isEmpty)
+                }
+                SmallBarButton(title: "Search", symbol: "magnifyingglass") {
+                    barShrink = BarShrink()
+                    isSearchOpen = true
+                }
+            }
+        } else if BarStyle.isPhone, !BarStyle.floats, canAddTasks {
             HStack {
                 NewTaskButton(action: startNewTask).disabled(state.listsForNewTask(in: pane).isEmpty)
                 Spacer(minLength: 0)
