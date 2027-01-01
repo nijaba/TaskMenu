@@ -66,6 +66,7 @@ final class ListPaneView {
     /// The task with the field for new subtasks under it, by its row's ID.
     private var newSubtaskRow: String?
     private var newSubtaskListID = ""
+    private var typedSubtask = ""
     /// The rows of new tasks, to light up once they show.
     private var newRows: Set<String> = []
     private var lastShown: TaskHold.Shown?
@@ -157,6 +158,8 @@ final class ListPaneView {
             toggleCompleted: { [weak self] in self?.toggleCompletedSubtasks($0) },
             addSubtask: { [weak self] in await self?.addSubtask($0) ?? false },
             closeSubtaskField: { [weak self] in self?.closeSubtaskField() },
+            typedSubtask: { [weak self] in self?.typedSubtask ?? "" },
+            typeSubtask: { [weak self] in self?.typedSubtask = $0 },
             menu: { [weak self] in self?.openRowMenu($0, from: $1, x: $2, y: $3) },
             key: { [weak self] in self?.pressed($1, on: $0) ?? false },
             dragBegan: { [weak self] in self?.dragBegan($0) },
@@ -640,7 +643,7 @@ final class ListPaneView {
 
     private func openSubtaskField(under id: String) {
         guard let (task, listID) = listAndTask(id) else { return }
-        saveTypedSubtask()
+        if newSubtaskRow != state.firstID(ofTask: task.id) { saveTypedSubtask() }
         closeSearch()
         pane.searchText = ""
         pane.expandTask(task.id)
@@ -657,7 +660,8 @@ final class ListPaneView {
     /// Before its field goes some other way than by Escape.
     func saveTypedSubtask() {
         guard let newSubtaskRow else { return }
-        let title = active.takeTypedSubtask()
+        let title = typedSubtask.trimmingCharacters(in: .whitespacesAndNewlines)
+        typedSubtask = ""
         guard !title.isEmpty else { return }
         let (parent, listID) = state.locateTask(newSubtaskRow, lastListID: newSubtaskListID)
         guard let parent else { return }
@@ -670,6 +674,7 @@ final class ListPaneView {
     private func closeSubtaskField() {
         guard newSubtaskRow != nil else { return }
         newSubtaskRow = nil
+        typedSubtask = ""
         show()
     }
 

@@ -202,11 +202,7 @@ final class ViewEditorDialog {
         takeOptions()
         guard draft != original else { return dialog.forceClose() }
         Task {
-            let isDiscarded = await Questions.discard(
-                viewID == nil ? "Discard this new view?" : "Discard your changes to this view?",
-                detail: viewID == nil ? "It hasn't been saved yet." : "They haven't been saved yet.", over: dialog
-            )
-            if isDiscarded { dialog.forceClose() }
+            if await Questions.discard(.discardView, over: dialog) { dialog.forceClose() }
         }
     }
 

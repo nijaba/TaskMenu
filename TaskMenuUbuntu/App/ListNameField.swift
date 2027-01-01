@@ -60,12 +60,7 @@ final class ListNameField {
             return action()
         }
         Task {
-            let isDiscarded = await Questions.discard(
-                original.isEmpty ? "Discard this new list?" : "Discard the new name?",
-                detail: original.isEmpty ? "It hasn't been created yet." : "The list keeps the name “\(original)”.",
-                over: widget
-            )
-            guard isDiscarded else { return }
+            guard await Questions.discard(.discardListName, over: widget) else { return }
             close()
             action()
         }

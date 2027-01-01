@@ -585,11 +585,12 @@ final class MainWindow {
         guard let typing = windows().first(where: \.hasNewTask) else { return endApp() }
         if !typing.window.visible { typing.present() }
         Task {
-            let isQuitting = await Questions.discard(
-                "Quit without adding your new task?", detail: "What you typed for it will be lost.",
-                button: "Quit", over: typing.window
+            let question = InAppAlert(
+                icon: .warning, title: "Quit without adding your new task?",
+                message: "What you typed for it will be lost.",
+                buttons: [.init(title: "Keep Editing", role: .cancel), .init(title: "Quit", role: .destructive)]
             )
-            if isQuitting { endApp() }
+            if await Questions.discard(question, over: typing.window) { endApp() }
         }
     }
 

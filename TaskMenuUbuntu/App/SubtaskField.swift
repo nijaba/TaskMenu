@@ -11,12 +11,17 @@ final class SubtaskField {
     private let entry = Entry(placeholder: "Add subtask")
 
     /// `add` returns whether Google, or the queue, took it.
-    init(add: @escaping @MainActor (String) async -> Bool, close: @escaping @MainActor () -> Void) {
+    init(
+        text: String, onType: @escaping @MainActor (String) -> Void,
+        add: @escaping @MainActor (String) async -> Bool, close: @escaping @MainActor () -> Void
+    ) {
         content.appendAll([Image(icon: .custom("list-add-symbolic")).cssClass(.dimLabel), entry.hexpand()])
         content.marginEnd = 10
         content.marginTop = 2
         content.marginBottom = 2
         entry.addCSSClass("subtask-field")
+        entry.text = text
+        entry.onChanged { [weak entry] in entry.map { onType($0.text) } }
         entry.setAccessibleLabel("Add subtask")
         entry.onActivate { [weak entry] in
             guard let entry else { return }
@@ -34,10 +39,7 @@ final class SubtaskField {
                 return true
             }
             Task {
-                let isDiscarded = await Questions.discard(
-                    "Discard this new subtask?", detail: "It hasn't been added yet.", over: self.entry
-                )
-                if isDiscarded { close() } else { self.focus() }
+                if await Questions.discard(.discardSubtask, over: self.entry) { close() } else { self.focus() }
             }
             return true
         }
@@ -47,12 +49,6 @@ final class SubtaskField {
     }
 
     private var typed: String { entry.text.trimmingCharacters(in: .whitespacesAndNewlines) }
-
-    /// What is typed, for whoever adds it now; the field is empty after.
-    func takeTyped() -> String {
-        defer { entry.text = "" }
-        return typed
-    }
 
     func update(isPastIcon: Bool) { content.marginStart = 46 + (isPastIcon ? TaskRowWidget.iconWidth : 0) }
 

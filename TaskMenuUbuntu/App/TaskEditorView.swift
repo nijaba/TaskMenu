@@ -81,9 +81,10 @@ final class TaskEditorView {
         }
         isAsking = true
         Task { @MainActor in
-            let isDiscarded = await Questions.discard(
-                "Discard your changes?", detail: "The task goes back to how it was when you opened it.", over: parent
+            let question = InAppAlert.discard(
+                title: "Discard your changes?", message: "The task goes back to how it was when you opened it."
             )
+            let isDiscarded = await Questions.discard(question, over: parent)
             isAsking = false
             guard isDiscarded, !isClosed else { return }
             opened.restore(editor, in: state)

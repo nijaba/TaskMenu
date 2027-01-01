@@ -8,6 +8,8 @@ import AppKit
 final class SavedViewEditorViewController: NSViewController {
     private let editingID: UUID?
     private var draft: SavedViewDraft
+    /// The form as it opened, for `hasChanges`.
+    private var openedDraft: SavedViewDraft?
     private let accountEmails: [String?: String]
     private let accounts: [AccountSummary]
     private var defaultListLabel: NSView?
@@ -158,6 +160,14 @@ final class SavedViewEditorViewController: NSViewController {
             filterBox.widthAnchor.constraint(equalTo: form.widthAnchor, constant: -24),
         ])
         renderChecklist()
+        readFields()
+        openedDraft = draft
+    }
+
+    /// Whether Cancel would drop something.
+    var hasChanges: Bool {
+        readFields()
+        return openedDraft != nil && draft != openedDraft
     }
 
     override func viewDidAppear() {
@@ -276,13 +286,17 @@ final class SavedViewEditorViewController: NSViewController {
 
     // MARK: Save / Cancel
 
-    @objc private func save(_ sender: Any?) {
+    private func readFields() {
         draft.name = nameField.stringValue
         draft.searchText = filterField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         draft.showsCompleted = completedCheckbox.state == .on
         if let raw = sortPopup.selectedItem?.representedObject as? String, let sort = SavedViewSort(rawValue: raw) {
             draft.sort = sort
         }
+    }
+
+    @objc private func save(_ sender: Any?) {
+        readFields()
         guard draft.canSave else {
             NSSound.beep()
             view.window?.makeFirstResponder(nameField)

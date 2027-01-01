@@ -45,10 +45,9 @@ enum Questions {
         return await ask(title, detail: detail, choices: [choice], over: parent) == choice.id
     }
 
-    /// Asked before anything typed is lost.
-    static func discard(_ title: String, detail: String, button: String = "Discard", over parent: Widget) async -> Bool {
-        let choice = Choice(id: "discard", title: button, appearance: .destructive)
-        return await ask(title, detail: detail, choices: [choice], cancelTitle: "Keep Editing", over: parent) == choice.id
+    /// Asked before anything typed is lost, in the Mac's words.
+    static func discard(_ question: InAppAlert, over parent: Widget) async -> Bool {
+        await ask(question, over: parent)?.role == .destructive
     }
 
     /// The text typed; nil when canceled or blank.

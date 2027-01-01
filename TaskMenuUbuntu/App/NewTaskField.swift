@@ -180,10 +180,7 @@ final class NewTaskField {
     private func clear() -> Bool {
         guard isEmpty else {
             Task {
-                let isDiscarded = await Questions.discard(
-                    "Discard this new task?", detail: "It hasn't been added to a list yet.", over: widget
-                )
-                guard isDiscarded else { return focus() }
+                guard await Questions.discard(.discardNewTask, over: widget) else { return focus() }
                 empty()
                 onDone()
             }

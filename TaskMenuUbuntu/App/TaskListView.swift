@@ -20,6 +20,9 @@ final class TaskSectionView {
         /// The field for new subtasks: whether its text was taken.
         let addSubtask: @MainActor (_ title: String) async -> Bool
         let closeSubtaskField: @MainActor () -> Void
+        /// What is typed there, also while a search hides the field.
+        let typedSubtask: @MainActor () -> String
+        let typeSubtask: @MainActor (String) -> Void
         let menu: @MainActor (_ id: String, Widget, _ x: Int, _ y: Int) -> Void
         /// Keys on the row with the focus. False when it has no use for the key.
         let key: @MainActor (_ id: String, RowKey) -> Bool
@@ -171,12 +174,6 @@ final class TaskSectionView {
         for case .newSubtask(let field) in rows.values { field.focus() }
     }
 
-    /// What is typed for a new subtask, which the field gives up.
-    func takeTypedSubtask() -> String {
-        for case .newSubtask(let field) in rows.values { return field.takeTyped() }
-        return ""
-    }
-
     // MARK: - Selection
 
     var selectedIDs: [String] {
@@ -243,7 +240,10 @@ final class TaskSectionView {
         case .completedSubtasks:
             .completedSubtasks(CompletedSubtasksRow { [actions] in actions.toggleCompleted(id) })
         case .newSubtask:
-            .newSubtask(SubtaskField(add: actions.addSubtask, close: actions.closeSubtaskField))
+            .newSubtask(SubtaskField(
+                text: actions.typedSubtask(), onType: actions.typeSubtask,
+                add: actions.addSubtask, close: actions.closeSubtaskField
+            ))
         }
     }
 
