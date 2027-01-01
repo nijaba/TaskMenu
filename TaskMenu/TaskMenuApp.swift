@@ -287,6 +287,10 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
         if let queueAPI, let queueNetwork {
             testingWindowNetworkToggle = TestingWindowNetworkToggle(api: queueAPI, monitor: queueNetwork)
         }
+        if arguments.contains("--support-card") {
+            userDefaults.set(Date.distantPast, forKey: Constants.UserDefaults.supportCardFirstUseKey)
+            userDefaults.set(SupportCard.requiredCompletions, forKey: Constants.UserDefaults.supportCardCompletionsKey)
+        }
         if arguments.contains("--sort-due-date") {
             state.taskSortOrder = .dueDate
         }
@@ -445,6 +449,9 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
     private var statusBarController: StatusBarController?
     private var testingWindowController: TestingWindowController?
     private var settingsWindowController: SettingsWindowController?
+    #if !APP_STORE_BUILD
+    private var supportWindowController: SupportWindowController?
+    #endif
     private let metricKitService = MetricKitService()
 
     /// Buffers a widget deep link that arrives before `statusBarController`
@@ -617,6 +624,9 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
                 showSettingsWindow(nil)
                 settingsWindowController?.select(settingsPane ?? .general)
             }
+            #if !APP_STORE_BUILD
+            if CommandLine.arguments.contains("--support") { showSupportWindow(nil) }
+            #endif
             // `--open-list-picker` opens the first pane's list picker once
             // the lists have loaded (the grouped picker of `--accounts 2`).
             if CommandLine.arguments.contains("--open-list-picker") {
@@ -677,6 +687,20 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
             statusBarController?.moveOutFromUnderPinnedPopover(window)
         }
     }
+
+    #if !APP_STORE_BUILD
+    /// The Support window, from Settings or the thank-you card.
+    @objc func showSupportWindow(_ sender: Any?) {
+        statusBarController?.forgetAppInFront()
+        let controller = supportWindowController
+            ?? SupportWindowController { [appState] in appState.dismissSupportCard() }
+        supportWindowController = controller
+        controller.showSupport()
+        if let window = controller.window {
+            statusBarController?.moveOutFromUnderPinnedPopover(window)
+        }
+    }
+    #endif
 }
 
 /// Login-item stand-in for testing-window launches: the Settings switch flips

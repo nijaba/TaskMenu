@@ -23,6 +23,7 @@ let sharedFiles = [
     "TaskMenu/Models/SettingsSyncModel.swift",
     "TaskMenu/Models/SettingsSyncPresentation.swift",
     "TaskMenu/Models/SettingsText.swift",
+    "TaskMenu/Models/SupportCard.swift",
     "TaskMenu/Models/TaskItem.swift",
     "TaskMenu/Models/TaskList.swift",
     "TaskMenu/Models/TaskListDeletionSummary.swift",

@@ -10,6 +10,10 @@ struct PaneRoom: Equatable {
     var hasCount = true
     /// All of the window's buttons, if they are in this pane at all.
     var hasWindowButtons = true
+    /// The thank-you card, and still some tasks over it.
+    var hasSupportCard = true
+    /// The card's two buttons go below each other.
+    var isNarrow = false
     /// The first list of the window has what is about all of it.
     var isFirst = true
 
@@ -31,6 +35,8 @@ struct PaneRoom: Equatable {
             hasWindowButtons = width >= 340
         }
         hasHeaderButtons = !isTiny && !isCramped && width >= 320
+        hasSupportCard = !isTiny && !isCramped && height >= 320
+        isNarrow = width < 300
         // Beside another list the name needs it.
         hasCount = width >= (isAlone ? 200 : 400)
     }

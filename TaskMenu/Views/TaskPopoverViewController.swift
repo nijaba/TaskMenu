@@ -280,6 +280,7 @@ final class TaskPopoverViewController: NSViewController {
     override func viewWillAppear() {
         super.viewWillAppear()
         isOnScreen = true
+        appState.updateSupportCard()
         askAboutOtherAccountEdits()
     }
 
@@ -464,6 +465,7 @@ final class TaskPopoverViewController: NSViewController {
             let heightConstraint = paneRow.heightAnchor.constraint(equalToConstant: signedInContentHeight())
             heightConstraint.isActive = true
             signedInContentHeightConstraint = heightConstraint
+            for (index, list) in listControllers.enumerated() { list.hostsSupportCard = index == 0 }
             updateErrorStrip()
         }
     }
@@ -504,6 +506,9 @@ final class TaskPopoverViewController: NSViewController {
             pane: pane,
             onOpenSettings: { [weak self] in
                 self?.openSettings()
+            },
+            onOpenSupport: { [weak self] in
+                self?.openSupport()
             },
             onRequestClose: { [weak self] in
                 self?.onRequestClose()
@@ -1328,6 +1333,14 @@ final class TaskPopoverViewController: NSViewController {
         NSApp.activate(ignoringOtherApps: true)
         NSApp.sendAction(#selector(TaskMenuAppDelegate.showSettingsWindow(_:)), to: NSApp.delegate, from: nil)
         onRequestClose()
+    }
+
+    private func openSupport() {
+        #if !APP_STORE_BUILD
+        NSApp.activate(ignoringOtherApps: true)
+        NSApp.sendAction(#selector(TaskMenuAppDelegate.showSupportWindow(_:)), to: NSApp.delegate, from: nil)
+        onRequestClose()
+        #endif
     }
 
     private var textScale: CGFloat { CGFloat(appState.windowTextScale) }

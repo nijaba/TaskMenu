@@ -54,8 +54,11 @@ final class PanesTests: XCTestCase {
         XCTAssertEqual(small.notesLines, 1)
         let low = PaneRoom(width: 600, height: 200, tier: .wide, isAlone: false, isInPanes: true, isWindowCramped: false)
         XCTAssertTrue(low.isCramped)
+        XCTAssertFalse(low.hasSupportCard)
+        XCTAssertTrue(small.hasSupportCard)
         let tiny = PaneRoom(width: 170, height: 300, tier: .tiny, isAlone: true, isInPanes: false, isWindowCramped: true)
         XCTAssertTrue(tiny.isTiny)
+        XCTAssertFalse(tiny.hasSupportCard)
         XCTAssertFalse(tiny.hasCount)
     }
 }

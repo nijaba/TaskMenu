@@ -25,6 +25,10 @@ enum Constants {
     static let googleTasksBaseURL = SharedConstants.googleTasksBaseURL
     static let supportURL = URL(string: "https://taskmenu.crazytan.dev/support")!
     static let privacyURL = URL(string: "https://taskmenu.crazytan.dev/privacy")!
+    static let discordURL = URL(string: "https://discord.gg/2QaR8xVJJm")!
+    #if !APP_STORE_BUILD
+    static let coffeeURL = URL(string: "https://buymeacoffee.com/crazytan")!
+    #endif
     static let googleTasksScope = SharedConstants.googleTasksScope
     static let googleAuthScopes = [
         "openid",
@@ -96,6 +100,10 @@ enum Constants {
         static let settingsSyncDecidedKey = "settingsSyncDecided"
         /// Whether this device shows the settings list; never synced.
         static let showsSettingsListKey = "showsSettingsList"
+        /// The one-time thank-you card (`SupportCard`); never synced.
+        static let supportCardFirstUseKey = "supportCardFirstUse"
+        static let supportCardCompletionsKey = "supportCardCompletions"
+        static let supportCardAnsweredKey = "supportCardAnswered"
     }
 
     enum Notifications {

@@ -77,13 +77,14 @@ final class UpdatesSection {
         return count < 1 ? "just now" : "\(count) \(unit)\(count == 1 ? "" : "s") ago"
     }
 
-    static func makeSupport() -> Widget {
-        let coffee = Button(label: "Buy Me a Coffee")
-        coffee.onClicked { UriLauncher(uri: "https://buymeacoffee.com/crazytan").launch() }
+    /// `open` opens the Support window.
+    static func makeSupport(open: @escaping @MainActor () -> Void) -> Widget {
+        let tip = Button(label: "Leave a Tip…")
+        tip.onClicked(open)
         let note = SettingsWindow.note(
             "TaskMenu is free and open source, built with help from its contributors. Tips help keep it going."
         )
-        return SettingsWindow.group([SettingsWindow.row("Support TaskMenu", coffee, note: note)])
+        return SettingsWindow.group([SettingsWindow.row("Support TaskMenu", tip, note: note)])
     }
 
     /// The app's icon, name and version, which can be copied, over the links.
@@ -107,7 +108,7 @@ final class UpdatesSection {
     /// The pages the Mac's Settings links to.
     static func makeLinks() -> Widget {
         let links = [
-            ("Support", Constants.supportURL.absoluteString), ("Discord", "https://discord.gg/2QaR8xVJJm"),
+            ("Support", Constants.supportURL.absoluteString), ("Discord", Constants.discordURL.absoluteString),
             ("GitHub", "https://github.com/crazytan/TaskMenu"), ("Privacy", Constants.privacyURL.absoluteString),
         ]
         let label = SettingsWindow.text()

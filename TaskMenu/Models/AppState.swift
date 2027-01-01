@@ -1573,6 +1573,9 @@ final class AppState {
     @ObservationIgnored private var takenWidgetCompletions: [UUID: TaskWidgetPendingCompletion] = [:]
     /// Reports network path changes; nil means "always online".
     private let networkMonitor: (any NetworkPathMonitoring)?
+    /// The one-time thank-you card. Demo mode neither counts toward it nor
+    /// shows it, and App Store builds and the iPhone app don't have it.
+    private let supportCard: SupportCard
 
     /// In-memory cache of visible tasks keyed by task list.
     private var taskCacheByListID: [String: [TaskItem]] = [:]
@@ -1643,6 +1646,7 @@ final class AppState {
         self.pendingEditStore = pendingEditStore
         self.widgetPendingCompletions = widgetPendingCompletions
         self.networkMonitor = networkMonitor
+        self.supportCard = SupportCard(userDefaults: userDefaults)
         self.menuBarCountRefreshInterval = menuBarCountRefreshInterval
         self.currentAppVersion = currentAppVersion
         let trimmedBuildCommit = currentBuildCommit?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -3465,6 +3469,30 @@ final class AppState {
         }
     }
 
+    // MARK: - Thank-you card
+
+    var showsSupportCard: Bool { isSignedIn && !isDemoMode && supportCard.isShown }
+
+    /// The tasks are opening, the only time the card may appear.
+    func updateSupportCard() {
+        #if !APP_STORE_BUILD
+        guard isSignedIn, !isDemoMode else { return }
+        supportCard.popoverOpened(at: currentDate())
+        #endif
+    }
+
+    /// The card was answered, or a tip was left without it.
+    func dismissSupportCard() {
+        supportCard.answer()
+    }
+
+    private func countForSupportCard(isCompleted: Bool) {
+        #if !APP_STORE_BUILD
+        guard !isDemoMode else { return }
+        supportCard.taskToggled(isCompleted: isCompleted)
+        #endif
+    }
+
     /// `knownListID` is the task's list where no pane shows it.
     func toggleTask(_ task: TaskItem, in pane: TaskListPane? = nil, listID knownListID: String? = nil) async {
         guard !isDisconnecting else { return }
@@ -3503,6 +3531,8 @@ final class AppState {
                 }
             }
         }
+
+        countForSupportCard(isCompleted: updated.isCompleted)
 
         if shouldQueueEdit(to: listId, changing: [original.id] + cascadedChildren.map(\.id)) {
             queueEdit(.update(listID: listId, before: original, after: updated))
@@ -3554,6 +3584,7 @@ final class AppState {
             // cascaded child updates. Only the status field is rewound, and
             // only while it still holds the optimistic value, so edits
             // committed while the request was in flight survive the revert.
+            countForSupportCard(isCompleted: original.isCompleted)
             commitTaskChange(to: listId) { tasks in
                 revertOptimisticCompletion(from: updated, to: original, in: &tasks)
                 for (child, completedChild) in zip(cascadedChildren, completedChildren) {

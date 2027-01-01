@@ -71,6 +71,7 @@ private final class Session {
             \(PaneSplit.styles)
             \(PaneFrame.styles)
             \(WindowFrost.styles)
+            \(SupportCardView.styles)
             .task-list row:selected { background: alpha(@accent_bg_color, 0.22); color: inherit; }
             row.drop-above { box-shadow: inset 0 2px @accent_bg_color; }
             row.drop-below { box-shadow: inset 0 -2px @accent_bg_color; }
@@ -135,6 +136,7 @@ private final class Session {
         desktop.open = { [weak window] in window?.present(token: $0) }
         desktop.newTask = { [weak window] in window?.presentNewTask(token: $0) }
         desktop.openSettings = { [weak window] in window?.openSettings(token: $0) }
+        desktop.openSupport = { [weak window] in window?.openSupport(token: $0) }
         desktop.quit = { [weak window] in window?.quitApp() }
         desktop.start(panel: taskPanel)
         reminders.onOpen = { [weak window] in window?.openReminder($0) }
@@ -148,6 +150,7 @@ private final class Session {
         Task {
             if !options.hasConflict { await state.refreshEverything() }
             if let listID = options.listID { await state.selectList(listID) }
+            if options.opensSupport { window.openSupport() }
             if options.opensSettings { window.openSettings(page: options.settingsPage) }
             if options.showsView { await state.selectView(TestingWindowAccountProvider.seededView.id) }
         }

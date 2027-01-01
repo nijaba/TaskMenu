@@ -22,6 +22,9 @@ struct LaunchOptions: Equatable {
     var panes: String?
     var opensSettings = false
     var settingsPage: String?
+    /// The thank-you card, and the window it opens.
+    var showsSupportCard = false
+    var opensSupport = false
     /// The panel under the icon instead of the window, also without the add-on.
     var opensPanel = false
     var panelShowsPanes = false
@@ -60,6 +63,8 @@ struct LaunchOptions: Equatable {
             case "--settings":
                 opensSettings = true
                 if let page = rest.first, !page.hasPrefix("-") { settingsPage = rest.popFirst() }
+            case "--support-card": showsSupportCard = true
+            case "--support": opensSupport = true
             case "--panel": opensPanel = true
             case "--popover-panes": (opensPanel, panelShowsPanes) = (true, true)
             case "--reminders": hasReminders = true

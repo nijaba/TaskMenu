@@ -40,6 +40,7 @@ final class MainWindow {
 
     private var observations: [Observing] = []
     private var settings: SettingsWindow?
+    private var support: SupportWindow?
     private var syncQuestions: SettingsSyncQuestions?
     private var otherAccountQuestion: OtherAccountQuestion?
     private(set) var tier: TaskLayoutTier = .compact
@@ -129,6 +130,7 @@ final class MainWindow {
     /// is ready" instead.
     func present(token: String? = nil) {
         let opens = !window.visible
+        if opens { state.updateSupportCard() }
         window.present(token: token)
         // On with the task left open there.
         if opens, isPanel { panes.focusOpenTask() }
@@ -527,6 +529,24 @@ final class MainWindow {
         self.settings = settings
         page.flatMap(SettingsWindow.Page.init(rawValue:)).map(settings.open)
         settings.present(over: window.visible ? window : nil, token: token) { [weak self] in self?.settings = nil }
+    }
+
+    /// From Settings or the thank-you card. The panel closes for it as for
+    /// Settings.
+    func openSupport(token: String? = nil) {
+        guard !isPanel else {
+            if !isPinned { close() }
+            return desktop.openSupport(nil)
+        }
+        if let support { return support.window.present(token: token) }
+        let support = SupportWindow(application: application) { [state] in state.dismissSupportCard() }
+        self.support = support
+        support.window.transientFor = settings?.window ?? (window.visible ? window : nil)
+        support.window.onCloseRequest { [weak self] in
+            self?.support = nil
+            return false
+        }
+        support.window.present(token: token)
     }
 
     private func openShortcuts(over parent: Widget) {

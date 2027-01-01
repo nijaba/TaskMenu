@@ -37,6 +37,7 @@ and no password store. It also takes `--demo`, `--signed-out`, `--offline`,
 `--view` (opens a saved view), `--settings-sync`, `--settings-list`, `--view-clash` (with it),
 `--sync-question`, `--panel` (the panel under the icon, also without the add-on),
 `--popover-panes` (the same with its panes on), `--settings [tab]` (opens Settings), `--update` (a newer version to offer) and `--reminders` (real notifications for the seeded tasks).
+`--support-card` shows the thank-you card and `--support` the window it opens.
 `--background`, which Start at login uses, starts without a window.
 
 ## Files
@@ -73,7 +74,8 @@ and no password store. It also takes `--demo`, `--signed-out`, `--offline`,
   `SignOutQuestion` and `MenuPopover` (with submenus) do what they say.
   `SettingsWindow` has the tabs, names and order of the Mac's Settings, with
   `AccountsSection` and `UpdatesSection` (version, updates, links, and the
-  hidden switch for the settings list). The "…" menus have
+  hidden switch for the settings list). `SupportWindow` opens from there and from
+  `SupportCardView`, the one-time card over the field for new tasks. The "…" menus have
   the Mac's items in the Mac's order; keep them so.
   `StatusMarks` has the status line's icon and sync progress.
   `AppLinks` asks the desktop which app opens `claude://` and the like.
