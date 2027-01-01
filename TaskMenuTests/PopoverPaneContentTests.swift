@@ -92,7 +92,7 @@ final class PopoverPaneContentTests: XCTestCase {
     }
 
     /// One header row (#42): the editor pane's own row shows View / Edit,
-    /// the formatting buttons and Done in place of "Editor", and the editor
+    /// the formatting buttons and × in place of "Editor", and the editor
     /// adds no header of its own under it.
     func testTheEditorPaneHeaderHoldsTheEditorControls() async throws {
         let state = await WindowTestSupport.makeSignedInState(userDefaults: isolated.defaults)
@@ -112,12 +112,40 @@ final class PopoverPaneContentTests: XCTestCase {
         let modeControl = try XCTUnwrap(detail.notesModeControl)
         XCTAssertTrue(modeControl.isDescendant(of: paneHeader))
         XCTAssertTrue(try XCTUnwrap(detail.formatButtons).isDescendant(of: paneHeader))
-        XCTAssertNotNil(paneHeader.firstDescendant(of: NSButton.self) { $0.title == "Done" })
+        XCTAssertTrue(try XCTUnwrap(detail.backButton).isDescendant(of: paneHeader))
+        XCTAssertEqual(detail.backButton?.toolTip, "Save and close")
         XCTAssertLessThanOrEqual(modeControl.frame.height, paneHeader.bounds.height)
 
         list.selectTasks(withIDs: [])
         await settle(content)
         XCTAssertNil(paneHeader.editorControls, "\"Editor\" comes back with the placeholder")
+    }
+
+    /// × on one task, then typing in the next before the save lands.
+    func testALateSaveLeavesTheNextTasksTextAlone() async throws {
+        let state = await WindowTestSupport.makeSignedInState(userDefaults: isolated.defaults)
+        let content = try await showPanes(state: state, size: NSSize(width: 800, height: 600))
+        let list = try XCTUnwrap(WindowTestSupport.listControllers(in: content).first)
+        let editor = try XCTUnwrap(editorPane(in: content))
+        let open = state.primaryPane.tasks.filter { !$0.isCompleted && $0.parent == nil }
+        let (first, next) = (try XCTUnwrap(open.first), try XCTUnwrap(open.dropFirst().first))
+        list.selectTasks(withIDs: [first.id])
+        await settle(content)
+        let firstDetail = try XCTUnwrap(editor.detail)
+        firstDetail.titleField.stringValue = "Saved late"
+
+        // The save only starts once this test waits.
+        firstDetail.saveAndClose()
+        list.selectTasks(withIDs: [next.id])
+        XCTAssertEqual(editor.taskID, next.id)
+        let nextDetail = try XCTUnwrap(editor.detail)
+        nextDetail.titleField.stringValue = "Half typed"
+        await settle(content)
+
+        XCTAssertEqual(state.primaryPane.tasks.first { $0.id == first.id }?.title, "Saved late")
+        XCTAssertTrue(editor.detail === nextDetail, "the next task stays open")
+        XCTAssertEqual(nextDetail.titleField.stringValue, "Half typed")
+        XCTAssertEqual(list.selectedTaskIDs, [next.id])
     }
 
     func testWithoutAnEditorPaneTheListOpensTheEditorItself() async throws {

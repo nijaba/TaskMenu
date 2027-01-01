@@ -166,8 +166,8 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
     /// Set before the view loads.
     var fillsAvailableSpace = false
     /// Set by a host with a header row of its own (the editor
-    /// pane): the editor's header (Back, View / Edit, the formatting buttons
-    /// and Done) is then not added above the editor, and the host shows
+    /// pane): the editor's header (×, View / Edit, the formatting buttons and
+    /// the trash) is then not added above the editor, and the host shows
     /// `headerView` in its own row instead, so there is one header.
     var hostsHeaderElsewhere = false
     /// The editor's header row, built with the view.
