@@ -16,7 +16,7 @@ enum TaskRowDrop: Equatable {
         reversed: Bool, listIDs: [String: String]?
     ) -> TaskMoveDestination? {
         func canNest(under parentID: String) -> Bool {
-            guard let parent = entries.first(where: { $0.task.id == parentID }), parent.indentLevel == 0,
+            guard let parent = entries.first(where: { $0.task.id == parentID }), parent.indentLevel == 0, parent.task.parent == nil,
                   parentID != task.id, !parent.task.isCompleted, !task.isCompleted,
                   listIDs?[parentID] == listIDs?[task.id]
             else { return false }

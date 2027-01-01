@@ -26,14 +26,13 @@ func taskDropDestination(
         let roots = rows.filter { $0.indentLevel == 0 && $0.task.id != moved.id }.map(\.task.id)
         let index = roots.filter { id in above.contains { $0.id == id } }.count
         if let listIDs {
-            func neighbor(_ index: Int) -> SavedViewDrop.Neighbor? {
-                guard roots.indices.contains(index), let listID = listIDs[roots[index]] else { return nil }
-                return SavedViewDrop.Neighbor(taskID: roots[index], listID: listID)
-            }
-            guard let listID = listIDs[moved.id], case .after(let previousID) = SavedViewDrop.target(
-                draggedListID: listID, parentListID: nil, previous: neighbor(index - 1), next: neighbor(index)
-            ) else { return nil }
-            return TaskMoveDestination(parentID: nil, previousTaskID: previousID)
+            func listID(at index: Int) -> String? { roots.indices.contains(index) ? listIDs[roots[index]] : nil }
+            guard let own = listIDs[moved.id] else { return nil }
+            guard listID(at: index - 1) == own || listID(at: index) == own else { return nil }
+            // Not after a subtask shown without its completed parent: to
+            // Google it is still a subtask.
+            let previous = above.last { $0.parent == nil && listIDs[$0.id] == own }
+            return TaskMoveDestination(parentID: nil, previousTaskID: previous?.id)
         }
         return TaskMoveDestination(
             parentID: nil,
@@ -42,7 +41,7 @@ func taskDropDestination(
     }
 
     let rootIDs = Set(rows.filter { $0.indentLevel == 0 }.map(\.task.id))
-    guard let parent = above.last(where: { rootIDs.contains($0.id) }),
+    guard let parent = above.last(where: { rootIDs.contains($0.id) }), parent.parent == nil,
           listIDs?[parent.id] == listIDs?[moved.id]
     else { return nil }
     return TaskMoveDestination(

@@ -111,6 +111,20 @@ final class TaskRowsTests: XCTestCase {
         XCTAssertEqual(destination(.onto(row: 3), of: "c", listIDs: listIDs), .init(parentID: "b", previousTaskID: nil))
     }
 
+    /// All shows an open subtask of a completed task as a row of its own.
+    func testNothingGoesUnderOrAfterASubtaskShownAsARow() {
+        let rows = entries + [TaskListTaskEntry(task: task("s", parent: "done"), indentLevel: 0, section: .active)]
+        let listIDs = Dictionary(uniqueKeysWithValues: rows.map { ($0.task.id, "one") })
+        func drop(_ drop: TaskRowDrop) -> TaskMoveDestination? {
+            drop.destination(
+                of: rows[0].task, in: ListRow.rows(rows, folded: [], open: [], isSearching: false), entries: rows,
+                hasSubtasks: false, reversed: false, listIDs: listIDs
+            )
+        }
+        XCTAssertNil(drop(.onto(row: 6)))
+        XCTAssertEqual(drop(.above(row: 7)), .init(parentID: nil, previousTaskID: "c"))
+    }
+
     // MARK: - Holding
 
     @MainActor
