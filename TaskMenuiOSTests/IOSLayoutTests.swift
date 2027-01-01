@@ -151,6 +151,16 @@ final class BarShrinkTests: XCTestCase {
         XCTAssertTrue(shrink.isSmall, "the smaller bar moved the end")
     }
 
+    func testAListThatSettlesAtItsEndKeepsTheBarSmall() {
+        var shrink = BarShrink()
+        shrink.scroll(to: .init(offset: 0, top: 0, end: 300))
+        shrink.scroll(to: .init(offset: 300, top: 0, end: 300))
+        shrink.scroll(to: .init(offset: 270, top: 0, end: 300), byFinger: false)
+        XCTAssertTrue(shrink.isSmall)
+        shrink.scroll(to: .init(offset: 255, top: 0, end: 300))
+        XCTAssertFalse(shrink.isSmall)
+    }
+
     /// On iPad the bar is at the top, over the list.
     func testTheRoomLeftByABarAtTheTopIsNoScroll() {
         XCTAssertFalse(small([-116, -110], top: -116))

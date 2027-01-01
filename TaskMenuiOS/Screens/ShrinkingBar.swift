@@ -24,7 +24,9 @@ struct BarShrink: Equatable {
         var end: CGFloat
     }
 
-    mutating func scroll(to position: Position) {
+    /// The end of the list comes up as the bar shrinks, and a list at its end
+    /// then moves back by itself: only a finger brings the bar back.
+    mutating func scroll(to position: Position, byFinger: Bool = true) {
         guard position.end > position.top, position.offset > position.top else {
             self = BarShrink()
             turn = position.top
@@ -41,6 +43,10 @@ struct BarShrink: Equatable {
         // its size. Neither is a scroll.
         let offset = min(position.offset, position.end)
         let turn = min(self.turn ?? position.offset, position.end)
+        if isSmall, !byFinger {
+            self.turn = offset
+            return
+        }
         let distance = isSmall ? turn - offset : offset - turn
         if distance >= Self.slack, isSmall || offset - position.top > Self.room {
             isSmall.toggle()
@@ -94,6 +100,7 @@ extension View {
 @available(iOS 26, *)
 private struct ShrinksBar: ViewModifier {
     @Binding var shrink: BarShrink
+    @State private var hasFinger = false
     /// A bar that comes and goes is lost to someone who can't see it.
     @Environment(\.accessibilityVoiceOverEnabled) private var hasVoiceOver
     @Environment(\.accessibilitySwitchControlEnabled) private var hasSwitchControl
@@ -112,12 +119,13 @@ private struct ShrinksBar: ViewModifier {
             } action: { _, position in
                 guard !stays else { return }
                 var next = shrink
-                next.scroll(to: position)
+                next.scroll(to: position, byFinger: hasFinger)
                 // The system moves the iPad's bar itself; a second animation
                 // has the list hop.
                 let animates = next.isSmall != shrink.isSmall && BarStyle.isPhone
                 withAnimation(animates ? .snappy : nil) { shrink = next }
             }
+            .onScrollPhaseChange { _, phase in hasFinger = phase == .interacting }
             .onChange(of: stays) { if stays { shrink = BarShrink() } }
     }
 }
