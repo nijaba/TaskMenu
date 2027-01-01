@@ -18,13 +18,14 @@ public struct OSLogMessage: ExpressibleByStringInterpolation, Sendable {
     public init(stringInterpolation: StringInterpolation) { text = stringInterpolation.text }
 }
 
-/// Errors go to standard error, which the desktop collects in the journal.
+/// Errors and notices go to standard error, which the desktop collects in the journal.
 public struct Logger: Sendable {
     private let category: String
     public init(subsystem: String, category: String) { self.category = category }
     public func error(_ message: OSLogMessage) {
         FileHandle.standardError.write(Data("TaskMenu \(category): \(message.text)\n".utf8))
     }
+    public func notice(_ message: OSLogMessage) { error(message) }
     public func info(_ message: OSLogMessage) {}
     public func debug(_ message: OSLogMessage) {}
 }

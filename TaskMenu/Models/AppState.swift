@@ -432,7 +432,14 @@ final class AppState {
 
     /// Whether a failed request may be turned into a queued edit.
     private func canQueue(after error: Error) -> Bool {
-        isSignedIn && !isDemoMode && Self.isNetworkError(error)
+        isSignedIn && !isDemoMode && (Self.isNetworkError(error) || Self.isAppNotRecognized(error))
+    }
+
+    /// A copy of the app built with a wrong client ID: nothing reaches
+    /// Google, and edits wait for a properly built one.
+    private static func isAppNotRecognized(_ error: Error) -> Bool {
+        if case APIError.appNotRecognized = error { return true }
+        return false
     }
 
     private static func isNetworkError(_ error: Error) -> Bool {
@@ -4520,6 +4527,8 @@ final class AppState {
             switch apiError {
             case .unauthorized, .insufficientScope:
                 break
+            case .appNotRecognized:
+                errorMessage = Self.appNotRecognizedMessage
             case .networkError(let underlying):
                 // Later edits queue at once instead of waiting on a request
                 // that will fail too; a successful load clears this.
@@ -5921,6 +5930,8 @@ final class AppState {
         /// The edit's account must sign in again (others still work): its
         /// edits stay queued and the replay moves on to the other accounts.
         case accountExpired
+        /// This copy of the app has a wrong client ID: stop, keep everything.
+        case appNotRecognized
         /// Google failed for now (usage limit, 5xx): stop, keep the edit and
         /// those after it, and try again at the next sync trigger.
         /// `serverError` describes a 5xx, which may be about this very edit.
@@ -6000,6 +6011,11 @@ final class AppState {
                 return false
             case .accountExpired:
                 break
+            case .appNotRecognized:
+                pendingSignOut = nil
+                errorMessage = Self.appNotRecognizedMessage
+                savePendingEdits()
+                return false
             case let .retryLater(serverError):
                 guard let serverError, pendingEdits.noteServerError(id: edit.id, at: currentDate()) else {
                     // Lists are not fetched while edits wait: say why.
@@ -6048,6 +6064,7 @@ final class AppState {
     }
 
     /// Shown while a temporary error at Google holds the queue up.
+    static let appNotRecognizedMessage = "Google doesn’t recognize this copy of TaskMenu. Your sign-ins are kept: install TaskMenu again."
     static let syncDelayedMessage = "Google can’t save changes now. Will retry."
 
     /// Whether `edit` still waits to be sent, in the queue or for review: it
@@ -6486,6 +6503,7 @@ final class AppState {
     private func outcome(for error: Error, edit: PendingEdit) -> ReplayOutcome {
         guard isWaiting(edit) else { return .continued }
         if Self.isNetworkError(error) { return .offline }
+        if Self.isAppNotRecognized(error) { return .appNotRecognized }
         if case let APIError.serverError(status, body) = error {
             if status >= 500 {
                 return .retryLater(serverError: "Google could not save this change (error \(status)).")
@@ -6668,6 +6686,8 @@ final class AppState {
         case .retryLater:
             // The conflict stays in the list for another try.
             errorMessage = "Google couldn't save this change right now. Try again in a moment."
+        case .appNotRecognized:
+            errorMessage = Self.appNotRecognizedMessage
         case .conflict(let reason, _):
             if case let .failed(message) = reason {
                 errorMessage = message

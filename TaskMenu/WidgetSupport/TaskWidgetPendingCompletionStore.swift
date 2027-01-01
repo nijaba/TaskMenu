@@ -93,8 +93,10 @@ struct TaskWidgetPendingCompletionStore: TaskWidgetPendingCompletionStoring {
     /// Whether a failed request means "offline": worth queuing rather than
     /// reporting. Matches the app's own rule for its queue.
     static func isOfflineError(_ error: Error) -> Bool {
-        if case APIError.networkError = error { return true }
-        return error is URLError
+        switch error as? APIError {
+        case .networkError, .appNotRecognized: return true
+        default: return error is URLError
+        }
     }
 
     // MARK: Reading

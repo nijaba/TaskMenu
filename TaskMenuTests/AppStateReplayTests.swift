@@ -262,6 +262,27 @@ final class AppStateReplayTests: OfflineEditTestCase {
         XCTAssertEqual(state.pendingEditConflicts.count, 0)
     }
 
+    /// A copy of the app built with a wrong client ID.
+    func testAnUnrecognizedAppKeepsTheEditsAndTheSignIn() async throws {
+        let state = await makeOfflineState()
+        try await completeOffline("t2", in: state)
+        try await completeOffline("t3", in: state)
+        await api.failWrite(startingWith: "update t2", with: APIError.appNotRecognized)
+
+        await goOnline(state)
+
+        XCTAssertTrue(state.isSignedIn)
+        XCTAssertEqual(state.errorMessage, AppState.appNotRecognizedMessage)
+        XCTAssertEqual(state.pendingEditCount, 2)
+        XCTAssertEqual(state.pendingEditConflicts.count, 0)
+
+        await state.loadTaskLists()
+        await state.waitForPendingEditSync()
+
+        XCTAssertEqual(state.pendingEditCount, 0)
+        XCTAssertEqual(state.pendingEditConflicts.count, 0)
+    }
+
     func testRateLimitingKeepsTheEditQueuedForALaterTry() async throws {
         let state = await makeOfflineState()
         try await completeOffline("t2", in: state)

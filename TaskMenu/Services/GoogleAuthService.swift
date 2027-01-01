@@ -520,14 +520,27 @@ final class GoogleAuthService: Sendable {
             self.refreshToken = result.refreshToken ?? self.refreshToken
             tokenExpiration = result.expiration
             saveTokens()
+            logger.notice("Google renewed sign-in \(self.logTag, privacy: .public)")
         } catch GoogleTokenRefresherError.definitiveRejection {
             guard self.refreshToken == refreshToken else { return }
+            logger.error("Google refused to renew sign-in \(self.logTag, privacy: .public)")
             expireCredentials()
             throw APIError.unauthorized
         } catch GoogleTokenRefresherError.transient(let apiError) {
             // Transient failures (5xx, 429, undecodable bodies, network) must not destroy the stored refresh token.
+            // Nor must a copy of the app built with a wrong client ID.
+            if case .appNotRecognized = apiError {
+                logger.error("Google does not recognize this copy of the app; kept sign-in \(self.logTag, privacy: .public)")
+            }
             throw apiError
         }
+    }
+
+    /// Tells accounts apart in the log without naming them: an install is
+    /// confirmed once each has been renewed (`scripts/install_check.py`).
+    private var logTag: String {
+        guard let accountID else { return "new" }
+        return SHA256.hash(data: Data(accountID.utf8)).prefix(3).map { String(format: "%02x", $0) }.joined()
     }
 
     private func revokeToken(_ token: String) async throws {
