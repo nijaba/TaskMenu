@@ -97,6 +97,19 @@ enum WindowTestSupport {
         return found
     }
 
+    /// The circle and the title together span `width`; the title has the rest
+    /// of it after the circle and the 6 pt gap.
+    static func assertTitleRow(
+        of editor: TaskDetailAppKitViewController, spans width: CGFloat, file: StaticString = #filePath, line: UInt = #line
+    ) throws {
+        let circle = try XCTUnwrap(editor.doneCircle, file: file, line: line)
+        let row = try XCTUnwrap(editor.titleField.superview, file: file, line: line)
+        XCTAssertEqual(row.frame.width, width, accuracy: 0.5, file: file, line: line)
+        XCTAssertEqual(circle.frame.minX, 0, accuracy: 0.5, file: file, line: line)
+        XCTAssertEqual(editor.titleField.frame.minX, circle.frame.maxX + 6, accuracy: 0.5, file: file, line: line)
+        XCTAssertEqual(editor.titleField.frame.maxX, width, accuracy: 0.5, file: file, line: line)
+    }
+
     static func button(labeled label: String, in view: NSView) -> NSButton? {
         descendants(of: NSButton.self, in: view).first { $0.accessibilityLabel() == label }
     }

@@ -574,8 +574,9 @@ final class SubtaskEditorNavigationTests: XCTestCase {
         XCTAssertEqual(state.tasks.first { $0.id == "today-review" }?.title, "First")
     }
 
-    /// Return, then Done before the save lands: still one save.
-    func testReturnThenDoneDuringASlowSaveSavesOnce() async throws {
+    /// Return, then × before the save lands: it closes at once, and there is
+    /// still one save.
+    func testReturnThenCloseDuringASlowSaveSavesOnce() async throws {
         let api = SlowEditsTasksAPI()
         let state = await makeState(api: api)
         let list = makeWindowedList(state, reduceMotion: true)
@@ -588,11 +589,12 @@ final class SubtaskEditorNavigationTests: XCTestCase {
         editor.titleField.stringValue = "First"
         XCTAssertTrue(pressReturn(in: window))
         editor.titleField.stringValue = "Second"
-        let done = try XCTUnwrap(findButton(titled: "Done", in: editor.view))
-        done.performClick(nil)
+        try XCTUnwrap(editor.backButton).performClick(nil)
+        XCTAssertNil(list.detailController, "× does not wait for the save")
 
-        await wait("the save to close the editor") { list.detailController == nil }
-        try? await Task.sleep(nanoseconds: 50_000_000)
+        // Long enough for a second save to start after the first.
+        await wait("the save") { state.tasks.first { $0.id == "today-review" }?.title == "First" }
+        try? await Task.sleep(nanoseconds: 400_000_000)
         let saved = await api.updatedTasks
         XCTAssertEqual(saved.map(\.title), ["First"])
     }
@@ -682,14 +684,6 @@ final class SubtaskEditorNavigationTests: XCTestCase {
         subtaskEditor.saveTask()
         await wait("Done to go back to the parent") { list.subtaskDetailController == nil }
         XCTAssertTrue(hasFocus(parentEditor.titleField))
-    }
-
-    private func findButton(titled title: String, in view: NSView) -> NSButton? {
-        if let button = view as? NSButton, button.title == title { return button }
-        for subview in view.subviews {
-            if let found = findButton(titled: title, in: subview) { return found }
-        }
-        return nil
     }
 }
 

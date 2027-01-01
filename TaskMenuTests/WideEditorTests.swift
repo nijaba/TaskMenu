@@ -118,14 +118,14 @@ final class WideEditorTests: XCTestCase {
         XCTAssertEqual(try listWidth(list), 700, accuracy: 0.5)
     }
 
-    func testDoneSavesAndGivesTheWidthBack() async throws {
+    func testCloseSavesAndGivesTheWidthBack() async throws {
         let state = await WindowTestSupport.makeSignedInState(userDefaults: isolated.defaults)
         let list = await makeWideList(state: state)
         list.selectTasks(withIDs: ["today-walk"])
         await WindowTestSupport.settle()
         let detail = try XCTUnwrap(list.embeddedDetail)
         detail.titleField.stringValue = "Evening walk"
-        try XCTUnwrap(WindowTestSupport.descendants(of: NSButton.self, in: detail.view).first { $0.title == "Done" }).performClick(nil)
+        try XCTUnwrap(detail.backButton).performClick(nil)
         await WindowTestSupport.settle()
         XCTAssertEqual(state.primaryPane.tasks.first { $0.id == "today-walk" }?.title, "Evening walk")
         XCTAssertNil(list.embeddedDetail)

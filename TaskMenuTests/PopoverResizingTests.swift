@@ -388,7 +388,7 @@ final class PopoverResizingTests: XCTestCase {
             let editor = try XCTUnwrap(pane.detailController)
             window.layoutIfNeeded()
             XCTAssertEqual(editor.view.frame.width, 520, accuracy: 0.5)
-            XCTAssertEqual(editor.titleField.frame.width, 520 - 24, accuracy: 0.5)
+            try WindowTestSupport.assertTitleRow(of: editor, spans: 520 - 24)
             let notes = try XCTUnwrap(editor.notesTextView.enclosingScrollView)
             XCTAssertEqual(notes.frame.width, 520 - 24, accuracy: 0.5)
             XCTAssertEqual(editor.notesTextView.frame.width, notes.contentSize.width, accuracy: 0.5)

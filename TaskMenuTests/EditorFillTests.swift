@@ -68,7 +68,7 @@ final class EditorFillTests: XCTestCase {
 
     func testTheFixedEditorKeepsThePopoverLayout() async throws {
         let detail = await hostEditor(subtaskCount: 2, size: NSSize(width: 600, height: 800), fills: false)
-        XCTAssertEqual(detail.titleField.frame.width, TaskMenuMetrics.popoverWidth - 24, accuracy: 0.5)
+        try WindowTestSupport.assertTitleRow(of: detail, spans: TaskMenuMetrics.popoverWidth - 24)
         let notes = try XCTUnwrap(detail.notesScrollView)
         XCTAssertEqual(notes.frame.height, 62, accuracy: 0.5)
     }
@@ -76,7 +76,7 @@ final class EditorFillTests: XCTestCase {
     func testTheWindowEditorSpansTheWidth() async throws {
         let detail = await hostEditor(subtaskCount: 2, size: NSSize(width: 600, height: 700), fills: true)
         XCTAssertEqual(detail.view.frame.width, 600, accuracy: 0.5)
-        XCTAssertEqual(detail.titleField.frame.width, 600 - 24, accuracy: 0.5)
+        try WindowTestSupport.assertTitleRow(of: detail, spans: 600 - 24)
         let notes = try XCTUnwrap(detail.notesScrollView)
         XCTAssertEqual(notes.frame.width, 600 - 24, accuracy: 0.5)
         XCTAssertEqual(detail.subtaskScrollView.frame.width, 600 - 24, accuracy: 0.5)
@@ -150,7 +150,7 @@ final class EditorFillTests: XCTestCase {
         window?.layoutIfNeeded()
         let detail = try XCTUnwrap(list.detailController)
         XCTAssertTrue(detail.fillsAvailableSpace)
-        XCTAssertEqual(detail.titleField.frame.width, 480 - 24, accuracy: 0.5)
+        try WindowTestSupport.assertTitleRow(of: detail, spans: 480 - 24)
         XCTAssertGreaterThan(try XCTUnwrap(detail.notesScrollView).frame.height, 62)
     }
 
@@ -171,7 +171,7 @@ final class EditorFillTests: XCTestCase {
     func testInThePopoverTheNotesTakeTheSpareHeight() async throws {
         // The popover's width and a typical popover height.
         let detail = await hostEditor(subtaskCount: 0, size: NSSize(width: TaskMenuMetrics.popoverWidth, height: 520), fills: true)
-        XCTAssertEqual(detail.titleField.frame.width, TaskMenuMetrics.popoverWidth - 24, accuracy: 0.5)
+        try WindowTestSupport.assertTitleRow(of: detail, spans: TaskMenuMetrics.popoverWidth - 24)
         XCTAssertEqual(detail.view.frame.height, 520, accuracy: 0.5, "the editor never resizes the popover")
         XCTAssertGreaterThan(try XCTUnwrap(detail.notesScrollView).frame.height, 140)
     }
@@ -186,7 +186,7 @@ final class EditorFillTests: XCTestCase {
         let detailFrame = detail.view.convert(detail.view.bounds, to: list.view)
         XCTAssertEqual(detailFrame.maxX, 1000, accuracy: 0.5)
         XCTAssertEqual(detailFrame.width, 500 - TaskMenuMetrics.paneDividerWidth, accuracy: 0.5)
-        XCTAssertEqual(detail.titleField.frame.width, detailFrame.width - 24, accuracy: 0.5)
+        try WindowTestSupport.assertTitleRow(of: detail, spans: detailFrame.width - 24)
         let listContent = try XCTUnwrap(WindowTestSupport.descendants(of: TaskListContentView.self, in: list.view).first)
         XCTAssertEqual(listContent.convert(listContent.bounds, to: list.view).width, 500, accuracy: 0.5)
     }
