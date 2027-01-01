@@ -7,7 +7,7 @@ a Google Tasks list on the desktop or in Notification Center. Embedded and codes
 for the full design; this file tracks what actually exists in this folder.
 
 The iPhone and iPad widget, `TaskMenuiOSWidget`, compiles the same folder, except
-for `TaskListWidgetView.swift`: it has its own, see `TaskMenuiOSWidget/README.md`.
+for `TaskListWidgetSettings.swift` and `TaskListWidgetView.swift`: it has its own, see `TaskMenuiOSWidget/README.md`.
 
 ## Files
 
@@ -28,6 +28,8 @@ for `TaskListWidgetView.swift`: it has its own, see `TaskMenuiOSWidget/README.md
   and `list`, which is hidden: widgets added before `show` keep their list
   through it, so it must stay. On the Mac an empty `show` arrives filled
   with the default, so `TaskWidgetSource.resolve` ranks that after `list`). The sort settings are left out for a view.
+- `TaskListWidgetSettings.swift` - which settings Edit Widget shows, on the Mac
+  only.
 - `TaskListWidgetProvider.swift` - `AppIntentTimelineProvider`. Wires
   `TaskWidgetTimelineLoader` (`TaskMenu/WidgetSupport/`, Foundation-only) to
   WidgetKit's `Context`/`Timeline`, and is the one place that maps

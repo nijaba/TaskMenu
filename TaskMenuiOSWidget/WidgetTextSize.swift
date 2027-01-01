@@ -34,6 +34,40 @@ enum WidgetTextSize: String, AppEnum {
     static let largest = DynamicTypeSize.accessibility1
 }
 
+extension TaskListWidgetConfigurationIntent {
+    /// Here and not beside the settings, because Xcode 26 can't read it in the
+    /// same `#if os(iOS)` ("must have a compile-time static value").
+    ///
+    /// A view has its own order, so there the sort settings are left out.
+    /// "view:" is `TaskWidgetSource.viewPrefix`, and must stay a literal:
+    /// Xcode copies this rule into the extension when it builds, and the
+    /// settings say "Unable to Load" without it (`TaskWidgetIntentMetadataTests`).
+    static var parameterSummary: some ParameterSummary {
+        When(widgetFamily: .oneOf, [.accessoryInline, .accessoryCircular, .accessoryRectangular]) {
+            When(\.$show, identifier: .hasPrefix, "view:") {
+                Summary("Show \(\.$show)")
+            } otherwise: {
+                Summary("Show \(\.$show)") {
+                    \.$sortOrder
+                    \.$sortReversed
+                }
+            }
+        } otherwise: {
+            When(\.$show, identifier: .hasPrefix, "view:") {
+                Summary("Show \(\.$show)") {
+                    \.$textSize
+                }
+            } otherwise: {
+                Summary("Show \(\.$show)") {
+                    \.$sortOrder
+                    \.$sortReversed
+                    \.$textSize
+                }
+            }
+        }
+    }
+}
+
 extension View {
     func textSize(_ size: WidgetTextSize) -> some View {
         modifier(TextSizeModifier(size: size))
