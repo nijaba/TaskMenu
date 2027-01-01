@@ -4,6 +4,7 @@ import SwiftUI
 /// task's details open over them.
 struct MainView: View {
     let state: AppState
+    let openRequests: OpenRequests
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Environment(\.scenePhase) private var scenePhase
@@ -37,8 +38,9 @@ struct MainView: View {
     /// Until the lists are there for the first time.
     @State private var isLaunching = true
 
-    init(state: AppState, options: LaunchOptions) {
+    init(state: AppState, options: LaunchOptions, openRequests: OpenRequests) {
         self.state = state
+        self.openRequests = openRequests
         _showsSettings = State(initialValue: options.opensSettings)
         _requestedListID = State(initialValue: options.listID)
         _requestedTaskID = State(initialValue: options.taskID)
@@ -78,7 +80,10 @@ struct MainView: View {
         }
         .onChange(of: scenePhase) { _, phase in if phase != .active { openTask.save(in: state) } }
         .onChange(of: fittingLayout, initial: true) { adoptLayout() }
-        .onChange(of: hold.isHeld) { adoptLayout() }
+        .onChange(of: hold.isHeld) {
+            adoptLayout()
+            openTarget()
+        }
         .onChange(of: compactColumn) { _, column in
             if layout == .stack, column == .sidebar { selection = nil }
         }
@@ -108,12 +113,22 @@ struct MainView: View {
         // The list on screen can go away (deleted elsewhere, account removed);
         // `AppState` then moves to another one.
         .onChange(of: shown, initial: true) { followSelection() }
+        .onChange(of: openRequests.target) {
+            guard openRequests.target != nil else { return }
+            // The details close first; `hold` then opens the target.
+            selectedTaskID = nil
+            secondTaskID = nil
+            openTarget()
+        }
         .onChange(of: state.primaryPane.tasks) {
             followSelectedTask()
             openRequestedTask()
         }
         .onChange(of: selectedTaskID.flatMap { state.openTask($0, in: state.primaryPane)?.task.id }) { followSelectedTask() }
-        .onChange(of: state.taskLists, initial: true) { openRequestedLists() }
+        .onChange(of: state.taskLists, initial: true) {
+            openRequestedLists()
+            openTarget()
+        }
     }
 
     // MARK: - Layouts
@@ -296,7 +311,7 @@ struct MainView: View {
     /// or that list is gone and another one took its place. Only the stack can
     /// also be on the lists screen; the other layouts always show a list.
     private func reopenLastList() {
-        guard layout == .stack, selection == nil, requestedListID == nil,
+        guard layout == .stack, selection == nil, requestedListID == nil, openRequests.target == nil,
               let shown, lastShown == shown.stored else { return }
         selection = shown
         compactColumn = .detail
@@ -327,6 +342,35 @@ struct MainView: View {
               state.openTask(id, in: state.primaryPane) != nil else { return }
         requestedTaskID = nil
         selectedTaskID = id
+    }
+
+    /// Waits for the lists, when the request launched the app, and for an
+    /// open sheet to close. A list that is gone by now opens nothing, a task
+    /// that is gone just its list.
+    private func openTarget() {
+        guard !state.taskLists.isEmpty, let target = openRequests.take(isHeld: hold.isHeld) else { return }
+        let pane = state.primaryPane
+        openTask.save(in: state)
+        showsSettings = false
+        // At once from the saved tasks. `AppState` goes first, so that
+        // following `selection` finds nothing to change.
+        switch target.selection {
+        case .list(let id):
+            guard state.taskLists.contains(where: { $0.id == id }) else { return }
+            pane.searchText = ""
+            state.selectListWithoutRefresh(id, in: pane)
+        }
+        selection = target.selection
+        // Also when that list was on screen already, under the lists.
+        if layout == .panes, !hasRoomForSidebar { columnVisibility = .detailOnly }
+        let taskID = { target.taskID.flatMap { state.openTask($0, in: pane)?.task.id } }
+        selectedTaskID = taskID()
+        let isTaskKnown = selectedTaskID != nil
+        Task {
+            await state.refreshTasks(in: pane)
+            // Not known until now, unless the user went elsewhere meanwhile.
+            if !isTaskKnown, selection == target.selection, selectedTaskID == nil { selectedTaskID = taskID() }
+        }
     }
 }
 

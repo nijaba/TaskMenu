@@ -2,15 +2,19 @@
 
 The iOS app target, in SwiftUI. It has only screens and launch code: `AppState`, the Google sign-in, the Tasks API and the ordering rules are the Mac app's files, shared through the `SharedCode` template in `project.yml`.
 
-It signs in with Google, shows the lists of every account and the tasks of one list, ticks, adds, edits, sorts, moves and deletes tasks, searches a list, and has the basic settings. A screen with a task's details is not in it yet.
+It signs in with Google, shows the lists of every account and the tasks of one list, ticks, adds, edits, sorts, moves and deletes tasks, searches a list, and has the basic settings. Details shows one task. A line says when Google can't be reached, Review settles conflicts, and reminders come for every list.
 
 ## Files
 
 - `TaskMenuiOSApp.swift` - `@main`; picks the live or the testing `AppState` and starts MetricKit.
 - `AppStateFactory.swift` - builds that `AppState`. Live uses the Keychain and Google, and saves the lists (`FileTaskCacheStore`) and the changes that have not reached Google (`FilePendingEditStore`). Testing is in memory, apart from a throwaway task cache.
 - `BackgroundTime.swift` - the few extra seconds iOS gives after leaving the app, to send what was just ticked.
+- `BackgroundRefresh.swift` - the refresh iOS allows now and then while the app is not on screen: sends what waits, fetches every list, updates the reminders.
+- `Reminders.swift` - what a reminder does while the app is open, and when it is tapped.
+- `StatusNote.swift` - what the line under the title says, and the two versions the Review sheet shows.
 - `LaunchOptions.swift` - the testing switches below.
 - `Selection.swift` - what the task side shows.
+- `OpenRequests.swift` - a list, or a task of it, to open that was asked for outside the screens, such as by a tapped reminder; `MainView` closes the open task and opens it once the lists are there and no sheet is open.
 - `ListSections.swift` - lists grouped by account.
 - `TaskRows.swift` - the rows of a task list, folding, and what an empty one says.
 - `TaskListRow.swift` - a row among the open tasks: a task, or the new one being typed, and its place.
@@ -25,7 +29,7 @@ It signs in with Google, shows the lists of every account and the tasks of one l
 - `TaskPicks.swift` - the tasks picked in Select Tasks, or the one the arrow keys are on.
 - `KeyCommands.swift` - the keys of a hardware keyboard: `KeyCommands` carries a key to the screen that acts on it, `TaskCommands` are those in the app's menus, `KeyCatcher` gets the others.
 - `TouchWatcher.swift` - tells which of two lists was touched last, without taking the touch.
-- `Screens/` - `RootView` (sign-in or main, refresh on launch and on return from the background, which leaves out the lists off screen fetched in the last 5 minutes, the question about another account's unsent edits), `SignInView`, `MainView` (the layouts of lists and tasks), `TaskPanes` (two lists on iPad, with the divider), `SelectionBar` (what to do with the selected tasks), `HomeScreen` (each account's lists, New Task), `TaskListScreen` (rows, typing in place, swipes, row menu, dragging, search, Completed), `TaskRowView` (circle, title, details below, fold arrow), `RowTitleField` (the title being typed), `EditBar` (the buttons above the keyboard), `DueDateMenu` (date and deadline), `ListMenu` (sort, Show completed, rename, delete), `DeleteConfirmation` (the question before a task is deleted), `TaskDetailScreen` (Details: title, notes, dates, list, subtasks), `MarkdownNotesView` (the formatted notes with their checkboxes), `NotesField` (the notes as typed, with the format buttons above the keyboard), `StatusBanner` (the line for a lost connection, an error or a conflict), `SettingsScreen` (accounts, notifications, notes in lists, Markdown, sign out).
+- `Screens/` - `RootView` (sign-in or main, refresh on launch and on return from the background, which leaves out the lists off screen fetched in the last 5 minutes, the question about another account's unsent edits), `SignInView`, `MainView` (the layouts of lists and tasks), `TaskPanes` (two lists on iPad, with the divider), `SelectionBar` (what to do with the selected tasks), `HomeScreen` (each account's lists, New Task), `TaskListScreen` (rows, typing in place, swipes, row menu, dragging, search, Completed), `TaskRowView` (circle, title, details below, fold arrow), `RowTitleField` (the title being typed), `EditBar` (the buttons above the keyboard), `DueDateMenu` (date and deadline), `ListMenu` (sort, Show completed, rename, delete), `DeleteConfirmation` (the question before a task is deleted), `TaskDetailScreen` (Details: title, notes, dates, list, subtasks), `MarkdownNotesView` (the formatted notes with their checkboxes), `NotesField` (the notes as typed, with the format buttons above the keyboard), `StatusBanner` (being offline, an error, or a conflict and its Review sheet), `SettingsScreen` (accounts, notifications, notes in lists, Markdown, background refresh, sign out).
 - `Info.plist`, `TaskMenuiOS.entitlements` - generated by XcodeGen from `project.yml`; edit them there.
 
 ## Notes
@@ -43,6 +47,10 @@ It signs in with Google, shows the lists of every account and the tasks of one l
 - Notes open formatted, a tap on them starts the typing, and a task without notes opens ready to type. Ticking a checklist box saves at once. With "Format notes as Markdown" off there is only the plain field, without format buttons.
 - `NotesField` is a `UITextView`, because SwiftUI's fields tell the selection only from iOS 18 on. It grows with its text and does not scroll, so it scrolls the form to the cursor itself.
 - Web and mail links open from the formatted notes. App links (`slack://…`) stay text: iOS tells only which apps the Info.plist names in advance are installed.
+- Being offline is a state here, not an error: `AppState` also puts a lost connection in `errorMessage`, and `isConnectionError` tells it apart.
+- The list on screen is fetched again every minute, as in the Mac's popover (`keepShownTasksFresh`).
+- Reminders cover every list, on screen or not (`remindsAboutEveryList`). iOS asks to allow them only while the app is on screen.
+- The background refresh signs nobody out by itself. When Google refused the sign-in there and iOS ended the app since, `AppState.finishLostSignIn()` signs out on the next launch, so that no reminders stay. After a restart iOS can launch the app before the first unlock, when the Keychain is locked; `checkSignIn` in `TaskMenuiOSApp` then builds the state again once the app is on screen.
 - Pull to refresh runs its load in a separate task (`AppState.refreshEverything()`), because SwiftUI cancels its own when the view redraws.
 - `MainLayout` picks the layout. `stack` (iPhone upright, narrow iPad window) pushes one screen after the other. `pair` (iPhone on its side) shows lists and tasks. `panes` (iPad) shows the sidebar with one or two lists of tasks. The place of the divider is kept in `UserDefaults`. The sidebar starts hidden in an upright window and where it would leave a list less than its minimum width.
 - Another layout means new screens. What is typed in the open task is therefore in `OpenTask`, not in the screen, and a screen that shows a sheet or a question adds `holdsLayout(while:)`, so that the layout changes only once it is closed.
@@ -56,9 +64,10 @@ It signs in with Google, shows the lists of every account and the tasks of one l
 
 ## Testing Switches
 
-Pass `--testing-window` for made-up data (the Mac's fakes in `TaskMenu/Testing/`): no Google, no Keychain, no notifications. The others work only with it:
+Pass `--testing-window` for made-up data (the Mac's fakes in `TaskMenu/Testing/`): no Google, no Keychain, and no notifications unless asked. The others work only with it:
 
 - `--signed-out`, `--demo`, `--offline` - the sign-in screen, the demo, the saved tasks without a connection.
+- `--conflict` - a change to review; `--reminders` - real notifications for the made-up tasks.
 - `--accounts 2` - two accounts; `--expired-account` - the second has to sign in again.
 - `--list <id>` - opens that list; `--task <id>` - opens a task of it, such as `markdown-task` in `seeded-list`; `--side-by-side` - two lists on iPad; `--secondary-list <id>` - the one on the right; `--settings` - opens Settings.
 

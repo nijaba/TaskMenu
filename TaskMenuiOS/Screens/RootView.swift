@@ -5,13 +5,16 @@ import SwiftUI
 struct RootView: View {
     let state: AppState
     let options: LaunchOptions
+    let openRequests: OpenRequests
+    /// Runs each time the app comes on screen signed out.
+    let checkSignIn: () -> Void
     @Environment(\.scenePhase) private var scenePhase
     @State private var needsRefresh = true
 
     var body: some View {
         Group {
             if state.isSignedIn {
-                MainView(state: state, options: options)
+                MainView(state: state, options: options, openRequests: openRequests)
             } else {
                 SignInView(state: state)
             }
@@ -21,7 +24,9 @@ struct RootView: View {
             if phase == .background {
                 needsRefresh = true
                 BackgroundTime.finishRecentWork()
+                BackgroundRefresh.schedule(for: state)
             }
+            if phase == .active, !state.isSignedIn { checkSignIn() }
             refreshIfNeeded()
         }
         // A load the background interrupted may still be ending on return.
