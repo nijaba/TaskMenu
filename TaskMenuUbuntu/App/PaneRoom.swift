@@ -35,7 +35,7 @@ struct PaneRoom: Equatable {
             hasWindowButtons = width >= 340
         }
         hasHeaderButtons = !isTiny && !isCramped && width >= 320
-        hasSupportCard = !isTiny && !isCramped && height >= 320
+        hasSupportCard = !isTiny && !isCramped && height >= 420
         isNarrow = width < 300
         // Beside another list the name needs it.
         hasCount = width >= (isAlone ? 200 : 400)
