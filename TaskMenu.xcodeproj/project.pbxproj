@@ -205,6 +205,7 @@
 		623F012CBAB02C9AF0FC97F7 /* GoogleTasksAPILiveTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B78C41E6DC45EAC0F639FAD9 /* GoogleTasksAPILiveTests.swift */; };
 		6378AEB73940D6389FB93E23 /* FixedViewTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B22BD3B6FBE85F1519802913 /* FixedViewTests.swift */; };
 		63FC7DECFB8CF48E0911F567 /* CompleteTaskIntent.swift in Sources */ = {isa = PBXBuildFile; fileRef = 40FDBFFD077C9CAF3E389C14 /* CompleteTaskIntent.swift */; };
+		656226D1AAB1E06D99729717 /* FixedViewsInterfaceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C743D05DF399FDE705F5ED0A /* FixedViewsInterfaceTests.swift */; };
 		65D06AE77CE488316C61368B /* TaskWidgetAccounts.swift in Sources */ = {isa = PBXBuildFile; fileRef = EBFEDC8E9E12289A5B78393D /* TaskWidgetAccounts.swift */; };
 		65EEA1BBD87796F765558270 /* WidgetServices.swift in Sources */ = {isa = PBXBuildFile; fileRef = A619167FE8A97858B920B780 /* WidgetServices.swift */; };
 		65F8783AD39A159521B4A6C1 /* TaskWidgetSavedViewTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9AD74F11B081D9EAEE6470E2 /* TaskWidgetSavedViewTests.swift */; };
@@ -897,6 +898,7 @@
 		C5B8A7F41A4630E064FCD37E /* AppStateTaskCacheTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppStateTaskCacheTests.swift; sourceTree = "<group>"; };
 		C5F8897AF38625BC37A4382F /* IntegrationEditorFillTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IntegrationEditorFillTests.swift; sourceTree = "<group>"; };
 		C707514901EB5029220D6E27 /* SettingsAccountsListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsAccountsListView.swift; sourceTree = "<group>"; };
+		C743D05DF399FDE705F5ED0A /* FixedViewsInterfaceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FixedViewsInterfaceTests.swift; sourceTree = "<group>"; };
 		C79B44669D075555352A0BB4 /* GoogleTasksAPITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GoogleTasksAPITests.swift; sourceTree = "<group>"; };
 		C91F3768B0EAD72D3F457249 /* TaskMoveCommandTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskMoveCommandTests.swift; sourceTree = "<group>"; };
 		CA15EBEC2CF49754B59BA13E /* AppStateEditsDuringSyncTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppStateEditsDuringSyncTests.swift; sourceTree = "<group>"; };
@@ -1304,6 +1306,7 @@
 				9FE4010667E3A28546894589 /* DueDateNotificationServiceTests.swift */,
 				B122709557091FE388750BC6 /* EditorFillTests.swift */,
 				A7994FB5F67362D73DD2F1EE /* EditorPaneWidthTests.swift */,
+				C743D05DF399FDE705F5ED0A /* FixedViewsInterfaceTests.swift */,
 				B22BD3B6FBE85F1519802913 /* FixedViewTests.swift */,
 				49D9634DC97FABDC65DBB372 /* ForceOfflineTests.swift */,
 				853ADF29EA8204138C7339D9 /* GlobalShortcutTests.swift */,
@@ -1880,6 +1883,7 @@
 				EF48A934836724EEBEFE25CE /* EditorFillTests.swift in Sources */,
 				E0839C85B29F1DA0ED94F699 /* EditorPaneWidthTests.swift in Sources */,
 				780B0D7ABE71C83BB045CCE4 /* FixedViewTests.swift in Sources */,
+				656226D1AAB1E06D99729717 /* FixedViewsInterfaceTests.swift in Sources */,
 				1AEB00E78B0EC5E504263409 /* ForceOfflineTests.swift in Sources */,
 				F772FED63B24B40953F5B0C1 /* GlobalShortcutTests.swift in Sources */,
 				86B6EC5045DF8ED1F3FE38D6 /* GoogleAccountKeychainTests.swift in Sources */,

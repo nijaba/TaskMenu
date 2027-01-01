@@ -414,6 +414,7 @@ enum AccountBadge {
     }
 
     /// The icon beside the account's name.
+    @MainActor
     static func imageView(of account: AccountSummary, pointSize: CGFloat) -> NSImageView {
         let view = NSImageView()
         view.image = icon(of: account, pointSize: pointSize)
