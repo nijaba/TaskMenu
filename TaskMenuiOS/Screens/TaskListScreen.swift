@@ -23,6 +23,8 @@ struct TaskListScreen: View {
     /// The row being typed in.
     @State private var edit: InlineEdit?
     @State private var frames = RowFrames()
+    /// Of the open task, which can be open before its row is in place.
+    @State private var openRowFrame: CGRect?
     /// Of this screen in the window: the details point at a row from there.
     @State private var frame = CGRect.zero
     /// Whether the title in the list is scrolled away, so the bar shows it.
@@ -195,9 +197,11 @@ struct TaskListScreen: View {
         let id: String
     }
 
+    private var openTaskID: String? { selectedTaskID.map(state.firstID(ofTask:)) }
+
     private var openedTask: Binding<OpenedTask?> {
         Binding {
-            selectedTaskID.map { OpenedTask(id: state.firstID(ofTask: $0)) }
+            openTaskID.map(OpenedTask.init)
         } set: {
             if $0 == nil { selectedTaskID = nil }
         }
@@ -206,7 +210,9 @@ struct TaskListScreen: View {
     /// Beside the start of the open task's row, so that its title stays in
     /// sight; to the left of the row where there is no room for that.
     private var detailsPlace: (anchor: CGRect, opensRight: Bool) {
-        guard var row = selectedTaskID.flatMap({ frames.byRow[state.firstID(ofTask: $0)] }) else {
+        // `frames` is not observed: this has the details follow their row.
+        _ = openRowFrame
+        guard var row = openTaskID.flatMap({ frames.byRow[$0] }) else {
             return (CGRect(x: 0, y: 0, width: 200, height: 60), true)
         }
         // This screen ends where the window does.
@@ -465,6 +471,7 @@ struct TaskListScreen: View {
         .alignmentGuide(.listRowSeparatorLeading) { _ in textStart }
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { [frames] in
             frames.byRow[id] = $0
+            if id == openTaskID { openRowFrame = $0 }
         }
         .onDisappear { [frames] in frames.byRow[id] = nil }
         .listRowInsets(TaskRowMetrics.insets)
