@@ -330,8 +330,11 @@ final class TaskListAppKitViewController: NSViewController {
     override func viewDidDisappear() {
         super.viewDidDisappear()
         quickAddView.dismissCalendar()
-        closeNewListComposer()
-        closeRenameField()
+        // A name being typed is still there when the popover opens again.
+        if !headerView.hasTypedName {
+            closeNewListComposer()
+            closeRenameField()
+        }
         closeDeleteQuestion()
         // Or the question would wait for the next time the popover opens.
         deletionRequestID = nil
@@ -377,6 +380,12 @@ final class TaskListAppKitViewController: NSViewController {
             appState.forcesOffline.toggle()
         }
         #endif
+        let confirmDiscard: AlertService.ConfirmDiscard = { [weak self] question, discard in
+            self?.alerts.confirmDiscard(question, discard: discard)
+        }
+        headerView.confirmDiscard = confirmDiscard
+        quickAddView.confirmDiscard = confirmDiscard
+        contentView.confirmDiscard = confirmDiscard
         headerView.onBeginNewList = { [weak self] in
             self?.openNewListComposer()
         }
@@ -1858,7 +1867,14 @@ final class TaskListAppKitViewController: NSViewController {
                 if let openedEditor { dismissPage(openedEditor) }
             },
             onCancel: { [weak self] in
-                if let openedEditor { self?.dismissPage(openedEditor) }
+                guard let self, let openedEditor else { return }
+                guard openedEditor.hasChanges else {
+                    dismissPage(openedEditor)
+                    return
+                }
+                alerts.confirmDiscard(.discardView) { [weak self, weak openedEditor] in
+                    if let openedEditor { self?.dismissPage(openedEditor) }
+                }
             }
         )
         openedEditor = editor

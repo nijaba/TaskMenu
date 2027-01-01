@@ -54,6 +54,11 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
     /// (subtask title, parent task ID) committed from the inline subtask field.
     var onAddSubtask: ((String, String) -> Void)?
     var onCancelAddSubtask: (() -> Void)?
+    /// Asks before something typed is dropped; unset, it is dropped at once.
+    var confirmDiscard: AlertService.ConfirmDiscard = { _, discard in discard() }
+    /// Subtask titles still being typed, by their parent: the field comes and
+    /// goes with the rows, which a refresh, a sort or a search draws anew.
+    private var typedSubtasks: [String: String] = [:]
     /// The selection changed (tasks in row order).
     var onSelectionChange: (([TaskItem]) -> Void)?
     /// Space with tasks selected.
@@ -1470,7 +1475,15 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
             }
             return row
         case .subtaskComposer(let parentID, let indentLevel):
-            let row = SubtaskComposerCellView(indentLevel: indentLevel, textScale: textScale)
+            let row = SubtaskComposerCellView(
+                indentLevel: indentLevel, text: typedSubtasks[parentID] ?? "", textScale: textScale
+            )
+            row.onChange = { [weak self] text in
+                self?.typedSubtasks[parentID] = text.isEmpty ? nil : text
+            }
+            row.confirmDiscard = { [weak self] question, discard in
+                self?.confirmDiscard(question, discard)
+            }
             row.onCommit = { [weak self] title in
                 self?.onAddSubtask?(title, parentID)
             }
@@ -1722,9 +1735,11 @@ private final class CompletedGroupCellView: NSTableCellView {
 
 /// Inline "add subtask" row shown under a parent task. Enter creates the
 /// subtask and keeps the field open for the next one; an empty Enter or Escape
-/// closes it.
+/// closes it, Escape after asking when something is typed.
 @MainActor
 private final class SubtaskComposerCellView: NSTableCellView {
+    var onChange: ((String) -> Void)?
+    var confirmDiscard: AlertService.ConfirmDiscard = { _, discard in discard() }
     var onCommit: ((String) -> Void)?
     var onCancel: (() -> Void)?
 
@@ -1732,10 +1747,11 @@ private final class SubtaskComposerCellView: NSTableCellView {
 
     private let textScale: CGFloat
 
-    init(indentLevel: Int, textScale: CGFloat = 1) {
+    init(indentLevel: Int, text: String, textScale: CGFloat = 1) {
         self.textScale = textScale
         super.init(frame: .zero)
         setup(indentLevel: indentLevel)
+        field.stringValue = text
     }
 
     @available(*, unavailable)
@@ -1794,10 +1810,24 @@ private final class SubtaskComposerCellView: NSTableCellView {
         field.onCommit = { [weak self] _ in
             self?.commit()
         }
+        field.onChange = { [weak self] text in
+            self?.onChange?(text)
+        }
         field.onEscape = { [weak self] in
-            self?.onCancel?()
+            self?.cancel()
         }
         stack.addArrangedSubview(field)
+    }
+
+    private func cancel() {
+        guard !field.stringValue.allSatisfy(\.isWhitespace) else {
+            onCancel?()
+            return
+        }
+        confirmDiscard(.discardSubtask) { [weak self] in
+            self?.onChange?("")
+            self?.onCancel?()
+        }
     }
 
     private func commit() {
@@ -1807,6 +1837,7 @@ private final class SubtaskComposerCellView: NSTableCellView {
             return
         }
         field.stringValue = ""
+        onChange?("")
         onCommit?(title)
         // Return ends the field's editing session, so first responder has to be
         // taken back or the next Return reaches the outline view and opens a row.

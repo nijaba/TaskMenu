@@ -396,16 +396,9 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
             onDismiss()
             return
         }
-        askToDiscard(TaskDetailEditing.discardAlert()) { [weak self] in
+        alerts.confirmDiscard(TaskDetailEditing.discardAlert()) { [weak self] in
             guard let self, !isClosing else { return }
             onDismiss()
-        }
-    }
-
-    /// Whatever drops something typed asks first.
-    private func askToDiscard(_ question: InAppAlert, discard: @escaping @MainActor () -> Void) {
-        alerts.present(question) { button in
-            if button.role == .destructive { discard() }
         }
     }
 
@@ -1429,7 +1422,7 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
                     closeAddSubtaskField()
                     return
                 }
-                askToDiscard(TaskDetailEditing.discardSubtaskAlert()) { [weak self] in
+                alerts.confirmDiscard(.discardSubtask) { [weak self] in
                     self?.closeAddSubtaskField()
                 }
             }
@@ -2049,25 +2042,9 @@ enum TaskDetailEditing {
     }
 
     static func discardAlert() -> InAppAlert {
-        discardAlert(
+        .discard(
             title: "Discard your changes?",
             message: "What you changed in this task since it was last saved will be lost."
-        )
-    }
-
-    static func discardSubtaskAlert() -> InAppAlert {
-        discardAlert(title: "Discard this subtask?", message: "Its title has not been added yet.")
-    }
-
-    private static func discardAlert(title: String, message: String) -> InAppAlert {
-        InAppAlert(
-            icon: .warning,
-            title: title,
-            message: message,
-            buttons: [
-                InAppAlert.Button(title: "Keep Editing", role: .cancel),
-                InAppAlert.Button(title: "Discard", role: .destructive)
-            ]
         )
     }
 

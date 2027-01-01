@@ -150,7 +150,7 @@ final class TaskDetailDoneTests: XCTestCase {
         field.stringValue = "Half typed"
 
         field.onEscape?()
-        XCTAssertEqual(state.alerts.current, TaskDetailEditing.discardSubtaskAlert())
+        XCTAssertEqual(state.alerts.current, .discardSubtask)
         state.alerts.cancel()
         XCTAssertEqual(editor.addSubtaskField?.stringValue, "Half typed")
 
@@ -162,5 +162,76 @@ final class TaskDetailDoneTests: XCTestCase {
         state.alerts.answer(try XCTUnwrap(state.alerts.current?.buttons.last))
         XCTAssertNil(editor.addSubtaskField)
         XCTAssertEqual(dismissals.count, 0)
+    }
+
+    // MARK: - Outside the open task
+
+    func testEscapeAsksBeforeItDropsANewTask() async throws {
+        let quickAdd = TaskQuickAddView()
+        var question: InAppAlert?
+        var discard: (@MainActor () -> Void)?
+        quickAdd.confirmDiscard = { question = $0; discard = $1 }
+        let field = try XCTUnwrap(WindowTestSupport.descendants(of: TaskMenuTextField.self, in: quickAdd).first)
+        field.stringValue = "Half typed"
+
+        field.onEscape?()
+        XCTAssertEqual(question, .discardNewTask)
+        XCTAssertEqual(field.stringValue, "Half typed")
+        discard?()
+        XCTAssertEqual(field.stringValue, "")
+    }
+
+    private func renderHeader(_ header: TaskListHeaderView, composing: Bool) {
+        header.render(
+            listTitle: "Inbox",
+            taskLists: [TaskList(id: "inbox", title: "Inbox", selfLink: nil, updated: nil)],
+            selectedListID: "inbox",
+            sortOrder: .myOrder,
+            isLoading: false,
+            isComposingNewList: composing
+        )
+    }
+
+    func testAListNameIsAskedAboutAndKeptWhenItsFieldCloses() throws {
+        let header = TaskListHeaderView()
+        var question: InAppAlert?
+        var discard: (@MainActor () -> Void)?
+        var cancels = 0
+        header.confirmDiscard = { question = $0; discard = $1 }
+        header.onCancelNewList = { cancels += 1 }
+        renderHeader(header, composing: true)
+        let field = try XCTUnwrap(
+            WindowTestSupport.descendants(of: TaskMenuTextField.self, in: header)
+                .first { $0.accessibilityLabel() == "New list name" }
+        )
+        field.stringValue = "Garden"
+
+        // Closed by something else: still there the next time.
+        renderHeader(header, composing: false)
+        renderHeader(header, composing: true)
+        XCTAssertEqual(field.stringValue, "Garden")
+
+        field.onEscape?()
+        XCTAssertEqual(question, .discardListName)
+        XCTAssertEqual(cancels, 0)
+        discard?()
+        XCTAssertEqual(cancels, 1)
+        renderHeader(header, composing: false)
+        renderHeader(header, composing: true)
+        XCTAssertEqual(field.stringValue, "")
+    }
+
+    func testAViewKnowsWhetherItsFormChanged() throws {
+        let editor = SavedViewEditorViewController(
+            view: nil, taskLists: [TaskList(id: "inbox", title: "Inbox", selfLink: nil, updated: nil)], accounts: [], onSave: { _ in }, onCancel: {}
+        )
+        _ = editor.view
+        XCTAssertFalse(editor.hasChanges)
+        let name = try XCTUnwrap(
+            WindowTestSupport.descendants(of: TaskMenuTextField.self, in: editor.view)
+                .first { $0.accessibilityLabel() == "View name" }
+        )
+        name.stringValue = "Errands"
+        XCTAssertTrue(editor.hasChanges)
     }
 }
