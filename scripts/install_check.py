@@ -140,17 +140,28 @@ def google_problems(client, scheme):
 def keep_settings(platform, source):
     values = parse_settings(source)
     problems = google_problems(values.get("GOOGLE_CLIENT_ID"), values.get("GOOGLE_REDIRECT_SCHEME", ""))
-    team = values.get("DEVELOPMENT_TEAM", "")
+    good = load(f"{platform}.json")
+    team, borrowed = values.get("DEVELOPMENT_TEAM", ""), False
+    other = state_folder() / ("ios.xcconfig" if platform == "mac" else "mac.xcconfig")
+    if (not team or "YOUR_" in team) and other.exists():
+        team, borrowed = parse_settings(other).get("DEVELOPMENT_TEAM", ""), True
     if not team or "YOUR_" in team:
         problems.append("The signing team is missing.")
-    good = load(f"{platform}.json")
+    elif good and good["facts"]["team"] != secretless(team):
+        problems.append("The signing team differs from the last good version's.")
     if good and good["facts"]["client"] != secretless(values.get("GOOGLE_CLIENT_ID")):
         problems.append("The Google ID differs from the last good version's.")
     if problems:
         raise Stop(" ".join(problems))
     target = state_folder() / f"{platform}.xcconfig"
-    shutil.copyfile(source, target)
+    text = Path(source).read_text()
+    if borrowed:
+        # The last line for a key wins.
+        text += f"\nDEVELOPMENT_TEAM = {team}\n"
+        print("The file has no signing team: took the one of the other Apple settings file.")
+    target.touch(mode=0o600)
     target.chmod(0o600)
+    target.write_text(text)
     print(f"Kept as the settings file of every {platform} build.")
 
 
@@ -726,7 +737,9 @@ def main(arguments=None):
     building = command("build", ("mac", "ios"))
     building.add_argument("--commit", required=True)
     building.add_argument("--out", required=True)
-    command("record").add_argument("path", nargs="?", help="default: the installed app")
+    recording = command("record")
+    recording.add_argument("path", nargs="?", help="default: the installed app")
+    recording.add_argument("--installed", help="the version on the iPhone and iPad, when it is not the recorded one")
     checking = command("check")
     checking.add_argument("path", help="the built app, or the unpacked Ubuntu package")
     checking.add_argument("--commit", required=True, help="the version the person approves")
@@ -752,9 +765,10 @@ def main(arguments=None):
         elif given.command == "record":
             if given.platform == "ios" and not given.path:
                 raise Stop("Name the build that is on the device: an iPhone can't be read.")
+            on_device = full_commit(given.installed)[:7] if given.installed else None
             found = record(given.platform, given.path)
-            if given.platform == "ios" and not load("ios-installed.json"):
-                save("ios-installed.json", {**found, "at": now().isoformat()})
+            if given.platform == "ios" and (on_device or not load("ios-installed.json")):
+                save("ios-installed.json", {**found, "commit": on_device or found["commit"], "at": now().isoformat()})
         elif given.command == "check":
             check(given.platform, given.path, given.commit, given.renewal, given.going_back, given.allow)
         elif given.command == "install":

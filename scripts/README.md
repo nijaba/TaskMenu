@@ -24,7 +24,8 @@ python3 scripts/install_check.py install mac <TaskMenu.app> [--restart-widget]
 python3 scripts/install_check.py confirm mac --trash-old             # an hour later; exits with 3 when too early
 ```
 
-- `ios` works the same: `record` needs the path of the installed build, `install` needs `--device`, and `confirm` needs `--seen` once the owner has seen the accounts on the device. One build serves the iPhone and the iPad.
+- `ios` works the same: `record` needs the path of the installed build, `install` needs `--device`, and `confirm` needs `--seen` once the owner has seen the accounts on the device. Add `--installed <commit>` to `record` when the device has a newer version than the recorded build. One build serves the iPhone and the iPad.
+- A settings file without a signing team gets it from the other Apple settings file already kept, if the last good version has the same team. So keep the one that has it first.
 - `ubuntu` takes the unpacked package with its `Config.xcconfig`, and runs on the Ubuntu computer itself.
 - `check` always stops on the placeholder Google ID. Another difference that the owner agreed to needs `--allow`, and an older version `--going-back`.
 - `install` refuses a build without a passed check from the last 24 hours, or one that changed since. The app quits as if by its menu, so it can still ask about unsaved text, and then nothing is replaced. If the new version does not open, the previous one comes back.

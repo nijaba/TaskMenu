@@ -303,12 +303,31 @@ class MacTests(World):
 
     def test_only_a_complete_settings_file_is_kept(self):
         source = self.root / "Config.xcconfig"
-        for client, team, reason in ((PLACEHOLDER, "T", "placeholder"), (OTHER, "T", "differs"), (GOOD, "", "team")):
+        for client, team, reason in (
+            (PLACEHOLDER, "TEAM", "placeholder"), (OTHER, "TEAM", "Google ID differs"),
+            (GOOD, "", "team is missing"), (GOOD, "ELSE", "team differs"),
+        ):
             source.write_text(f"GOOGLE_CLIENT_ID = {client}\nGOOGLE_REDIRECT_SCHEME = {scheme(client)}\nDEVELOPMENT_TEAM = {team}\n")
             self.assertStops(reason, "settings", "mac", source)
-        source.write_text(f"GOOGLE_CLIENT_ID = {GOOD} // x\nGOOGLE_REDIRECT_SCHEME = {scheme(GOOD)}\nDEVELOPMENT_TEAM = T\n")
+        source.write_text(f"GOOGLE_CLIENT_ID = {GOOD} // x\nGOOGLE_REDIRECT_SCHEME = {scheme(GOOD)}\nDEVELOPMENT_TEAM = TEAM\n")
         self.assertEqual(self.command("settings", "mac", source), 0, self.printed)
-        self.assertEqual((self.root / "state/mac.xcconfig").stat().st_mode & 0o777, 0o600)
+        kept = self.root / "state/mac.xcconfig"
+        self.assertEqual(kept.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(ic.parse_settings(kept)["DEVELOPMENT_TEAM"], "TEAM")
+        before = kept.read_text()
+        source.write_text(before.replace(GOOD, PLACEHOLDER))
+        self.assertStops("placeholder", "settings", "mac", source)
+        self.assertEqual(kept.read_text(), before)
+
+    def test_a_missing_team_comes_from_the_other_settings_file_if_it_is_the_right_one(self):
+        source, other = self.root / "Config.xcconfig", self.root / "state/ios.xcconfig"
+        source.write_text(f"GOOGLE_CLIENT_ID = {GOOD}\nGOOGLE_REDIRECT_SCHEME = {scheme(GOOD)}\nDEVELOPMENT_TEAM = YOUR_TEAM\n")
+        other.write_text("DEVELOPMENT_TEAM = ELSE\n")
+        self.assertStops("team differs", "settings", "mac", source)
+        other.write_text("DEVELOPMENT_TEAM = TEAM\n")
+        self.assertEqual(self.command("settings", "mac", source), 0, self.printed)
+        self.assertEqual(ic.parse_settings(self.root / "state/mac.xcconfig")["DEVELOPMENT_TEAM"], "TEAM")
+        self.assertIn("YOUR_TEAM", source.read_text())
 
 
 class PhoneTests(World):
@@ -328,6 +347,14 @@ class PhoneTests(World):
         self.assertStops("have the person open", "confirm", "ios")
         self.assertEqual(self.command("confirm", "ios", "--seen"), 0, self.printed)
         self.assertEqual(ic.load("ios.json")["commit"], self.versions[2])
+
+
+    def test_the_version_on_the_device_can_be_newer_than_the_recorded_build(self):
+        old = self.make_app(self.root / "old/TaskMenu.app", self.versions[0], flat=True)
+        self.command("record", "ios", old)
+        self.assertEqual(self.command("record", "ios", old, "--installed", self.versions[2]), 0, self.printed)
+        between = self.make_app(self.root / "new/TaskMenu.app", self.versions[1], flat=True)
+        self.assertStops("lacks changes", "check", "ios", between, "--commit", self.versions[1])
 
 
 class UbuntuTests(World):
