@@ -27,6 +27,7 @@ Entry point for coding agents working on TaskMenu. Keep this file short and repo
 - `TaskMenuiOS/README.md` - the iPhone and iPad app: screens, launch, testing switches.
 - `TaskMenuiOSTests/README.md` - iOS tests and which Mac tests also run on iOS.
 - `AppStorePreviews/README.md` - generated marketing/App Store preview assets.
+- `docs/OUR-CHOICES.md` - where this fork differs from crazytan/TaskMenu on purpose; read it before merging anything from there.
 
 ## Repo-Wide Rules
 
