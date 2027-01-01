@@ -822,10 +822,10 @@ final class SettingsSyncTests: XCTestCase {
     /// Any change here needs a higher `SettingsDefaults.version`.
     func testTheDefaultsTask() {
         XCTAssertEqual(SettingsDefaults.taskNotes, """
-        Version 1
+        Version 2
         TaskMenu writes this task and ignores what it says.
 
-        These are the views it comes with, on iPhone and iPad and in their widgets. To change one, copy its lines \
+        These are the views it comes with, on all your devices. To change one, copy its lines \
         to a new task in this list, without the #. Your view then stays as it is when TaskMenu is updated. Delete \
         that task to get the default back.
 

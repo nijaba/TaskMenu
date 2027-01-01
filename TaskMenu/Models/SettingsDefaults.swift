@@ -7,7 +7,7 @@ import Foundation
 enum SettingsDefaults {
     /// Raise it when a default or a view in the file changes, so that the
     /// "Defaults" task is written again.
-    static let version = 1
+    static let version = 2
 
     static let settings = AppSettings(
         menuBarCounter: .off, reduceTransparency: false, automaticUpdateChecks: true, windowKeepsOnTop: true,
@@ -61,7 +61,7 @@ enum SettingsDefaults {
             Version \(version)
             TaskMenu writes this task and ignores what it says.
 
-            These are the views it comes with, on iPhone and iPad and in their widgets. To change one, copy its lines \
+            These are the views it comes with, on all your devices. To change one, copy its lines \
             to a new task in this list, without the #. Your view then stays as it is when TaskMenu is updated. Delete \
             that task to get the default back.
 
