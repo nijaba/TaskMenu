@@ -13,6 +13,15 @@ struct SettingsScreen: View {
     @State private var accountOfListToDelete: String?
 
     var body: some View {
+        ScrollViewReader { scroll in
+            settings.onChange(of: state.settingsSync.showsList) { _, isShown in
+                // It appears below the version number, mostly out of sight.
+                if isShown { withAnimation { scroll.scrollTo(Self.settingsListRow, anchor: .center) } }
+            }
+        }
+    }
+
+    private var settings: some View {
         NavigationStack {
             Form {
                 if state.isDemoMode {
@@ -164,12 +173,15 @@ struct SettingsScreen: View {
         }
     }
 
+    private static let settingsListRow = "settingsList"
+
     /// Hidden until five taps on the version number above it.
     private var settingsListSection: some View {
         Section {
             Toggle(SettingsSyncPresentation.showListTitle, isOn: Binding { state.settingsSync.showsList } set: { isOn in
                 withAnimation { state.settingsSync.showsList = isOn }
             })
+            .id(Self.settingsListRow)
         } footer: {
             Text(SettingsSyncPresentation.showListNote(of: state.settingsSync))
         }
