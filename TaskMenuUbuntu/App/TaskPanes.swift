@@ -325,7 +325,7 @@ final class TaskPanes {
         return frame
     }
 
-    /// Its title picks the pane up, and its menu is about the pane.
+    /// Its title picks the pane up, and its menu is the same as a list's.
     private func prepareEditorHeader(_ header: HeaderBar) {
         let title = Label("Task").cssClass(.heading)
         title.addCSSClass(PaneFrame.handleClass)
@@ -336,9 +336,7 @@ final class TaskPanes {
         menu.onClicked { [weak self, weak menu] in
             guard let self, let menu, let id = shown.editorLeaf?.paneID else { return }
             let popover = MenuPopover()
-            window.addTextSizeItem(to: popover)
-            window.addShowPanesItem(to: popover)
-            addItems(for: id, to: popover)
+            window.addItems(for: id, to: popover)
             popover.open(from: menu)
         }
         header.packEnd(menu)
@@ -417,13 +415,10 @@ final class TaskPanes {
     /// The room a split may use.
     private var room: WindowPaneSize { window.isPanel ? window.panelRoom : size }
 
-    /// The end of a pane's menu. Nothing without panes.
-    func addItems(for view: ListPaneView, to menu: MenuPopover) {
-        guard showsPanes, let id = lists.first(where: { $0.value.view === view })?.key else { return }
-        addItems(for: id, to: menu)
-    }
+    func id(of view: ListPaneView) -> TaskListPaneID? { lists.first { $0.value.view === view }?.key }
 
-    private func addItems(for id: TaskListPaneID, to menu: MenuPopover) {
+    /// The pane's own commands in its menu. Nothing without panes.
+    func addItems(for id: TaskListPaneID, to menu: MenuPopover) {
         guard showsPanes, let leaf = shown.leaf(id) else { return }
         menu.separator()
         for direction in [WindowPaneDirection.right, .down] {

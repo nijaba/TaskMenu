@@ -143,7 +143,7 @@ final class TaskListAppKitViewController: NSViewController {
         contentView.selectTasks(withIDs: taskIDs)
     }
 
-    /// Bulk items for the right-click and "…" menus; empty unless two or
+    /// Bulk items for the right-click menu; empty unless two or
     /// more tasks are selected.
     func selectionMenuItems() -> [NSMenuItem] {
         let tasks = contentView.selectedTasks
@@ -355,19 +355,9 @@ final class TaskListAppKitViewController: NSViewController {
             }
         }
         headerView.isDemoMode = appState.isDemoMode
-        headerView.onSignOut = { [appState] in
-            guard appState.requiresSignOutConfirmation else {
-                appState.signOut()
-                return
-            }
-            // Unsynced edits would be lost: offer to sync them first.
-            UnsyncedSignOutPrompt.run(appState: appState, disconnecting: false)
-        }
+        headerView.onSignOut = { [appState] in PaneMenu.signOut(appState) }
         headerView.windowMenuExtraItems = { [weak self] in
             self?.windowMenuExtraItems() ?? []
-        }
-        headerView.selectionMenuItems = { [weak self] in
-            self?.selectionMenuItems() ?? []
         }
         headerView.onToggleSideBySide = { [appState] in
             appState.sideBySideListsEnabled.toggle()
@@ -1762,7 +1752,7 @@ final class TaskListAppKitViewController: NSViewController {
         if renamingListID != nil, renamingListID != appState.selectedList(in: pane)?.id || view != nil {
             renamingListID = nil
         }
-        // Lists only: a view's "…" menu has Edit View… and Delete View….
+        // Lists only: a view has Edit View… and Delete View… in their place.
         let manageableListID = view == nil ? pane.selectedListId : nil
         headerView.isSideBySideEnabled = appState.sideBySideListsEnabled
         headerView.isPinned = appState.isPopoverPinned

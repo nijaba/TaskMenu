@@ -11,7 +11,7 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
     var onSelectView: ((UUID) -> Void)?
     /// "New View…" was chosen from the picker.
     var onBeginNewView: (() -> Void)?
-    /// "Edit View…" / "Delete View…" in the "…" menu while showing a view.
+    /// "Edit View…" / "Delete View…" in the list picker while showing a view.
     var onEditView: (() -> Void)?
     var onDeleteView: (() -> Void)?
     /// The sort menu while showing a view.
@@ -83,6 +83,8 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
     private weak var newListMenuItem: NSMenuItem?
     private weak var renameListMenuItem: NSMenuItem?
     private weak var deleteListMenuItem: NSMenuItem?
+    private weak var editViewMenuItem: NSMenuItem?
+    private weak var deleteViewMenuItem: NSMenuItem?
     /// Active while composing: asks for more width than the header has at a
     /// priority just above the picker's hugging, so the field grows to fill
     /// what the buttons leave instead of hugging the hidden picker's title.
@@ -603,8 +605,10 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
                 viewIDsByItem[ObjectIdentifier(item)] = Self.newViewMarker
             }
         }
-        // For the list shown; a view has its own items in the "…" menu.
-        if selectedViewID == nil, taskLists.contains(where: { $0.id == selectedListID }) {
+        // For the view or the list shown.
+        if let selectedViewID, savedViews?.contains(where: { $0.id == selectedViewID }) == true {
+            addViewActions(to: menu)
+        } else if selectedViewID == nil, taskLists.contains(where: { $0.id == selectedListID }) {
             addListActions(to: menu)
         }
 
@@ -661,6 +665,27 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
         }
         menu.addItem(deleteItem)
         deleteListMenuItem = deleteItem
+    }
+
+    /// Edit and Delete act on the view shown.
+    private func addViewActions(to menu: NSMenu) {
+        let editItem = NSMenuItem(
+            title: SavedViewPresentation.editMenuTitle,
+            action: #selector(editViewMenuItemSelected(_:)),
+            keyEquivalent: ""
+        )
+        editItem.target = self
+        menu.addItem(editItem)
+        editViewMenuItem = editItem
+
+        let deleteItem = NSMenuItem(
+            title: SavedViewPresentation.deleteMenuTitle,
+            action: #selector(deleteViewMenuItemSelected(_:)),
+            keyEquivalent: ""
+        )
+        deleteItem.target = self
+        menu.addItem(deleteItem)
+        deleteViewMenuItem = deleteItem
     }
 
     private func headerTitle(listTitle: String) -> NSAttributedString {
@@ -786,8 +811,6 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
     private var paneDragStart: NSPoint?
     /// Text Size, Show Panes and the pane commands.
     var windowMenuExtraItems: (() -> [NSMenuItem])?
-    /// Bulk items for the current multi-selection, listed first in "…".
-    var selectionMenuItems: (() -> [NSMenuItem])?
     // MARK: - Pane dragging
 
     override func mouseDown(with event: NSEvent) {
@@ -817,49 +840,16 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
     /// Builds the "…" menu. Kept separate from `showOverflowMenu()` so tests can
     /// inspect the items without popping a tracking menu.
     func overflowMenu() -> NSMenu {
-        let menu = NSMenu()
-        menu.autoenablesItems = false
-
-        if viewSort != nil {
-            menu.addItem(ClosureMenuItem(title: "Edit View…") { [weak self] in
-                self?.onEditView?()
-            })
-            menu.addItem(ClosureMenuItem(title: "Delete View…") { [weak self] in
-                self?.onDeleteView?()
-            })
-            menu.addItem(.separator())
-        }
-        let selectionItems = selectionMenuItems?() ?? []
-        if !selectionItems.isEmpty {
-            selectionItems.forEach(menu.addItem)
-            menu.addItem(.separator())
-        }
-
-        let extras = windowMenuExtraItems?() ?? []
-        extras.forEach(menu.addItem)
-        if !extras.isEmpty {
-            menu.addItem(.separator())
-        }
-
-        menu.addItem(ClosureMenuItem(title: "Settings…") { [weak self] in
-            self?.onOpenSettings?()
-        })
-        menu.addItem(ClosureMenuItem(title: isDemoMode ? "Exit demo" : "Sign out") { [weak self] in
-            self?.onSignOut?()
-        })
+        var app = PaneMenu.App(
+            isDemoMode: isDemoMode,
+            onOpenSettings: { [weak self] in self?.onOpenSettings?() },
+            onSignOut: { [weak self] in self?.onSignOut?() }
+        )
         #if DEBUG
-        if !isDemoMode {
-            let forceOffline = ClosureMenuItem(title: "Force Offline") { [weak self] in
-                self?.onToggleForceOffline?()
-            }
-            forceOffline.state = isForcingOffline ? .on : .off
-            menu.addItem(forceOffline)
-        }
+        app.isForcingOffline = isForcingOffline
+        app.onToggleForceOffline = { [weak self] in self?.onToggleForceOffline?() }
         #endif
-        menu.addItem(ClosureMenuItem(title: "Quit") {
-            NSApplication.shared.terminate(nil)
-        })
-        return menu
+        return PaneMenu.menu(extras: windowMenuExtraItems?() ?? [], app: app)
     }
 
     private func showOverflowMenu() {
@@ -911,6 +901,10 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
                 beginRenameList()
             } else if selectedItem === deleteListMenuItem {
                 requestDeleteList()
+            } else if selectedItem === editViewMenuItem {
+                editView()
+            } else if selectedItem === deleteViewMenuItem {
+                deleteView()
             }
         }
     }
@@ -931,6 +925,24 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
 
     @objc private func deleteListMenuItemSelected(_ sender: NSMenuItem) {
         requestDeleteList()
+    }
+
+    @objc private func editViewMenuItemSelected(_ sender: NSMenuItem) {
+        editView()
+    }
+
+    @objc private func deleteViewMenuItemSelected(_ sender: NSMenuItem) {
+        deleteView()
+    }
+
+    private func editView() {
+        restoreSelectionAfterMenuAction()
+        onEditView?()
+    }
+
+    private func deleteView() {
+        restoreSelectionAfterMenuAction()
+        onDeleteView?()
     }
 
     private func beginNewList(accountID: String?) {

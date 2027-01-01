@@ -230,6 +230,21 @@ final class PopoverPaneContentTests: XCTestCase {
             XCTAssertTrue(titles.contains(title), "missing \(title)")
         }
     }
+
+    /// Only the role item differs: it names the other kind of pane.
+    func testEveryPaneHasTheSameMenu() async throws {
+        let state = await WindowTestSupport.makeSignedInState(userDefaults: isolated.defaults)
+        let content = try await showPanes(state: state, size: NSSize(width: 1000, height: 600))
+        let list = try XCTUnwrap(WindowTestSupport.listControllers(in: content).first)
+        let header = try XCTUnwrap(WindowTestSupport.descendants(of: TaskListHeaderView.self, in: list.view).first)
+        let editor = try XCTUnwrap(content.children.compactMap { $0 as? WindowEditorPaneViewController }.first)
+
+        let listTitles = header.overflowMenu().items.map(\.title)
+        let editorTitles = editor.overflowMenu().items.map(\.title)
+        XCTAssertTrue(listTitles.contains("Settings…"))
+        XCTAssertTrue(listTitles.contains("Show as Editor"))
+        XCTAssertEqual(editorTitles, listTitles.map { $0 == "Show as Editor" ? "Show as List" : $0 })
+    }
 }
 
 private extension NSView {
