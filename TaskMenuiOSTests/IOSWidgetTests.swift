@@ -121,7 +121,7 @@ final class IOSWidgetTests: XCTestCase {
     func testTickingASampleTaskTakesItAndItsSubtasksOffTheWidget() async throws {
         try seedSnapshot()
         let outcome = await TaskWidgetCompletionCoordinator.complete(
-            listID: "work", taskID: "report", store: store, keychain: WidgetTestingKeychain(),
+            listID: "work", taskID: "report", store: store, keychain: WidgetTestingKeychain(store: store),
             api: WidgetTestingAPI(store: store, isOffline: false)
         )
         XCTAssertEqual(outcome.result, .success)
@@ -135,7 +135,7 @@ final class IOSWidgetTests: XCTestCase {
         ))
         _ = await TaskWidgetTimelineLoader.loadLive(
             listID: "work", listTitle: nil, sortOrder: .myOrder, rowBudget: 3, store: store,
-            keychain: WidgetTestingKeychain(), api: WidgetTestingAPI(store: store, isOffline: false)
+            keychain: WidgetTestingKeychain(store: store), api: WidgetTestingAPI(store: store, isOffline: false)
         )
         XCTAssertNil(store.read().lists.first?.refreshedAt, "still for the app to fill")
     }
@@ -143,7 +143,7 @@ final class IOSWidgetTests: XCTestCase {
     func testWithoutAConnectionASampleTickWaitsForTheApp() async throws {
         try seedSnapshot()
         let outcome = await TaskWidgetCompletionCoordinator.complete(
-            listID: "work", taskID: "report", store: store, keychain: WidgetTestingKeychain(),
+            listID: "work", taskID: "report", store: store, keychain: WidgetTestingKeychain(store: store),
             api: WidgetTestingAPI(store: store, isOffline: true)
         )
         XCTAssertEqual(outcome.result, .queued)
