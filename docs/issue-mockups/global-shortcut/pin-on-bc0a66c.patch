@@ -1,4 +1,4 @@
-From 0259d5a307849e1a25b3bc8809f58fb712f3cebd Mon Sep 17 00:00:00 2001
+From 30ee8bda54629247564abf1035ab38ce679f35ba Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 31 Dec 2026 23:01:02 +0000
 Subject: [PATCH] Pin the popover the global shortcut opens
@@ -18,7 +18,7 @@ Claude-Session: https://claude.ai/code/session_01WBAus1ogTsrzzTgXtyykxR
  7 files changed, 63 insertions(+), 27 deletions(-)
 
 diff --git a/CHANGELOG.md b/CHANGELOG.md
-index de5abe2..364f79b 100644
+index 94ba1cc..685697e 100644
 --- a/CHANGELOG.md
 +++ b/CHANGELOG.md
 @@ -14,7 +14,7 @@
