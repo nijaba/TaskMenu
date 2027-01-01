@@ -116,6 +116,7 @@ struct TaskRowDetails: View {
     let isPending: Bool
     var listTag: String?
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.today) private var today
 
     var body: some View {
         if showsNotes, let notes = taskNotesPreview(for: task) {
@@ -133,7 +134,7 @@ struct TaskRowDetails: View {
     }
 
     private var dates: TaskRowDateLabel? {
-        guard let label = TaskRowDateLabel(row: task) else { return nil }
+        guard let label = TaskRowDateLabel(row: task, now: today) else { return nil }
         // A deadline is news also under the heading of the day.
         return showsDate || label.flagTone != nil ? label : nil
     }

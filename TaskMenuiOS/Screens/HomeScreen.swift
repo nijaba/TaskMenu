@@ -10,6 +10,7 @@ struct HomeScreen: View {
     let isSidebar: Bool
     let addTask: () -> Void
     let open: (FoundTask) -> Void
+    @Environment(\.today) private var today
     @State private var addsList = false
     @State private var newListTitle = ""
     @State private var newListAccountID: String?
@@ -85,7 +86,9 @@ struct HomeScreen: View {
     }
 
     private var tiles: some View {
-        Grid(horizontalSpacing: 12, verticalSpacing: 12) {
+        // Their numbers change with the day.
+        _ = today
+        return Grid(horizontalSpacing: 12, verticalSpacing: 12) {
             GridRow {
                 tile(.today)
                 tile(.scheduled)
