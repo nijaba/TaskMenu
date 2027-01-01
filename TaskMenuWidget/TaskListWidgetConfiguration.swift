@@ -227,27 +227,50 @@ struct TaskListWidgetConfigurationIntent: WidgetConfigurationIntent {
     /// Xcode copies this rule into the extension when it builds, drops
     /// anything else, and the settings then say "Unable to Load"
     /// (`TaskWidgetIntentMetadataTests`).
+    /// Each size has its own rule: Xcode 26 can't read one with a list of sizes.
     static var parameterSummary: some ParameterSummary {
         #if os(iOS)
-        When(widgetFamily: .oneOf, [.accessoryInline, .accessoryCircular, .accessoryRectangular]) {
-            When(\.$show, identifier: .hasPrefix, "view:") {
+        When(\.$show, identifier: .hasPrefix, "view:") {
+            When(widgetFamily: .equalTo, .accessoryInline) {
                 Summary("Show \(\.$show)")
             } otherwise: {
-                Summary("Show \(\.$show)") {
-                    \.$sortOrder
-                    \.$sortReversed
+                When(widgetFamily: .equalTo, .accessoryCircular) {
+                    Summary("Show \(\.$show)")
+                } otherwise: {
+                    When(widgetFamily: .equalTo, .accessoryRectangular) {
+                        Summary("Show \(\.$show)")
+                    } otherwise: {
+                        Summary("Show \(\.$show)") {
+                            \.$textSize
+                        }
+                    }
                 }
             }
         } otherwise: {
-            When(\.$show, identifier: .hasPrefix, "view:") {
-                Summary("Show \(\.$show)") {
-                    \.$textSize
-                }
-            } otherwise: {
+            When(widgetFamily: .equalTo, .accessoryInline) {
                 Summary("Show \(\.$show)") {
                     \.$sortOrder
                     \.$sortReversed
-                    \.$textSize
+                }
+            } otherwise: {
+                When(widgetFamily: .equalTo, .accessoryCircular) {
+                    Summary("Show \(\.$show)") {
+                        \.$sortOrder
+                        \.$sortReversed
+                    }
+                } otherwise: {
+                    When(widgetFamily: .equalTo, .accessoryRectangular) {
+                        Summary("Show \(\.$show)") {
+                            \.$sortOrder
+                            \.$sortReversed
+                        }
+                    } otherwise: {
+                        Summary("Show \(\.$show)") {
+                            \.$sortOrder
+                            \.$sortReversed
+                            \.$textSize
+                        }
+                    }
                 }
             }
         }
