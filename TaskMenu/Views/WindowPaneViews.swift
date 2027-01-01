@@ -380,17 +380,22 @@ final class WindowEditorPaneViewController: NSViewController {
     func show(_ tasks: [TaskItem], from list: TaskListAppKitViewController) {
         loadViewIfNeeded()
         source = list
+        if tasks.isEmpty, let detail, detailPaneID == list.paneID, list.outlivesRow(detail) { return }
         if tasks.count == 1, let task = tasks.first {
             if detail?.taskID == task.id, detailPaneID == list.paneID { return }
             removeDetail(saving: true)
+            weak var opened: TaskDetailAppKitViewController?
             let detail = TaskDetailAppKitViewController(
                 appState: appState, pane: list.taskListPane, task: task, alerts: list.alerts
             ) { [weak self, weak list] in
-                // Done, Delete or a move: already saved.
-                self?.removeDetail(saving: false)
+                // A late save must not close, unsaved, the task opened since.
+                guard let self, let opened, self.detail === opened else { return }
+                // ×, Delete or a move: already saved.
+                removeDetail(saving: false)
                 list?.clearSelectionAfterEditorClosed()
             }
-            detail.hidesBackButton = true
+            opened = detail
+            detail.standsBesideList = true
             detail.fillsAvailableSpace = true
             detail.hostsHeaderElsewhere = true
             detail.textScale = textScale
@@ -399,7 +404,7 @@ final class WindowEditorPaneViewController: NSViewController {
             detail.view.translatesAutoresizingMaskIntoConstraints = false
             body.addSubview(detail.view)
             TaskMenuAppKit.pin(detail.view, to: body)
-            // View / Edit, the formatting buttons and Done go in the pane's
+            // ×, View / Edit and the formatting buttons go in the pane's
             // own header row, in place of "Editor" (#42).
             header.setEditorControls(detail.headerView)
             self.detail = detail
@@ -411,6 +416,8 @@ final class WindowEditorPaneViewController: NSViewController {
             placeholder.isHidden = false
         }
     }
+
+    var openTaskID: String? { detail?.taskID }
 
     func focusTitleField() {
         detail?.focusTitleField()

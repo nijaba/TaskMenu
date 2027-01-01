@@ -21,6 +21,9 @@ struct TaskListScreen: View {
     @AppStorage("expandsCompletedTasks") private var expandsCompleted = false
     @State private var tasksToDelete: [TaskItem] = []
     @State private var isSearchOpen = false
+    /// Set to open search once its field is back in the bar.
+    @State private var wantsSearch = false
+    @State private var barShrink = BarShrink()
     @Environment(KeyCommands.self) private var keys: KeyCommands?
     @Environment(\.scenePhase) private var scenePhase
     /// The rows as just dropped, for one update. The list shows that order by
@@ -31,6 +34,8 @@ struct TaskListScreen: View {
     /// The row being typed in.
     @State private var edit: InlineEdit?
     @State private var frames = RowFrames()
+    /// Of the open task, which can be open before its row is in place.
+    @State private var openRowFrame: CGRect?
     /// Where this screen is in the window: the details point at a row from there.
     @State private var origin = CGPoint.zero
     @Environment(\.windowWidth) private var windowWidth
@@ -64,7 +69,7 @@ struct TaskListScreen: View {
         .scrollDismissesKeyboard(edit == nil ? .automatic : .never)
         .onChange(of: droppedRows?.map(\.task.id)) { withAnimation { droppedRows = nil } }
         .simultaneousGesture(
-            SpatialTapGesture(coordinateSpace: .named(Self.space)).onEnded { tap in
+            SpatialTapGesture(coordinateSpace: .global).onEnded { tap in
                 if let id = editedRowID, frames.byRow[id]?.contains(tap.location) != true { endEditing() }
             },
             including: edit == nil ? .subviews : .all
@@ -88,6 +93,8 @@ struct TaskListScreen: View {
 
     private func withBars(_ content: some View, shown: [TaskItem]) -> some View {
         content
+        .shrinksBar($barShrink)
+        .onChange(of: state.selection(in: pane)) { barShrink = BarShrink() }
         .refreshable { await state.refreshShownList(in: pane) }
         .searchable(text: $pane.searchText, isPresented: $isSearchOpen, prompt: searchPrompt)
         .navigationTitle(picks.isSelecting ? selectionTitle(shown) : barTitle)
@@ -95,9 +102,18 @@ struct TaskListScreen: View {
         .navigationBarTitleDisplayMode(.inline)
         .modifier(TitleMenu(state: state, pane: pane, choose: choose))
         .onChange(of: selectedTaskID) { if selectedTaskID != nil { picks.clear() } }
+        .onChange(of: openTaskID) { _, id in openRowFrame = id.flatMap { frames.byRow[$0] } }
         .onChange(of: keys?.pressCount) { performKeys(on: shown) }
         .onChange(of: picks.wantsCursor) { picks.placeCursor(in: shown.map(\.id)) }
         .toolbar { toolbar(shown) }
+        .toolbar { searchRow }
+        .toolbar(isBarSmall ? .hidden : .automatic, for: BarStyle.placement)
+        .onChange(of: isBarSmall) {
+            guard wantsSearch, !isBarSmall else { return }
+            wantsSearch = false
+            Task { isSearchOpen = true }
+        }
+        .safeAreaInset(edge: .top) { if isBarSmall, !BarStyle.isPhone { smallTitle } }
         .safeAreaInset(edge: .bottom) { bottomBar(shown) }
         .holdsLayout(while: !tasksToDelete.isEmpty || edit != nil || selectedTaskID != nil)
     }
@@ -177,8 +193,9 @@ struct TaskListScreen: View {
             .onChange(of: picks.cursor) {
                 if let cursor = picks.cursor { withAnimation { proxy.scrollTo(state.firstID(ofTask: cursor)) } }
             }
-            // Its place can be far down the list, or change with its parent.
-            .onChange(of: edit.map { "\($0.isNew) \($0.parentID ?? "") \($0.listID)" }) {
+            // Its place can be far down the list, or change with its parent,
+            // and every task added moves it down, under the keyboard at last.
+            .onChange(of: edit.map { "\($0.isNew) \($0.parentID ?? "") \($0.listID) \($0.addedCount)" }) {
                 if edit?.isNew == true { withAnimation { proxy.scrollTo(TaskListRow.newTaskID, anchor: .center) } }
             }
             .onChange(of: selectedTaskID, initial: true) {
@@ -203,7 +220,8 @@ struct TaskListScreen: View {
             }
         } else if edit != nil {
             ToolbarItem(placement: .confirmationAction) {
-                Button("Done", systemImage: "checkmark") { endEditing() }
+                // Not a checkmark: that would look like marking the task done.
+                Button("Hide Keyboard", systemImage: "keyboard.chevron.compact.down") { endEditing() }
             }
         } else {
             ToolbarItem(placement: .primaryAction) {
@@ -213,11 +231,66 @@ struct TaskListScreen: View {
                     ListMenu(state: state, pane: pane, showsCompleted: $listsShowCompleted, showsTwoLists: showsTwoLists, select: select)
                 }
             }
+            if !BarStyle.isPhone, canAddTasks {
+                ToolbarItem(placement: .primaryAction) { newTaskButton }
+            }
         }
     }
 
-    /// New Task, the buttons for the row being typed in, or the actions on
-    /// the selected tasks.
+    /// Search and New Task in one row at the bottom, on iPhone.
+    @ToolbarContentBuilder
+    private var searchRow: some ToolbarContent {
+        if #available(iOS 26, *), BarStyle.floats {
+            DefaultToolbarItem(kind: .search, placement: .bottomBar)
+            if canAddTasks, !picks.isSelecting, edit == nil {
+                ToolbarSpacer(.fixed, placement: .bottomBar)
+                ToolbarItem(placement: .bottomBar) { newTaskButton }
+            }
+        }
+    }
+
+    private var newTaskButton: some View {
+        Button("New Task", systemImage: "plus", action: startNewTask)
+            .tint(.accentColor)
+            .disabled(state.listsForNewTask(in: pane).isEmpty)
+    }
+
+    private var canAddTasks: Bool { fixedView != .completed }
+
+    /// A search keeps its field in sight, also once the keyboard is gone.
+    private var isBarSmall: Bool {
+        barShrink.isSmall && edit == nil && !picks.isSelecting && !isSearchOpen && !pane.isSearching
+    }
+
+    /// A hidden field can't take the keyboard.
+    private func openSearch() {
+        guard isBarSmall else { return isSearchOpen = true }
+        wantsSearch = true
+        barShrink = BarShrink()
+    }
+
+    /// What is left of the top bar on iPad, as the address in Safari. A tap
+    /// brings the bar back.
+    private var smallTitle: some View {
+        Button { barShrink = BarShrink() } label: {
+            Text(state.paneTitle(pane))
+                .font(.footnote)
+                .lineLimit(1)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 4)
+                .frosted()
+                .padding(.bottom, 4)
+        }
+        .buttonStyle(.plain)
+        .frame(maxWidth: .infinity)
+        .background(.bar)
+        .accessibilityHint("Shows the buttons and search")
+        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+        .transition(.opacity)
+    }
+
+    /// The buttons for the row being typed in, the actions on the selected
+    /// tasks, or what is left of the search row while scrolling.
     @ViewBuilder
     private func bottomBar(_ shown: [TaskItem]) -> some View {
         if picks.isSelecting {
@@ -232,7 +305,17 @@ struct TaskListScreen: View {
             }
         } else if let edit {
             editBar(edit)
-        } else if fixedView != .completed {
+        } else if isBarSmall, BarStyle.floats {
+            SmallBar {
+                if canAddTasks {
+                    SmallBarButton(title: "New Task", symbol: "plus", action: startNewTask)
+                        .disabled(state.listsForNewTask(in: pane).isEmpty)
+                }
+                SmallBarButton(title: "Search", symbol: "magnifyingglass") {
+                    openSearch()
+                }
+            }
+        } else if BarStyle.isPhone, !BarStyle.floats, canAddTasks {
             HStack {
                 NewTaskButton(action: startNewTask).disabled(state.listsForNewTask(in: pane).isEmpty)
                 Spacer(minLength: 0)
@@ -264,9 +347,11 @@ struct TaskListScreen: View {
         let id: String
     }
 
+    private var openTaskID: String? { selectedTaskID.map(state.firstID(ofTask:)) }
+
     private var openedTask: Binding<OpenedTask?> {
         Binding {
-            selectedTaskID.map { OpenedTask(id: state.firstID(ofTask: $0)) }
+            openTaskID.map(OpenedTask.init)
         } set: {
             if $0 == nil { selectedTaskID = nil }
         }
@@ -276,7 +361,10 @@ struct TaskListScreen: View {
     /// sight; to the left of the row where there is no room for that, as in the
     /// right one of two lists.
     private var detailsPlace: (anchor: CGRect, opensRight: Bool) {
-        guard var row = selectedTaskID.flatMap({ frames.inWindow[state.firstID(ofTask: $0)] }) else {
+        // `frames` is not observed: `openRowFrame` has the details follow their
+        // row, and stay where it was when it goes, as a ticked one does.
+        let lastFrame = openRowFrame
+        guard var row = openTaskID.flatMap({ frames.byRow[$0] ?? lastFrame }) else {
             return (CGRect(x: 0, y: 0, width: 200, height: 60), true)
         }
         let room = windowWidth - row.minX - Self.detailsWidth - 40
@@ -423,7 +511,7 @@ struct TaskListScreen: View {
         switch command {
         case .settings: break
         case .newTask: startNewTask()
-        case .search: isSearchOpen = true
+        case .search: openSearch()
         case .refresh: Task { await state.refreshShownList(in: pane) }
         case .previousTask: picks.moveCursor(by: -1, in: rows.map(\.id), openTask: selectedTaskID)
         case .nextTask: picks.moveCursor(by: 1, in: rows.map(\.id), openTask: selectedTaskID)
@@ -450,8 +538,14 @@ struct TaskListScreen: View {
 
     private var showsCompleted: Bool { state.savedView(in: pane)?.showsCompleted ?? listsShowCompleted }
 
+    /// In the row being typed in, this also saves the text and ends the typing.
     private func toggle(_ task: TaskItem) {
-        tickPause.toggle(task, in: state, pane: pane, showsCompleted: showsCompleted)
+        var saved: TaskItem?
+        if let edit, edit.edits(task.id, in: state) {
+            self.edit = nil
+            saved = edit.editor.save(in: state)
+        }
+        tickPause.toggle(task, in: state, pane: pane, showsCompleted: showsCompleted, saved: saved)
     }
 
     /// The title and, under it, whose list this is, in the list itself, so it
@@ -567,6 +661,16 @@ struct TaskListScreen: View {
                     withAnimation { pane.toggleCollapsed(task.id) }
                 }
             }
+            // The iPad has the room to show the way in on every row.
+            if edited == nil, !BarStyle.isPhone {
+                if picks.isSelecting {
+                    // Keeps its room, so that no title wraps anew. No button,
+                    // which VoiceOver would still find.
+                    Image(systemName: "info.circle").font(.title3).hidden()
+                } else {
+                    infoButton("Details of \(task.title)") { openDetails(of: task) }.tint(.secondary)
+                }
+            }
         }
         // Takes every tap on the row, also on links and arrows.
         .overlay {
@@ -651,16 +755,11 @@ struct TaskListScreen: View {
         .padding(.leading, indent)
         .frame(maxWidth: .infinity, alignment: .leading)
         .alignmentGuide(.listRowSeparatorLeading) { _ in textStart }
-        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.space)) } action: { [frames] in
-            frames.byRow[id] = $0
-        }
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { [frames] in
-            frames.inWindow[id] = $0
+            frames.byRow[id] = $0
+            if id == openTaskID { openRowFrame = $0 }
         }
-        .onDisappear { [frames] in
-            frames.byRow[id] = nil
-            frames.inWindow[id] = nil
-        }
+        .onDisappear { [frames] in frames.byRow[id] = nil }
         .listRowInsets(TaskRowMetrics.insets)
     }
 
@@ -669,11 +768,14 @@ struct TaskListScreen: View {
         @Bindable var editor = edit.editor
         let baseline = RowTitleField.firstBaseline
         return VStack(alignment: .leading, spacing: 2) {
-            RowTitleField(title: $editor.title, placeholder: edit.isNew ? "New Task" : "Title") {
+            RowTitleField(title: Bindable(edit).title, placeholder: edit.isNew ? "New Task" : "Title") {
                 submit(edit)
             } close: {
                 endEditing()
             }
+            // The list keeps the field of a closed row for the next one, and
+            // a field takes the keyboard only when it is new.
+            .id(edit.id)
             .alignmentGuide(.firstTextBaseline) { _ in baseline }
             if edit.showsNotes {
                 TextField("Notes", text: $editor.notes, axis: .vertical)
@@ -693,11 +795,18 @@ struct TaskListScreen: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func infoButton(_ action: @escaping () -> Void) -> some View {
-        Button("Details", systemImage: "info.circle", action: action)
-            .labelStyle(.iconOnly)
-            .font(.title3)
-            .buttonStyle(.borderless)
+    private func infoButton(_ label: String = "Details", action: @escaping () -> Void) -> some View {
+        // On iPad the row is lower than a finger: the space around counts too.
+        let room: CGFloat = BarStyle.isPhone ? 0 : 8
+        return Button(action: action) {
+            Image(systemName: "info.circle")
+                .font(.title3)
+                .padding(room)
+                .contentShape(.rect)
+        }
+        .buttonStyle(.borderless)
+        .padding(-room)
+        .accessibilityLabel(label)
     }
 
     /// Only while it can't be sent: online that is a matter of a second.
@@ -811,9 +920,9 @@ struct TaskListScreen: View {
 /// of the details. Not observed: it changes with every scroll.
 @MainActor
 private final class RowFrames {
-    /// In the list, where the taps are.
+    /// In the window: in the list's own space, a tap and a row differ by the
+    /// height of the bar above.
     var byRow: [String: CGRect] = [:]
-    var inWindow: [String: CGRect] = [:]
 }
 
 private extension FixedViewHeading? {

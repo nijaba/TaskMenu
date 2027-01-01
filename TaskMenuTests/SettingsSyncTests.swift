@@ -174,7 +174,7 @@ actor SettingsCloud: TasksAPIProtocol {
 @MainActor
 private final class Device: SettingsSyncHost {
     var settings = AppSettings(
-        menuBarCounter: .off, dueDateNotifications: true, reduceTransparency: false, windowKeepsOnTop: true,
+        menuBarCounter: .off, reduceTransparency: false, windowKeepsOnTop: true,
         globalShortcut: GlobalShortcutSetting.none, notesPreviewEnabled: true, markdownNotesEnabled: true,
         windowTextScale: 1
     )
@@ -212,7 +212,7 @@ private final class Device: SettingsSyncHost {
     func applyAppSettings(_ new: AppSettings) {
         appliedCount += 1
         for field in SettingsText.fields where !(field.key == "globalShortcut" && refusesShortcuts) {
-            if let value = field.write(new, SettingsNames()) { _ = field.read(value, &settings) }
+            if let value = field.write(new) { _ = field.read(value, &settings) }
         }
         settings.accounts = (settings.accounts ?? [:]).merging(new.accounts ?? [:]) { $1 }
         for view in new.views ?? [] { save(view) }

@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 enum APIError: Error, Sendable {
     case unauthorized
@@ -299,7 +302,9 @@ extension URLSession {
         configuration.urlCache = nil
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
         configuration.timeoutIntervalForRequest = 15
+        #if !os(Linux)
         configuration.waitsForConnectivity = false
+        #endif
         return URLSession(configuration: configuration)
     }
 }

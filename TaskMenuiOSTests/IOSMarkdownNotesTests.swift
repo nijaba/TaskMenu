@@ -55,6 +55,14 @@ final class IOSMarkdownNotesTests: XCTestCase {
         XCTAssertNotNil(MarkdownText.preview(of: line))
     }
 
+    /// Both styles hide the same markers.
+    func testBoldAndItalicAtOnceDoesNotCrash() throws {
+        let text = try XCTUnwrap(MarkdownText.blocks(in: "***both***").first).text
+        XCTAssertEqual(String(text.characters), "both")
+        XCTAssertEqual(try intent(of: "both", in: text), [.stronglyEmphasized, .emphasized])
+        XCTAssertEqual(MarkdownText.preview(of: "***both***").map { String($0.characters) }, "both")
+    }
+
     // MARK: - Preview
 
     func testPreviewFollowsTheMacsRules() throws {
@@ -92,8 +100,16 @@ final class IOSMarkdownNotesTests: XCTestCase {
     func testReturnContinuesAListOnlyInMarkdown() {
         let end = NSRange(location: 9, length: 0)
         let (field, typed) = makeField("- [x] one")
-        XCTAssertFalse(field.textView(field, shouldChangeTextIn: end, replacementText: "\n"))
+        field.selectedRange = end
+        // The keyboard adds the new line itself: it must know that one started.
+        XCTAssertTrue(field.textView(field, shouldChangeTextIn: end, replacementText: "\n"))
+        field.insertText("\n")
         XCTAssertEqual(typed(), "- [x] one\n- [ ] ")
+        XCTAssertEqual(field.selectedRange, NSRange(location: 16, length: 0))
+
+        // Return on the empty item ends the list.
+        XCTAssertFalse(field.textView(field, shouldChangeTextIn: field.selectedRange, replacementText: "\n"))
+        XCTAssertEqual(typed(), "- [x] one\n")
         XCTAssertTrue(field.textView(field, shouldChangeTextIn: end, replacementText: "a"))
 
         let (plain, _) = makeField("- [x] one", markdown: false)

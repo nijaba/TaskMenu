@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 
 /// One Google account as the UI shows it.
 struct AccountSummary: Equatable, Sendable, Identifiable {

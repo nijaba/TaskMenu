@@ -4,7 +4,8 @@ import Foundation
 /// above the keyboard change its other fields.
 @MainActor
 @Observable
-final class InlineEdit {
+final class InlineEdit: Identifiable {
+    let id = UUID()
     /// What the list showed when the typing began. The row belongs there.
     let shownIn: Selection?
     let isNew: Bool
@@ -18,6 +19,15 @@ final class InlineEdit {
     var showsNotes = false
     /// The date a new task starts with, see `FixedView.newTaskDueDate`.
     private let firstDueDate: Date?
+    /// How many tasks were added from this row. Each one moves it down.
+    private(set) var addedCount = 0
+
+    /// The title of `editor`. Return replaces that one, and what is typed
+    /// before the row is drawn again belongs to the new one.
+    var title: String {
+        get { editor.title }
+        set { editor.title = newValue }
+    }
 
     /// Types in `task`.
     init(task: TaskItem, listID: String, shownIn: Selection?) {
@@ -74,7 +84,8 @@ final class InlineEdit {
 
     // MARK: - Saving
 
-    /// Saves what is typed. A new task without a title is not added. Returns
+    /// Saves what is typed. A new task without a title is not added, unless it
+    /// has notes: their first line is then its title, so they are kept. Returns
     /// whether there was something to add.
     @discardableResult
     func save(in state: AppState, isLast: Bool, added: (@MainActor (TaskItem) -> Void)? = nil) -> Bool {
@@ -82,8 +93,12 @@ final class InlineEdit {
             editor.save(in: state)
             return false
         }
-        let title = editor.title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !title.isEmpty else { return false }
+        let firstLine = { (text: String) in
+            text.split(whereSeparator: \.isNewline).lazy
+                .map { $0.trimmingCharacters(in: .whitespaces) }.first { !$0.isEmpty }
+        }
+        let typed = editor.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let title = typed.isEmpty ? firstLine(editor.notes) : typed else { return false }
         let listID = state.syncedListIDs[self.listID] ?? self.listID
         guard state.taskLists.contains(where: { $0.id == listID }) else { return false }
         // Its parent can be gone by now; the task is not lost with it.
@@ -100,6 +115,7 @@ final class InlineEdit {
         )
         editor = Self.blank(listID: listID, dueDate: firstDueDate)
         showsNotes = false
+        addedCount += 1
         return true
     }
 }

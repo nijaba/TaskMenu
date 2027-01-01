@@ -198,6 +198,12 @@ final class PopoverPanesTests: XCTestCase {
         XCTAssertTrue(lists(in: popover).last === second, "with what is typed in its add field")
         XCTAssertEqual(editorPane(in: popover)?.taskID, task.id)
         XCTAssertEqual(state.windowPaneLayout, layout)
+
+        // The other list is in use, with nothing selected.
+        state.activateWindowListPane(.secondary)
+        await drag(to: 600)
+        await drag(to: 762)
+        XCTAssertEqual(editorPane(in: popover)?.taskID, task.id)
     }
 
     func testASplitGrowsADraggedPopoverForThePanesItShows() async throws {

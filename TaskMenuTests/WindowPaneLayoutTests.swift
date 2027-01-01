@@ -216,13 +216,6 @@ final class WindowPaneLayoutTests: XCTestCase {
         XCTAssertEqual(WindowPaneLeafViewEdge.edge(NSPoint(x: 200, y: 190), bounds), .up)
         XCTAssertEqual(WindowPaneLeafViewEdge.edge(NSPoint(x: 200, y: 10), bounds), .down)
     }
-}
-
-/// `WindowPaneLeafView.dockEdge` lives on a main-actor view; this hops there.
-private enum WindowPaneLeafViewEdge {
-    static func edge(_ point: NSPoint, _ bounds: NSRect) -> WindowPaneDirection {
-        MainActor.assumeIsolated { WindowPaneLeafView.dockEdge(for: point, in: bounds) }
-    }
 
     // MARK: - Hiding panes
 
@@ -296,5 +289,12 @@ private enum WindowPaneLeafViewEdge {
         XCTAssertTrue(layout.swap(a, with: c))
         XCTAssertEqual(layout.leaves.map(\.paneID), [c, b, a, editor])
         XCTAssertFalse(layout.swap(a, with: a))
+    }
+}
+
+/// `WindowPaneLeafView.dockEdge` lives on a main-actor view; this hops there.
+private enum WindowPaneLeafViewEdge {
+    static func edge(_ point: NSPoint, _ bounds: NSRect) -> WindowPaneDirection {
+        MainActor.assumeIsolated { WindowPaneLeafView.dockEdge(for: point, in: bounds) }
     }
 }

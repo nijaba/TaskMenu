@@ -1,0 +1,140 @@
+import Adwaita
+import CAdwaita
+import Foundation
+
+/// The version in Settings, with the check for a newer one, and the links.
+@MainActor
+final class UpdatesSection {
+    private(set) lazy var widget = makeWidget()
+    private let state: AppState
+    private let updates = SoftwareUpdateService.shared
+    private let status = SettingsWindow.text()
+    private let check = Button(label: "Check Now")
+    private let isAutomatic = Switch()
+    private var isShowing = false
+    private let download = Button(label: "Download").cssClass(.suggestedAction)
+
+    init(state: AppState) { self.state = state }
+
+    private func makeWidget() -> Widget {
+        isAutomatic.onActiveChanged { [weak self] (isOn: Bool) in
+            guard let self, !isShowing else { return }
+            updates.automaticallyChecksForUpdates = isOn
+        }
+        check.onClicked { [updates] in Task { await updates.checkNow() } }
+        download.onClicked { [updates] in
+            guard let update = updates.available else { return }
+            updates.markAnswered(update)
+            UpdateQuestion.open(update.releaseURL)
+        }
+        let buttons = Box(orientation: .horizontal, spacing: 8)
+        buttons.appendAll([download, check])
+        return SettingsWindow.section("Updates", [
+            SettingsWindow.group([
+                SettingsWindow.row("Automatically check for updates", isAutomatic),
+                SettingsWindow.row(Self.version(state), buttons, note: status),
+            ]),
+        ])
+    }
+
+    private static func version(_ state: AppState) -> String {
+        InstalledVersion.shared.version == nil ? "Development build" : "Version \(state.currentAppVersionDisplay)"
+    }
+
+    /// Reads what it shows from `state`, inside the window's observation.
+    func show() {
+        isShowing = true
+        isAutomatic.active = updates.automaticallyChecksForUpdates
+        isShowing = false
+        check.label = updates.isChecking ? "Checking…" : "Check Now"
+        check.sensitive = !updates.isChecking
+        download.visible = updates.available != nil
+        let failure = updates.isChecking ? nil : updates.errorMessage
+        if failure == nil { status.removeCSSClass(.error) } else { status.addCSSClass(.error) }
+        if failure == nil { status.addCSSClass(.dimLabel) } else { status.removeCSSClass(.dimLabel) }
+        status.text = if updates.isChecking {
+            "Checking for updates…"
+        } else if let failure {
+            "Update check failed: \(failure)"
+        } else if let update = updates.available {
+            "\(update.displayVersion) is available."
+        } else if let date = updates.lastCheckDate {
+            "Up to date · checked \(Self.age(of: date, now: Date()))"
+        } else {
+            "Not checked yet"
+        }
+    }
+
+    static func age(of date: Date, now: Date) -> String {
+        let minutes = Int(now.timeIntervalSince(date) / 60)
+        let (count, unit) = minutes < 60 ? (minutes, "minute") : minutes < 24 * 60
+            ? (minutes / 60, "hour") : (minutes / (24 * 60), "day")
+        return count < 1 ? "just now" : "\(count) \(unit)\(count == 1 ? "" : "s") ago"
+    }
+
+    static func makeSupport() -> Widget {
+        let coffee = Button(label: "Buy Me a Coffee")
+        coffee.onClicked { UriLauncher(uri: "https://buymeacoffee.com/crazytan").launch() }
+        let note = SettingsWindow.note(
+            "TaskMenu is free and open source, built with help from its contributors. Tips help keep it going."
+        )
+        return SettingsWindow.group([SettingsWindow.row("Support TaskMenu", coffee, note: note)])
+    }
+
+    /// The app's icon, name and version, which can be copied, over the links.
+    static func makeAbout(state: AppState) -> Widget {
+        let icon = Image(icon: .custom(TaskMenuApp.id))
+        icon.pixelSize = 72
+        let version = Label(version(state)).cssClass(.dimLabel)
+        version.selectable = true
+        // Else it is all selected as the page opens.
+        gtk_widget_set_focusable(version.widgetPointer, 0)
+        let about = Box(orientation: .vertical, spacing: 6)
+        about.appendAll([icon, Label("TaskMenu").cssClass(.title2), version, makeLinks().halign(.center)])
+        return about
+    }
+
+    /// The pages the Mac's Settings links to.
+    static func makeLinks() -> Widget {
+        let links = [
+            ("Support", Constants.supportURL.absoluteString), ("Discord", "https://discord.gg/2QaR8xVJJm"),
+            ("GitHub", "https://github.com/crazytan/TaskMenu"), ("Privacy", Constants.privacyURL.absoluteString),
+        ]
+        let label = SettingsWindow.text()
+        label.markup = links.map { "<a href=\"\(PangoMarkup.escape($1))\">\($0)</a>" }.joined(separator: "   ")
+        return label
+    }
+}
+
+/// Looks for updates once a day, and offers one that is there.
+@MainActor
+enum UpdateQuestion {
+    static func run(_ updates: SoftwareUpdateService, window: ApplicationWindow) async {
+        while !Task.isCancelled {
+            if let release = await updates.checkIfNeeded() {
+                // Not over an app that is only an icon in the top bar.
+                while !window.visible { try? await Task.sleep(for: .seconds(30)) }
+                await ask(about: release, updates: updates, window: window)
+            }
+            // The service itself waits a day between two checks.
+            try? await Task.sleep(for: .seconds(60 * 60))
+        }
+    }
+
+    private static func ask(about release: AppUpdateRelease, updates: SoftwareUpdateService, window: ApplicationWindow) async {
+        let answer = await Questions.ask(
+            "TaskMenu \(release.version) is available",
+            detail: "You are using TaskMenu \(updates.currentVersion). Download the latest release from GitHub?",
+            choices: [
+                .init(id: "skip", title: "Skip This Version"), .init(id: "download", title: "Download", appearance: .suggested),
+            ],
+            cancelTitle: "Later", over: window
+        )
+        // "Later" asks again after the next check.
+        guard answer != Questions.cancel else { return }
+        updates.markAnswered(release)
+        if answer == "download" { open(release.releaseURL) }
+    }
+
+    static func open(_ page: URL) { UriLauncher(uri: page.absoluteString).launch() }
+}

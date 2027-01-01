@@ -8,6 +8,7 @@ Entry point for coding agents working on TaskMenu. Keep this file short and repo
 - Swift 6, AppKit UI, macOS 14.4+, `@Observable`, strict concurrency.
 - XcodeGen build graph targeting Xcode 26.4 project settings: edit `project.yml`, then regenerate `TaskMenu.xcodeproj`.
 - Targets: `TaskMenu`, `TaskMenuWidget` and `TaskMenuTests` (Mac); `TaskMenuiOS`, `TaskMenuiOSWidget` and `TaskMenuiOSTests` (iOS). Both widget targets compile the `TaskMenuWidget` folder. The iOS targets list each shared file by path in `project.yml`: a new file the iOS app needs has to be added there too, and a shared file must not import AppKit outside `#if os(macOS)`.
+- Ubuntu app: built by the root `Package.swift` (not by Xcode) from the same shared files plus `TaskMenuUbuntu/`. A new shared file has to be added to its file list too, and a shared file must keep building on Linux: guard Apple-only code with `#if canImport(…)` or `#if os(…)`.
 - Two XcodeGen specs: `project.yml` makes the checked-in `TaskMenu.xcodeproj` (development and the Mac App Store, no updater), and `project-direct.yml` adds Sparkle and `DIRECT_DOWNLOAD_BUILD` and makes the gitignored `TaskMenuDirect.xcodeproj` (the DMG). App Review guideline 2.4.5(vii) forbids an updater in the App Store build, so update code stays behind `#if DIRECT_DOWNLOAD_BUILD`.
 - Configurations: `Debug`, `Release` (direct-download DMG), and `AppStore`. Only `AppStore` defines `APP_STORE_BUILD`, which compiles out the donation link for guideline 3.1.1. Changes near either feature must keep both variants building; see `docs/RELEASING.md`.
 - App shape: no Dock icon and no main app window; UI is presented from an AppKit status item popover.
@@ -22,6 +23,7 @@ Entry point for coding agents working on TaskMenu. Keep this file short and repo
 - `TaskMenu/Utilities/README.md` - constants, OAuth config values, and date formatting expectations.
 - `TaskMenu/Resources/README.md` - Info.plist, entitlements, URL schemes, app icons, and generated asset notes.
 - `TaskMenuTests/README.md` - unit-test map, test doubles, and focused test selection.
+- `TaskMenuUbuntu/README.md` - the Ubuntu app: building, installing, window, stand-ins for Apple frameworks.
 - `TaskMenuiOS/README.md` - the iPhone and iPad app: screens, launch, testing switches.
 - `TaskMenuiOSTests/README.md` - iOS tests and which Mac tests also run on iOS.
 - `AppStorePreviews/README.md` - generated marketing/App Store preview assets.
@@ -107,7 +109,6 @@ any issues early (e.g., macOS permission issues).
 - Adding `--list <id>` (e.g. `--list seeded-due-dates`) switches to that seeded list after the first load, and `--sort-due-date` (or `--sort-last-modified`) starts with the list sorted by due date (or last modified), and `--sort-reversed` reverses it, so sort screenshots need no clicking. The "Due Dates" list's roots carry varied `updated` times so "Last modified" visibly reorders it, and fake edits stamp `updated` like Google does.
 - Adding `--solid` turns on Reduce transparency, so a screenshot isn't tinted by the wallpaper, and `--dark` shows the dark look without changing the Mac's setting. Both work with `--capture`.
 - Everything is in memory: no Keychain access, no Google credentials, no network, no notifications, no update checks, no login-item registration (the Settings "Launch at login" switch flips an in-memory fake), no persisted defaults. Task mutations (add, add subtask, edit, complete, delete), creating a list from the picker's "New List…" item, and renaming or deleting the list shown from the same picker work against the fake API and reset on relaunch. The fake refuses to delete the first list ("Seeded Tasks") the way Google refuses the default list, so its Delete item is greyed out.
-- Settings CLI (any build; no UI, network, or Keychain): `TaskMenu.app/Contents/MacOS/TaskMenu --export-settings` prints the JSON; `--import-settings [--yes]` reads stdin, prints the preview, and applies only with `--yes`.
 - Adding `--offline` opens on the seeded lists restored from a saved task cache (saved 25 minutes earlier) with every Google call failing like a lost connection, so the "Offline · showing tasks saved at …" status line strip shows.
 - Adding `--other-account-edits` signs in as a second account while a first one left three unsent edits, so the "Delete 3 unsynced changes?" question shows.
 - Adding `--offline-queue` loads the seeded lists, cuts the fake network and makes three edits, so the "Offline · 3 changes waiting" status line shows. A Go Online / Go Offline button in the window's title bar flips the fake network (writes take 0.7 s, so the sync progress bar is visible). Adding `--conflict` also changes one edited task "on another device", so going online ends on the conflict Review strip.

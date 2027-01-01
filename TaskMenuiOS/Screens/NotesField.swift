@@ -177,7 +177,14 @@ final class NotesTextView: UITextView, UITextViewDelegate {
 
     // MARK: - Editing
 
+    /// What the line just started by Return begins with, until it is added.
+    private var listMark: String?
+
     func textViewDidChange(_ textView: UITextView) {
+        if let mark = listMark {
+            listMark = nil
+            insertText(mark)
+        }
         placeholder.isHidden = !text.isEmpty
         invalidateIntrinsicContentSize()
         onChange(text)
@@ -204,10 +211,18 @@ final class NotesTextView: UITextView, UITextViewDelegate {
 
     /// Return in a list starts the next item, or ends the list on an empty one.
     func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText: String) -> Bool {
+        listMark = nil
         // While Japanese or Chinese is composed, Return confirms it.
         guard formatsMarkdown, replacementText == "\n", markedTextRange == nil,
               let edit = MarkdownEditing.continueList(in: text, selection: range)
         else { return true }
+        if edit.range == range, edit.replacement.hasPrefix("\n") {
+            // The keyboard adds the new line itself, `textViewDidChange` the
+            // rest. When the field added both, words typed fast after it were
+            // lost: the keyboard didn't know that a line had started.
+            listMark = String(edit.replacement.dropFirst())
+            return true
+        }
         apply(edit)
         return false
     }

@@ -43,6 +43,49 @@ final class SettingsSyncRowTests: XCTestCase {
         XCTAssertFalse(appState.settingsSync.isOn)
     }
 
+    func testSignedOutTheSwitchIsGreyedOutAndSaysWhy() throws {
+        let appState = AppState(
+            authService: GoogleAuthService(keychain: InMemoryKeychainService(), legacyKeychain: nil),
+            userDefaults: userDefaults,
+            dueDateNotificationService: TestDueDateNotificationService()
+        )
+        let controller = SettingsWindowController(appState: appState)
+        defer { controller.window?.close() }
+        let content = try XCTUnwrap(controller.window?.contentViewController)
+        content.loadViewIfNeeded()
+        controller.select(.sync)
+
+        let toggle = try XCTUnwrap(all(NSSwitch.self, in: content.view).first {
+            $0.accessibilityLabel() == "Sync settings between devices"
+        })
+        XCTAssertFalse(toggle.isEnabled)
+        XCTAssertFalse(toggle.isHiddenOrHasHiddenAncestor)
+        XCTAssertTrue(texts(in: content.view).contains("Sign in with Google to turn this on."))
+        XCTAssertFalse(buttons(in: content.view).contains { $0.title.contains("port Settings") })
+    }
+
+    func testASignInWithoutItsAccountIDYetIsNotAskedToSignIn() throws {
+        let cloud = SettingsCloud()
+        let appState = AppState(
+            authService: GoogleAuthService(keychain: InMemoryKeychainService(), legacyKeychain: nil),
+            api: cloud,
+            userDefaults: userDefaults,
+            dueDateNotificationService: TestDueDateNotificationService(),
+            accountSessions: [GoogleAccountSession(accountID: nil, email: "first@example.com", api: cloud)]
+        )
+        let controller = SettingsWindowController(appState: appState)
+        defer { controller.window?.close() }
+        let content = try XCTUnwrap(controller.window?.contentViewController)
+        content.loadViewIfNeeded()
+        controller.select(.sync)
+
+        let toggle = try XCTUnwrap(all(NSSwitch.self, in: content.view).first {
+            $0.accessibilityLabel() == "Sync settings between devices"
+        })
+        XCTAssertFalse(toggle.isEnabled)
+        XCTAssertFalse(texts(in: content.view).contains("Sign in with Google to turn this on."))
+    }
+
     func testANewDeviceIsAskedOnceInTheWindow() async throws {
         let cloud = SettingsCloud()
         let appState = AppState(

@@ -388,7 +388,7 @@ final class PopoverResizingTests: XCTestCase {
             let editor = try XCTUnwrap(pane.detailController)
             window.layoutIfNeeded()
             XCTAssertEqual(editor.view.frame.width, 520, accuracy: 0.5)
-            XCTAssertEqual(editor.titleField.frame.width, 520 - 24, accuracy: 0.5)
+            try WindowTestSupport.assertTitleRow(of: editor, spans: 520 - 24)
             let notes = try XCTUnwrap(editor.notesTextView.enclosingScrollView)
             XCTAssertEqual(notes.frame.width, 520 - 24, accuracy: 0.5)
             XCTAssertEqual(editor.notesTextView.frame.width, notes.contentSize.width, accuracy: 0.5)
@@ -460,6 +460,8 @@ final class PopoverResizingTests: XCTestCase {
         XCTAssertEqual(subtask.titleField.stringValue, "Sync the client")
         list.prefersReducedMotion = { true }
         subtask.cancelOperation(nil)
+        XCTAssertTrue(list.subtaskDetailController === subtask, "Escape asks first")
+        state.alerts.answer(try XCTUnwrap(state.alerts.current?.buttons.last))
         XCTAssertNil(list.subtaskDetailController)
         XCTAssertEqual(list.detailController?.taskID, "today-review")
     }
@@ -483,7 +485,7 @@ final class PopoverResizingTests: XCTestCase {
             XCTAssertTrue((beside ? list.embeddedDetail : list.detailController) === editor, "\(width)")
             XCTAssertNil(beside ? list.detailController : list.embeddedDetail)
             XCTAssertEqual(list.selectedTaskIDs, beside ? ["today-review"] : [])
-            XCTAssertEqual(editor.backButton?.isHidden, beside)
+            XCTAssertEqual(editor.backButton?.toolTip, "Save and close")
             XCTAssertTrue(editor.notesTextView.string.hasPrefix("Half typed"))
             XCTAssertEqual(editor.notesMode, .edit)
             XCTAssertTrue(window.firstResponder === editor.notesTextView, "\(width)")
@@ -498,6 +500,8 @@ final class PopoverResizingTests: XCTestCase {
         XCTAssertEqual(editor.titleField.currentEditor()?.selectedRange, NSRange(location: 4, length: 0))
         // Closing it gives the width back.
         editor.cancelOperation(nil)
+        XCTAssertTrue(list.openEditor === editor, "Escape asks first")
+        state.alerts.answer(try XCTUnwrap(state.alerts.current?.buttons.last))
         popover.view.layoutSubtreeIfNeeded()
         XCTAssertNil(list.openEditor)
         XCTAssertEqual(try XCTUnwrap(Self.outline(in: list.view)?.enclosingScrollView).frame.width, 700, accuracy: 0.5)
@@ -654,7 +658,7 @@ final class PopoverResizingTests: XCTestCase {
         list.setEditorFraction(0.62)
         await WindowTestSupport.settle()
         try checkRows()
-        // The editor goes over the list on the way, and Done draws the rows again.
+        // The editor goes over the list on the way, and × draws the rows again.
         list.prefersReducedMotion = { true }
         list.openTask(withID: "today-review-api")
         await WindowTestSupport.settle()
@@ -663,7 +667,7 @@ final class PopoverResizingTests: XCTestCase {
         XCTAssertFalse(list.showsEditorBeside)
         XCTAssertEqual(popover.preferredContentSize.width, 320)
         let editor = try XCTUnwrap(list.openEditor)
-        try XCTUnwrap(editor.doneButton).performClick(nil)
+        try XCTUnwrap(editor.backButton).performClick(nil)
         await WindowTestSupport.settle()
         XCTAssertNil(list.openEditor)
         XCTAssertEqual(state.primaryPane.tasks.first { $0.id == "today-review-api" }?.title, "Sync the client")

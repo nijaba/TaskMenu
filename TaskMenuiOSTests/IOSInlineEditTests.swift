@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 @testable import TaskMenu
 
@@ -41,6 +42,29 @@ final class IOSInlineEditTests: XCTestCase {
         await state.refreshShownList(in: pane)
         XCTAssertEqual(lastTitles(), ["First", "Second"], "Google has them there too")
         XCTAssertNil(state.errorMessage)
+    }
+
+    /// The row is drawn again a moment after Return, and until then the field
+    /// has the binding from before.
+    func testWhatIsTypedRightAfterReturnBelongsToTheNextTask() async throws {
+        await start()
+        let edit = try newEdit()
+        let title = Bindable(edit).title
+        title.wrappedValue = "Bread"
+        XCTAssertTrue(edit.save(in: state, isLast: true))
+        title.wrappedValue = "E"
+        XCTAssertEqual(edit.editor.title, "E")
+        XCTAssertEqual(edit.addedCount, 1, "the list scrolls to the row again")
+    }
+
+    /// Nothing can ask as the row goes away, so the notes are not dropped.
+    func testNotesWithoutATitleAreKeptUnderTheirFirstLine() async throws {
+        await start()
+        let edit = try newEdit()
+        edit.editor.notes = "\n  Bring the keys\nand the card"
+        XCTAssertTrue(edit.save(in: state, isLast: true))
+        let task = try XCTUnwrap(state.tasks.first { $0.title == "Bring the keys" })
+        XCTAssertEqual(task.notes, "\n  Bring the keys\nand the card")
     }
 
     func testAnEmptyRowAddsNothing() async throws {
@@ -237,6 +261,50 @@ final class IOSInlineEditTests: XCTestCase {
         XCTAssertEqual(closes, 1, "Return in the empty field closes it")
     }
 
+    /// The keyboard can still correct the old field as it leaves it.
+    func testACorrectionAfterReturnStaysOutOfTheNextTitle() throws {
+        @MainActor
+        final class LateCorrection: NSObject {
+            let view: RowTitleFieldView
+            private(set) var count = 0
+            init(view: RowTitleFieldView) { self.view = view }
+            @objc func correct(_ notification: Notification) {
+                guard let field = notification.object as? UITextView else { return }
+                count += 1
+                field.text = "Left six's"
+                view.textViewDidChange(field)
+            }
+        }
+        let view = RowTitleFieldView(text: "")
+        var typed = ""
+        view.onChange = { typed = $0 }
+        view.onReturn = {
+            typed = ""
+            return true
+        }
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 300, height: 100)
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        view.frame = CGRect(x: 0, y: 0, width: 300, height: 30)
+        window.addSubview(view)
+        let old = view.field
+        XCTAssertTrue(old.isFirstResponder)
+        old.insertText("Left six")
+
+        let correction = LateCorrection(view: view)
+        NotificationCenter.default.addObserver(
+            correction, selector: #selector(LateCorrection.correct), name: UITextView.textDidEndEditingNotification, object: old
+        )
+        defer { NotificationCenter.default.removeObserver(correction) }
+        XCTAssertFalse(view.textView(old, shouldChangeTextIn: old.selectedRange, replacementText: "\n"))
+        XCTAssertEqual(correction.count, 1)
+        XCTAssertEqual(typed, "")
+        XCTAssertEqual(view.field.text, "")
+        XCTAssertTrue(view.field.isFirstResponder)
+    }
+
     /// In a long list the keyboard is refused at first. Here another field
     /// refuses to let go of it.
     func testARowRefusedTheKeyboardAsksAgain() async throws {
@@ -265,10 +333,63 @@ final class IOSInlineEditTests: XCTestCase {
         XCTAssertTrue(view.field.isFirstResponder)
     }
 
+    /// The list keeps the views of a closed row for the next one.
+    func testEveryNewRowTakesTheKeyboard() async throws {
+        func titleField(in view: UIView) -> RowTitleFieldView? {
+            (view as? RowTitleFieldView).flatMap { $0.field.isFirstResponder ? $0 : nil }
+                ?? view.subviews.lazy.compactMap { titleField(in: $0) }.first
+        }
+        await start()
+        let shown = ShownList()
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = UIHostingController(rootView: ListHost(state: state, shown: shown))
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        for round in 1...3 {
+            shown.wantsNewTask = true
+            for _ in 0..<120 where titleField(in: window) == nil { try await Task.sleep(for: .milliseconds(25)) }
+            let row = try XCTUnwrap(titleField(in: window), "new row \(round) has no keyboard")
+            row.onClose()
+            for _ in 0..<120 where titleField(in: window) != nil { try await Task.sleep(for: .milliseconds(25)) }
+            XCTAssertNil(titleField(in: window))
+            // The row leaves with an animation.
+            try await Task.sleep(for: .milliseconds(500))
+        }
+    }
+
     func testPastedLinesBecomeOne() {
         let view = RowTitleFieldView(text: "")
         view.field.text = "Milk\nBread\n"
         view.textViewDidChange(view.field)
         XCTAssertEqual(view.field.text, "Milk Bread")
+    }
+}
+
+@MainActor
+@Observable
+private final class ShownList {
+    var wantsNewTask = false
+}
+
+/// The list as `MainView` shows it.
+private struct ListHost: View {
+    let state: AppState
+    @Bindable var shown: ShownList
+    @State private var openTask = OpenTask()
+    @State private var picks = TaskPicks()
+
+    init(state: AppState, shown: ShownList) {
+        self.state = state
+        self.shown = shown
+    }
+
+    var body: some View {
+        NavigationStack {
+            TaskListScreen(
+                state: state, pane: state.primaryPane, openTask: openTask, picks: picks,
+                selectedTaskID: .constant(nil), wantsNewTask: $shown.wantsNewTask
+            )
+        }
     }
 }

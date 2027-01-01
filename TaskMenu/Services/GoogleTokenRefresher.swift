@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 /// Extension-safe (Foundation only) refresh-token request building and
 /// response/error policy shared by `GoogleAuthService` (app) and

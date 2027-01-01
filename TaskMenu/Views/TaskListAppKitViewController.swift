@@ -330,8 +330,11 @@ final class TaskListAppKitViewController: NSViewController {
     override func viewDidDisappear() {
         super.viewDidDisappear()
         quickAddView.dismissCalendar()
-        closeNewListComposer()
-        closeRenameField()
+        // A name being typed is still there when the popover opens again.
+        if !headerView.hasTypedName {
+            closeNewListComposer()
+            closeRenameField()
+        }
         closeDeleteQuestion()
         // Or the question would wait for the next time the popover opens.
         deletionRequestID = nil
@@ -377,6 +380,12 @@ final class TaskListAppKitViewController: NSViewController {
             appState.forcesOffline.toggle()
         }
         #endif
+        let confirmDiscard: AlertService.ConfirmDiscard = { [weak self] question, discard in
+            self?.alerts.confirmDiscard(question, discard: discard)
+        }
+        headerView.confirmDiscard = confirmDiscard
+        quickAddView.confirmDiscard = confirmDiscard
+        contentView.confirmDiscard = confirmDiscard
         headerView.onBeginNewList = { [weak self] in
             self?.openNewListComposer()
         }
@@ -681,7 +690,7 @@ final class TaskListAppKitViewController: NSViewController {
     /// Beside the list there is nothing to go back to, and room for a longer
     /// title (#33).
     private func place(_ detail: TaskDetailAppKitViewController, beside: Bool) {
-        detail.hidesBackButton = beside
+        detail.standsBesideList = beside
         detail.titleField.maximumLines = Self.maximumTitleLines(beside: beside)
     }
 
@@ -703,6 +712,7 @@ final class TaskListAppKitViewController: NSViewController {
     /// the editor there.
     private func updateEmbeddedEditor(for tasks: [TaskItem], openedFrom parentID: String? = nil) {
         guard showsEditorBeside else { return }
+        if tasks.isEmpty, let embeddedDetail, outlivesRow(embeddedDetail) { return }
         guard tasks.count == 1, let task = tasks.first else {
             removeEmbeddedEditor(saving: true)
             return
@@ -740,6 +750,24 @@ final class TaskListAppKitViewController: NSViewController {
         detail.fillsAvailableSpace = true
         detail.textScale = textScale
         return detail
+    }
+
+    /// A tick in the editor took the open task's row away, and undoing it
+    /// brought the row back: lit again, like the row of any open task.
+    private func highlightReturnedRow() {
+        let taskID = embeddedDetail != nil
+            ? openEditor?.taskID
+            : editorPane.flatMap { $0.source === self ? $0.openTaskID : nil }
+        guard let taskID, contentView.selectedTasks.isEmpty, contentView.hasRow(taskID: taskID) else { return }
+        isSelectingOpenTask = true
+        contentView.selectTasks(withIDs: [taskID])
+        isSelectingOpenTask = false
+    }
+
+    /// Whether `detail` stays open with no row selected: its task was ticked
+    /// in it, which took the row away, and a second click can undo that.
+    func outlivesRow(_ detail: TaskDetailAppKitViewController) -> Bool {
+        detail.staysWithoutRow && !contentView.hasRow(taskID: detail.taskID)
     }
 
     private func closeEditor(_ detail: TaskDetailAppKitViewController) {
@@ -838,7 +866,7 @@ final class TaskListAppKitViewController: NSViewController {
         updateEditorColumn()
     }
 
-    /// Done, Delete or a move in the editor: it has already saved, so it
+    /// ×, Delete or a move in the editor: it has already saved, so it
     /// goes without saving again, and the selection is cleared.
     private func closeEmbeddedEditor() {
         let hadFocus = embeddedPage.map { Self.firstResponder(in: $0.view) } ?? false
@@ -936,7 +964,7 @@ final class TaskListAppKitViewController: NSViewController {
         if !isSelectingOpenTask { updateEmbeddedEditor(for: tasks) }
         // A selection here takes the editor pane over; clearing it only
         // empties the editor when the editor shows this pane's task.
-        if let editorPane, !tasks.isEmpty || editorPane.source === self {
+        if !isSelectingOpenTask, let editorPane, !tasks.isEmpty || editorPane.source === self {
             if !tasks.isEmpty { onActivate?() }
             editorPane.show(tasks, from: self)
         }
@@ -1225,7 +1253,7 @@ final class TaskListAppKitViewController: NSViewController {
     }
 
     /// Shows a subtask's editor over its parent's editor (#15), with the
-    /// same slide as list to editor. Back or Done on it returns to the
+    /// same slide as list to editor. Back on it returns to the
     /// parent's editor, not the list.
     private func presentSubtaskDetail(for child: TaskItem) {
         guard let parentDetail = detailController,
@@ -1808,6 +1836,7 @@ final class TaskListAppKitViewController: NSViewController {
             addingSubtaskParentID: addingSubtaskParentID
         )
         applyInitialSelectionIfNeeded()
+        highlightReturnedRow()
     }
 
     private func selectView(_ id: UUID) {
@@ -1851,7 +1880,14 @@ final class TaskListAppKitViewController: NSViewController {
                 if let openedEditor { dismissPage(openedEditor) }
             },
             onCancel: { [weak self] in
-                if let openedEditor { self?.dismissPage(openedEditor) }
+                guard let self, let openedEditor else { return }
+                guard openedEditor.hasChanges else {
+                    dismissPage(openedEditor)
+                    return
+                }
+                alerts.confirmDiscard(.discardView) { [weak self, weak openedEditor] in
+                    if let openedEditor { self?.dismissPage(openedEditor) }
+                }
             }
         )
         openedEditor = editor

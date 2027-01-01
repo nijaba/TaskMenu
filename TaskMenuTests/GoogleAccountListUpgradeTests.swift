@@ -1,4 +1,7 @@
 import AuthenticationServices
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 import XCTest
 @testable import TaskMenu
 

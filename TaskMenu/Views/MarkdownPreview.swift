@@ -11,7 +11,7 @@ func markdownNotesPreview(
     inline: (_ text: NSString, _ range: NSRange, _ isHeading: Bool) -> NSMutableAttributedString
 ) -> NSAttributedString? {
     let text = source as NSString
-    let output = NSMutableAttributedString()
+    let output = NSMutableAttributedString(string: "")
     let separator = NSAttributedString(string: " \u{00B7} ", attributes: attributes)
 
     // Plain text lines run together with spaces, as without Markdown;
