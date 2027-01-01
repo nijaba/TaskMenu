@@ -1,4 +1,4 @@
-Part of #32 and #57. The widget can show Today, Scheduled and All, and the lists of every account, on the Mac, iPhone and iPad, in every size. It builds on #94 (the iPhone and iPad widget).
+Part of #32 and #57. The widget can show Today, Scheduled and All, and the lists of every account, on the Mac, iPhone and iPad, in every size. It builds on #94 (the iPhone and iPad widget), and a tap on a view opens it in the iPhone app (#97).
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nijaba/taskmenu/0e64a0adec163dfadc1ccd072f5de1f5d6b4897a/docs/pr-screenshots/widget-views/home-small-medium-dark.png"><img src="https://raw.githubusercontent.com/nijaba/taskmenu/0e64a0adec163dfadc1ccd072f5de1f5d6b4897a/docs/pr-screenshots/widget-views/home-small-medium-light.png" width="260" alt="Views in the small and medium widgets"></picture>
 <picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nijaba/taskmenu/0e64a0adec163dfadc1ccd072f5de1f5d6b4897a/docs/pr-screenshots/widget-views/home-large-small-dark.png"><img src="https://raw.githubusercontent.com/nijaba/taskmenu/0e64a0adec163dfadc1ccd072f5de1f5d6b4897a/docs/pr-screenshots/widget-views/home-large-small-light.png" width="260" alt="A view in the large widget"></picture>
@@ -29,11 +29,10 @@ A view needs every list, and the app reloads the widget each time it saves one. 
 
 - The shared file now says which account each list belongs to: Google's account ID, never the email. Emails are read from the shared Keychain when Edit Widget opens. Older files still work.
 - The widget also reloads at midnight, when Today changes.
-- Until the iPhone app has the four views, a tap on a view there only opens the app.
 
 ## Tests
 
-- iPhone simulator (iOS 26.2, Xcode 26.6): all 119 tests pass.
+- iPhone simulator (iOS 26.2, Xcode 26.6): all 144 tests pass.
 - Mac, full suite: 1,805 of 1,813 tests pass and none fail. The other 8 are skipped, because they need a signed app, the real Keychain or a Google account, or only record test data.
 - The Mac, App Store and iPhone builds have no warnings.
 
