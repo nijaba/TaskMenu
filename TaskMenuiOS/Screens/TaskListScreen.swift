@@ -41,7 +41,6 @@ struct TaskListScreen: View {
     @Environment(\.windowWidth) private var windowWidth
     /// Whether the title in the list is scrolled away, so the bar shows it.
     @State private var isTitleHidden = false
-    @FocusState private var isInNotes: Bool
     /// Of a `TaskCheckbox`.
     @ScaledMetric(relativeTo: .body) private var checkboxWidth: CGFloat = 28
 
@@ -454,10 +453,7 @@ struct TaskListScreen: View {
         return EditBar(
             editor: edit.editor,
             showsNotes: edit.showsNotes,
-            toggleNotes: {
-                edit.showsNotes.toggle()
-                isInNotes = edit.showsNotes
-            },
+            toggleNotes: { edit.showsNotes.toggle() },
             indentation: indentation(of: edit, task: task),
             listTitle: state.taskLists.first { $0.id == listID }?.title,
             lists: ListSections.make(taskLists: lists, accounts: state.accounts).filter { !$0.lists.isEmpty }
@@ -786,7 +782,10 @@ struct TaskListScreen: View {
         @Bindable var editor = edit.editor
         let baseline = RowTitleField.firstBaseline
         return VStack(alignment: .leading, spacing: 2) {
-            RowTitleField(title: Bindable(edit).title, placeholder: edit.isNew ? "New Task" : "Title") {
+            RowTitleField(
+                title: Bindable(edit).title, placeholder: edit.isNew ? "New Task" : "Title",
+                wantsKeyboard: !edit.showsNotes
+            ) {
                 submit(edit)
             } close: {
                 endEditing()
@@ -796,11 +795,7 @@ struct TaskListScreen: View {
             .id(edit.id)
             .alignmentGuide(.firstTextBaseline) { _ in baseline }
             if edit.showsNotes {
-                TextField("Notes", text: $editor.notes, axis: .vertical)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .focused($isInNotes)
-                    .onAppear { isInNotes = true }
+                RowNotesField(notes: $editor.notes)
             }
             TaskRowDetails(
                 task: edit.shown(task),
