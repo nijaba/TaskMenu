@@ -417,6 +417,8 @@ final class WindowEditorPaneViewController: NSViewController {
         }
     }
 
+    var openTaskID: String? { detail?.taskID }
+
     func focusTitleField() {
         detail?.focusTitleField()
     }
