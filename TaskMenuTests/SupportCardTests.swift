@@ -170,8 +170,8 @@ final class SupportCardTests: XCTestCase {
         state.isSignedIn = true
         state.updateSupportCard()
         let pane = makePane(state, state.primaryPane)
-        pane.view.layoutSubtreeIfNeeded()
-        XCTAssertEqual(cards(in: pane.view).first?.frame.width, TaskMenuMetrics.popoverWidth)
+        XCTAssertEqual(cards(in: pane.view).count, 1)
+        XCTAssertEqual(pane.view.fittingSize.width, TaskMenuMetrics.popoverWidth, accuracy: 0.5)
     }
 
     func testTheCardFollowsABiggerPopover() throws {

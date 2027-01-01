@@ -12,6 +12,8 @@ final class SupportCardView: NSView {
         lines: 0
     )
     private let buttons = NSStackView()
+    /// Below each other, both buttons are as wide as the card's content.
+    private var fullWidthButtons: [NSLayoutConstraint] = []
 
     init() {
         super.init(frame: .zero)
@@ -41,7 +43,17 @@ final class SupportCardView: NSView {
         box.fillColor = .quaternarySystemFill
         box.contentViewMargins = .zero
         addSubview(box)
-        TaskMenuAppKit.pin(box, to: self, insets: NSEdgeInsets(top: 10, left: 10, bottom: 10, right: 10))
+        box.translatesAutoresizingMaskIntoConstraints = false
+        // Below the window's stay-put priority, so that the card never keeps a
+        // pane from getting too low for it, which is when it leaves.
+        let bottom = box.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -10)
+        bottom.priority = NSLayoutConstraint.Priority(rawValue: NSLayoutConstraint.Priority.windowSizeStayPut.rawValue - 2)
+        NSLayoutConstraint.activate([
+            box.topAnchor.constraint(equalTo: topAnchor, constant: 10),
+            box.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
+            box.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
+            bottom
+        ])
 
         let heart = NSImageView(image: TaskMenuAppKit.symbol("heart.fill", pointSize: 28) ?? NSImage())
         heart.contentTintColor = .systemPink
@@ -68,6 +80,7 @@ final class SupportCardView: NSView {
         buttons.addArrangedSubview(leaveTip)
         buttons.distribution = .fillEqually
         buttons.spacing = 10
+        fullWidthButtons = [decline, leaveTip].map { $0.widthAnchor.constraint(equalTo: buttons.widthAnchor) }
 
         let stack = NSStackView(views: [top, buttons])
         stack.orientation = .vertical
@@ -94,8 +107,10 @@ final class SupportCardView: NSView {
         // Below each other in a narrow pane.
         let orientation: NSUserInterfaceLayoutOrientation = bounds.width > 0 && bounds.width < 300 ? .vertical : .horizontal
         if buttons.orientation != orientation {
+            if orientation == .horizontal { NSLayoutConstraint.deactivate(fullWidthButtons) }
             buttons.orientation = orientation
-            buttons.alignment = orientation == .vertical ? .width : .centerY
+            buttons.alignment = orientation == .vertical ? .leading : .centerY
+            if orientation == .vertical { NSLayoutConstraint.activate(fullWidthButtons) }
         }
         super.layout()
     }
