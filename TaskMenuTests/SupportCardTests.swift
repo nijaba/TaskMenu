@@ -218,6 +218,26 @@ final class SupportCardTests: XCTestCase {
         XCTAssertTrue(state.showsSupportCard, "it waits for a bigger pane")
     }
 
+    func testTheCardNeedsAPaneFourHundredTwentyPointsHigh() async throws {
+        makeDue()
+        let state = makeState(now: days(30))
+        state.isSignedIn = true
+        state.updateSupportCard()
+        let controller = makePane(state, state.primaryPane)
+        let host = NSView(frame: NSRect(x: 0, y: 0, width: 240, height: 420))
+        host.addSubview(controller.view)
+        TaskMenuAppKit.pin(controller.view, to: host)
+        host.layoutSubtreeIfNeeded()
+        // Long enough for a card that should leave to be gone.
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(cards(in: host).count, 1, "at the limit")
+
+        host.setFrameSize(NSSize(width: 240, height: 419))
+        host.layoutSubtreeIfNeeded()
+        await waitForCardToLeave(controller)
+        XCTAssertTrue(cards(in: host).isEmpty, "just under it")
+    }
+
     func testTheFirstShownPaneHasTheCardWithoutThePrimaryList() throws {
         makeDue()
         let state = makeState(now: days(30))

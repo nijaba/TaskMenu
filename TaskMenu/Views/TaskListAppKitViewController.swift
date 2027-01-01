@@ -1762,10 +1762,12 @@ final class TaskListAppKitViewController: NSViewController {
         presentTaskDetail(for: task)
     }
 
-    /// Not in a pane too low for it, which would leave no room for the tasks.
+    /// A lower pane would have no room left for the tasks.
+    private static let minimumHeightForSupportCard: CGFloat = 420
+
     private var showsSupportCard: Bool {
         let height = containerView.bounds.height
-        return hostsSupportCard && appState.showsSupportCard && (height == 0 || height >= 320)
+        return hostsSupportCard && appState.showsSupportCard && (height == 0 || height >= Self.minimumHeightForSupportCard)
     }
 
     /// Between the list and the add-task field, which stays where it is.

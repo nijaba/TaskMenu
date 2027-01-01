@@ -41,7 +41,7 @@ Views render the AppKit menu-bar popover and settings UI. Keep business behavior
 - General's Updates section (the automatic check switch and Check Now, both `SoftwareUpdateService`) exists only under `DIRECT_DOWNLOAD_BUILD`. `APP_STORE_BUILD` drops the "Support TaskMenu" row in About and says the Mac App Store delivers updates. Keep both projects building.
 - Discord is an About-row link in both variants; "Support TaskMenu" holds only the button for the Support window.
 - `SupportWindowController.swift` - the "Support TaskMenu" window, from Settings › About and the thank-you card: a Buy Me a Coffee button. Not under `APP_STORE_BUILD`. crazytan's App Store tips are left out, as they only work in an app sold through their own account.
-- `SupportCardView.swift` - the one-time thank-you card between the list and the add-task field (`Models/SupportCard.swift` decides when). Only the first list shown has it (`hostsSupportCard`), and not below 320 points high. `--testing-window --support-card` shows it, `--support` opens the window.
+- `SupportCardView.swift` - the one-time thank-you card between the list and the add-task field (`Models/SupportCard.swift` decides when). Only the first list shown has it (`hostsSupportCard`), and not in a pane below 420 points high. `--testing-window --support-card` shows it, `--support` opens the window.
 - `MenuBarWindowGlassSupport.swift` - macOS 26 Liquid Glass window-background support.
 
 ## UI Ownership
