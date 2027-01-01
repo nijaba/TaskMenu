@@ -148,10 +148,11 @@ struct MainView: View {
         wantsNewTask = true
     }
 
-    /// A search result, in its list.
+    /// A search result: its details, over its list.
     private func open(_ found: FoundTask) {
         revealedTaskID = found.task.id
         go(to: .list(found.list.id))
+        selectedTaskID = found.task.id
     }
 
     /// At once from the saved tasks. `AppState` goes first, so that following
