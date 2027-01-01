@@ -122,17 +122,32 @@ struct TaskListWidgetConfigurationIntent: WidgetConfigurationIntent {
     @Parameter(title: "Text Size", default: .device)
     var textSize: WidgetTextSize
 
+    /// Each size has its own rule: Xcode 26 can't read one with a list of sizes.
     static var parameterSummary: some ParameterSummary {
-        When(widgetFamily: .oneOf, [.accessoryInline, .accessoryCircular, .accessoryRectangular]) {
+        When(widgetFamily: .equalTo, .accessoryInline) {
             Summary("Show \(\.$list)") {
                 \.$sortOrder
                 \.$sortReversed
             }
         } otherwise: {
-            Summary("Show \(\.$list)") {
-                \.$sortOrder
-                \.$sortReversed
-                \.$textSize
+            When(widgetFamily: .equalTo, .accessoryCircular) {
+                Summary("Show \(\.$list)") {
+                    \.$sortOrder
+                    \.$sortReversed
+                }
+            } otherwise: {
+                When(widgetFamily: .equalTo, .accessoryRectangular) {
+                    Summary("Show \(\.$list)") {
+                        \.$sortOrder
+                        \.$sortReversed
+                    }
+                } otherwise: {
+                    Summary("Show \(\.$list)") {
+                        \.$sortOrder
+                        \.$sortReversed
+                        \.$textSize
+                    }
+                }
             }
         }
     }
