@@ -2,7 +2,7 @@
 
 The iOS app target, in SwiftUI. It has only screens and launch code: `AppState`, the Google sign-in, the Tasks API and the ordering rules are the Mac app's files, shared through the `SharedCode` template in `project.yml`.
 
-It signs in with Google, shows the lists of every account and the tasks of one list, ticks, adds, edits, sorts, moves and deletes tasks, searches a list, and has the basic settings. Details shows one task. A line says when Google can't be reached, Review settles conflicts, and reminders come for every list.
+It signs in with Google, shows the lists of every account, the tasks of one list or of Today, Scheduled, All and Completed, ticks, adds, edits, sorts, moves and deletes tasks, searches a list or all of them, shows a task's details, and has the basic settings. A line says when Google can't be reached, Review settles conflicts, and reminders come for every list.
 
 ## Files
 
@@ -13,11 +13,13 @@ It signs in with Google, shows the lists of every account and the tasks of one l
 - `Reminders.swift` - what a reminder does while the app is open, and when it is tapped.
 - `StatusNote.swift` - what the line under the title says, and the two versions the Review sheet shows.
 - `LaunchOptions.swift` - the testing switches below.
-- `Selection.swift` - what the task side shows.
+- `Selection.swift` - what the task side shows, a list or a view, and the search in every list (`findTasks`).
+- `FixedViewLook.swift` - the colors of Today, Scheduled, All and Completed.
+- `TaskSections.swift` - the rows under their headings: days in Today and Scheduled, lists in All, and the place of the new one.
 - `OpenRequests.swift` - a list, or a task of it, to open that was asked for outside the screens, such as by a tapped reminder or widget; `MainView` opens it once the lists are there, and closes the open task first.
 - `ListSections.swift` - lists grouped by account.
 - `TaskRows.swift` - the rows of a task list, folding, and what an empty one says.
-- `TaskListRow.swift` - a row among the open tasks: a task, or the new one being typed, and its place.
+- `TaskListRow.swift` - a row among the open tasks: a task, or the new one being typed.
 - `InlineEdit.swift` - the row being typed in: an existing task, or a new one with its list, parent, dates and notes.
 - `TaskEditor.swift` - the fields of one task while they are edited and how they are saved, and the lookups of a task that may have moved or got its real ID meanwhile.
 - `OpenTask.swift` - the open task's draft and when it is saved.
@@ -25,12 +27,16 @@ It signs in with Google, shows the lists of every account and the tasks of one l
 - `MarkdownText.swift` - Markdown notes as SwiftUI text: the blocks of the formatted view and the preview line, on the shared parser and preview rules.
 - `TaskDragging.swift` - `taskDropDestination`: a drop in the flat list of rows as a parent and a sibling.
 - `TickPause.swift` - keeps the rows of the task list still for half a second after a tap on a circle; a second tap in that time undoes the first.
-- `Screens/` - `RootView` (sign-in or main, refresh on launch and on return from the background, which leaves out the lists off screen fetched in the last 5 minutes unless a widget completed a task since, the question about another account's unsent edits), `SignInView`, `MainView` (lists and tasks side by side, or one after the other on iPhone; on an upright iPad the lists stay behind their button), `HomeScreen` (each account's lists, New Task), `TaskListScreen` (rows, typing in place, swipes, row menu, dragging, search, Completed), `TaskRowView` (circle, title, details below, fold arrow), `RowTitleField` (the title being typed), `EditBar` (the buttons above the keyboard), `DueDateMenu` (date and deadline), `ListMenu` (sort, Show completed, rename, delete), `DeleteConfirmation` (the question before a task is deleted), `TaskDetailScreen` (Details: title, notes, dates, list, subtasks), `MarkdownNotesView` (the formatted notes with their checkboxes), `NotesField` (the notes as typed, with the format buttons above the keyboard), `StatusBanner` (being offline, an error, or a conflict and its Review sheet), `SettingsScreen` (accounts, notifications, notes in lists, Markdown, background refresh, sign out).
+- `Screens/` - `RootView` (sign-in or main, refresh on launch and on return from the background, which leaves out the lists off screen or in a view fetched in the last 5 minutes unless a widget completed a task since, the question about another account's unsent edits), `SignInView`, `MainView` (lists and tasks side by side, or one after the other on iPhone; on an upright iPad the lists stay behind their button), `HomeScreen` (search in every list, the tiles of the four views, each account's lists, New Task), `TaskListScreen` (rows, typing in place, swipes, row menu, dragging, search, Completed), `TaskRowView` (circle, title, details below, fold arrow), `RowTitleField` (the title being typed), `EditBar` (the buttons above the keyboard), `DueDateMenu` (date and deadline), `ListMenu` (sort, Show completed, rename, delete), `DeleteConfirmation` (the question before a task is deleted), `TaskDetailScreen` (Details: title, notes, dates, list, subtasks), `MarkdownNotesView` (the formatted notes with their checkboxes), `NotesField` (the notes as typed, with the format buttons above the keyboard), `StatusBanner` (being offline, an error, or a conflict and its Review sheet), `SettingsScreen` (accounts, notifications, notes in lists, Markdown, background refresh, sign out).
 - `Info.plist`, `TaskMenuiOS.entitlements` - generated by XcodeGen from `project.yml`; edit them there.
 
 ## Notes
 
 - The rows take the date from the Mac's `TaskRowDateLabel`: when one changes, look at the other.
+- The four views (`FixedView`) come from the shared code and can't be changed. In them a row names its list under the title, except under a list's own heading in All. A list's title is in the text color, a view's in the view's color.
+- A task added in Today or Scheduled gets today's date, or it would vanish; Completed takes none. It goes to the list picked in Settings > New Tasks (`AppState.newTaskList`), at first the default account's default list.
+- In All a task can be dragged among its own list's tasks (`AppState.canReorderWithinLists`). The other views go by date, so there is no dragging, indenting or moving up and down in them.
+- `RootView` rebuilds the views when the app comes back and when the day changes, since Today depends on the date. It passes `\.today` down: a view that counts or names days has to read it, or it keeps yesterday's.
 - One window only, since `AppState` has one selected list.
 - `MainView.selection` is separate from `AppState`'s selected list: on iPhone it is nil while the lists show. It is kept in `UserDefaults` (`lastShownList`), so that the next launch opens the same place.
 - A task is added and renamed in its row. Return in a new row adds the task and starts the next one; in an existing row it saves and closes. An empty Return or a tap elsewhere closes the row, and what is still typed is saved. The row belongs to the list it was opened in, also after another list opens. While it is open rows can't be dragged.
@@ -39,7 +45,7 @@ It signs in with Google, shows the lists of every account and the tasks of one l
 - `TaskEditor` changes only the fields the user changed, on top of the task as it is by then, in whichever list it is by then. It saves through `AppState.saveEdit`, so the change is on disk at once and a refusal waits for review.
 - New tasks go last, and in a list that ends with a task the new row can be indented under it. Google puts new tasks first, so `AppState.saveNewTask` queues the creation and a move. Under another sort, and in the demo, the task shows where the sort or Google puts it.
 - A swipe alone changes nothing: its button has to be tapped, and Delete asks. To the right are Indent and Outdent, to the left Details and Delete.
-- Details is a sheet on iPhone and a popover at the row on iPad (`presentationCompactAdaptation(.sheet)`). It opens from a swipe, the row menu, or the info button of the row being typed in.
+- Details is a sheet on iPhone and a popover at the row on iPad (`presentationCompactAdaptation(.sheet)`). It opens from a swipe, the row menu, the info button of the row being typed in, or a search result on the first screen.
 - `TaskDetailScreen` has no Cancel. `OpenTask` saves on Done, when the task is closed and when the app leaves the foreground, through `AppState.saveEdit`, so the change is on disk at once. A subtask title still in the field is added too. Anything that moves or deletes tasks, or opens Settings, first calls `OpenTask.save`.
 - Notes open formatted, a tap on them starts the typing, and a task without notes opens ready to type. Ticking a checklist box saves at once. With "Format notes as Markdown" off there is only the plain field, without format buttons.
 - `NotesField` is a `UITextView`, because SwiftUI's fields tell the selection only from iOS 18 on. It grows with its text and does not scroll, so it scrolls the form to the cursor itself.
@@ -61,7 +67,7 @@ Pass `--testing-window` for made-up data (the Mac's fakes in `TaskMenu/Testing/`
 - `--conflict` - a change to review; `--reminders` - real notifications for the made-up tasks.
 - `--accounts 2` - two accounts; `--expired-account` - the second has to sign in again.
 - `--widget-offline` - only the widget has no connection, so what you tick there waits for the app.
-- `--list <id>` - opens that list; `--task <id>` - opens a task of it, such as `markdown-task` in `seeded-list`; `--settings` - opens Settings.
+- `--list <id>` - opens that list; `--view <name>` - opens `today`, `scheduled`, `all` or `completed`; `--task <id>` - opens a task of the list, such as `markdown-task` in `seeded-list`; `--settings` - opens Settings.
 
 In Debug builds the widget shows the sample tasks too, until the next launch without `--testing-window`. Ticking one there doesn't change the app's samples, except with `--widget-offline`.
 
