@@ -153,6 +153,7 @@ private final class Session {
             if options.opensSupport { window.openSupport() }
             if options.opensSettings { window.openSettings(page: options.settingsPage) }
             if options.showsView { await state.selectView(TestingWindowAccountProvider.seededView.id) }
+            if let view = options.fixedView { await state.selectView(view.id) }
         }
     }
 }

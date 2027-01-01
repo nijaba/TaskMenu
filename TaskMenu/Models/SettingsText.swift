@@ -14,8 +14,14 @@ import Foundation
 //     Sort: Due date
 //     List: Groceries (id abc, account 1234567890)
 //
+//     View: Today
+//     Show: due today
+//     All accounts: on
+//     Sort: Due date
+//
 // An `Account:` or `View:` line starts a block that runs to the next one. A
-// missing line leaves its setting alone, and a line that can't be read is
+// missing line leaves its setting alone, a line that starts with # is a
+// remark and not read, and a line that can't be read is
 // skipped, with its number, without touching the others. A view's `List:`
 // lines are the exception: together they are the view's lists, unless one of
 // them can't be read; then the view keeps the lists it has.
@@ -115,6 +121,18 @@ private extension MenuBarCounterMode {
     var textName: String { self == .dueToday ? "Due today" : title }
 }
 
+private extension SavedViewFilter {
+    var textName: String {
+        switch self {
+        case .all: "all"
+        case .dueToday: "due today"
+        case .scheduled: "scheduled"
+        case .open: "open"
+        case .completed: "completed"
+        }
+    }
+}
+
 /// Names shown beside the IDs in the text.
 struct SettingsNames: Sendable, Equatable {
     var listTitles: [String: String] = [:]
@@ -128,6 +146,12 @@ enum SettingsText {
 
     // MARK: Writing
 
+    /// The lines of one settings task.
+    static func lines(of settings: AppSettings, in page: SettingsSyncPage) -> [String] {
+        fields.filter { SettingsSyncPage(key: "setting/\($0.key)") == page }
+            .compactMap { field in field.write(settings).map { "\(field.name): \($0)" } }
+    }
+
     static func lines(of view: SavedView, names: SettingsNames) -> [String] {
         var lines = [
             "View: \(oneLine(view.name))",
@@ -137,6 +161,9 @@ enum SettingsText {
             "Show completed: \(onOff(view.showsCompleted))",
             "Search: \(oneLine(view.searchText))"
         ]
+        // Only where they say something: most views don't need them.
+        if view.show != .all { lines.append("Show: \(view.show.textName)") }
+        if view.includesEveryAccount { lines.append("All accounts: on") }
         for member in view.members {
             if member.includesAllLists {
                 lines.append("All lists of account: \(member.accountID ?? "none")")
@@ -161,6 +188,11 @@ enum SettingsText {
     }
 
     // MARK: Reading
+
+    /// People's own remarks, and the "Defaults" task: not read.
+    static func isComment(_ line: String) -> Bool {
+        line.trimmingCharacters(in: .whitespaces).hasPrefix("#")
+    }
 
     /// Reads one task of the synced settings list: one setting per line,
     /// counted from the first. Only settings whose key is in `keys`
@@ -193,6 +225,7 @@ enum SettingsText {
             var changes: [(inout SavedView) -> Void] = []
             var members: [SavedViewAccountMember] = []
             var hasUnreadableList = false
+            var includesEveryAccount = false
         }
 
         let current: AppSettings
@@ -211,7 +244,7 @@ enum SettingsText {
         }
 
         mutating func read(_ line: String, number: Int) {
-            guard !line.isEmpty else { return }
+            guard !line.isEmpty, !SettingsText.isComment(line) else { return }
             guard let colon = line.firstIndex(of: ":") else {
                 skipped.append("line \(number): \(quoted(line)) (needs \u{201C}name: value\u{201D})")
                 return
@@ -319,6 +352,14 @@ enum SettingsText {
             case "show completed":
                 guard let isOn = boolean(value) else { return .invalid }
                 view.changes.append { $0.showsCompleted = isOn }
+            case "show":
+                guard let show = SavedViewFilter.allCases.first(where: { $0.textName == folded(value) })
+                else { return .invalid }
+                view.changes.append { $0.show = show }
+            case "all accounts":
+                guard let isOn = boolean(value) else { return .invalid }
+                view.includesEveryAccount = isOn
+                view.changes.append { $0.includesEveryAccount = isOn }
             case "search":
                 view.changes.append { $0.searchText = value }
             case "all lists of account":
@@ -368,7 +409,7 @@ enum SettingsText {
                 let existing = blockID.map { id in known.first { $0.id == id } }
                     ?? known.first { $0.name == block.name }
                     ?? known.first { folded($0.name) == folded(block.name) }
-                guard existing != nil || !block.members.isEmpty else {
+                guard existing != nil || !block.members.isEmpty || block.includesEveryAccount else {
                     skipped.append("line \(block.line): View \(quoted(block.name)) (a new view needs its lists)")
                     return
                 }

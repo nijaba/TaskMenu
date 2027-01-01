@@ -17,7 +17,7 @@ final class InlineEdit: Identifiable {
     private(set) var parentID: String?
     /// Whether the notes have a field of their own under the title.
     var showsNotes = false
-    /// The date a new task starts with, see `FixedView.newTaskDueDate`.
+    /// The date a new task starts with, see `SavedViewFilter.newTaskDueDate`.
     private let firstDueDate: Date?
     /// How many tasks were added from this row. Each one moves it down.
     private(set) var addedCount = 0
@@ -130,12 +130,13 @@ extension AppState {
     /// The new row of `pane`, under `parentID` if given; nil without a list to
     /// add to.
     func newInlineEdit(in pane: TaskListPane, parentID: String? = nil, now: Date = Date()) -> InlineEdit? {
-        guard fixedView(in: pane) != .completed,
+        let show = savedView(in: pane)?.show
+        guard show != .completed,
               let listID = parentID.flatMap({ self.listID(ofTaskID: $0, in: pane) })
                 ?? addTarget(in: pane, selectedTaskIDs: [])?.id
         else { return nil }
         return InlineEdit(
-            newIn: listID, parentID: parentID, dueDate: fixedView(in: pane)?.newTaskDueDate(now: now),
+            newIn: listID, parentID: parentID, dueDate: show?.newTaskDueDate(now: now),
             shownIn: selection(in: pane)
         )
     }

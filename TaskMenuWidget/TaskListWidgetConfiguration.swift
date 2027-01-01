@@ -160,8 +160,8 @@ private func sourceSymbolName(_ identifier: String) -> String {
     }
 }
 
-/// The "Show" menu: on iOS Today, Scheduled and All, then saved views, then each account's lists in TaskMenu's
-/// account order, one section each. Section titles are account emails read
+/// The "Show" menu: Today, Scheduled and All, then saved views, then each
+/// account's lists in TaskMenu's account order, one section each. Section titles are account emails read
 /// from the shared Keychain for this menu only (as the Account menu does);
 /// the shared snapshot never holds them.
 struct TaskWidgetSourceEntityQuery: EntityQuery {
@@ -174,14 +174,8 @@ struct TaskWidgetSourceEntityQuery: EntityQuery {
     private var store: TaskWidgetSnapshotStore { WidgetServices.store }
 
     /// Views of every account to offer. Not Completed: a widget has open
-    /// tasks only. The Mac app does not have them yet.
-    static var fixedViews: [FixedView] {
-        #if os(iOS)
-        [.today, .scheduled, .all]
-        #else
-        []
-        #endif
-    }
+    /// tasks only.
+    static let fixedViews: [FixedView] = [.today, .scheduled, .all]
 
     private var accounts: [TaskWidgetAccountEntry] {
         TaskWidgetAccounts.entries(keychain: WidgetServices.keychain)

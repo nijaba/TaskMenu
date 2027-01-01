@@ -17,6 +17,7 @@ final class TaskSectionView {
         let fold: @MainActor (_ id: String) -> Void
         /// The line over a task's completed subtasks, by its row's ID.
         let toggleCompleted: @MainActor (_ rowID: String) -> Void
+        let showOlder: @MainActor () -> Void
         /// The field for new subtasks: whether its text was taken.
         let addSubtask: @MainActor (_ title: String) async -> Bool
         let closeSubtaskField: @MainActor () -> Void
@@ -48,12 +49,16 @@ final class TaskSectionView {
         case task(TaskRowWidget)
         case completedSubtasks(CompletedSubtasksRow)
         case newSubtask(SubtaskField)
+        case heading(HeadingRow)
+        case showOlder(SlidingRow)
 
         @MainActor var row: SlidingRow {
             switch self {
             case .task(let row): row.row
             case .completedSubtasks(let row): row.row
             case .newSubtask(let field): field.row
+            case .heading(let heading): heading.row
+            case .showOlder(let row): row
             }
         }
 
@@ -130,6 +135,7 @@ final class TaskSectionView {
             case let (.completedSubtasks(row), .completedSubtasks(_, count, isOpen, isPastIcon)):
                 row.update(count: count, isOpen: isOpen, isPastIcon: isPastIcon)
             case let (.newSubtask(field), .newSubtask(_, isPastIcon)): field.update(isPastIcon: isPastIcon)
+            case let (.heading(row), .heading(_, title, icon, color)): row.update(title, accountIcon: icon, accountColor: color)
             default: break
             }
         }
@@ -244,7 +250,20 @@ final class TaskSectionView {
                 text: actions.typedSubtask(), onType: actions.typeSubtask,
                 add: actions.addSubtask, close: actions.closeSubtaskField
             ))
+        case .heading: .heading(HeadingRow())
+        case .showOlder: .showOlder(makeShowOlderRow())
         }
+    }
+
+    private func makeShowOlderRow() -> SlidingRow {
+        let button = Button(label: "Show Older").cssClass(.flat).halign(.center)
+        button.setAccessibleLabel("Show older tasks")
+        button.onClicked(actions.showOlder)
+        let row = SlidingRow()
+        row.child = button
+        row.widget.selectable = false
+        row.widget.activatable = false
+        return row
     }
 
     private func makeTaskRow(_ id: String) -> TaskRowWidget {

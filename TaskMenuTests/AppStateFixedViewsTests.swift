@@ -69,6 +69,24 @@ final class AppStateFixedViewsTests: XCTestCase {
 
     private func rootIDs(_ state: AppState) -> [String] { state.rootTasks.map(\.id) }
 
+    /// The Mac with the menu-bar count and the reminders off: nothing but the
+    /// open picker asks for the lists off screen.
+    func testThePickerFetchesTheListsItsCountsLack() async {
+        let state = makeState()
+        state.menuBarCounterMode = .off
+        await state.loadTaskLists()
+        XCTAssertNil(state.openTaskCount(of: state.view(.all)))
+
+        var allCounts: [Int?] = []
+        await state.fetchMissingPickerCounts { allCounts.append(state.openTaskCount(of: state.view(.all))) }
+
+        XCTAssertEqual(allCounts, [nil, nil, 7])
+        let calls = await apiA.recordedCalls() + apiB.recordedCalls()
+        await state.fetchMissingPickerCounts {}
+        let later = await apiA.recordedCalls() + apiB.recordedCalls()
+        XCTAssertEqual(later, calls)
+    }
+
     func testTodayMergesEveryAccountOverdueFirst() async {
         let state = await showing(.today)
         XCTAssertEqual(rootIDs(state), ["a2-late", "a1-today", "a2-sub", "b1-today"])
@@ -120,12 +138,74 @@ final class AppStateFixedViewsTests: XCTestCase {
         XCTAssertEqual(next.newTaskList?.id, "a1")
     }
 
-    func testFixedViewsAreNeverSavedOrChanged() async {
+    func testATaskAddedWhereDatesDecideIsForToday() async throws {
+        let today = DateFormatting.formatGoogleTaskDueDate(now)
+        let later = DateFormatting.formatGoogleTaskDueDate(now.addingTimeInterval(4 * 86_400))
+        for (view, due) in [(FixedView.today, today), (.scheduled, today), (.all, nil)] as [(FixedView, String?)] {
+            let state = await showing(view)
+            let added = await state.addTask(title: "New", in: state.primaryPane)
+            XCTAssertEqual(added?.due, due, view.name)
+            let dated = await state.addTask(title: "Dated", due: later, in: state.primaryPane)
+            XCTAssertEqual(dated?.due, later, view.name)
+        }
+    }
+
+    func testAListsHeadingNamesTheAccountOnlyForASharedTitle() async {
+        let state = await showing(.all)
+        XCTAssertEqual(state.heading(ofListID: "a2")?.title, "Errands")
+        XCTAssertNil(state.heading(ofListID: "a2")?.account)
+        XCTAssertEqual(state.heading(ofListID: "b1")?.title, "My Tasks · \(D.emailB)")
+        XCTAssertEqual(state.heading(ofListID: "b1")?.account?.id, D.accountB)
+        XCTAssertNil(state.heading(ofListID: "gone"))
+    }
+
+    func testARowsTagHasTheIconOfTheAccountItNames() async throws {
         let state = await showing(.today)
-        state.saveView(FixedView.today.view)
+        let late = try XCTUnwrap(state.tasks.first { $0.id == "a2-late" })
+        XCTAssertNil(state.tagAccount(for: late, in: state.primaryPane))
+        let work = try XCTUnwrap(state.tasks.first { $0.id == "b1-today" })
+        XCTAssertEqual(state.tagAccount(for: work, in: state.primaryPane)?.id, D.accountB)
+    }
+
+    func testSiblingsAreAlsoTheTasksAViewLeavesOut() async {
+        let state = await showing(.today)
+        XCTAssertFalse(state.tasks.contains { $0.id == "a2-parent" })
+        let siblings = state.siblingTasks(ofTaskID: "a2-sub", in: state.primaryPane)
+        XCTAssertEqual(Set(siblings.map(\.id)), ["a2-late", "a2-parent", "a2-sub"])
+        XCTAssertEqual(state.primaryPane.viewDay, Calendar.current.startOfDay(for: now))
+    }
+
+    func testTheAppItselfNeverChangesAFixedView() async {
+        let state = await showing(.today)
         state.setViewSort(.title, in: state.primaryPane)
         XCTAssertTrue(state.savedViews.isEmpty)
+        XCTAssertNil(state.currentAppSettings.views)
         XCTAssertEqual(state.savedView(in: state.primaryPane)?.sort, .dueDate)
+    }
+
+    func testAFixedViewChangedInTheSettingsList() async {
+        let state = await showing(.today)
+        XCTAssertEqual(state.viewWithHeadings(in: state.primaryPane), .today)
+        var mine = FixedView.today.view
+        mine.name = "Now"
+        mine.sort = .title
+        state.saveView(mine)
+        // Not among the views people made.
+        XCTAssertTrue(state.savedViews.isEmpty)
+        XCTAssertEqual(state.currentAppSettings.views, [mine])
+        XCTAssertEqual(state.paneTitle(state.primaryPane), "Now")
+        XCTAssertEqual(state.fixedView(in: state.primaryPane), .today)
+        XCTAssertNil(state.viewWithHeadings(in: state.primaryPane), "no longer by day")
+
+        let next = makeState()
+        await next.loadTaskLists()
+        XCTAssertEqual(next.view(.today), mine)
+
+        // Its task deleted: as TaskMenu comes with it, still on screen.
+        next.deleteView(mine.id)
+        XCTAssertEqual(next.fixedView(in: next.primaryPane), .today)
+        XCTAssertEqual(next.paneTitle(next.primaryPane), "Today")
+        XCTAssertEqual(makeState().view(.today), FixedView.today.view)
     }
 
     func testTheViewReopensAtTheNextLaunch() async {

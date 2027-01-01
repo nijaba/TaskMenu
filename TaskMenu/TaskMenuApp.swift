@@ -380,6 +380,20 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
                 await state.selectList(listID, in: pane)
             }
         }
+        // `--fixed-view <name>` opens on today, scheduled, all or completed.
+        if let flagIndex = arguments.firstIndex(of: "--fixed-view"),
+           arguments.indices.contains(flagIndex + 1),
+           let view = FixedView.allCases.first(where: { $0.name.lowercased() == arguments[flagIndex + 1] }) {
+            Task { @MainActor in
+                var remainingPolls = 200
+                while !state.hasCompletedInitialTaskLoad, remainingPolls > 0 {
+                    remainingPolls -= 1
+                    try? await Task.sleep(for: .milliseconds(50))
+                }
+                guard state.hasCompletedInitialTaskLoad else { return }
+                await state.selectView(view.id)
+            }
+        }
         if seedsTwoAccounts && seedsView {
             // Shown in the first pane once loaded.
             let view = TestingWindowAccountProvider.seededView

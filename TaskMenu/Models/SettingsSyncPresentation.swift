@@ -72,7 +72,7 @@ enum SettingsSyncPresentation {
     /// Such as "3 lists in 2 accounts, sorted by scheduled date".
     private static func describe(_ view: SavedView, in state: AppState) -> String {
         let found = view.resolve(taskLists: state.ordinaryLists, knownAccountIDs: Set(state.accounts.map(\.id)))
-        let accounts = view.members.count
+        let accounts = view.includesEveryAccount ? state.accounts.count : view.members.count
         var parts = [count(found.lists.count + found.missingListCount, "list")
             + (accounts > 1 ? " in \(count(accounts, "account"))" : "")]
         if found.missingAccountCount > 0 {
@@ -85,7 +85,14 @@ enum SettingsSyncPresentation {
         }
         parts.append("sorted by \(sort)"
             + (view.isSortReversed ? " in reverse" : ""))
-        if view.showsCompleted { parts.append("with completed tasks") }
+        switch view.show {
+        case .all: break
+        case .dueToday: parts.append("only tasks due today")
+        case .scheduled: parts.append("only scheduled tasks")
+        case .open: parts.append("only open tasks")
+        case .completed: parts.append("only completed tasks")
+        }
+        if view.showsCompleted, view.show == .all { parts.append("with completed tasks") }
         if !view.searchText.isEmpty { parts.append("filtered by \u{201C}\(view.searchText)\u{201D}") }
         return parts.joined(separator: ", ")
     }
@@ -99,6 +106,8 @@ enum SettingsSyncPresentation {
             showsCompleted: view.showsCompleted, sort: view.sort, defaultListID: view.defaultListID
         )
         copy.isSortReversed = view.isSortReversed
+        copy.show = view.show
+        copy.includesEveryAccount = view.includesEveryAccount
         for index in copy.members.indices { copy.members[index].listIDs.sort() }
         copy.members.sort { ($0.accountID ?? "") < ($1.accountID ?? "") }
         return copy

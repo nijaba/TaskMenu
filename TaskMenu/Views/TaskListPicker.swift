@@ -10,6 +10,8 @@ enum TaskListPickerEntry: Equatable {
     case separator
     /// "New List…"; with two or more accounts, one per account.
     case newList(accountID: String?, title: String)
+    /// Today, Scheduled, All or Completed.
+    case fixedView(FixedView)
     /// A saved combined view.
     case view(id: UUID, title: String)
     /// "New View…".
@@ -19,16 +21,18 @@ enum TaskListPickerEntry: Equatable {
 enum TaskListPicker {
     /// The picker's rows: today's flat list and one "New List…" with a
     /// single account; grouped under each account's email with two or more.
-    /// With `savedViews` (nil leaves them out) a "Saved Views" group with
-    /// "New View…" comes first.
+    /// With `savedViews` (nil leaves them out) the four fixed views come
+    /// first, as on iPhone, then a "Saved Views" group with "New View…".
     static func entries(
         taskLists: [TaskList],
         accounts: [AccountSummary],
         savedViews: [SavedView]? = nil
     ) -> [TaskListPickerEntry] {
-        // Saved views come first, as their own group.
         guard let savedViews else { return listEntries(taskLists: taskLists, accounts: accounts) }
-        var entries: [TaskListPickerEntry] = [.header(SavedViewPresentation.pickerHeader)]
+        var entries: [TaskListPickerEntry] = []
+        // Without lists they have nothing to show.
+        if !taskLists.isEmpty { entries += FixedView.allCases.map { .fixedView($0) } + [.separator] }
+        entries.append(.header(SavedViewPresentation.pickerHeader))
         entries += savedViews.map { .view(id: $0.id, title: $0.name) }
         entries += [.newView(title: SavedViewPresentation.newViewTitle), .separator]
         return entries + listEntries(taskLists: taskLists, accounts: accounts)

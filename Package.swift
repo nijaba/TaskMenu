@@ -20,6 +20,7 @@ let sharedFiles = [
     "TaskMenu/Models/PendingEditQueue.swift",
     "TaskMenu/Models/SavedView.swift",
     "TaskMenu/Models/SavedViewStore.swift",
+    "TaskMenu/Models/SettingsDefaults.swift",
     "TaskMenu/Models/SettingsSyncModel.swift",
     "TaskMenu/Models/SettingsSyncPresentation.swift",
     "TaskMenu/Models/SettingsText.swift",
@@ -135,7 +136,9 @@ let package = Package(
                 .product(name: "Adwaita", package: "swift-adwaita"),
             ],
             path: ".",
-            sources: sharedFiles + iPhoneFiles + ["TaskMenuUbuntu/Core", "TaskMenuUbuntu/App"]
+            sources: sharedFiles + iPhoneFiles + ["TaskMenuUbuntu/Core", "TaskMenuUbuntu/App"],
+            // In the program itself, so that no folder has to be found.
+            resources: [.embedInCode("TaskMenu/Resources/DefaultViews.txt")]
         ),
         .testTarget(
             name: "TaskMenuTests",

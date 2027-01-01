@@ -121,8 +121,9 @@ struct HomeScreen: View {
         return Button { selection = .view(view.id) } label: {
             FixedViewTile(
                 view: view,
+                name: state.view(view).name,
                 // How many were ever completed says nothing.
-                count: view == .completed ? nil : state.openTaskCount(of: view.view),
+                count: view == .completed ? nil : state.openTaskCount(of: state.view(view)),
                 isSelected: isSelected
             )
         }
@@ -270,6 +271,7 @@ struct NewTaskButton: View {
 
 private struct FixedViewTile: View {
     let view: FixedView
+    let name: String
     let count: Int?
     let isSelected: Bool
     @ScaledMetric(relativeTo: .title2) private var circle: CGFloat = 32
@@ -290,7 +292,7 @@ private struct FixedViewTile: View {
                         .contentTransition(.numericText())
                 }
             }
-            Text(view.name)
+            Text(name)
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(isSelected ? .white : .secondary)
                 .lineLimit(1)
@@ -300,7 +302,7 @@ private struct FixedViewTile: View {
         .background(isSelected ? view.color : Color(.secondarySystemGroupedBackground), in: .rect(cornerRadius: 16))
         .contentShape(.rect(cornerRadius: 16))
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(view.name)
+        .accessibilityLabel(name)
         .accessibilityValue(count.map { "\($0) open" } ?? "")
     }
 }

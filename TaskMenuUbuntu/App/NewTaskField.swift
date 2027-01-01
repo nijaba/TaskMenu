@@ -267,7 +267,7 @@ extension MenuPopover {
             case let .list(id, title):
                 guard let list = lists.first(where: { $0.id == id }) else { continue }
                 item(title, isChecked: checkedID.map { $0 == id }) { action(list) }
-            case .separator, .newList, .view, .newView:
+            case .separator, .newList, .fixedView, .view, .newView:
                 break
             }
         }

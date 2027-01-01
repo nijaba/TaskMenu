@@ -64,6 +64,8 @@ final class ListPaneView {
     /// The rows of open tasks shown, and all there are with nothing folded.
     private var activeRows: [ListRow] = []
     private var activeEntries: [TaskListTaskEntry] = []
+    /// How many tasks Completed draws; more after each "Show Older".
+    private var completedRowsShown = FixedView.completedRowLimit
     /// Holds the rows still after a click on a circle.
     private let hold = TaskHold()
     /// The change to several tasks sent last.
@@ -166,6 +168,10 @@ final class ListPaneView {
             toggle: { [weak self] in self?.toggle([$0]) },
             fold: { [weak self] in self?.fold($0) },
             toggleCompleted: { [weak self] in self?.toggleCompletedSubtasks($0) },
+            showOlder: { [weak self] in
+                self?.completedRowsShown += FixedView.completedRowLimit
+                self?.show()
+            },
             addSubtask: { [weak self] in await self?.addSubtask($0) ?? false },
             closeSubtaskField: { [weak self] in self?.closeSubtaskField() },
             typedSubtask: { [weak self] in self?.typedSubtask ?? "" },
@@ -247,30 +253,44 @@ final class ListPaneView {
             saveTypedSubtask()
             (openCompletedRows, newSubtaskRow, newRows) = ([], nil, [])
         }
+        if !isSame { completedRowsShown = FixedView.completedRowLimit }
         lastShown = shown
         let parents = rows.parentIDs
         let folded = isFiltering ? [] : pane.collapsedTaskIDs
+        _ = pane.viewDay
+        let now = Date()
+        let headed = state.viewWithHeadings(in: pane)
+        // By `state`: a task just ticked is no longer among the view's.
+        let heading: @MainActor (TaskItem) -> FixedViewHeading? = { [state, pane] task in
+            headed.flatMap { FixedViewHeading.of(task, listID: state.listID(ofTaskID: task.id, in: pane), in: $0, now: now) }
+        }
         let model: @MainActor (TaskListTaskEntry) -> ListRowModel = { [state, pane, hold] entry in
             var entry = entry
+            let heading = heading(entry.task)
             entry.task = hold.task(entry.task)
+            // All names the list in its headings.
+            if case .list = heading { entry.listTag = nil }
             return .task(TaskRowModel(
                 entry: entry, state: state, pane: pane,
                 isParent: !isFiltering && parents.contains(entry.task.id),
-                showsNotes: !layout.isTiny
+                showsNotes: !layout.isTiny, showsDate: heading?.saysDate != true
             ))
         }
-        activeEntries = rows.active
-        activeRows = ListRow.rows(
-            rows.active, folded: folded,
+        let hasOlder = view?.show == .completed && rows.active.count > completedRowsShown
+        activeEntries = hasOlder ? Array(rows.active.prefix(completedRowsShown)) : rows.active
+        activeRows = ListRow.headed(ListRow.rows(
+            activeEntries, folded: folded,
             open: parents.filter { openCompletedRows.contains(completedRowID(of: $0)) }, isSearching: isFiltering,
             addingUnder: newSubtaskRow.flatMap { id in rows.active.first { state.firstID(ofTask: $0.task.id) == id }?.task.id }
-        )
+        ), by: heading) + (hasOlder ? [.showOlder] : [])
         let isPastIcon: @MainActor (String) -> Bool = { [state, pane] id in
             rows.active.first { $0.task.id == id }.map { state.rowAccount(for: $0.task, in: pane) != nil } ?? false
         }
         active.show(activeRows.map { row in
             switch row {
             case .task(let entry): model(entry)
+            case .heading(let heading): headingModel(heading, now: now)
+            case .showOlder: .showOlder
             case let .completedSubtasks(parentID, count, isOpen):
                 .completedSubtasks(
                     id: completedRowID(of: parentID), count: count, isOpen: isOpen, isPastIcon: isPastIcon(parentID)
@@ -291,7 +311,8 @@ final class ListPaneView {
         if left != selection { selection = left }
 
         count.text = "\(rows.active.count { !hold.task($0.task).isCompleted })"
-        count.visible = !isFiltering && room.hasCount
+        // How many were ever completed says nothing.
+        count.visible = !isFiltering && room.hasCount && view?.show != .completed
         searchCount.visible = isFiltering
         searchCount.text = searchResultCountText(state.searchMatchCount(in: pane))
         let missing = isCramped ? nil : state.viewResolution(in: pane)?.note
@@ -308,7 +329,7 @@ final class ListPaneView {
         searchButton.visible = !showsSearch && !isCramped
         searchRow.visible = showsSearch || isSearchOpen
         headerButtons.refresh.visible = room.hasHeaderButtons
-        headerButtons.sort.visible = room.hasHeaderButtons
+        headerButtons.sort.visible = room.hasHeaderButtons && canSort
         // A window has its panes instead.
         headerButtons.twoLists.visible = room.hasHeaderButtons && window.isPanel && !state.popoverShowsPanes
         headerButtons.pin.visible = window.isPanel && (room.hasHeaderButtons || room.isFirst)
@@ -340,6 +361,27 @@ final class ListPaneView {
         }
     }
 
+    /// The four fixed views have an order of their own.
+    private var canSort: Bool { state.fixedView(in: pane) == nil }
+
+    /// Nothing can be added to finished tasks.
+    private var canAddTasks: Bool { state.savedView(in: pane)?.show != .completed }
+
+    /// Where subtasks are rows of their own, a new one would not show under
+    /// its task. The editor still adds them.
+    private var canAddSubtasks: Bool { state.savedView(in: pane)?.show.isFlat != true }
+
+    private func headingModel(_ heading: FixedViewHeading, now: Date) -> ListRowModel {
+        guard case .list(let listID) = heading else {
+            return .heading(id: heading.rowID, title: heading.title(now: now) ?? "", accountIcon: nil, accountColor: nil)
+        }
+        let list = state.heading(ofListID: listID)
+        return .heading(
+            id: heading.rowID, title: list?.title ?? "",
+            accountIcon: list?.account?.iconName, accountColor: list?.account?.colorHex
+        )
+    }
+
     private func showEmpty(_ isEmpty: Bool) {
         empty.visible = isEmpty
         guard isEmpty else { return }
@@ -348,7 +390,13 @@ final class ListPaneView {
         switch EmptyTaskList.reason(in: state, pane: pane) {
         case .loading: empty.title = "Loading…"
         case .noSearchResults: empty.title = "No results"
-        case .noTasks: empty.title = "No open tasks"
+        case .noTasks:
+            empty.title = switch state.savedView(in: pane)?.show {
+            case .dueToday: "Nothing scheduled for today"
+            case .scheduled: "No scheduled tasks"
+            case .completed: "No completed tasks"
+            case .all, .open, nil: "No open tasks"
+            }
         case .noLists:
             empty.title = "No lists in this view"
             empty.description = "Choose its lists with Edit View, at the end of the list menu."
@@ -371,7 +419,7 @@ final class ListPaneView {
 
     private func showSelection() {
         selectionBar.visible = hasSelection
-        newTask.widget.visible = !hasSelection && (!room.isCramped || isNewTaskOpen)
+        newTask.widget.visible = canAddTasks && !hasSelection && (!room.isCramped || isNewTaskOpen)
         newTask.show()
         guard hasSelection else { return }
         selectionCount.text = "\(selection.count) selected"
@@ -462,6 +510,12 @@ final class ListPaneView {
         return task.map { ($0, listID) }
     }
 
+    /// Everything in the lists of `tasks`, also the subtasks a view leaves out.
+    private func siblings(of tasks: [TaskItem]) -> [TaskItem] {
+        guard pane.selectedViewID != nil else { return pane.tasks }
+        return Set(tasks.compactMap { state.listID(ofTaskID: $0.id, in: pane) }).flatMap(state.tasks(in:))
+    }
+
     private func withTask(_ id: String, _ action: @escaping @MainActor (AppState, TaskItem, TaskListPane) async -> Void) {
         guard let (task, _) = listAndTask(id) else { return }
         window.saveOpenTask()
@@ -484,12 +538,12 @@ final class ListPaneView {
         let rows = TaskRows(state: state, pane: pane)
         let shown = TaskHold.Shown(state: state, pane: pane)
         if tasks.count == 1 {
-            for task in hold.click(first, among: pane.tasks, rows: rows, for: shown) {
+            for task in hold.click(first, among: siblings(of: tasks), rows: rows, for: shown) {
                 Task { [state, pane] in await state.toggleTask(task, in: pane) }
             }
         } else {
             let isDone = !tasks.map(hold.task).allSatisfy(\.isCompleted)
-            hold.begin(tasks, completed: isDone, among: pane.tasks, rows: rows, for: shown)
+            hold.begin(tasks, completed: isDone, among: siblings(of: tasks), rows: rows, for: shown)
             // In turn: undoing them waits until all of them were done.
             sending = Task { [state, pane, hold, sending] in
                 await sending?.value
@@ -560,6 +614,7 @@ final class ListPaneView {
     }
 
     func startNewTask() {
+        guard canAddTasks else { return }
         clearSelection()
         isNewTaskOpen = true
         showSelection()
@@ -570,13 +625,13 @@ final class ListPaneView {
         guard let first = tasks.first else { return }
         Task {
             if tasks.count == 1 {
-                let count = pane.tasks.count { $0.parent == first.id }
+                let count = siblings(of: tasks).count { $0.parent == first.id }
                 guard await Questions.confirmDelete(title: first.title, subtaskCount: count, over: window.window)
                 else { return }
                 withTask(first.id) { state, task, pane in await state.deleteTask(task, in: pane) }
             } else {
                 let ids = Set(tasks.map(\.id))
-                let count = pane.tasks.count { !ids.contains($0.id) && $0.parent.map(ids.contains) ?? false }
+                let count = siblings(of: tasks).count { !ids.contains($0.id) && $0.parent.map(ids.contains) ?? false }
                 let subtasks = switch count {
                 case 0: ""
                 case 1: "Their subtask will be deleted too. "
@@ -599,7 +654,7 @@ final class ListPaneView {
         guard let (task, _) = listAndTask(id) else { return }
         let menu = MenuPopover()
         menu.item("Edit…") { [weak self] in self?.open(id) }
-        if task.parent == nil, !task.isCompleted {
+        if canAddSubtasks, task.parent == nil, !task.isCompleted {
             menu.item("Add Subtask") { [weak self] in self?.openSubtaskField(under: id) }
         }
         if !task.isCompleted {
@@ -715,7 +770,7 @@ final class ListPaneView {
     /// Under the task with the focus, or the only one selected.
     func startNewSubtask() {
         guard selection.count == 1, let id = selection.first, let (task, _) = listAndTask(id),
-              task.parent == nil, !task.isCompleted
+              canAddSubtasks, task.parent == nil, !task.isCompleted
         else { return }
         openSubtaskField(under: id)
     }
@@ -776,7 +831,9 @@ final class ListPaneView {
         guard let (task, _) = listAndTask(drag.ids[0]), activeRows.count == active.shownIDs.count else { return nil }
         return place.destination(
             of: task, in: activeRows, entries: activeEntries,
-            hasSubtasks: pane.tasks.contains { $0.parent == task.id }, reversed: pane.isSortReversed,
+            hasSubtasks: siblings(of: [task]).contains { $0.parent == task.id },
+            // That of the pane's lists says nothing about a view.
+            reversed: pane.selectedViewID == nil && pane.isSortReversed,
             listIDs: pane.selectedViewID == nil ? nil : pane.viewListIDByTaskID
         )
     }
@@ -810,6 +867,13 @@ final class ListPaneView {
                 ) { [weak self] in
                     self?.select(id)
                 }
+            case .fixedView(let fixed):
+                let view = state.view(fixed)
+                menu.item(
+                    view.name, isChecked: fixed.id == pane.selectedViewID,
+                    // None on Completed, whose number only grows.
+                    count: view.show == .completed ? nil : state.openTaskCount(of: view), iconName: fixed.iconName
+                ) { [weak self] in self?.select(viewID: fixed.id) }
             case let .view(id, title):
                 let view = state.savedViews.first { $0.id == id }
                 menu.item(
@@ -832,7 +896,7 @@ final class ListPaneView {
 
     /// Edit and Delete for the view shown, or Rename and Delete for the list.
     private func addShownItems(to menu: MenuPopover) {
-        if let view = state.savedView(in: pane) {
+        if canSort, let view = state.savedView(in: pane) {
             menu.separator()
             menu.item(SavedViewPresentation.editMenuTitle) { [weak self] in self?.editView(view) }
             menu.item(SavedViewPresentation.deleteMenuTitle) { [weak self] in self?.delete(view) }
@@ -897,10 +961,10 @@ final class ListPaneView {
     private func openMenu() {
         let menu = MenuPopover()
         if !room.hasHeaderButtons {
-            if room.isCramped { menu.item("New Task", keys: "<Control>n") { [weak self] in self?.startNewTask() } }
+            if room.isCramped, canAddTasks { menu.item("New Task", keys: "<Control>n") { [weak self] in self?.startNewTask() } }
             if !showsSearch { menu.item("Search", keys: "<Control>f") { [weak self] in self?.toggleSearch() } }
             menu.item("Refresh", keys: "<Control>r") { [weak self] in self?.window.refresh() }
-            menu.submenu("Sort by") { addSortItems(to: $0) }
+            if canSort { menu.submenu("Sort by") { addSortItems(to: $0) } }
             menu.separator()
         }
         window.addItems(for: window.panes.id(of: self), to: menu)
@@ -977,5 +1041,17 @@ final class ListPaneView {
         searchField.text = ""
         pane.searchText = ""
         show()
+    }
+}
+
+extension FixedView {
+    /// As on the other devices, among the desktop's own icons.
+    var iconName: String {
+        switch self {
+        case .today: "x-office-calendar-symbolic"
+        case .scheduled: "alarm-symbolic"
+        case .all: "folder-symbolic"
+        case .completed: "checkbox-checked-symbolic"
+        }
     }
 }

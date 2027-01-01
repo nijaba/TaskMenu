@@ -222,6 +222,8 @@ struct SettingsSyncRemote {
     var repeated: [(page: SettingsSyncPage, task: TaskItem, isSame: Bool)] = []
     /// View pages without a readable `ID:` line; it is added.
     var pagesWithoutID: Set<SettingsSyncPage> = []
+    /// Settings whose line is there but can't be read.
+    var unreadable: Set<String> = []
     /// Lines nobody could read, for Settings.
     var mistakes: [String] = []
 
@@ -233,7 +235,10 @@ struct SettingsSyncRemote {
         names: SettingsNames,
         includingMacs: Bool
     ) {
-        let current = SettingsText.settings(from: lastGood)
+        var current = SettingsText.settings(from: lastGood)
+        // What a changed default view leaves out is as TaskMenu comes with it.
+        let known = Set((current.views ?? []).map(\.id))
+        current.views = (current.views ?? []) + SettingsDefaults.views.filter { !known.contains($0.id) }
         for task in tasks.sorted(by: { $0.id < $1.id }) {
             let notes = task.notes ?? ""
             guard let (page, hasID) = Self.page(of: task, notes: notes, pageTaskIDs: pageTaskIDs),
@@ -251,6 +256,11 @@ struct SettingsSyncRemote {
             pages[page] = task
             values.merge(read) { $1 }
             if !hasID { pagesWithoutID.insert(page) }
+            let lineNames = Set(SettingsSyncNotes.lines(of: notes).compactMap(SettingsSyncNotes.name(of:)))
+            for field in SettingsText.fields where page.settingKeys.contains(field.key) {
+                let key = "setting/\(field.key)"
+                if read[key] == nil, lineNames.contains(SettingsText.folded(field.name)) { unreadable.insert(key) }
+            }
             mistakes += skipped.map { "\(Self.title(of: task)), \($0)" }
         }
     }
@@ -272,6 +282,8 @@ struct SettingsSyncRemote {
             let id = lines.first { SettingsSyncNotes.name(of: $0) == "id" }
                 .flatMap { UUID(uuidString: SettingsText.unquoted(SettingsSyncNotes.value(of: $0))) }
             if let id { return (.view(id), true) }
+            let name = lines.first { SettingsSyncNotes.name(of: $0) == "view" }.map(SettingsSyncNotes.value(of:))
+            if knownView == nil, let name, let view = SettingsDefaults.view(named: name) { return (.view(view.id), false) }
             return (knownView ?? .view(stableID(for: task.id)), false)
         }
         let pages: [SettingsSyncPage] = [.allDevices, .macs, .accounts]
@@ -356,7 +368,12 @@ struct SettingsSyncMerge {
     ///   list then wins where both have a value.
     /// - `refused`: values this device kept although the list says otherwise
     ///   (a shortcut another app holds); not changes made here.
-    init(base: SettingsSyncValues, local: SettingsSyncValues, remote: SettingsSyncRemote, refused: SettingsSyncValues) {
+    /// - `local`: without the settings nobody has set here.
+    /// - `available`: every setting this build has.
+    init(
+        base: SettingsSyncValues, local: SettingsSyncValues, remote: SettingsSyncRemote, refused: SettingsSyncValues,
+        available: Set<String>
+    ) {
         for key in Set(base.keys).union(local.keys).union(remote.values.keys) {
             guard let page = SettingsSyncPage(key: key) else { continue }
             let old = base[key], mine = local[key], theirs = remote.values[key]
@@ -389,23 +406,23 @@ struct SettingsSyncMerge {
 
             // An account's look is kept for when the account is added here;
             // any other value this build lacks is not its business.
-            guard mine != nil || page == .accounts else { continue }
+            guard page == .accounts || available.contains(key) else { continue }
             if key == SettingsSyncAccountOrder.key {
                 merged = isKept
                     ? theirs ?? old
                     : SettingsSyncAccountOrder.merged(base: old, mine: mine, theirs: theirs)
-            } else if old == nil || mine == nil {
+            } else if old == nil || (mine == nil && page == .accounts) {
                 merged = theirs ?? old ?? mine
             } else {
-                merged = changedHere ? mine : theirs ?? old
+                merged = changedHere && mine != nil ? mine : theirs ?? old
             }
             guard let merged else { continue }
             if merged != mine, !(isKept && merged == old) { toApply[key] = merged }
-            // A line that is missing or mistyped stays so until its setting
-            // changes here; a device that joins doesn't fill it in, which
-            // would change the setting on the others.
+            // A mistyped line, or one someone took out, stays so until its
+            // setting changes here. One that was never there is a setting
+            // nobody had changed, which a device that joins adds.
             let isLeftAlone = theirs == nil && remote.pages[page] != nil
-                && (merged == old || (old == nil && page != .accounts))
+                && (old == nil ? remote.unreadable.contains(key) : merged == old)
             if merged != theirs, !isLeftAlone { toWrite[key] = merged } else { settled[key] = merged }
         }
     }
@@ -428,6 +445,8 @@ extension SettingsSyncMerge {
         take(\.sort)
         take(\.isSortReversed)
         take(\.defaultListID)
+        take(\.show)
+        take(\.includesEveryAccount)
         return SettingsText.encoded(merged)
     }
 }
@@ -437,6 +456,56 @@ extension SettingsSyncMerge {
 enum SettingsSyncNotes {
     /// Google's limit for a task's notes.
     static let maxLength = 8192
+
+    /// A task that tells people who see the list in Google's own apps what it
+    /// is and how to write in it. It holds no setting, and every version leaves
+    /// it alone; an older one only if no line starts with "View:", "Account:"
+    /// or a setting's name.
+    static let aboutTitle = "About this list"
+    static let about = """
+        TaskMenu keeps your settings here so they are the same on all your devices. If you delete this list, the \
+        sync turns off. Your settings and tasks stay.
+
+        The list holds only what you changed. The task \u{201C}Defaults\u{201D} shows everything else: what TaskMenu comes with.
+
+        TaskMenu writes this list by itself, but you can also change it by hand:
+        - Each line is one setting: its name, a colon and its value, such as Text size: 115%. Capitals and extra \
+        spaces don't matter.
+        - A line that starts with # is a note for yourself. TaskMenu doesn't read it.
+        - To get a default back, type the value that \u{201C}Defaults\u{201D} shows. Removing the line changes nothing.
+        - Each view is a task of its own. Its name is what follows View: in the task's notes, such as View: This week. \
+        TaskMenu doesn't read the task's title.
+        - To rename a view, change that line and leave the ID line as it is. To delete a view, delete its task.
+        - Names, colors, icons and the order of your accounts are in the task \u{201C}Accounts\u{201D}.
+        - TaskMenu skips a line it can't read, and names it in Settings, under Sync.
+        """
+
+    static func isAbout(_ task: TaskItem) -> Bool {
+        SettingsText.folded(task.title) == SettingsText.folded(aboutTitle)
+    }
+
+    /// The notes of a settings task without the lines that only say what
+    /// TaskMenu comes with: before version 1 of the "Defaults" task every
+    /// setting was written, changed or not. Nil when there are none, or it is
+    /// another task.
+    static func droppingDefaults(from task: TaskItem, pageTaskIDs: [String: String]) -> String? {
+        let pages = [SettingsSyncPage.allDevices, .macs]
+        let known = pageTaskIDs.first { $0.value == task.id }?.key
+        guard let page = pages.first(where: { $0.id == known })
+                ?? pages.first(where: { SettingsText.folded($0.title) == SettingsText.folded(task.title) })
+        else { return nil }
+        var lines = lines(of: task.notes ?? "")
+        let count = lines.count
+        for field in SettingsText.fields where page.settingKeys.contains(field.key) {
+            let isSame = { (line: String) in name(of: line) == SettingsText.folded(field.name) }
+            // The last one counts. One that can't be read stays, for people to see.
+            guard let line = lines.last(where: isSame) else { continue }
+            var read = AppSettings()
+            guard field.read(value(of: line), &read), field.write(read) == field.write(SettingsDefaults.settings) else { continue }
+            lines.removeAll(where: isSame)
+        }
+        return lines.count == count ? nil : joined(lines)
+    }
 
     static func lines(of notes: String) -> [String] {
         notes.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).map(String.init)
@@ -531,6 +600,11 @@ enum SettingsSyncNotes {
         for line in new where !isList(line) && !old.contains(line) {
             set(String(line.prefix { $0 != ":" }), value(of: line), in: &lines, range: lines.indices)
         }
+        // Said, not left out: a missing line changes nothing elsewhere.
+        if before.show != .all, view.show == .all { set("Show", "all", in: &lines, range: lines.indices) }
+        if before.includesEveryAccount, !view.includesEveryAccount {
+            set("All accounts", "off", in: &lines, range: lines.indices)
+        }
         guard before.members != view.members else { return }
         let start = lines.firstIndex(where: isList)
         lines.removeAll(where: isList)
@@ -551,7 +625,7 @@ enum SettingsSyncNotes {
 
     private static let viewLines: Set<String> = [
         "view", "id", "sort", "reverse order", "show completed", "search", "list", "all lists of account",
-        "new tasks go to"
+        "new tasks go to", "show", "all accounts"
     ]
 
     private static func joined(_ lines: [String]) -> String {

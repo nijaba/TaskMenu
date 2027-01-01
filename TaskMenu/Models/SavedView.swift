@@ -328,6 +328,10 @@ struct SavedViewDraft: Equatable {
     private var unknownListIDs: [String?: [String]] = [:]
     /// Accounts of which only unknown lists were in the view.
     private var accountsWithOnlyUnknownLists: Set<String?> = []
+    /// What only the settings list can change.
+    private let show: SavedViewFilter
+    /// The view has every account, also ones added later.
+    private let includesEveryAccount: Bool
     let taskLists: [TaskList]
     private(set) var wholeAccountIDs: Set<String?> = []
     private(set) var chosenListIDs: Set<String> = []
@@ -346,7 +350,9 @@ struct SavedViewDraft: Equatable {
             return !taskLists.contains { $0.accountID == accountID }
         }
         self.taskLists = taskLists
-        if let view {
+        show = view?.show ?? .all
+        includesEveryAccount = view?.includesEveryAccount ?? false
+        if let view, !view.includesEveryAccount {
             let known = Set(taskLists.map(\.id))
             for member in view.members where !unloadedMembers.contains(member) {
                 if member.includesAllLists {
@@ -447,6 +453,8 @@ struct SavedViewDraft: Equatable {
 
     /// The view as edited. Accounts and lists that are gone are dropped.
     func makeView(id: UUID) -> SavedView {
+        // Until an account or list of it is unticked.
+        let keepsEveryAccount = includesEveryAccount && wholeAccountIDs == Set(accountIDs)
         let members = accountIDs.compactMap { accountID -> SavedViewAccountMember? in
             if wholeAccountIDs.contains(accountID) {
                 return SavedViewAccountMember(accountID: accountID, includesAllLists: true, listIDs: [])
@@ -462,14 +470,16 @@ struct SavedViewDraft: Equatable {
         return SavedView(
             id: id,
             name: name.trimmingCharacters(in: .whitespacesAndNewlines),
-            members: members + unloadedMembers,
+            members: keepsEveryAccount ? [] : members + unloadedMembers,
             searchText: searchText,
             showsCompleted: showsCompleted,
             sort: sort,
             // A default list that isn't loaded right now stays the default.
             defaultListID: (unloadedMembers.isEmpty && !isDefaultUnknown) || taskLists.contains { $0.id == defaultListID }
                 ? resolvedDefaultListID : defaultListID,
-            isSortReversed: isSortReversed
+            isSortReversed: isSortReversed,
+            show: show,
+            includesEveryAccount: keepsEveryAccount
         )
     }
 }

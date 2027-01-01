@@ -90,8 +90,13 @@ final class DesktopPresence {
         observing = Observing { [weak self] in self?.showIcon() }
         // Nothing changes in the lists when "Scheduled today" does at midnight.
         Task { [weak self] in
+            var day = Calendar.current.startOfDay(for: Date())
             while let self {
                 self.showIcon()
+                // Today and the overdue tasks are others then, too.
+                let today = Calendar.current.startOfDay(for: Date())
+                if today != day { state.updateViewsForNewDay() }
+                day = today
                 try? await Task.sleep(for: .seconds(60))
             }
         }

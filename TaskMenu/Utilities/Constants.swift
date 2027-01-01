@@ -87,12 +87,17 @@ enum Constants {
         static let secondarySelectedListIdKey = "secondarySelectedListId"
         /// Saved combined views (settings only), JSON.
         static let savedViewsKey = "savedViews"
+        /// The views TaskMenu comes with that were changed in the settings list.
+        static let changedFixedViewsKey = "changedFixedViews"
         static let newTaskListIDKey = "newTaskListID"
         /// Each account's color and short name, keyed by account ID.
         static let accountAppearancesKey = "accountAppearances"
         /// The settings sync's account, list and last synced values, JSON;
         /// absent while it is off.
         static let settingsSyncKey = "settingsSync"
+        /// Whether settings that are as TaskMenu comes with them were told
+        /// from chosen ones, which older versions didn't.
+        static let settingsFollowDefaultsKey = "settingsFollowDefaults"
         /// Why the settings sync turned itself off, until it is turned on.
         static let settingsSyncNoteKey = "settingsSyncNote"
         /// False on a new device until its user has the settings sync on or

@@ -34,7 +34,7 @@ second process hands the link to the running app. A build run without
 and no password store. It also takes `--demo`, `--signed-out`, `--offline`,
 `--conflict`, `--accounts 2`, `--list <id>`, `--size WxH`, `--two-lists`,
 `--panes column|lists` (other ways to split the window),
-`--view` (opens a saved view), `--settings-sync`, `--settings-list`, `--view-clash` (with it),
+`--view` (opens a saved view), `--fixed-view today` (or scheduled, all, completed), `--settings-sync`, `--settings-list`, `--view-clash` (with it),
 `--sync-question`, `--panel` (the panel under the icon, also without the add-on),
 `--popover-panes` (the same with its panes on), `--settings [tab]` (opens Settings), `--update` (a newer version to offer) and `--reminders` (real notifications for the seeded tasks).
 `--support-card` shows the thank-you card and `--support` the window it opens.
@@ -55,7 +55,7 @@ and no password store. It also takes `--demo`, `--signed-out`, `--offline`,
   with one list and from 560 wide, an open task shows beside it.
   `ListPaneView` is one list with its header (`ListHeaderButtons`,
   `ListNameField`, `CompletedHeader`), menu, selection, dragging and
-  search, over `TaskListView`, `TaskRowWidget` (with `TaskTitleLine`) and `NewTaskField`.
+  search, over `TaskListView`, `TaskRowWidget` (with `TaskTitleLine`), `HeadingRow` and `NewTaskField`.
   `ListRow` says which rows there are, with a `CompletedSubtasksRow` over a
   task's completed subtasks and a `SubtaskField` for new ones, `TaskHold` keeps
   them still for half a second after a click on a circle, `SlidingRow` moves

@@ -38,6 +38,8 @@ final class UbuntuServicesTests: XCTestCase {
     }
 
     func testLaunchOptionsKeepOnlyTheLinkForGTK() {
+        XCTAssertEqual(LaunchOptions(arguments: ["taskmenu", "--fixed-view", "scheduled"]).fixedView, .scheduled)
+        XCTAssertNil(LaunchOptions(arguments: ["taskmenu", "--fixed-view", "mine"]).fixedView)
         let options = LaunchOptions(arguments: ["taskmenu", "--testing-window", "--size", "200x150", "scheme:/path?code=1"])
         XCTAssertTrue(options.isTesting)
         XCTAssertEqual(options.size, .init(width: 200, height: 150))

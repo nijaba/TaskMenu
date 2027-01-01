@@ -588,6 +588,7 @@ final class TaskWidgetSavedViewTests: XCTestCase {
         var taskLists: [TaskList] = [D.list("a1", "Work")]
         let primaryPane = TaskListPane(id: .primary)
         var savedViews: [SavedView] = []
+        func view(withID id: UUID) -> SavedView? { FixedView(id: id)?.view ?? savedViews.first { $0.id == id } }
         private(set) var selectedViews: [UUID] = []
         private(set) var selectedLists: [String] = []
         func bootstrapSignedInState() async {}
@@ -622,5 +623,12 @@ final class TaskWidgetSavedViewTests: XCTestCase {
         )
         XCTAssertEqual(state.selectedViews, [id])
         XCTAssertEqual(popover.shown, 2)
+
+        // A widget of Today opens Today.
+        await TaskWidgetDeepLinkRouter.route(
+            url: try XCTUnwrap(TaskWidgetDeepLink.url(forViewID: FixedView.today.id.uuidString)),
+            activate: {}, appState: state, popover: popover
+        )
+        XCTAssertEqual(state.selectedViews, [id, FixedView.today.id])
     }
 }
