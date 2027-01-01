@@ -654,10 +654,13 @@ struct TaskListScreen: View {
             }
             // The iPad has the room to show the way in on every row.
             if edited == nil, !BarStyle.isPhone {
-                infoButton("Details of \(task.title)") { openDetails(of: task) }
-                    .tint(.secondary)
-                    // Keeps its room, so that no title wraps anew.
-                    .opacity(picks.isSelecting ? 0 : 1)
+                if picks.isSelecting {
+                    // Keeps its room, so that no title wraps anew. No button,
+                    // which VoiceOver would still find.
+                    Image(systemName: "info.circle").font(.title3).hidden()
+                } else {
+                    infoButton("Details of \(task.title)") { openDetails(of: task) }.tint(.secondary)
+                }
             }
         }
         // Takes every tap on the row, also on links and arrows.
