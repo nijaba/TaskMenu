@@ -1234,12 +1234,12 @@ final class AppState {
     /// One list fetched for a view: stored in its cache and shown in any
     /// pane showing that list. Whether it got there.
     private func fetchIntoCache(_ listId: String) async -> Bool {
-        let generation = taskStateGeneration
+        let generation = taskGeneration(of: listId)
         let requestStartedAt = Date()
         let session = self.session(forListID: listId)
         do {
             let fetched = try await api(forListID: listId).listTasks(listId: listId)
-            guard isSignedIn, generation == taskStateGeneration else { return false }
+            guard isSignedIn, generation == taskGeneration(of: listId) else { return false }
             // One of a view's lists, perhaps while another account can't be
             // reached: `loadView` says whether the app is online.
             cacheFetchedTasks(fetched, for: listId, requestStartedAt: requestStartedAt, marksOnline: false)
@@ -1655,10 +1655,23 @@ final class AppState {
     /// and forgets what it already fired); the next full fetch of the list
     /// clears the mark.
     private var partiallyCachedListIDs: Set<String> = []
-    /// Monotonic generation bumped by every committed local task change and
-    /// by sign-out, so an in-flight load whose server snapshot predates the
-    /// change discards it instead of clobbering newer state.
+    /// Bumped when lists go away (a sign-out, a removed account, a deleted
+    /// list), so that no load in flight writes them back.
     private var taskStateGeneration = 0
+    /// Bumped by every committed local change to a list's tasks, so that a
+    /// load of that list whose server snapshot predates the change is dropped.
+    /// Loads of other lists go on.
+    @ObservationIgnored private var taskChangeCounts: [String: Int] = [:]
+
+    /// What a load of one list compares before and after its request.
+    private struct TaskGeneration: Equatable {
+        let state: Int
+        let changes: Int
+    }
+
+    private func taskGeneration(of listID: String) -> TaskGeneration {
+        TaskGeneration(state: taskStateGeneration, changes: taskChangeCounts[listID, default: 0])
+    }
     /// Tail of the FIFO chain that serializes notification-service work.
     private var notificationWorkTask: Task<Void, Never>?
     /// Pacing of the background count refresh loop; tests inject a short value.
@@ -3144,14 +3157,14 @@ final class AppState {
             if wasShown && !includingSelectedList { continue }
             // The answer could predate the move; the next sweep has it.
             if hasUnconfirmedMove(in: listID) { continue }
-            let generation = taskStateGeneration
+            let generation = taskGeneration(of: listID)
             let requestIDsByPane = showingPanes.map { ($0, $0.taskLoadRequestID) }
             // Captured before the request for the same stale-write reason as
             // `loadTasks(for:into:)`.
             let requestStartedAt = Date()
             guard let fetched = try? await api(forListID: listID).listTasks(listId: listID) else { continue }
             guard isSignedIn, isNeeded(self), !Task.isCancelled,
-                  taskStateGeneration == generation,
+                  taskGeneration(of: listID) == generation,
                   taskLists.contains(where: { $0.id == listID })
             else { continue }
             let nowShowingPanes = visiblePanes.filter { $0.selectedListId == listID }
@@ -3345,10 +3358,10 @@ final class AppState {
         defer { tokens.forEach(finishTaskLoad) }
         do {
             let allTasks = try await api(forListID: listId).listTasks(listId: listId)
-            // A mutation or sign-out during the fetch makes this snapshot
+            // A change to this list or a sign-out during the fetch makes this snapshot
             // stale for the cache as well as the visible list; drop it. Every
             // token shares the generation captured before the request.
-            guard tokens.first?.generation == taskStateGeneration else { return }
+            guard tokens.first?.generation == taskGeneration(of: listId) else { return }
             // Google answered, so an earlier failed request no longer means offline.
             lastRequestFailedOffline = false
             cacheFetchedTasks(allTasks, for: listId, requestStartedAt: requestStartedAt)
@@ -4444,6 +4457,11 @@ final class AppState {
                 )
             }
             guard isSignedIn else { return }
+            // A load of either list that started before Google had made the
+            // move still has the task where it was.
+            for listID in [sourceListID, destinationListID] {
+                taskChangeCounts[listID, default: 0] += 1
+            }
             adoptStamp(ofMoved: moved, in: destinationListID)
             await moveReminders(ofTaskIDs: movedIDs, from: sourceListID, to: destinationListID)
         } catch {
@@ -4645,10 +4663,10 @@ final class AppState {
     /// (so two panes on one list stay identical), and so does that list's
     /// cache; a list switch during the request therefore cannot leak the
     /// change into the wrong list. A hidden secondary pane is deliberately not
-    /// a target; it is re-seeded from the cache when shown again. Bumps the
-    /// task-state generation so in-flight loads discard stale snapshots.
+    /// a target; it is re-seeded from the cache when shown again. Counts as a
+    /// change to the list, so its in-flight loads discard stale snapshots.
     private func commitTaskChange(to listId: String, _ apply: (inout [TaskItem]) -> Void) {
-        taskStateGeneration += 1
+        taskChangeCounts[listId, default: 0] += 1
         let showingPanes = visiblePanes.filter { $0.selectedListId == listId }
         var updatedTasks = showingPanes.first?.tasks ?? taskCacheByListID[listId] ?? []
         apply(&updatedTasks)
@@ -4705,7 +4723,7 @@ final class AppState {
         let pane: TaskListPane
         let listID: String
         let requestID: Int
-        let generation: Int
+        let generation: TaskGeneration
     }
 
     private func beginTaskLoad(for listId: String, in pane: TaskListPane) -> TaskLoadToken {
@@ -4716,7 +4734,7 @@ final class AppState {
             pane: pane,
             listID: listId,
             requestID: pane.taskLoadRequestID,
-            generation: taskStateGeneration
+            generation: taskGeneration(of: listId)
         )
     }
 
@@ -4734,7 +4752,7 @@ final class AppState {
     private func isCurrentTaskLoad(_ token: TaskLoadToken) -> Bool {
         token.pane.selectedListId == token.listID
             && token.pane.taskLoadRequestID == token.requestID
-            && taskStateGeneration == token.generation
+            && taskGeneration(of: token.listID) == token.generation
     }
 
     /// Stores a full server snapshot for `listId`, which also clears the
