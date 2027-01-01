@@ -752,6 +752,18 @@ final class TaskListAppKitViewController: NSViewController {
         return detail
     }
 
+    /// A tick in the editor took the open task's row away, and undoing it
+    /// brought the row back: lit again, like the row of any open task.
+    private func highlightReturnedRow() {
+        let taskID = embeddedDetail != nil
+            ? openEditor?.taskID
+            : editorPane.flatMap { $0.source === self ? $0.openTaskID : nil }
+        guard let taskID, contentView.selectedTasks.isEmpty, contentView.hasRow(taskID: taskID) else { return }
+        isSelectingOpenTask = true
+        contentView.selectTasks(withIDs: [taskID])
+        isSelectingOpenTask = false
+    }
+
     /// Whether `detail` stays open with no row selected: its task was ticked
     /// in it, which took the row away, and a second click can undo that.
     func outlivesRow(_ detail: TaskDetailAppKitViewController) -> Bool {
@@ -952,7 +964,7 @@ final class TaskListAppKitViewController: NSViewController {
         if !isSelectingOpenTask { updateEmbeddedEditor(for: tasks) }
         // A selection here takes the editor pane over; clearing it only
         // empties the editor when the editor shows this pane's task.
-        if let editorPane, !tasks.isEmpty || editorPane.source === self {
+        if !isSelectingOpenTask, let editorPane, !tasks.isEmpty || editorPane.source === self {
             if !tasks.isEmpty { onActivate?() }
             editorPane.show(tasks, from: self)
         }
@@ -1824,6 +1836,7 @@ final class TaskListAppKitViewController: NSViewController {
             addingSubtaskParentID: addingSubtaskParentID
         )
         applyInitialSelectionIfNeeded()
+        highlightReturnedRow()
     }
 
     private func selectView(_ id: UUID) {

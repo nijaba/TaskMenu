@@ -56,7 +56,7 @@ final class IntegrationEditorFillTests: XCTestCase {
         let list = await makeList(state: state, width: 480)
         let subtask = try await openSubtask(in: list, state: state)
         XCTAssertTrue(subtask.fillsAvailableSpace)
-        XCTAssertEqual(subtask.titleField.frame.width, 480 - 24, accuracy: 0.5)
+        try WindowTestSupport.assertTitleRow(of: subtask, spans: 480 - 24)
     }
 
     func testThePopoverSubtaskEditorFillsLikeItsParent() async throws {

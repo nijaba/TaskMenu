@@ -166,8 +166,8 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
     /// Set before the view loads.
     var fillsAvailableSpace = false
     /// Set by a host with a header row of its own (the editor
-    /// pane): the editor's header (Back, View / Edit, the formatting buttons
-    /// and Done) is then not added above the editor, and the host shows
+    /// pane): the editor's header (×, View / Edit, the formatting buttons and
+    /// the trash) is then not added above the editor, and the host shows
     /// `headerView` in its own row instead, so there is one header.
     var hostsHeaderElsewhere = false
     /// The editor's header row, built with the view.
@@ -278,7 +278,10 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
     func saveAndClose() {
         closeCalendar()
         guard !isClosing else {
-            // Pressed again while it saves: the save goes on without the editor.
+            // Pressed again while it saves: the save goes on without the
+            // editor, with what was typed meanwhile.
+            addSubtask()
+            saveIfEdited()
             onDismiss()
             return
         }
@@ -392,12 +395,12 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
             closeCalendar()
             return
         }
-        guard !isClosing, hasChangesToDrop else {
+        guard hasChangesToDrop else {
             onDismiss()
             return
         }
         alerts.confirmDiscard(TaskDetailEditing.discardAlert()) { [weak self] in
-            guard let self, !isClosing else { return }
+            guard let self, !hasLeft else { return }
             onDismiss()
         }
     }
@@ -1012,10 +1015,11 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         return liveListTasks.first { $0.id == id }
     }
 
-    /// Saves what is typed for a tap on the circle. If Google refuses the
+    /// Saves what is typed, for a tap on the circle or before closing. From
+    /// here on it counts as saved, so what is typed next is told apart. If Google refuses the
     /// save, nothing is saved and the fields count as unsaved again.
-    private func saveAndStayOpen() {
-        guard hasUnsavedChanges else { return }
+    private func saveAndStayOpen(evenIfUnchanged: Bool = false) {
+        guard evenIfUnchanged || hasUnsavedChanges else { return }
         let edited = editedTaskFromFields()
         let changesDeadline = changesDeadline
         let baseline = savedBaseline()
@@ -1654,26 +1658,24 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
     @objc func saveTask() {
         guard !isClosing else { return }
         addSubtask()
-        let updatedTask = editedTaskFromFields()
-        let baseline = savedBaseline()
         isClosing = true
-        Task { [appState, pane, changesDeadline, baseline] in
-            guard await savingEdits?.value ?? true else {
-                keepEditingAfterRefusal()
-                return
-            }
-            let outcome = await appState.updateTask(
-                updatedTask,
-                openedAs: baseline,
-                changesDeadline: changesDeadline,
-                in: pane
-            )
-            if !hasLeft, isRefused(outcome) {
-                keepEditingAfterRefusal()
-                return
-            }
-            if outcome == .deadlineRefused {
-                await saveWithoutDeadline(updatedTask, openedAs: baseline)
+        saveAndStayOpen(evenIfUnchanged: true)
+        Task {
+            while true {
+                guard await savingEdits?.value ?? true else {
+                    if hasLeft { onDismiss() } else { keepEditingAfterRefusal() }
+                    return
+                }
+                // Typed while that was being saved.
+                guard !hasLeft, hasUnsavedChanges || hasTypedSubtask else { break }
+                guard alerts.current != TaskDetailEditing.discardAlert() else {
+                    // Escape is asking about it: the answer decides.
+                    isClosing = false
+                    isClosingFromReturn = false
+                    return
+                }
+                addSubtask()
+                saveAndStayOpen()
             }
             onDismiss()
         }

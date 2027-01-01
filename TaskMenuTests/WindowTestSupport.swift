@@ -97,6 +97,42 @@ enum WindowTestSupport {
         return found
     }
 
+    /// Ticks the task open in `editor`, which takes its row out of `list`, and
+    /// undoes it: the row is back and selected.
+    static func assertUndoneTickSelectsTheRow(
+        of editor: TaskDetailAppKitViewController, in list: TaskListAppKitViewController,
+        file: StaticString = #filePath, line: UInt = #line
+    ) async {
+        func wait(_ what: String, until condition: () -> Bool) async {
+            let deadline = Date().addingTimeInterval(3)
+            while !condition() {
+                guard Date() < deadline else { return XCTFail("timed out waiting for \(what)", file: file, line: line) }
+                try? await Task.sleep(nanoseconds: 10_000_000)
+            }
+        }
+        XCTAssertEqual(list.selectedTaskIDs, [editor.taskID], file: file, line: line)
+        editor.toggleDone()
+        await wait("the row to leave") { list.outlivesRow(editor) && list.selectedTaskIDs.isEmpty }
+        editor.toggleDone()
+        await wait("the row to be selected again") { list.selectedTaskIDs == [editor.taskID] }
+        await settle()
+        XCTAssertFalse(editor.titleField.isCrossedOut, file: file, line: line)
+        XCTAssertEqual(list.selectedTaskIDs, [editor.taskID], file: file, line: line)
+    }
+
+    /// The circle and the title together span `width`; the title has the rest
+    /// of it after the circle and the 6 pt gap.
+    static func assertTitleRow(
+        of editor: TaskDetailAppKitViewController, spans width: CGFloat, file: StaticString = #filePath, line: UInt = #line
+    ) throws {
+        let circle = try XCTUnwrap(editor.doneCircle, file: file, line: line)
+        let row = try XCTUnwrap(editor.titleField.superview, file: file, line: line)
+        XCTAssertEqual(row.frame.width, width, accuracy: 0.5, file: file, line: line)
+        XCTAssertEqual(circle.frame.minX, 0, accuracy: 0.5, file: file, line: line)
+        XCTAssertEqual(editor.titleField.frame.minX, circle.frame.maxX + 6, accuracy: 0.5, file: file, line: line)
+        XCTAssertEqual(editor.titleField.frame.maxX, width, accuracy: 0.5, file: file, line: line)
+    }
+
     static func button(labeled label: String, in view: NSView) -> NSButton? {
         descendants(of: NSButton.self, in: view).first { $0.accessibilityLabel() == label }
     }

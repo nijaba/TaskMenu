@@ -384,13 +384,17 @@ final class WindowEditorPaneViewController: NSViewController {
         if tasks.count == 1, let task = tasks.first {
             if detail?.taskID == task.id, detailPaneID == list.paneID { return }
             removeDetail(saving: true)
+            weak var opened: TaskDetailAppKitViewController?
             let detail = TaskDetailAppKitViewController(
                 appState: appState, pane: list.taskListPane, task: task, alerts: list.alerts
             ) { [weak self, weak list] in
+                // A late save must not close, unsaved, the task opened since.
+                guard let self, let opened, self.detail === opened else { return }
                 // ×, Delete or a move: already saved.
-                self?.removeDetail(saving: false)
+                removeDetail(saving: false)
                 list?.clearSelectionAfterEditorClosed()
             }
+            opened = detail
             detail.standsBesideList = true
             detail.fillsAvailableSpace = true
             detail.hostsHeaderElsewhere = true
@@ -412,6 +416,8 @@ final class WindowEditorPaneViewController: NSViewController {
             placeholder.isHidden = false
         }
     }
+
+    var openTaskID: String? { detail?.taskID }
 
     func focusTitleField() {
         detail?.focusTitleField()
