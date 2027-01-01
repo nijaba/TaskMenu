@@ -26,7 +26,8 @@ for `TaskListWidgetView.swift`: it has its own, see `TaskMenuiOSWidget/README.md
   `TaskListWidgetConfigurationIntent` (`WidgetConfigurationIntent`: `show`,
   `sortOrder` defaulting to `.myOrder`, `sortReversed` defaulting to `false`,
   and `list`, which is hidden: widgets added before `show` keep their list
-  through it, so it must stay). The sort settings are left out for a view.
+  through it, so it must stay. On the Mac an empty `show` arrives filled
+  with the default, so `TaskWidgetSource.resolve` ranks that after `list`). The sort settings are left out for a view.
 - `TaskListWidgetProvider.swift` - `AppIntentTimelineProvider`. Wires
   `TaskWidgetTimelineLoader` (`TaskMenu/WidgetSupport/`, Foundation-only) to
   WidgetKit's `Context`/`Timeline`, and is the one place that maps

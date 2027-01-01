@@ -344,9 +344,31 @@ final class TaskWidgetViewTests: XCTestCase {
         func title(_ olderChoice: String?) -> String? {
             TaskWidgetSourceCatalog.defaultListEntry(in: snapshot(), olderChoice: olderChoice, accounts: accounts)?.id
         }
-        XCTAssertEqual(title("food"), "list:food")
-        XCTAssertEqual(title(nil), "list:home")
-        XCTAssertEqual(title("gone"), "list:home")
+        XCTAssertEqual(title("food"), "default:list:food")
+        XCTAssertEqual(title(nil), "default:list:home")
+        XCTAssertEqual(title("gone"), "default:list:home")
+    }
+
+    /// macOS gives a widget that has no "Show" yet the default one.
+    func testTheDefaultDoesNotReplaceAnOlderChoice() {
+        let resolve = TaskWidgetSource.resolve
+        XCTAssertEqual(resolve("default:list:home", "food"), .list("food"))
+        XCTAssertEqual(resolve("default:list:home", nil), .list("home"))
+        XCTAssertEqual(resolve(nil, "food"), .list("food"))
+        XCTAssertEqual(resolve("list:home", "food"), .list("home"), "picked")
+        XCTAssertEqual(resolve(TaskWidgetSource.view(.today).identifier, "food"), .view(.today), "picked")
+        XCTAssertNil(resolve(nil, nil))
+        XCTAssertNil(resolve("default:", nil))
+    }
+
+    func testTheDefaultIsFoundAgain() throws {
+        let accounts = TaskWidgetAccounts(keychain: try twoAccountKeychain())
+        let entry = try XCTUnwrap(
+            TaskWidgetSourceCatalog.defaultListEntry(in: snapshot(), olderChoice: nil, accounts: accounts)
+        )
+        XCTAssertEqual(
+            TaskWidgetSourceCatalog.entries(for: [entry.id], in: snapshot(), accounts: accounts), [entry]
+        )
     }
 
     func testIdentifiersRoundTrip() {

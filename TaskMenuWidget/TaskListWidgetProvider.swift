@@ -34,16 +34,17 @@ struct TaskListWidgetProvider: AppIntentTimelineProvider {
 
     /// What the widget shows, and the name it was chosen by.
     private func source(for configuration: TaskListWidgetConfigurationIntent) -> (source: TaskWidgetSource, title: String?)? {
-        if let show = configuration.show, let source = TaskWidgetSource(identifier: show.id) {
-            return (source, show.title)
+        let show = configuration.show, list = configuration.list
+        guard let source = TaskWidgetSource.resolve(show: show?.id, olderList: list?.id) else {
+            #if os(iOS)
+            return (.view(.today), nil)
+            #else
+            return nil
+            #endif
         }
-        // A widget added before "Show" existed.
-        if let list = configuration.list { return (.list(list.id), list.title) }
-        #if os(iOS)
-        return (.view(.today), nil)
-        #else
-        return nil
-        #endif
+        // The older setting's own title, when "Show" only has the default.
+        if let list, source == .list(list.id) { return (source, list.title) }
+        return (source, show?.title)
     }
 
     /// Gallery/preview snapshot: fictional sample content in preview

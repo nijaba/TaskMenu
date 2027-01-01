@@ -26,6 +26,20 @@ enum TaskWidgetSource: Sendable, Equatable {
         }
     }
 
+    /// In front of the identifier of a list nobody picked. macOS fills in an
+    /// empty "Show" before the widget can look at the older setting, so the
+    /// default has to be told from a choice.
+    static let defaultPrefix = "default:"
+
+    /// What a widget shows: what was picked in "Show", else the list it had
+    /// before "Show" existed, else the default.
+    static func resolve(show: String?, olderList: String?) -> TaskWidgetSource? {
+        if let picked = show.flatMap(TaskWidgetSource.init(identifier:)) { return picked }
+        if let olderList { return .list(olderList) }
+        guard let show, show.hasPrefix(defaultPrefix) else { return nil }
+        return TaskWidgetSource(identifier: String(show.dropFirst(defaultPrefix.count)))
+    }
+
     /// "list:<Google list id>" or "view:<`FixedView.id`>".
     var identifier: String {
         switch self {
@@ -54,8 +68,8 @@ struct TaskWidgetSourceCatalogEntry: Sendable, Equatable, Identifiable {
         section = .views
     }
 
-    init(_ list: TaskWidgetListSnapshot, accounts: TaskWidgetAccounts) {
-        id = TaskWidgetSource.list(list.id).identifier
+    init(_ list: TaskWidgetListSnapshot, accounts: TaskWidgetAccounts, isDefault: Bool = false) {
+        id = (isDefault ? TaskWidgetSource.defaultPrefix : "") + TaskWidgetSource.list(list.id).identifier
         title = list.title
         section = .account(accounts.id(of: list))
     }
@@ -74,10 +88,13 @@ enum TaskWidgetSourceCatalog {
         for identifiers: [String], in snapshot: TaskWidgetSnapshot, accounts: TaskWidgetAccounts
     ) -> [TaskWidgetSourceCatalogEntry] {
         identifiers.compactMap { identifier in
-            switch TaskWidgetSource(identifier: identifier) {
+            let isDefault = identifier.hasPrefix(TaskWidgetSource.defaultPrefix)
+            return switch TaskWidgetSource.resolve(show: identifier, olderList: nil) {
             case .view(let view): TaskWidgetSourceCatalogEntry(view)
             case .list(let id):
-                snapshot.lists.first { $0.id == id }.map { TaskWidgetSourceCatalogEntry($0, accounts: accounts) }
+                snapshot.lists.first { $0.id == id }.map {
+                    TaskWidgetSourceCatalogEntry($0, accounts: accounts, isDefault: isDefault)
+                }
             case nil: nil
             }
         }
@@ -90,7 +107,7 @@ enum TaskWidgetSourceCatalog {
     ) -> TaskWidgetSourceCatalogEntry? {
         let lists = snapshot.orderedLists(accounts: accounts)
         let list = lists.first { $0.id == olderChoice } ?? lists.first { $0.id == snapshot.defaultListID } ?? lists.first
-        return list.map { TaskWidgetSourceCatalogEntry($0, accounts: accounts) }
+        return list.map { TaskWidgetSourceCatalogEntry($0, accounts: accounts, isDefault: true) }
     }
 }
 
