@@ -6,6 +6,7 @@ struct TaskMenuiOSApp: App {
     @State private var keys = KeyCommands()
     private let options: LaunchOptions
     private let metricKitService: MetricKitService?
+    private let openRequests = OpenRequests()
 
     init() {
         let options = LaunchOptions(arguments: CommandLine.arguments)
@@ -26,7 +27,7 @@ struct TaskMenuiOSApp: App {
 
     var body: some Scene {
         WindowGroup {
-            RootView(state: state, options: options)
+            RootView(state: state, options: options, openRequests: openRequests)
                 .environment(keys)
         }
         .commands { TaskCommands(keys: keys) }
