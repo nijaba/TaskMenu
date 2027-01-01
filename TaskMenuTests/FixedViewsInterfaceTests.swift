@@ -126,6 +126,24 @@ final class FixedViewsInterfaceTests: XCTestCase {
         XCTAssertFalse(page.isQuickAddHidden)
     }
 
+    /// Lists that arrive while the picker is open rebuild it behind the menu on
+    /// screen, whose items must still count and choose their view.
+    func testTheOpenPickerStillWorksAfterARebuild() async throws {
+        let (state, page) = await makePage()
+        let open = try XCTUnwrap(picker(page).menu)
+        await state.selectView(FixedView.all.id)
+        await WindowTestSupport.settle()
+        XCTAssertFalse(try picker(page).menu === open, "rebuilt")
+
+        open.delegate?.menuWillOpen?(open)
+        await WindowTestSupport.settle()
+        XCTAssertEqual(open.items.prefix(4).map { $0.badge?.itemCount }, [4, 4, 6, nil])
+
+        open.performActionForItem(at: 0)
+        await WindowTestSupport.settle()
+        XCTAssertEqual(state.fixedView(in: state.primaryPane), .today)
+    }
+
     /// The items above the chosen one would be out of sight under the menu bar.
     func testThePickerOpensBelowItsButton() async throws {
         let (_, page) = await makePage()
