@@ -90,6 +90,10 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
         outlineView.selectRowIndexes(rows, byExtendingSelection: false)
     }
 
+    func hasRow(taskID: String) -> Bool {
+        nodeByTaskID[taskID].map { outlineView.row(forItem: $0) >= 0 } ?? false
+    }
+
     /// Re-rendering reloads rows, which drops the selection; it is put back
     /// by task ID and the change is reported once, only if it differs.
     private var isRestoringSelection = false

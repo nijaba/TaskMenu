@@ -552,7 +552,7 @@ final class MarkdownNotesTests: XCTestCase {
         XCTAssertEqual(state.pendingEditCount, 0)
     }
 
-    /// The View / Edit switch sits right after Back's arrow and does not
+    /// The View / Edit switch sits right after × and does not
     /// move when the formatting buttons appear in Edit.
     func testViewEditSwitchStaysInPlaceAcrossModes() throws {
         let (_, editor) = makeEditor(notes: "**Bold**")
@@ -570,7 +570,7 @@ final class MarkdownNotesTests: XCTestCase {
         XCTAssertEqual(editFrame.width, viewFrame.width, accuracy: 0.5)
         XCTAssertEqual(window.contentLayoutRect.width, 320, accuracy: 0.5, "Edit still fits the popover")
         XCTAssertEqual(editor.backButton?.title, "")
-        XCTAssertNotNil(editor.backButton?.toolTip, "the arrow names where it goes back to")
+        XCTAssertEqual(editor.backButton?.toolTip, "Save and close")
         window.orderOut(nil)
     }
 
