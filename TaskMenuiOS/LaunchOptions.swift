@@ -24,6 +24,8 @@ struct LaunchOptions: Equatable {
     var listID: String?
     /// `--task <id>`: opens the details of that task of the list.
     var taskID: String?
+    /// `--view <name>`: opens a view: today, scheduled, all or completed.
+    var view: FixedView?
 
     static let unitTestHost = LaunchOptions(isTesting: true, isSignedOut: true)
 }
@@ -45,5 +47,6 @@ extension LaunchOptions {
         opensSettings = arguments.contains("--settings")
         listID = value(of: "--list")
         taskID = value(of: "--task")
+        view = value(of: "--view").flatMap { name in FixedView.allCases.first { $0.name.lowercased() == name } }
     }
 }
