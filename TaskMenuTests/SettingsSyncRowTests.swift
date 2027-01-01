@@ -168,6 +168,38 @@ final class SettingsSyncRowTests: XCTestCase {
         XCTAssertEqual(appState.savedViews, other.savedViews)
     }
 
+    func testFiveClicksOnTheVersionShowTheSettingsListAndItsSwitch() async throws {
+        let cloud = SettingsCloud()
+        let appState = AppState(
+            authService: GoogleAuthService(keychain: InMemoryKeychainService(), legacyKeychain: nil),
+            api: cloud,
+            userDefaults: userDefaults,
+            dueDateNotificationService: TestDueDateNotificationService(),
+            accountSessions: [GoogleAccountSession(accountID: "100", email: "first@example.com", api: cloud)]
+        )
+        let pane = SettingsPane.about.makeViewController(context: SettingsPaneContext(
+            appState: appState, launchAtLoginService: SystemLaunchAtLoginService()
+        ))
+        let window = NSWindow(contentViewController: pane)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        func toggle() throws -> NSSwitch {
+            try XCTUnwrap(all(NSSwitch.self, in: pane.view).first { $0.accessibilityLabel() == "Show settings list" })
+        }
+        XCTAssertTrue(try toggle().isHiddenOrHasHiddenAncestor)
+        for _ in 0..<5 { pane.versionClicked() }
+        XCTAssertTrue(appState.settingsSync.showsList)
+        for _ in 0..<50 { await Task.yield() }
+        XCTAssertFalse(try toggle().isHiddenOrHasHiddenAncestor)
+        XCTAssertEqual(try toggle().state, .on)
+
+        try toggle().state = .off
+        XCTAssertTrue(try toggle().sendAction(try toggle().action, to: try toggle().target))
+        XCTAssertFalse(appState.settingsSync.showsList)
+        for _ in 0..<50 { await Task.yield() }
+        XCTAssertTrue(try toggle().isHiddenOrHasHiddenAncestor)
+    }
+
     private func flip(_ state: NSControl.StateValue, in view: NSView) throws {
         let toggle = try XCTUnwrap(all(NSSwitch.self, in: view).first {
             $0.accessibilityLabel() == "Sync settings between devices"

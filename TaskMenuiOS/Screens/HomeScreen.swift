@@ -87,7 +87,7 @@ struct HomeScreen: View {
             Section {
                 ForEach(section.lists) { list in
                     row(
-                        list.title, icon: "list.bullet",
+                        list.title, icon: state.settingsSync.isSettingsList(list.id) ? "gearshape" : "list.bullet",
                         count: state.openTaskCount(ofListID: list.id), tag: .list(list.id)
                     )
                 }

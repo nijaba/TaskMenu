@@ -601,7 +601,7 @@ struct TaskListScreen: View {
         let title: String = if case .list = heading {
             list.map { list in
                 SavedViewPresentation.rowTag(
-                    for: list, among: state.taskLists,
+                    for: list, among: state.ordinaryLists,
                     accountName: list.accountID.flatMap(state.accountDisplayName(forAccountID:))
                 )
             } ?? ""
@@ -1003,7 +1003,11 @@ private struct PaneChoices: View {
                 ForEach(section.lists) { list in
                     Group {
                         let title = state.title(of: list, namesAccount: state.hasMultipleAccounts)
-                        if let account = section.account { AccountLabel(title, account: account) } else { Text(title) }
+                        if let account = section.account { AccountLabel(title, account: account) } else if state.settingsSync.isSettingsList(list.id) {
+                            Label(title, systemImage: "gearshape")
+                        } else {
+                            Text(title)
+                        }
                     }
                     .tag(Selection.list(list.id) as Selection?)
                 }

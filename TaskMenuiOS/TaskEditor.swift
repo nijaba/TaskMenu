@@ -203,10 +203,10 @@ extension AppState {
     }
 
     /// A task and its list, also after it moved to another one. The task is
-    /// nil once it is gone.
+    /// nil once it is gone, or its settings list is hidden.
     func locateTask(_ id: String, lastListID: String) -> (task: TaskItem?, listID: String) {
         let lastListID = syncedListIDs[lastListID] ?? lastListID
-        for listID in [lastListID] + taskLists.map(\.id) {
+        for listID in [lastListID] + taskLists.map(\.id) where !isHiddenSettingsList(listID) {
             if let task = currentTask(id, inList: listID) { return (task, listID) }
         }
         return (nil, lastListID)

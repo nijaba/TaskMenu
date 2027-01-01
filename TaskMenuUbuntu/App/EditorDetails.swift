@@ -36,7 +36,9 @@ final class EditorDetails {
     func showList(of task: TaskItem, listID: String, in state: AppState) {
         self.listID = listID
         let own = state.taskLists.first { $0.id == listID }
-        lists = state.taskLists.filter { $0.accountID == own?.accountID }
+        lists = state.taskLists.filter {
+            $0.accountID == own?.accountID && ($0.id == listID || !state.settingsSync.isSettingsList($0.id))
+        }
         listTitle.text = own?.title ?? ""
         let isTopLevel = task.parent == nil
         list.sensitive = isTopLevel && lists.count > 1

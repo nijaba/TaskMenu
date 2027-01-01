@@ -71,7 +71,7 @@ enum SettingsSyncPresentation {
 
     /// Such as "3 lists in 2 accounts, sorted by scheduled date".
     private static func describe(_ view: SavedView, in state: AppState) -> String {
-        let found = view.resolve(taskLists: state.taskLists, knownAccountIDs: Set(state.accounts.map(\.id)))
+        let found = view.resolve(taskLists: state.ordinaryLists, knownAccountIDs: Set(state.accounts.map(\.id)))
         let accounts = view.members.count
         var parts = [count(found.lists.count + found.missingListCount, "list")
             + (accounts > 1 ? " in \(count(accounts, "account"))" : "")]
@@ -135,5 +135,40 @@ enum SettingsSyncPresentation {
 
     static func canDeleteList(of accountID: String, in sync: SettingsSync) -> Bool {
         sync.foundLists[accountID]?.isEmpty == false
+    }
+
+    // MARK: The hidden switch
+
+    static let showListTitle = "Show settings list"
+
+    /// Under the switch.
+    static func showListNote(of sync: SettingsSync) -> String {
+        let title = "\u{201C}\(SettingsSync.listTitle)\u{201D}"
+        guard sync.foundLists.values.contains(where: { !$0.isEmpty }) else {
+            return "No account has a \(title) list yet. It appears once Settings Sync is on."
+        }
+        return """
+            \(title) is in the list picker, with a gear. Editing its tasks changes the settings on all your \
+            devices. Turn this off to hide the list and this switch.
+            """
+    }
+}
+
+/// Five clicks in a row on the version number bring up the switch that shows
+/// the settings list.
+struct VersionClicks {
+    static let needed = 5
+    /// The longest pause between two clicks.
+    static let pause: TimeInterval = 1
+    private var count = 0
+    private var last: Date?
+
+    /// Whether this click is the fifth.
+    mutating func click(at now: Date = Date()) -> Bool {
+        if let last, now.timeIntervalSince(last) <= Self.pause { count += 1 } else { count = 1 }
+        last = now
+        guard count == Self.needed else { return false }
+        count = 0
+        return true
     }
 }

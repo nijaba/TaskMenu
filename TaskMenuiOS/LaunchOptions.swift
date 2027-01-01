@@ -27,6 +27,8 @@ struct LaunchOptions: Equatable {
     /// `--settings-sync`: two accounts, joining the settings another device
     /// shares, with one line nobody can read.
     var syncsSettings = false
+    /// `--settings-list`: the same, with the settings list shown.
+    var showsSettingsList = false
     /// `--view-clash`: the same, with a view here that has the name of the
     /// synced one.
     var hasViewClash = false
@@ -64,7 +66,8 @@ extension LaunchOptions {
         hasReminders = arguments.contains("--reminders")
         showsView = arguments.contains("--view")
         hasViewClash = arguments.contains("--view-clash")
-        syncsSettings = hasViewClash || arguments.contains("--settings-sync")
+        showsSettingsList = arguments.contains("--settings-list")
+        syncsSettings = hasViewClash || showsSettingsList || arguments.contains("--settings-sync")
         asksAboutSync = arguments.contains("--sync-question")
         hasTwoAccounts = showsView || syncsSettings || asksAboutSync || value(of: "--accounts") == "2"
         opensSettings = arguments.contains("--settings")

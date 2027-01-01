@@ -1769,6 +1769,7 @@ final class TaskListAppKitViewController: NSViewController {
             isComposingNewList: isComposingNewList,
             accounts: appState.accounts,
             pendingListIDs: Set(appState.taskLists.map(\.id).filter { appState.isPending(listID: $0) }),
+            settingsListIDs: Set(appState.taskLists.map(\.id).filter(appState.settingsSync.isSettingsList)),
             viewSort: view?.sort,
             viewShowsCompleted: view?.showsCompleted ?? true,
             viewSortReversed: view?.isSortReversed ?? false,
@@ -1859,7 +1860,7 @@ final class TaskListAppKitViewController: NSViewController {
         weak var openedEditor: SavedViewEditorViewController?
         let editor = SavedViewEditorViewController(
             view: view,
-            taskLists: appState.taskLists,
+            taskLists: appState.ordinaryLists,
             accounts: appState.accounts,
             isShared: appState.settingsSync.isOn,
             onSave: { [weak self] saved in

@@ -100,7 +100,7 @@ final class InlineEdit: Identifiable {
         let typed = editor.title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let title = typed.isEmpty ? firstLine(editor.notes) : typed else { return false }
         let listID = state.syncedListIDs[self.listID] ?? self.listID
-        guard state.taskLists.contains(where: { $0.id == listID }) else { return false }
+        guard state.taskLists.contains(where: { $0.id == listID }) || state.isHiddenSettingsList(listID) else { return false }
         // Its parent can be gone by now; the task is not lost with it.
         let parent = parentID.flatMap { state.currentTask($0, inList: listID) }
         state.saveNewTask(

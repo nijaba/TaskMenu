@@ -205,7 +205,8 @@ final class TaskEditorView {
         guard !isClosed else { return }
         let (task, listID) = state.locateTask(editor.original.id, lastListID: editor.listID)
         guard let task else {
-            // Deleted: nothing left to edit.
+            // Deleted: nothing left to edit. Or its settings list was hidden.
+            if state.isHiddenSettingsList(listID) { save() }
             isClosed = true
             Task { @MainActor in self.following?.stop(); self.onClose() }
             return

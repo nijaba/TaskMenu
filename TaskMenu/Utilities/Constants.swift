@@ -94,6 +94,8 @@ enum Constants {
         /// False on a new device until its user has the settings sync on or
         /// declined it; true where TaskMenu was used before.
         static let settingsSyncDecidedKey = "settingsSyncDecided"
+        /// Whether this device shows the settings list; never synced.
+        static let showsSettingsListKey = "showsSettingsList"
     }
 
     enum Notifications {
