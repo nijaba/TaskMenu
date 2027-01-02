@@ -11,6 +11,14 @@ enum SharedConstants {
         }
         return id
     }()
+    /// Only Google's "desktop app" clients, as on Linux, have one. Google does
+    /// not count it as secret there; the sign-in rests on PKCE.
+    static let googleClientSecret: String? = {
+        guard let secret = buildSetting("GOOGLE_CLIENT_SECRET"), !secret.isEmpty, !secret.hasPrefix("$(") else {
+            return nil
+        }
+        return secret
+    }()
     static let googleTokenURL = "https://oauth2.googleapis.com/token"
     static let googleTasksBaseURL = "https://tasks.googleapis.com/tasks/v1"
     static let googleTasksScope = "https://www.googleapis.com/auth/tasks"

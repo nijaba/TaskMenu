@@ -49,7 +49,10 @@ final class DateButton {
     private func open() {
         let popover = Popover()
         popover.onClosed { [weak popover] in
-            Task { @MainActor in popover?.unparent() }
+            Task { @MainActor in
+                popover?.unparent()
+                OpenPopovers.shared.remove(popover)
+            }
         }
         let pick: @MainActor (Date?) -> Void = { [weak self, weak popover] date in
             popover?.popdown()
@@ -100,5 +103,6 @@ final class DateButton {
         }
         popover.child = box
         _ = popover.present(from: widget)
+        OpenPopovers.shared.add(popover)
     }
 }

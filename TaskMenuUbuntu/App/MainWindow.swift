@@ -392,10 +392,15 @@ final class MainWindow {
             statusText.removeCSSClass(.error)
             statusButton.visible = false
         } else {
-            statusLine.visible = false
-            return
+            return showStatusLine(false)
         }
-        statusLine.visible = true
+        showStatusLine(true)
+    }
+
+    /// Stays as it is while a calendar or a menu is open, and runs again after.
+    private func showStatusLine(_ isShown: Bool) {
+        guard !OpenPopovers.shared.isAnyOpen else { return }
+        statusLine.visible = isShown
     }
 
     /// What fits in a tiny window; pointing at it shows all of it.
