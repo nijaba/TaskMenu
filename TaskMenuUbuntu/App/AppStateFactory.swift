@@ -23,7 +23,10 @@ enum AppStateFactory {
             taskCacheStore: FileTaskCacheStore(),
             pendingEditStore: FilePendingEditStore(),
             networkMonitor: SystemNetworkPathMonitor(),
-            accountProvider: KeychainGoogleAccountProvider(),
+            accountProvider: KeychainGoogleAccountProvider(
+                // An iPhone-type client, without a secret, answers by link scheme.
+                webAuthenticator: SharedConstants.googleClientSecret == nil ? nil : LoopbackWebAuthenticator()
+            ),
             currentAppVersion: InstalledVersion.shared.version ?? "dev",
             currentBuildCommit: InstalledVersion.shared.commit,
             globalHotKeys: shortcut

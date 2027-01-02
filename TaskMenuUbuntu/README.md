@@ -17,16 +17,22 @@ TaskMenuUbuntu/scripts/install.sh    # builds a release into ~/.local
 TaskMenuUbuntu/scripts/package.sh    # build/taskmenu-ubuntu-<arch>.tar.gz for a computer without Swift
 ```
 
-Google sign-in needs `Config.xcconfig` with `GOOGLE_CLIENT_ID` and
-`GOOGLE_REDIRECT_SCHEME` of an iOS-type OAuth client, passed to `install.sh` as
-its argument or found in the repository root. The app reads the first of
-`$TASKMENU_CONFIG`, `~/.config/taskmenu/Config.xcconfig` and
-`<prefix>/share/taskmenu/Config.xcconfig`.
+Google sign-in needs `Config.xcconfig`, passed to `install.sh` as its argument
+or found in the repository root. The app reads the first of `$TASKMENU_CONFIG`,
+`~/.config/taskmenu/Config.xcconfig` and `<prefix>/share/taskmenu/Config.xcconfig`.
+It holds the values of one of two kinds of OAuth client:
 
-Sign-in opens the default browser. Google answers through the client's own link
-scheme, which `dev.nijaba.TaskMenu.desktop` opens with `taskmenu <link>`; that
-second process hands the link to the running app. A build run without
-`install.sh` can therefore show the sign-in page but never get the answer.
+- **Desktop app** (recommended, and the one for packages): `GOOGLE_CLIENT_ID` and
+  `GOOGLE_CLIENT_SECRET`. The browser brings Google's answer to the running app on
+  `http://127.0.0.1:<port>`, a port open only while a sign-in waits
+  (`LoopbackWebAuthenticator`). Google gives these clients a secret that it does
+  not count as one; still, never commit either value.
+- **iOS**: `GOOGLE_CLIENT_ID` and `GOOGLE_REDIRECT_SCHEME`, without a secret. Google
+  answers through the client's own link scheme, which `dev.nijaba.TaskMenu.desktop`
+  opens with `taskmenu <link>`; that second process hands the link to the running
+  app. A build run without `install.sh` can never get that answer.
+
+Going from one client to another signs every account out.
 
 ## Without Google
 
@@ -87,6 +93,7 @@ and no password store. It also takes `--demo`, `--signed-out`, `--offline`,
 - `Core/` - `PanelSizes` (the panel's size with one list, two and panes, in the
   shared `popoverSize` settings), `TaskLayoutTier` (what fits in a window),
   `AppUpdates` (the check for a newer version), `InstalledConfig` (the values Info.plist holds on the Mac),
+  `LoopbackWebAuthenticator` (sign-in with a desktop client),
   `FileCoordinator` (a lock per file, in the runtime folder), `FoundationGaps`,
   `TaskWidgetChangeSignal`, `ReminderSchedule` (says when a reminder is due,
   which on Apple's systems the system does), `InstalledVersion`, `UbuntuUpdateChecker`, `LoginItem` and

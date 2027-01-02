@@ -89,6 +89,7 @@ private final class Session {
         ASWebAuthenticationSession.openPage = { page in
             g_app_info_launch_default_for_uri(page.absoluteString, nil, nil) != 0
         }
+        LoopbackWebAuthenticator.answered = { [weak self] in self?.show() }
         let defaults = options.isTesting ? UserDefaults(suiteName: "TaskMenu.TestingWindow") ?? .standard : SavingUserDefaults.app
         let reminders = DesktopReminders(
             application: application, defaults: defaults, timer: options.isTesting ? nil : ReminderTimer()

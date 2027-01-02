@@ -38,15 +38,18 @@ struct GoogleTokenRefresher: Sendable {
     private let session: URLSession
     private let tokenURL: String
     private let clientId: String
+    private let clientSecret: String?
 
     init(
         session: URLSession = .googleAPI,
         tokenURL: String = SharedConstants.googleTokenURL,
-        clientId: String = SharedConstants.googleClientId
+        clientId: String = SharedConstants.googleClientId,
+        clientSecret: String? = SharedConstants.googleClientSecret
     ) {
         self.session = session
         self.tokenURL = tokenURL
         self.clientId = clientId
+        self.clientSecret = clientSecret
     }
 
     /// Exchanges `refreshToken` for a fresh access token.
@@ -65,11 +68,12 @@ struct GoogleTokenRefresher: Sendable {
         request.httpMethod = "POST"
         request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
 
-        let params = [
+        var params = [
             "refresh_token": refreshToken,
             "client_id": clientId,
             "grant_type": "refresh_token",
         ]
+        params["client_secret"] = clientSecret
         request.httpBody = params.formURLEncoded().data(using: .utf8)
 
         let data: Data

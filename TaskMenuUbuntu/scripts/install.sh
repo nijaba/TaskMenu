@@ -41,7 +41,7 @@ if [ -f "$config" ]; then
     scheme=$(sed -nE 's/^GOOGLE_REDIRECT_SCHEME *= *([A-Za-z0-9.+-]+).*/\1/p' "$config" | head -1)
     # Only the two sign-in values: the file can hold signing values too.
     mkdir -p "$prefix/share/taskmenu"
-    grep -E '^GOOGLE_(CLIENT_ID|REDIRECT_SCHEME) *=' "$config" > "$prefix/share/taskmenu/Config.xcconfig"
+    grep -E '^GOOGLE_(CLIENT_ID|CLIENT_SECRET|REDIRECT_SCHEME) *=' "$config" > "$prefix/share/taskmenu/Config.xcconfig"
 else
     echo "No $config: only the demo will work, without Google sign-in." >&2
 fi

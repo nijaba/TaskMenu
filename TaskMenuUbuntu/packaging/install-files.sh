@@ -18,7 +18,7 @@ install -m644 "$version" "$to/share/taskmenu/version"
 
 scheme=
 if [ -n "$config" ]; then
-    grep -E '^GOOGLE_(CLIENT_ID|REDIRECT_SCHEME) *=' "$config" > "$to/share/taskmenu/Config.xcconfig"
+    grep -E '^GOOGLE_(CLIENT_ID|CLIENT_SECRET|REDIRECT_SCHEME) *=' "$config" > "$to/share/taskmenu/Config.xcconfig"
     scheme=$(sed -nE 's/^GOOGLE_REDIRECT_SCHEME *= *([A-Za-z0-9.+-]+).*/\1/p' "$config" | head -1)
 fi
 
