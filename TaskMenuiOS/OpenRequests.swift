@@ -13,8 +13,9 @@ final class OpenRequests {
 
     var target: Target?
 
-    /// The target, once.
-    func take() -> Target? {
+    /// The target, once. While a sheet is open it stays for later.
+    func take(isHeld: Bool) -> Target? {
+        guard !isHeld else { return nil }
         defer { target = nil }
         return target
     }
@@ -27,7 +28,10 @@ final class OpenRequests {
 
     /// A tapped widget.
     func open(_ url: URL) {
-        guard case .list(let id) = TaskWidgetDeepLink.parse(url) else { return }
-        target = Target(selection: .list(id))
+        switch TaskWidgetDeepLink.parse(url) {
+        case .list(let id): target = Target(selection: .list(id))
+        case .view(let view): target = Target(selection: .view(view.id))
+        case nil: break
+        }
     }
 }
