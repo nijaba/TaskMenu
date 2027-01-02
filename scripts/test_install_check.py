@@ -46,7 +46,6 @@ class World(unittest.TestCase):
         self.app = self.home / "Applications/TaskMenu Dev.app"
         for name, value in {
             "HOME": self.home, "REPO": self.repo, "MAC_APP": self.app,
-            "MAC_BACKUPS": self.home / "Applications/TaskMenu Dev backups",
             "run": self.fake_run,
             "wait_until": lambda condition, seconds: bool(condition()),
         }.items():
@@ -256,9 +255,23 @@ class MacTests(World):
         self.command(*self.check(build))
         self.assertEqual(self.command("install", "mac", build), 0, self.printed)
         self.assertEqual(self.installed(), self.versions[2])
-        names = [path.name for path in ic.MAC_BACKUPS.iterdir()]
+        names = [path.name for path in ic.mac_backups().iterdir()]
         self.assertEqual(names, [f"TaskMenu Dev {self.versions[1]}.app"])
         self.assertTrue(ic.processes(ic.mac_program(self.app)))
+
+    def test_the_app_to_replace_comes_from_the_settings(self):
+        other = self.make_app(self.home / "Applications/TaskMenu.app", self.versions[1], team="NEW")
+        build = self.new(team="NEW")
+        self.command("record", "mac", other)
+        self.command(*self.check(build))
+        self.assertStops("another app than TaskMenu Dev", "install", "mac", build)
+        (self.root / "state/mac.xcconfig").write_text("TASKMENU_MAC_APP = ~/Applications/TaskMenu.app\n")
+        self.assertEqual(self.command("install", "mac", build), 0, self.printed)
+        self.assertEqual(ic.apple_facts(other, "mac")["commit"], self.versions[2])
+        self.assertEqual(self.installed(), self.versions[1])
+        backups = self.home / "Applications/TaskMenu backups"
+        self.assertEqual([path.name for path in backups.iterdir()], [f"TaskMenu {self.versions[1]}.app"])
+        self.assertFalse((self.home / "Applications/TaskMenu Dev backups").exists())
 
     def test_an_app_that_does_not_quit_is_left_alone(self):
         build = self.new()
@@ -266,7 +279,7 @@ class MacTests(World):
         self.quits = False
         self.assertStops("Nothing was replaced", "install", "mac", build)
         self.assertEqual(self.installed(), self.versions[1])
-        self.assertEqual(list(ic.MAC_BACKUPS.iterdir()), [])
+        self.assertEqual(list(ic.mac_backups().iterdir()), [])
 
     def test_a_version_that_does_not_open_gives_way_to_the_previous_one(self):
         build = self.new()
@@ -286,7 +299,7 @@ class MacTests(World):
             self.assertEqual(old in [entry[0] for entry in self.running], left)
 
     def test_confirm_needs_every_account_then_records_and_cleans_up(self):
-        older = self.make_app(ic.MAC_BACKUPS / f"TaskMenu Dev {self.versions[0]}.app", self.versions[0])
+        older = self.make_app(ic.mac_backups() / f"TaskMenu Dev {self.versions[0]}.app", self.versions[0])
         build = self.new()
         self.command(*self.check(build))
         self.command("install", "mac", build)
@@ -298,7 +311,7 @@ class MacTests(World):
         self.assertEqual(self.command("confirm", "mac", "--trash-old"), 0, self.printed)
         self.assertEqual(ic.load("mac.json")["commit"], self.versions[2])
         self.assertFalse(older.exists())
-        self.assertEqual([path.name for path in ic.MAC_BACKUPS.iterdir()], [f"TaskMenu Dev {self.versions[1]}.app"])
+        self.assertEqual([path.name for path in ic.mac_backups().iterdir()], [f"TaskMenu Dev {self.versions[1]}.app"])
         self.assertEqual(len(list((self.home / ".Trash").iterdir())), 1)
 
     def test_confirm_reports_a_refusal(self):

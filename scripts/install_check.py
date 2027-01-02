@@ -30,8 +30,8 @@ from pathlib import Path
 HOME = Path.home()
 IS_MAC = sys.platform == "darwin"
 REPO = Path(__file__).resolve().parent.parent
+# Unless the kept settings file has a TASKMENU_MAC_APP.
 MAC_APP = HOME / "Applications/TaskMenu Dev.app"
-MAC_BACKUPS = HOME / "Applications/TaskMenu Dev backups"
 # Of Mac builds, unless the settings file has a TASKMENU_MAC_BUNDLE_ID.
 MAC_ID = "dev.nijaba.TaskMenu.dev"
 UBUNTU_ID = "dev.nijaba.TaskMenu"
@@ -137,6 +137,17 @@ def parse_settings(path):
             key, value = code.split("=", 1)
             values[key.strip()] = value.strip()
     return values
+
+
+def mac_app():
+    """The app that installs replace."""
+    kept = state_folder() / "mac.xcconfig"
+    place = parse_settings(kept).get("TASKMENU_MAC_APP") if kept.exists() else None
+    return Path(place.replace("~", str(HOME), 1)) if place else MAC_APP
+
+
+def mac_backups():
+    return mac_app().parent / f"{mac_app().stem} backups"
 
 
 def google_problems(client, scheme):
@@ -297,7 +308,7 @@ def ubuntu_facts(package=None):
 def facts_of(platform, path=None):
     if platform == "ubuntu":
         return ubuntu_facts(path)
-    return apple_facts(path or MAC_APP, platform)
+    return apple_facts(path or mac_app(), platform)
 
 
 # Check
@@ -336,7 +347,7 @@ def current_version(platform):
     """What is installed here, or None. An iPhone can't be read: its last install counts."""
     if platform == "ios":
         return load("ios-installed.json")
-    installed = MAC_APP.exists() if platform == "mac" else (ubuntu_prefix() / "bin/taskmenu").exists()
+    installed = mac_app().exists() if platform == "mac" else (ubuntu_prefix() / "bin/taskmenu").exists()
     return facts_of(platform) if installed else None
 
 
@@ -570,7 +581,7 @@ def mac_program(app):
 
 def installed_mac_id():
     """Of the app in place, which can differ from the one of the next build."""
-    return plistlib.loads((MAC_APP / "Contents/Info.plist").read_bytes())["CFBundleIdentifier"]
+    return plistlib.loads((mac_app() / "Contents/Info.plist").read_bytes())["CFBundleIdentifier"]
 
 
 def quit_mac_app():
@@ -581,7 +592,7 @@ def quit_mac_app():
             f'("{installed_mac_id()}"); for (var i=0;i<a.count;i++) a.objectAtIndex(i).terminate')
     except (Stop, OSError, KeyError, plistlib.InvalidFileException):
         return False
-    return wait_until(lambda: not processes(mac_program(MAC_APP)), 30)
+    return wait_until(lambda: not processes(mac_program(mac_app())), 30)
 
 
 def opens(app):
@@ -595,37 +606,40 @@ def opens(app):
 
 def install_mac(path, restart_widget):
     receipt = passed_check("mac", path)
-    if not MAC_APP.exists():
-        raise Stop(f"{MAC_APP.name} is not installed where it should be.")
-    old = facts_of("mac")
-    MAC_BACKUPS.mkdir(parents=True, exist_ok=True)
-    waiting = free_name(MAC_BACKUPS, f"new {receipt['commit']}", ".app")
+    if not mac_app().exists():
+        raise Stop(f"{mac_app().name} is not installed where it should be.")
+    old, new = facts_of("mac"), apple_facts(path, "mac")
+    if any(old["facts"][key] != new["facts"][key] for key in ("app_id", "team")):
+        # It could not read the sign-ins and tasks of the one it replaces.
+        raise Stop(f"This build is another app than {mac_app().name}. Name the one to replace in TASKMENU_MAC_APP.")
+    mac_backups().mkdir(parents=True, exist_ok=True)
+    waiting = free_name(mac_backups(), f"new {receipt['commit']}", ".app")
     copy_app(path, waiting)
     if not quit_mac_app():
         shutil.rmtree(waiting)
         raise Stop("TaskMenu did not quit, perhaps because it is asking something. Nothing was replaced.")
-    backup = free_name(MAC_BACKUPS, f"TaskMenu Dev {old['commit']}", ".app")
+    backup = free_name(mac_backups(), f"{mac_app().stem} {old['commit']}", ".app")
     replaced = now()
-    MAC_APP.rename(backup)
+    mac_app().rename(backup)
     try:
-        waiting.rename(MAC_APP)
-        if not opens(MAC_APP):
+        waiting.rename(mac_app())
+        if not opens(mac_app()):
             raise Stop("The new version did not open.")
     except BaseException as problem:
         # Whatever went wrong, the version that worked comes back.
         ended = True
-        if MAC_APP.exists():
+        if mac_app().exists():
             ended = quit_mac_app()
-            MAC_APP.rename(free_name(MAC_BACKUPS, f"failed {receipt['commit']}", ".app"))
-        backup.rename(MAC_APP)
-        raise Stop(f"{problem} {went_back(old, ended, ended and opens(MAC_APP))}")
+            mac_app().rename(free_name(mac_backups(), f"failed {receipt['commit']}", ".app"))
+        backup.rename(mac_app())
+        raise Stop(f"{problem} {went_back(old, ended, ended and opens(mac_app()))}")
     save("mac-installed.json", {"at": replaced.isoformat(), "commit": receipt["commit"], "backup": str(backup)})
     print(f"Installed {receipt['commit']}; the previous version is kept as {backup.name}.")
     check_widget(replaced, restart_widget)
 
 
 def check_widget(replaced, restart):
-    program = MAC_APP / "Contents/PlugIns/TaskMenuWidget.appex/Contents/MacOS/TaskMenuWidget"
+    program = mac_app() / "Contents/PlugIns/TaskMenuWidget.appex/Contents/MacOS/TaskMenuWidget"
     old = [pid for pid, started in processes(program) if started < replaced]
     if not old:
         print("No old widget process is running.")
@@ -816,7 +830,7 @@ def confirm(platform, accounts, seen=False, trash_old=False):
         return 3
     record(platform)
     if platform == "mac" and trash_old:
-        for old in sorted(MAC_BACKUPS.glob("TaskMenu Dev *.app")):
+        for old in sorted(mac_backups().glob(f"{mac_app().stem} *.app")):
             if str(old) != installed["backup"]:
                 old.rename(free_name(HOME / ".Trash", old.stem, ".app"))
                 print(f"Moved {old.name} to the Trash.")

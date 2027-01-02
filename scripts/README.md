@@ -14,7 +14,7 @@
 
 ## Checking an install
 
-`scripts/install_check.py` is for the fork's own builds (`TaskMenu Dev` and its iPhone, iPad and Ubuntu versions), not for releases. It compares a build with the last version known to work, and stops on a different Google ID, app ID, shared storage or signing. It adds nothing to the app and prints no ID, team or address. It never asks: get the owner's yes before `install`.
+`scripts/install_check.py` is for the fork's own builds (the Mac app and its iPhone, iPad and Ubuntu versions), not for releases. It compares a build with the last version known to work, and stops on a different Google ID, app ID, shared storage or signing. It adds nothing to the app and prints no ID, team or address. It never asks: get the owner's yes before `install`.
 
 ```bash
 python3 scripts/install_check.py settings mac ../Config.xcconfig     # once: the one file builds use
@@ -28,7 +28,7 @@ python3 scripts/install_check.py confirm mac --trash-old             # an hour l
 - `ios` works the same: `record` needs the path of the installed build, `install` needs `--device`, and `confirm` needs `--seen` once the owner has seen the accounts on the device. Add `--installed <commit>` to `record` when the device has a newer version than the recorded build. One build serves the iPhone and the iPad.
 - A settings file without a signing team gets it from the other Apple settings file already kept, if the last good version has the same team. So keep the one that has it first.
 - An iPhone or iPad build has to be signed for every device of the last good version, or the missing one refuses it. After a new sign-in to Xcode, the team can have lost the devices: build once for each with `xcodebuild -destination id=<device> -allowProvisioningUpdates -allowProvisioningDeviceRegistration`, then make the build again with `build ios --renewal`.
-- The app IDs of a build come from the kept settings file: `TASKMENU_IOS_BUNDLE_ID`, and `TASKMENU_MAC_BUNDLE_ID` if the Mac app needs another than `dev.nijaba.TaskMenu.dev`. After a move to another signing team, `settings` needs `--allow team`, and `check` an `--allow` for each thing that changed with it.
+- The app IDs of a build come from the kept settings file: `TASKMENU_IOS_BUNDLE_ID`, and `TASKMENU_MAC_BUNDLE_ID` if the Mac app needs another than `dev.nijaba.TaskMenu.dev`. `TASKMENU_MAC_APP` there names the installed Mac app, such as `~/Applications/TaskMenu.app`; without it, that is `~/Applications/TaskMenu Dev.app`. Its backups are in a folder beside it. Use one notes folder (`TASKMENU_INSTALLS`) per signing team. `install` refuses to replace an app that has another ID or team. After a move to another signing team, `settings` needs `--allow team`, and `check` an `--allow` for each thing that changed with it.
 - `ubuntu` takes the unpacked package with its `Config.xcconfig`, and runs on the Ubuntu computer itself.
 - `build --renewal` first moves the app's own signing profiles into the notes folder, because Xcode reuses them until they end. They go back if the build fails. A Mac build is also taken off macOS's list of apps, or its widget would take the installed one's place.
 - `check` always stops on the placeholder Google ID. Another difference that the owner agreed to needs `--allow`, and an older version `--going-back`.
