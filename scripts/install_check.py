@@ -67,10 +67,13 @@ def state_folder():
 
 
 def run(*command, check=True, timeout=120, **options):
-    result = subprocess.run(
-        [str(part) for part in command], capture_output=True, text=True, timeout=timeout,
-        env={**os.environ, "LC_ALL": "C"}, **options
-    )
+    try:
+        result = subprocess.run(
+            [str(part) for part in command], capture_output=True, text=True, timeout=timeout,
+            env={**os.environ, "LC_ALL": "C"}, **options
+        )
+    except subprocess.TimeoutExpired:
+        raise Stop(f"{Path(str(command[0])).name} did not answer.")
     if check and result.returncode != 0:
         # The command's own words can hold addresses: name only the tool.
         raise Stop(f"{Path(str(command[0])).name} failed with code {result.returncode}.")
@@ -535,15 +538,25 @@ def new_folder(parent, name):
             continue
 
 
+def went_back(old, ended, opened):
+    return f"The previous version {old['commit']} is back" + (
+        " and open." if opened else ", but did not open either." if ended
+        else ", but the new one is still running: quit it, then open TaskMenu again."
+    )
+
+
 def mac_program(app):
     return Path(app) / "Contents/MacOS/TaskMenu"
 
 
 def quit_mac_app():
     # A normal quit, without asking for the right to control the app.
-    run("osascript", "-l", "JavaScript", "-e",
-        'ObjC.import("AppKit"); var a=$.NSRunningApplication.runningApplicationsWithBundleIdentifier'
-        f'("{MAC_ID}"); for (var i=0;i<a.count;i++) a.objectAtIndex(i).terminate')
+    try:
+        run("osascript", "-l", "JavaScript", "-e",
+            'ObjC.import("AppKit"); var a=$.NSRunningApplication.runningApplicationsWithBundleIdentifier'
+            f'("{MAC_ID}"); for (var i=0;i<a.count;i++) a.objectAtIndex(i).terminate')
+    except Stop:
+        return False
     return wait_until(lambda: not processes(mac_program(MAC_APP)), 30)
 
 
@@ -576,13 +589,12 @@ def install_mac(path, restart_widget):
             raise Stop("The new version did not open.")
     except BaseException as problem:
         # Whatever went wrong, the version that worked comes back.
+        ended = True
         if MAC_APP.exists():
-            quit_mac_app()
+            ended = quit_mac_app()
             MAC_APP.rename(free_name(MAC_BACKUPS, f"failed {receipt['commit']}", ".app"))
         backup.rename(MAC_APP)
-        back = opens(MAC_APP)
-        raise Stop(f"{problem} The previous version {old['commit']} is back"
-                   + (" and open." if back else ", but did not open either."))
+        raise Stop(f"{problem} {went_back(old, ended, ended and opens(MAC_APP))}")
     save("mac-installed.json", {"at": replaced.isoformat(), "commit": receipt["commit"], "backup": str(backup)})
     print(f"Installed {receipt['commit']}; the previous version is kept as {backup.name}.")
     check_widget(replaced, restart_widget)
@@ -621,7 +633,9 @@ def install_ios(path, device):
 
 
 def bus(destination, path, method, *arguments):
-    return run("gdbus", "call", "--session", "--dest", destination, "--object-path", path, "--method", method, *arguments).stdout
+    return run("gdbus", "call", "--session", "--dest", destination, "--object-path", path, "--method", method,
+               # Else it takes -1 for an option.
+               "--", *arguments).stdout
 
 
 def ubuntu_runs():
@@ -631,11 +645,14 @@ def ubuntu_runs():
 def quit_ubuntu_app():
     if not ubuntu_runs():
         return True
-    menu = bus(UBUNTU_ID, "/StatusNotifierItem/Menu", "com.canonical.dbusmenu.GetLayout", "0", "-1", "[]")
-    item = re.search(r"\((\d+), \{'label': <'Quit TaskMenu'>", menu)
-    if not item:
+    try:
+        menu = bus(UBUNTU_ID, "/StatusNotifierItem/Menu", "com.canonical.dbusmenu.GetLayout", "0", "-1", "[]")
+        item = re.search(r"\((\d+), \{'label': <'Quit TaskMenu'>", menu)
+        if not item:
+            return False
+        bus(UBUNTU_ID, "/StatusNotifierItem/Menu", "com.canonical.dbusmenu.Event", item.group(1), "clicked", "<''>", "0")
+    except Stop:
         return False
-    bus(UBUNTU_ID, "/StatusNotifierItem/Menu", "com.canonical.dbusmenu.Event", item.group(1), "clicked", "<''>", "0")
     return wait_until(lambda: not ubuntu_runs(), 30)
 
 
@@ -681,7 +698,7 @@ def install_ubuntu(package):
         if not open_ubuntu_app():
             raise Stop("The new version did not open.")
     except BaseException as problem:
-        quit_ubuntu_app()
+        ended = quit_ubuntu_app()
         for name, target in ubuntu_parts().items():
             if (backup / name).exists():
                 # Beside it first: a running program can't be written over.
@@ -690,9 +707,7 @@ def install_ubuntu(package):
         if had_panel:
             shutil.rmtree(panel, ignore_errors=True)
             shutil.copytree(backup / "panel", panel)
-        back = open_ubuntu_app()
-        raise Stop(f"{problem} The previous version {old['commit']} is back"
-                   + (" and open." if back else ", but did not open either."))
+        raise Stop(f"{problem} {went_back(old, ended, ended and open_ubuntu_app())}")
     save("ubuntu-installed.json", {"at": replaced.isoformat(), "commit": receipt["commit"], "backup": str(backup)})
     print(f"Installed {receipt['commit']}; the previous version is kept as {backup.name}.")
     if new_panel:

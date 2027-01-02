@@ -401,7 +401,7 @@ class PhoneTests(World):
 class UbuntuTests(World):
     def setUp(self):
         super().setUp()
-        self.up, self.broken_install, self.secrets = True, False, {}
+        self.up, self.broken_install, self.no_menu, self.secrets = True, False, False, {}
         self.make_package(self.home / "old", self.versions[1])
         self.put_in_place(self.home / "old")
         self.assertEqual(self.command("record", "ubuntu"), 0, self.printed)
@@ -436,12 +436,18 @@ class UbuntuTests(World):
             self.up = True
             return 0, "", ""
         if name == "gdbus":
-            method = command[command.index("--method") + 1]
+            method, *arguments = command[command.index("--method") + 1:]
+            # As the real one: a number below zero is an option, unless after "--".
+            if arguments[0] != "--" and any(argument.startswith("-") for argument in arguments):
+                return 1, "", "Unknown option"
+            if self.no_menu:
+                return 1, "", "No such object"
+            arguments.remove("--")
             if method.endswith("GetLayout"):
                 return 0, "(uint32 1, (0, {'children-display': <'submenu'>}, [<(3, {'type': <'separator'>}, @av [])>, " \
                           "<(4, {'label': <'Quit TaskMenu'>}, @av [])>]))", ""
             if method.endswith("dbusmenu.Event"):
-                self.assertEqual(command[command.index("--method") + 2], "4")
+                self.assertEqual(arguments[0], "4")
                 self.up = not self.quits
                 return 0, "()", ""
             if method.endswith("SearchItems"):
@@ -490,6 +496,25 @@ class UbuntuTests(World):
         self.assertStops("is back and open", "install", "ubuntu", new)
         self.assertEqual(ic.facts_of("ubuntu")["commit"], self.versions[1])
         self.assertEqual((ic.panel_folder() / "extension.js").read_text(), self.versions[1])
+
+    def test_the_previous_version_comes_back_even_when_the_new_one_cannot_be_quit(self):
+        new = self.make_package(self.home / "new", self.versions[2])
+        self.check(new)
+
+        def opens_without_a_menu():
+            self.up = self.no_menu = True
+            raise ic.Stop("It opened wrong.")
+
+        with mock.patch.object(ic, "open_ubuntu_app", opens_without_a_menu):
+            self.assertStops("is back, but the new one is still running", "install", "ubuntu", new)
+        self.assertEqual(ic.facts_of("ubuntu")["commit"], self.versions[1])
+
+    def test_an_app_without_a_menu_is_left_alone(self):
+        new = self.make_package(self.home / "new", self.versions[2])
+        self.check(new)
+        self.no_menu = True
+        self.assertStops("Nothing was replaced", "install", "ubuntu", new)
+        self.assertEqual(ic.facts_of("ubuntu")["commit"], self.versions[1])
 
     def test_an_app_with_a_question_open_is_left_alone(self):
         new = self.make_package(self.home / "new", self.versions[2])
