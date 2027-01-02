@@ -104,6 +104,7 @@ final class SettingsListTests: XCTestCase {
         XCTAssertEqual(state.moveDestinationLists(for: task, in: state.primaryPane).map(\.id), ["b1", "b2"])
 
         await state.selectList("b1")
+        await state.waitForNotificationWork()
         let other = try XCTUnwrap(state.primaryPane.tasks.first)
         XCTAssertEqual(state.moveDestinationLists(for: other, in: state.primaryPane).map(\.id), ["b2"])
         XCTAssertEqual(state.bulkMoveDestinations(for: [other], in: state.primaryPane).map(\.id), ["b2"])
@@ -118,6 +119,7 @@ final class SettingsListTests: XCTestCase {
 
         await state.selectList("b-settings")
         await state.refreshTasks()
+        await state.waitForNotificationWork()
         XCTAssertFalse(reminders.listIDs.isEmpty)
         XCTAssertFalse(reminders.listIDs.contains("b-settings"))
         XCTAssertFalse(widget.catalogs.isEmpty)

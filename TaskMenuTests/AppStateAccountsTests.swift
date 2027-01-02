@@ -308,6 +308,38 @@ final class AppStateAccountsTests: XCTestCase {
         XCTAssertFalse(state.isAddingAccount)
     }
 
+    /// The first reminder sync lasts until the system's notification question
+    /// is answered; Add Account must be ready for the next account before that.
+    func testAddingAnAccountDoesNotWaitForTheNotificationQuestion() async {
+        let provider = FakeGoogleAccountProvider(accountOrder: [D.accountA, D.accountB], defaultAccountID: D.accountA)
+        provider.nextSignIn = GoogleAccountSession(
+            accountID: D.accountC, email: D.emailC, api: AccountFakeTasksAPI(lists: [D.list("c1", "Club")])
+        )
+        let service = notifications!
+        await service.askQuestion()
+        let state = makeState(provider: provider)
+        let loading = Task { await state.loadTaskLists() }
+        await waitUntilAsync { await service.isWaitingForAnswer }
+
+        let adding = Task { await state.addAccount() }
+        await waitUntil { !state.isAddingAccount && state.accounts.count == 3 }
+
+        let isStillAsking = await service.isWaitingForAnswer
+        XCTAssertTrue(isStillAsking)
+        XCTAssertFalse(state.isAddingAccount)
+        XCTAssertFalse(state.isLoading)
+        XCTAssertEqual(state.accounts.map(\.id), [D.accountA, D.accountB, D.accountC])
+        XCTAssertTrue(state.taskLists.contains { $0.id == "c1" })
+
+        // The reminders follow once it is answered.
+        await service.answerQuestion()
+        await loading.value
+        await adding.value
+        await state.waitForNotificationWork()
+        let syncCalls = await service.syncCalls
+        XCTAssertFalse(syncCalls.isEmpty)
+    }
+
     func testAddingAnAccountAlreadyPresentRefreshesIt() async {
         let provider = FakeGoogleAccountProvider(accountOrder: [D.accountA, D.accountB], defaultAccountID: D.accountA)
         provider.nextSignIn = sessionB()
