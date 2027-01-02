@@ -154,13 +154,14 @@ final class MainWindow {
 
     /// The panel's pin keeps it open until the icon, the shortcut or a key
     /// closes it. The page for signing in has no pin to turn off.
-    private var isPinned: Bool { isPanel && state.isPopoverPinned && state.isSignedIn }
+    private var isPinned: Bool { isPanel && state.popoverStaysOpen && state.isSignedIn }
 
-    /// Opens and pins the panel, else unpins and closes it, as on the Mac.
-    func togglePinned(token: String?) {
+    /// Opens the panel, which stays open as if pinned if Settings says so, else
+    /// closes it, as on the Mac.
+    func togglePanel(token: String?) {
         let opens = !window.visible
-        if state.isSignedIn, state.isPopoverPinned != opens { state.isPopoverPinned = opens }
         if opens { present(token: token) } else { close() }
+        state.isPopoverHeldOpen = opens && state.shortcutKeepsPopoverOpen
     }
 
     /// Hides the window in use, else shows it: without a panel.
@@ -597,6 +598,8 @@ final class MainWindow {
         saveOpenTask()
         rememberSize()
         window.visible = false
+        // Only for this opening.
+        if isPanel { state.isPopoverHeldOpen = false }
     }
 
     var hasNewTask: Bool { panes.hasNewTask }

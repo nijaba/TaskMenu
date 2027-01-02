@@ -388,7 +388,7 @@ final class TaskListAppKitViewController: NSViewController {
             appState.sideBySideListsEnabled.toggle()
         }
         headerView.onTogglePin = { [appState] in
-            appState.isPopoverPinned.toggle()
+            appState.togglePopoverPin()
         }
         #if DEBUG
         headerView.onToggleForceOffline = { [appState] in
@@ -1801,7 +1801,7 @@ final class TaskListAppKitViewController: NSViewController {
         // Lists only: a view has Edit View… and Delete View… in their place.
         let manageableListID = view == nil ? pane.selectedListId : nil
         headerView.isSideBySideEnabled = appState.sideBySideListsEnabled
-        headerView.isPinned = appState.isPopoverPinned
+        headerView.isPinned = appState.popoverStaysOpen
         #if DEBUG
         headerView.isForcingOffline = appState.forcesOffline
         #endif
@@ -2035,7 +2035,7 @@ final class TaskListAppKitViewController: NSViewController {
             #if DEBUG
             _ = appState.forcesOffline
             #endif
-            _ = appState.isPopoverPinned
+            _ = appState.popoverStaysOpen
             _ = appState.notesPreviewEnabled
             _ = appState.markdownNotesEnabled
             _ = appState.showsSupportCard
