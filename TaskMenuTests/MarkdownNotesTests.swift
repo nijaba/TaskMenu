@@ -452,7 +452,9 @@ final class MarkdownNotesTests: XCTestCase {
 
     // MARK: - Editor
 
-    private func makeEditor(notes: String?, markdown: Bool = true) -> (AppState, TaskDetailAppKitViewController) {
+    private func makeEditor(
+        notes: String?, markdown: Bool = true, fillsAvailableSpace: Bool = false
+    ) -> (AppState, TaskDetailAppKitViewController) {
         let suiteName = "dev.crazytan.TaskMenu.tests.markdownnotes.\(UUID().uuidString)"
         let userDefaults = UserDefaults(suiteName: suiteName) ?? .standard
         userDefaults.removePersistentDomain(forName: suiteName)
@@ -466,6 +468,7 @@ final class MarkdownNotesTests: XCTestCase {
         )
         state.tasks = [task]
         let controller = TaskDetailAppKitViewController(appState: state, task: task, onDismiss: {})
+        controller.fillsAvailableSpace = fillsAvailableSpace
         _ = controller.view
         return (state, controller)
     }
@@ -629,6 +632,24 @@ final class MarkdownNotesTests: XCTestCase {
         XCTAssertEqual(buttons.count, 10)
         XCTAssertEqual(editor.view.frame.width, 320, accuracy: 0.5)
         XCTAssertTrue(buttons.allSatisfy { $0.minX >= 0 && $0.maxX <= 320 && $0.height >= 22 && $0.width >= 22 })
+    }
+
+    func testTheFormatButtonsStartWhereTheNotesDo() throws {
+        for fills in [false, true] {
+            let (_, editor) = makeEditor(notes: "Hi", fillsAvailableSpace: fills)
+            let window = host(editor)
+            defer { window.close() }
+            window.setContentSize(NSSize(width: 420, height: 720))
+            window.layoutIfNeeded()
+            editor.startEditingNotes()
+            window.layoutIfNeeded()
+            let bold = try XCTUnwrap(editor.formatButtons?.arrangedSubviews.first)
+            let notes = try XCTUnwrap(editor.notesTextView.enclosingScrollView)
+            XCTAssertEqual(
+                bold.convert(bold.bounds, to: editor.view).minX, notes.convert(notes.bounds, to: editor.view).minX,
+                accuracy: 3, "filling: \(fills)"
+            )
+        }
     }
 
     func testClicksMapToThePlainText() {

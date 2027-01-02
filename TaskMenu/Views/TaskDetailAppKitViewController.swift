@@ -607,6 +607,9 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         stack.orientation = .horizontal
         stack.alignment = .centerY
         stack.spacing = 2
+        // Takes the width of the rows around it, so the buttons start where the
+        // notes do.
+        stack.setHuggingPriority(NSLayoutConstraint.Priority(1), for: .horizontal)
         let buttons: [(String, String, TaskDetailNotesFormat)] = [
             ("bold", "Bold (⌘B)", .bold),
             ("italic", "Italic (⌘I)", .italic),
