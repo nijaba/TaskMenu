@@ -82,7 +82,8 @@ class World(unittest.TestCase):
         git("commit", "-q", "--allow-empty", "-m", "not merged")
         self.unmerged = git("rev-parse", "HEAD")[:7]
 
-    def make_app(self, path, commit, client=GOOD, widget_client=None, days=5, flat=False, team="TEAM", **info):
+    def make_app(self, path, commit, client=GOOD, widget_client=None, days=5, flat=False, team="TEAM",
+                 devices=("phone", "pad"), widget_devices=None, **info):
         path = Path(path)
         bundle_id = "dev.nijaba.TaskMenu.iOS" if flat else ic.MAC_ID
         widget = path / ("PlugIns/TaskMenuiOSWidget.appex" if flat else "Contents/PlugIns/TaskMenuWidget.appex")
@@ -103,7 +104,8 @@ class World(unittest.TestCase):
             (inside / "Info.plist").write_bytes(plistlib.dumps(values))
             (programs / "TaskMenu").write_bytes(b"x" * 100 + ic.SIGN_IN_SERVICE.encode() + b"y")
             ends = dt.datetime.now(dt.timezone.utc).replace(tzinfo=None, microsecond=0) + dt.timedelta(days=days)
-            profile = {"ExpirationDate": ends, "team": team}
+            signed_for = devices if bundle == path or widget_devices is None else widget_devices
+            profile = {"ExpirationDate": ends, "team": team, "ProvisionedDevices": list(signed_for)}
             (inside / f"embedded.{'mobileprovision' if flat else 'provisionprofile'}").write_bytes(plistlib.dumps(profile))
         return path
 
@@ -360,6 +362,12 @@ class MacTests(World):
         self.assertEqual([path.name for path in folder.iterdir()], ["com.example.Other.provisionprofile"])
         self.assertEqual(seen, [3, 1, 1])
 
+    def test_another_team_needs_a_yes(self):
+        source = self.root / "Config.xcconfig"
+        source.write_text(f"GOOGLE_CLIENT_ID = {GOOD}\nGOOGLE_REDIRECT_SCHEME = {scheme(GOOD)}\nDEVELOPMENT_TEAM = NEW\n")
+        self.assertStops("team differs", "settings", "mac", source)
+        self.assertEqual(self.command("settings", "mac", source, "--allow", "team"), 0, self.printed)
+
     def test_a_missing_team_comes_from_the_other_settings_file_if_it_is_the_right_one(self):
         source, other = self.root / "Config.xcconfig", self.root / "state/ios.xcconfig"
         source.write_text(f"GOOGLE_CLIENT_ID = {GOOD}\nGOOGLE_REDIRECT_SCHEME = {scheme(GOOD)}\nDEVELOPMENT_TEAM = YOUR_TEAM\n")
@@ -389,6 +397,38 @@ class PhoneTests(World):
         self.assertEqual(self.command("confirm", "ios", "--seen"), 0, self.printed)
         self.assertEqual(ic.load("ios.json")["commit"], self.versions[2])
 
+
+    def test_a_build_has_to_be_signed_for_every_device(self):
+        number = iter(range(100))
+
+        def check(*options, **signing):
+            new = self.make_app(self.root / f"{next(number)}/TaskMenu.app", self.versions[2], flat=True, **signing)
+            return ("check", "ios", new, "--commit", self.versions[2], *options)
+
+        old = self.make_app(self.root / "old/TaskMenu.app", self.versions[1], flat=True)
+        self.command("record", "ios", old)
+        self.assertNotIn("phone", (self.root / "state/ios.json").read_text())
+        self.assertStops("2 of the 2 devices", *check(devices=("mac",)))
+        self.assertStops("1 of the 2 devices", *check(widget_devices=("phone",)))
+        self.assertEqual(self.command(*check(devices=("phone", "pad", "mac"))), 0, self.printed)
+        self.assertEqual(self.command(*check("--allow", "devices", devices=("phone",))), 0, self.printed)
+        # A record from before devices were compared.
+        good = ic.load("ios.json")
+        del good["devices"]
+        ic.save("ios.json", good)
+        self.assertStops("run `record ios` again", *check())
+
+    def test_the_build_kept_is_the_one_installed(self):
+        old = self.make_app(self.root / "old/TaskMenu.app", self.versions[1], flat=True)
+        self.command("record", "ios", old)
+        kept = self.root / f"state/ios-builds/{self.versions[2]}.app"
+        builds = [self.make_app(self.root / f"{days}/TaskMenu.app", self.versions[2], flat=True, days=days) for days in (5, 6, 7)]
+        for number, build in enumerate(builds):
+            self.command("check", "ios", build, "--commit", self.versions[2])
+            self.device_fails = number == 2
+            self.assertEqual(self.command("install", "ios", build, "--device", "phone"), int(self.device_fails), self.printed)
+            self.assertEqual(ic.tree_hash(kept), ic.tree_hash(builds[min(number, 1)]))
+            self.assertEqual(list(kept.parent.iterdir()), [kept])
 
     def test_the_version_on_the_device_can_be_newer_than_the_recorded_build(self):
         old = self.make_app(self.root / "old/TaskMenu.app", self.versions[0], flat=True)

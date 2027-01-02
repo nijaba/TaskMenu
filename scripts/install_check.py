@@ -148,7 +148,7 @@ def google_problems(client, scheme):
     return problems
 
 
-def keep_settings(platform, source):
+def keep_settings(platform, source, allow=()):
     values = parse_settings(source)
     problems = google_problems(values.get("GOOGLE_CLIENT_ID"), values.get("GOOGLE_REDIRECT_SCHEME", ""))
     good = load(f"{platform}.json")
@@ -158,9 +158,9 @@ def keep_settings(platform, source):
         team, borrowed = parse_settings(other).get("DEVELOPMENT_TEAM", ""), True
     if not team or "YOUR_" in team:
         problems.append("The signing team is missing.")
-    elif good and good["facts"]["team"] != secretless(team):
+    elif good and "team" not in allow and good["facts"]["team"] != secretless(team):
         problems.append("The signing team differs from the last good version's.")
-    if good and good["facts"]["client"] != secretless(values.get("GOOGLE_CLIENT_ID")):
+    if good and "client" not in allow and good["facts"]["client"] != secretless(values.get("GOOGLE_CLIENT_ID")):
         problems.append("The Google ID differs from the last good version's.")
     if problems:
         raise Stop(" ".join(problems))
@@ -204,9 +204,10 @@ def apple_bundle(bundle, flat):
         raise Stop(f"The signature of {bundle.name} is not valid.")
     granted = plistlib.loads(run("codesign", "-d", "--entitlements", "-", "--xml", bundle).stdout.encode())
     team = re.search(r"^TeamIdentifier=(.+)$", run("codesign", "-dvv", bundle).stderr, re.M)
-    ends = plistlib.loads(run("security", "cms", "-D", "-i", profile).stdout.encode())["ExpirationDate"]
+    signing = plistlib.loads(run("security", "cms", "-D", "-i", profile).stdout.encode())
     return {
-        "info": info, "ends": ends.replace(tzinfo=dt.timezone.utc), "team": team.group(1) if team else "",
+        "info": info, "devices": {secretless(device) for device in signing.get("ProvisionedDevices", [])},
+        "ends": signing["ExpirationDate"].replace(tzinfo=dt.timezone.utc), "team": team.group(1) if team else "",
         "keychain": sorted(granted.get("keychain-access-groups", [])),
         "groups": sorted(granted.get("com.apple.security.application-groups", [])),
     }
@@ -245,7 +246,11 @@ def apple_facts(app, platform):
         "group": secretless("|".join(main["groups"])), "team": secretless(main["team"]),
         "storage": contains(program, SIGN_IN_SERVICE),
     }
-    return {"facts": facts, "problems": problems, "ends": ends.isoformat(), "commit": info.get("GITCommitHash", "")}
+    return {
+        "facts": facts, "problems": problems, "ends": ends.isoformat(), "commit": info.get("GITCommitHash", ""),
+        # It opens only on those that both are signed for.
+        "devices": sorted(main["devices"] & side["devices"]),
+    }
 
 
 def ubuntu_prefix():
@@ -349,6 +354,18 @@ def check(platform, path, commit, renewal=False, going_back=False, allow=(), qui
         lines.append(f"{'same' if same else 'CHANGED, allowed' if allowed else 'DIFFERENT':18}{word}")
         if not same and not allowed:
             problems.append(f"The {word} differs from the last good version {good['commit']}.")
+    if "devices" in new and "devices" in allow:
+        lines.append("not compared      devices it is signed for")
+    elif "devices" in new and "devices" in good:
+        # More devices than before are fine.
+        left_out = set(good["devices"]) - set(new["devices"])
+        lines.append(f"{'DIFFERENT' if left_out else 'same':18}devices it is signed for")
+        if left_out:
+            problems.append(f"{len(left_out)} of the {len(good['devices'])} devices of the last good version "
+                            "are missing from the signing and would refuse the app.")
+    elif platform == "ios":
+        problems.append("The record does not say which devices the last good version is signed for: "
+                        "run `record ios` again on that build.")
     if new["ends"]:
         ends = dt.datetime.fromisoformat(new["ends"])
         lines.append(f"signed until       {local(ends)}")
@@ -620,11 +637,20 @@ def check_widget(replaced, restart):
 def install_ios(path, device):
     receipt = passed_check("ios", path)
     kept = state_folder() / "ios-builds" / f"{receipt['commit']}.app"
-    if not kept.exists():
-        kept.parent.mkdir(exist_ok=True)
-        copy_app(path, kept)
+    kept.parent.mkdir(exist_ok=True)
+    waiting = None
+    if not kept.exists() or tree_hash(kept) != tree_hash(path):
+        waiting = free_name(kept.parent, f"new {receipt['commit']}", ".app")
+        copy_app(path, waiting)
     if run("xcrun", "devicectl", "device", "install", "app", "--device", device, path, check=False, timeout=600).returncode:
+        if waiting:
+            shutil.rmtree(waiting)
         raise Stop("The device could not be reached or refused the app. Its current version is unchanged.")
+    if waiting:
+        # An earlier build of this version is not the one on the device any more.
+        if kept.exists():
+            shutil.rmtree(kept)
+        waiting.rename(kept)
     save("ios-installed.json", {**apple_facts(path, "ios"), "at": now().isoformat()})
     print(f"Installed {receipt['commit']} over the existing app. Open it an hour from now to see that the accounts are there.")
 
@@ -799,7 +825,10 @@ def main(arguments=None):
         added.add_argument("platform", choices=platforms)
         return added
 
-    command("settings", ("mac", "ios")).add_argument("file")
+    settings = command("settings", ("mac", "ios"))
+    settings.add_argument("file")
+    settings.add_argument("--allow", action="append", default=[], choices=["client", "team"],
+                          help="a difference the person said yes to")
     building = command("build", ("mac", "ios"))
     building.add_argument("--commit", required=True)
     building.add_argument("--out", required=True)
@@ -812,7 +841,7 @@ def main(arguments=None):
     checking.add_argument("--commit", required=True, help="the version the person approves")
     checking.add_argument("--renewal", action="store_true", help="the signing has to gain time")
     checking.add_argument("--going-back", action="store_true", help="an older version on purpose")
-    checking.add_argument("--allow", action="append", default=[], choices=list(WORDS),
+    checking.add_argument("--allow", action="append", default=[], choices=[*WORDS, "devices"],
                           help="a difference the person said yes to")
     installing = command("install")
     installing.add_argument("path")
@@ -826,7 +855,7 @@ def main(arguments=None):
 
     try:
         if given.command == "settings":
-            keep_settings(given.platform, given.file)
+            keep_settings(given.platform, given.file, given.allow)
         elif given.command == "build":
             build(given.platform, given.commit, given.out, given.renewal)
         elif given.command == "record":
