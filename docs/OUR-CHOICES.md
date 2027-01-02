@@ -53,7 +53,18 @@ Rules for a catch-up:
 - There is a GNOME version, built from the same shared code. A shared file must keep building there.
 - The app keeps its own IDs, its own Google sign-in and its own privacy page.
 
-## Undecided since the catch-up of January 2027
+## Kept at the catch-up of January 2027
 
-These are asked about as numbered questions. Until they are answered, this
-version stays as described above.
+crazytan's version, up to f07203d, does these differently. All ten were asked
+about on 2 January 2027, and this version stays as it is:
+
+1. Mac: a "…" menu with only Settings, Support and Quit.
+2. Mac: a view's lists, and a pinned popover not in use, checked every 5 minutes instead of every minute, and nothing while the screen is off.
+3. iPhone and iPad: coming back fetches only the list on screen and lists older than 5 minutes.
+4. Mac: opening the list picker fetches counts older than 5 minutes again, not only missing ones.
+5. Mac: the hidden list's editor stays open when going from two lists to one.
+6. A message names an account that can't be reached.
+7. Signing in again preselects that account on Google's page.
+8. A widget never set up keeps the last list while a view is open, instead of showing the first list.
+9. Mac: no shortcut at first, and a shortcut needs ⌘ or ⌃.
+10. A view is redrawn once per refresh, not as each list arrives.
