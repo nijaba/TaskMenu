@@ -81,6 +81,7 @@
 - The sort button is highlighted and names the current sort in its tooltip whenever a list isn't in plain My order.
 
 ### Fixed
+- Adding a Google account, loading lists and changing tasks no longer wait for your answer to the system's notification question. Until you answered it, Add Account… stayed on “Waiting for Google…” and no other account could be added.
 - Signing out while a widget is renewing its access to Google no longer leaves a token in the Keychain.
 - "Today" and "Tomorrow" in the task rows change at midnight, also when nothing else does, for example in a popover that stays open overnight.
 - Saving an open task whose account was just removed says that it was not saved, instead of sending it to another account.
