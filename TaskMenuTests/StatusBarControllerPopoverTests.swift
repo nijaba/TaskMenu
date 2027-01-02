@@ -339,3 +339,7 @@ final class StatusBarControllerPopoverTests: XCTestCase {
         )
     }
 }
+
+private extension StatusBarController {
+    var isPopoverShown: Bool { popoverWindow != nil }
+}
