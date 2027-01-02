@@ -145,7 +145,11 @@ struct TaskDetailScreen: View {
                 notesRow($editor.notes)
                 if cutsNotes {
                     Button { withAnimation { draft.showsAllNotes = true } } label: {
-                        Label("Show More", systemImage: "chevron.down")
+                        // Not a label: its second line would start under the arrow.
+                        HStack(alignment: .firstTextBaseline) {
+                            Image(systemName: "chevron.down").accessibilityHidden(true)
+                            Text("Show More").multilineTextAlignment(.leading)
+                        }
                     }
                     .accessibilityHint("Shows all of the notes")
                     .listRowSeparator(.hidden, edges: .top)
@@ -210,7 +214,7 @@ struct TaskDetailScreen: View {
         .mask {
             if cutsNotes {
                 LinearGradient(
-                    stops: [.init(color: .black, location: 0.75), .init(color: .clear, location: 1)],
+                    stops: [.init(color: .black, location: 0.86), .init(color: .clear, location: 1)],
                     startPoint: .top, endPoint: .bottom
                 )
             } else {
