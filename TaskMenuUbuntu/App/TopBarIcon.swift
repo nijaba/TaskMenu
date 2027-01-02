@@ -62,7 +62,7 @@ final class TopBarIcon {
         // The place for icons can come later than the app at login, and comes
         // anew when the desktop's extension restarts.
         watch = g_bus_watch_name_on_connection(
-            connection, Self.watcher, G_BUS_NAME_WATCHER_FLAGS_NONE,
+            connection, Self.watcher, GBusNameWatcherFlags(rawValue: 0),
             { _, _, _, data in TopBarIcon.from(data).announce() },
             { _, _, data in MainActor.assumeIsolated { TopBarIcon.from(data).isPlaced = false } },
             Unmanaged.passUnretained(self).toOpaque(), nil
@@ -95,7 +95,7 @@ final class TopBarIcon {
         MainActor.assumeIsolated {
             g_dbus_connection_call(
                 connection, Self.watcher, "/StatusNotifierWatcher", Self.watcher, "RegisterStatusNotifierItem",
-                Self.variant("('\(Self.itemPath)',)", "(s)"), nil, G_DBUS_CALL_FLAGS_NONE, -1, nil,
+                Self.variant("('\(Self.itemPath)',)", "(s)"), nil, GDBusCallFlags(rawValue: 0), -1, nil,
                 { source, result, data in
                     guard let answer = g_dbus_connection_call_finish(OpaquePointer(source), result, nil) else { return }
                     g_variant_unref(answer)

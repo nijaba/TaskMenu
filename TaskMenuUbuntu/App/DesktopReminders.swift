@@ -43,7 +43,7 @@ final class DesktopReminders {
         guard let connection = g_application_get_dbus_connection(gApplication(application)),
               let answer = g_dbus_connection_call_sync(
                   connection, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "NameHasOwner",
-                  g_variant_new_tuple(&name, 1), nil, G_DBUS_CALL_FLAGS_NONE, 5000, nil, nil
+                  g_variant_new_tuple(&name, 1), nil, GDBusCallFlags(rawValue: 0), 5000, nil, nil
               ), let value = g_variant_get_child_value(answer, 0)
         else { return false }
         defer {

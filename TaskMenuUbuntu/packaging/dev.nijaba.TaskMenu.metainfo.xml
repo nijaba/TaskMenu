@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>dev.nijaba.TaskMenu</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-only</project_license>
+  <name>TaskMenu</name>
+  <summary>Google Tasks in a small window</summary>
+  <developer id="dev.nijaba"><name>The TaskMenu contributors</name></developer>
+  <description>
+    <p>TaskMenu keeps your Google Tasks at hand, in a window that stays useful at any size or in a panel under its icon in the top bar.</p>
+    <ul>
+      <li>Add, edit, move and complete tasks and subtasks, in several Google accounts</li>
+      <li>Work offline: changes are sent when you are back online</li>
+      <li>Reminders for scheduled tasks</li>
+    </ul>
+    <p>TaskMenu is not made by Google.</p>
+  </description>
+  <launchable type="desktop-id">dev.nijaba.TaskMenu.desktop</launchable>
+  <url type="homepage">https://github.com/crazytan/TaskMenu</url>
+  <url type="bugtracker">https://github.com/crazytan/TaskMenu/issues</url>
+  <content_rating type="oars-1.1"/>
+  <provides><binary>taskmenu</binary></provides>
+  <releases><release version="1.9.0" date="2027-01-02"/></releases>
+</component>

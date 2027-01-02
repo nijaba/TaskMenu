@@ -20,6 +20,8 @@ final class GnomeAddOn {
 
     private static let name = "dev.nijaba.TaskMenu.Panel"
     private static let path = "/dev/nijaba/TaskMenu/Panel"
+    /// GLib 2.90 no longer gives Swift its flags by their C names.
+    private static let noAutoStart = GDBusCallFlags(rawValue: 1)
 
     /// Whether it runs now.
     private(set) var isPresent = false
@@ -37,7 +39,7 @@ final class GnomeAddOn {
         applicationPath = String(cString: path)
         let me = Unmanaged.passUnretained(self).toOpaque()
         g_dbus_connection_signal_subscribe(
-            connection, Self.name, Self.name, nil, Self.path, nil, G_DBUS_SIGNAL_FLAGS_NONE,
+            connection, Self.name, Self.name, nil, Self.path, nil, GDBusSignalFlags(rawValue: 0),
             { _, _, _, _, signal, parameters, data in
                 let signal = String(cString: signal!)
                 let texts = (0..<g_variant_n_children(parameters)).map { index in
@@ -50,7 +52,7 @@ final class GnomeAddOn {
             me, nil
         )
         g_bus_watch_name_on_connection(
-            connection, Self.name, G_BUS_NAME_WATCHER_FLAGS_NONE,
+            connection, Self.name, GBusNameWatcherFlags(rawValue: 0),
             { _, _, _, data in MainActor.assumeIsolated { GnomeAddOn.from(data).changed(isPresent: true) } },
             { _, _, data in MainActor.assumeIsolated { GnomeAddOn.from(data).changed(isPresent: false) } },
             me, nil
@@ -84,7 +86,7 @@ final class GnomeAddOn {
         }
         g_dbus_connection_call(
             connection, Self.name, Self.path, Self.name, method, Self.tuple(values), nil,
-            G_DBUS_CALL_FLAGS_NO_AUTO_START, 5000, nil,
+            Self.noAutoStart, 5000, nil,
             { source, result, data in
                 let reply = Unmanaged<Reply>.fromOpaque(data!).takeRetainedValue()
                 let answer = GnomeAddOn.answer(g_dbus_connection_call_finish(OpaquePointer(source), result, nil))
@@ -98,7 +100,7 @@ final class GnomeAddOn {
     func ask(_ method: String, _ values: Value...) -> Bool? {
         Self.answer(g_dbus_connection_call_sync(
             connection, Self.name, Self.path, Self.name, method, Self.tuple(values), nil,
-            G_DBUS_CALL_FLAGS_NO_AUTO_START, 1000, nil, nil
+            Self.noAutoStart, 1000, nil, nil
         ))
     }
 

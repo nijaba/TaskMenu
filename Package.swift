@@ -1,4 +1,5 @@
 // swift-tools-version:6.3
+import Foundation
 import PackageDescription
 
 // The Ubuntu app only: the Mac and iPhone apps are built from project.yml.
@@ -120,10 +121,20 @@ let sharedTests = [
 let frameworks = ["AuthenticationServices", "CryptoKit", "Network", "Security", "UserNotifications", "WidgetKit", "os"]
 let onLinuxServices: Set = ["CryptoKit", "Network", "Security"]
 
+/// Package builders have no network, so `packaging/source-archive.sh` puts
+/// swift-adwaita in the source archive.
+let vendored = Context.packageDirectory + "/vendor/swift-adwaita"
+let adwaita: Package.Dependency = FileManager.default.fileExists(atPath: vendored + "/Package.swift")
+    ? .package(path: vendored)
+    : .package(url: "https://github.com/makoni/swift-adwaita.git", exact: "2.2.0")
+
+/// Swift 6.4 takes both for the app's.
+let notForUbuntu = ["TaskMenu/Resources/Assets.xcassets", "TaskMenuiOS/Assets.xcassets"]
+
 let package = Package(
     name: "TaskMenuUbuntu",
     products: [.executable(name: "taskmenu", targets: ["TaskMenu"])],
-    dependencies: [.package(url: "https://github.com/makoni/swift-adwaita.git", exact: "2.2.0")],
+    dependencies: [adwaita],
     targets: [
         .systemLibrary(
             name: "CLinuxServices",
@@ -137,6 +148,7 @@ let package = Package(
                 .product(name: "Adwaita", package: "swift-adwaita"),
             ],
             path: ".",
+            exclude: notForUbuntu,
             sources: sharedFiles + iPhoneFiles + ["TaskMenuUbuntu/Core", "TaskMenuUbuntu/App"],
             // In the program itself, so that no folder has to be found.
             resources: [.embedInCode("TaskMenu/Resources/DefaultViews.txt")]
@@ -145,6 +157,7 @@ let package = Package(
             name: "TaskMenuTests",
             dependencies: ["TaskMenu"] + frameworks.map { .init(stringLiteral: $0) },
             path: ".",
+            exclude: notForUbuntu,
             sources: sharedTests + ["TaskMenuUbuntu/Tests"]
         ),
     ] + frameworks.map { name in

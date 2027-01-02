@@ -1,0 +1,29 @@
+Source: taskmenu
+Section: gnome
+Priority: optional
+Maintainer: TaskMenu packaging trial <trial@example.com>
+Build-Depends: debhelper-compat (= 13), clang, desktop-file-utils, libadwaita-1-dev (>= 1.5),
+ libcurl4-openssl-dev, libgtksourceview-5-dev, libsecret-1-dev, libxml2-dev, swiftlang (>= 6.3)
+Standards-Version: 4.7.3
+Homepage: https://github.com/crazytan/TaskMenu
+Rules-Requires-Root: no
+
+Package: taskmenu
+Architecture: amd64 arm64
+Depends: ${shlibs:Depends}, ${misc:Depends}
+Recommends: gnome-shell-extension-taskmenu, gnome-keyring | org.freedesktop.secrets
+Description: Google Tasks in a small window
+ TaskMenu shows and edits Google Tasks in a window that stays useful at any
+ size. It works offline, shows reminders, and handles subtasks and several
+ accounts.
+
+Package: gnome-shell-extension-taskmenu
+Architecture: all
+Depends: gnome-shell (>= 46~), gnome-shell (<< 52~), ${misc:Depends}
+Recommends: taskmenu
+Enhances: taskmenu
+Description: TaskMenu's panel in the top bar of GNOME Shell
+ Opens the tasks of TaskMenu in a panel under its icon in the top bar, keeps
+ its window on top and gives it a keyboard shortcut in every application.
+ .
+ Each user turns it on, at the next login after the installation.
