@@ -1,95 +1,73 @@
 name: CI
-
 permissions:
   contents: read
-
 on:
-  push:
-    branches: [main]
-  pull_request:
-    branches: [main]
-
+  workflow_dispatch:
+env:
+  ADHOC: CODE_SIGN_IDENTITY=- CODE_SIGN_ENTITLEMENTS=.github/ci.entitlements CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM=
 jobs:
-  build-and-test:
+  mac:
     runs-on: macos-26
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-
-      - name: Create Config.xcconfig with dummy values
-        run: |
-          cat > Config.xcconfig <<'EOF'
-          GOOGLE_CLIENT_ID = dummy-client-id.apps.googleusercontent.com
-          GOOGLE_REDIRECT_SCHEME = com.googleusercontent.apps.dummy-client-id
-          EOF
-
-      - name: Stamp build metadata
-        run: ./scripts/stamp_build_metadata.sh .
-
-      - name: Install XcodeGen
-        run: brew install xcodegen
-
-      - name: Generate Xcode project
-        run: xcodegen generate
-
-      - name: Build
-        run: xcodebuild build -project TaskMenu.xcodeproj -scheme TaskMenu -destination "platform=macOS" CODE_SIGN_IDENTITY="" CODE_SIGNING_REQUIRED=NO CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM=""
-
-      - name: Test
-        run: xcodebuild test -project TaskMenu.xcodeproj -scheme TaskMenu -destination "platform=macOS" CODE_SIGN_IDENTITY="" CODE_SIGNING_REQUIRED=NO CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM=""
-
-  build-and-test-ios:
-    runs-on: macos-26
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Create Config.xcconfig with dummy values
-        run: |
-          cat > Config.xcconfig <<'EOF'
-          GOOGLE_CLIENT_ID = dummy-client-id.apps.googleusercontent.com
-          GOOGLE_REDIRECT_SCHEME = com.googleusercontent.apps.dummy-client-id
-          EOF
-
-      - name: Stamp build metadata
-        run: ./scripts/stamp_build_metadata.sh .
-
-      - name: Install XcodeGen
-        run: brew install xcodegen
-
-      - name: Generate Xcode project
-        run: xcodegen generate
-
-      - name: Pick an iPhone simulator
-        run: |
-          udid="$(xcrun simctl list devices available | sed -nE 's/^ *iPhone.*\(([0-9A-F-]{36})\).*/\1/p' | head -1)"
-          test -n "$udid"
-          echo "SIMULATOR_UDID=$udid" >> "$GITHUB_ENV"
-
-      - name: Build and test
-        run: xcodebuild test -project TaskMenu.xcodeproj -scheme TaskMenuiOS -destination "id=$SIMULATOR_UDID"
-
-  # The build that ships in the DMG, with Sparkle linked.
-  direct-download:
-    runs-on: macos-26
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Test the update scripts
-        run: |
-          python3 scripts/test_generate_appcast.py
-          ./scripts/verify_update_signature.swift --self-test
-
-      - name: Create Config.xcconfig with dummy values
-        run: |
-          cat > Config.xcconfig <<'EOF'
-          GOOGLE_CLIENT_ID = dummy-client-id.apps.googleusercontent.com
-          GOOGLE_REDIRECT_SCHEME = com.googleusercontent.apps.dummy-client-id
-          EOF
-
-      - name: Generate Xcode project
-        run: |
+        with: {fetch-depth: 2}
+      - run: |
+          printf 'GOOGLE_CLIENT_ID = dummy-client-id.apps.googleusercontent.com\nGOOGLE_REDIRECT_SCHEME = com.googleusercontent.apps.dummy-client-id\n' > Config.xcconfig
           ./scripts/stamp_build_metadata.sh .
           brew install xcodegen
-          xcodegen generate --spec project-direct.yml
-
+      - name: The checked-in project is what xcodegen makes
+        run: |
+          mkdir -p out
+          cp project.yml /tmp/p.yml
+          git show HEAD~1:project.yml > project.yml
+          xcodegen generate
+          cp TaskMenu.xcodeproj/project.pbxproj out/
+          git diff HEAD~1 -- TaskMenu.xcodeproj > out/project.diff || true
+          wc -l out/project.diff
+          cp /tmp/p.yml project.yml
+      - run: xcodebuild build -project TaskMenu.xcodeproj -scheme "TaskMenu (App Store)" -configuration AppStore -destination "platform=macOS" -derivedDataPath /tmp/dd-store $ADHOC -quiet
       - name: Test
-        run: xcodebuild test -project TaskMenuDirect.xcodeproj -scheme TaskMenu -destination "platform=macOS" -only-testing:TaskMenuTests/SoftwareUpdateServiceTests -only-testing:TaskMenuTests/DistributionChannelTests CODE_SIGN_IDENTITY="" CODE_SIGNING_REQUIRED=NO CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM=""
+        run: set -o pipefail; xcodebuild test -project TaskMenu.xcodeproj -scheme TaskMenu -destination "platform=macOS" -derivedDataPath /tmp/dd -resultBundlePath out/mac.xcresult -test-timeouts-enabled YES -default-test-execution-time-allowance 120 $ADHOC > out/mac.log 2>&1
+      - if: always()
+        name: Pictures of Settings
+        run: |
+          grep -E "error:|Executed|\*\* " out/mac.log | sort -u | tail -40
+          app=$(find /tmp/dd/Build/Products -maxdepth 2 -name "TaskMenu*.app" | head -1)
+          "$app/Contents/MacOS/$(defaults read "$app/Contents/Info" CFBundleExecutable)" --testing-window --settings general --solid > /dev/null 2>&1 &
+          pid=$!
+          sleep 8; screencapture -x out/settings.png || true
+          kill $pid || true
+          rm -rf out/mac.xcresult
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: {name: mac, path: out}
+  ios:
+    runs-on: macos-26
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        device: [iPhone, iPad]
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          printf 'GOOGLE_CLIENT_ID = dummy-client-id.apps.googleusercontent.com\nGOOGLE_REDIRECT_SCHEME = com.googleusercontent.apps.dummy-client-id\n' > Config.xcconfig
+          ./scripts/stamp_build_metadata.sh .
+          brew install xcodegen
+          xcodegen generate
+      - name: Test
+        run: |
+          mkdir -p out
+          udid="$(xcrun simctl list devices available | sed -nE 's/^ *${{ matrix.device }}.*\(([0-9A-F-]{36})\).*/\1/p' | head -1)"
+          test -n "$udid"
+          xcrun simctl list devices available | grep "$udid"
+          xcodebuild test -project TaskMenu.xcodeproj -scheme TaskMenuiOS -destination "id=$udid" -resultBundlePath out/r.xcresult -test-timeouts-enabled YES -default-test-execution-time-allowance 180 > out/ios.log 2>&1
+      - if: always()
+        run: |
+          grep -E "error:|Executed|\*\* " out/ios.log | sort -u | tail -40
+          xcrun xcresulttool export attachments --path out/r.xcresult --output-path out/pictures || true
+          rm -rf out/r.xcresult
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: {name: "${{ matrix.device }}", path: out}

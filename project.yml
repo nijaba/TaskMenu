@@ -339,6 +339,18 @@ targets:
           - "$(APP_GROUP_IDENTIFIER)"
         keychain-access-groups:
           - "$(AppIdentifierPrefix)$(TASKMENU_IOS_BUNDLE_ID).shared"
+  CheckUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [CheckUITests]
+    dependencies:
+      - target: TaskMenuiOS
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.check.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: TaskMenuiOS
+        TARGETED_DEVICE_FAMILY: "1,2"
   TaskMenuiOSTests:
     type: bundle.unit-test
     platform: iOS
@@ -478,5 +490,6 @@ schemes:
       config: Debug
       targets:
         - name: TaskMenuiOSTests
+        - name: CheckUITests
     archive:
       config: Release
