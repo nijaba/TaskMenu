@@ -153,8 +153,8 @@ next login. It does what an app may not do itself on Wayland:
   blurs what is behind. Off by default and marked experimental in Settings, as
   it glitches on some screens; Ubuntu keeps this switch to itself, apart from
   the Mac's Reduce transparency, which is synced.
-- the shortcut, from any app: it opens and pins the panel, or unpins and closes
-  it. With the icon turned off it shows and hides the window. It is the Mac's
+- the shortcut, from any app: it opens or closes the panel, which stays open
+  as if pinned when Settings says so. With the icon turned off it shows and hides the window. It is the Mac's
   setting (Command is Super, Option is Alt), stored by the key's place on the
   keyboard.
 

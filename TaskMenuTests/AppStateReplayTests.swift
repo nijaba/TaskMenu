@@ -1098,6 +1098,7 @@ final class AppStateReplayTests: OfflineEditTestCase {
         XCTAssertEqual(server?.notes, "Twice a week", "left: \(second.pendingEditConflicts.map(\.reason))")
     }
 
+    #if os(macOS)
     /// A box in the editor's notes ticked and unticked before Google has
     /// answered the tick: the untick counts too.
     func testUntickingANotesBoxRightAwayEndsUnticked() async throws {
@@ -1124,6 +1125,7 @@ final class AppStateReplayTests: OfflineEditTestCase {
         XCTAssertEqual(liveTask("t2", in: state)?.notes, "- [ ] Ship")
         XCTAssertTrue(state.pendingEditConflicts.isEmpty)
     }
+    #endif
 }
 
 /// A clock the test moves by hand.

@@ -42,11 +42,6 @@ struct LaunchOptions: Equatable {
     /// `--task <id>`: opens that task of the list.
     var taskID: String?
 
-    /// `--side-by-side`: two lists on iPad.
-    var showsTwoLists = false
-    /// `--secondary-list <id>`: the list on the right.
-    var secondListID: String?
-
     static let unitTestHost = LaunchOptions(isTesting: true, isSignedOut: true)
 }
 
@@ -73,7 +68,5 @@ extension LaunchOptions {
         opensSettings = arguments.contains("--settings")
         listID = value(of: "--list")
         taskID = value(of: "--task")
-        showsTwoLists = arguments.contains("--side-by-side")
-        secondListID = value(of: "--secondary-list")
     }
 }

@@ -687,6 +687,32 @@ final class AppState {
         }
     }
 
+    /// Whether a popover the shortcut opens stays open when something else is
+    /// clicked, as if pinned. Persisted; off by default.
+    var shortcutKeepsPopoverOpen: Bool {
+        didSet {
+            userDefaults.set(shortcutKeepsPopoverOpen, forKey: Constants.UserDefaults.shortcutKeepsPopoverOpenKey)
+        }
+    }
+
+    /// The shortcut opened the popover and `shortcutKeepsPopoverOpen` is on:
+    /// it is as if pinned until it closes. Never saved.
+    var isPopoverHeldOpen = false
+
+    /// What the header's pin shows.
+    var popoverStaysOpen: Bool { isPopoverPinned || isPopoverHeldOpen }
+
+    /// The header's pin was pressed. Turning it off in a popover that is only
+    /// held open leaves the saved pin as it is.
+    func togglePopoverPin() {
+        if popoverStaysOpen {
+            isPopoverHeldOpen = false
+            if isPopoverPinned { isPopoverPinned = false }
+        } else {
+            isPopoverPinned = true
+        }
+    }
+
     /// Uses a solid popover surface for easier reading over other windows.
     var reduceTransparency: Bool {
         didSet {
@@ -721,8 +747,8 @@ final class AppState {
         }
     }
 
-    /// False while an iPad window is too narrow for two lists: the second one
-    /// is then not refreshed. Always true on the Mac.
+    /// False on iPhone and iPad, which show one list: a second one is then not
+    /// fetched, whatever `sideBySideListsEnabled` says. True on the Mac.
     var hasRoomForSecondaryPane = true {
         didSet {
             if hasRoomForSecondaryPane, !oldValue, sideBySideListsEnabled { secondaryPaneAppeared() }
@@ -1789,6 +1815,7 @@ final class AppState {
         self.popoverShowsPanes = userDefaults.bool(forKey: Constants.UserDefaults.popoverShowsPanesKey)
         self.reduceTransparency = userDefaults.bool(forKey: Constants.UserDefaults.reduceTransparencyKey)
         self.isPopoverPinned = userDefaults.bool(forKey: Constants.UserDefaults.popoverPinnedKey)
+        self.shortcutKeepsPopoverOpen = userDefaults.bool(forKey: Constants.UserDefaults.shortcutKeepsPopoverOpenKey)
         self.windowKeepsOnTop = userDefaults.object(
             forKey: Constants.UserDefaults.windowKeepsOnTopKey
         ) as? Bool ?? true

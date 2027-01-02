@@ -69,6 +69,8 @@ enum Constants {
         static let popoverShowsPanesKey = "popoverShowsPanes"
         /// The popover stays open until it is unpinned.
         static let popoverPinnedKey = "popoverPinned"
+        /// What the shortcut opens stays open until it is closed on purpose.
+        static let shortcutKeepsPopoverOpenKey = "shortcutKeepsPopoverOpen"
         /// Of the separate window TaskMenu had; see `AppState.windowKeepsOnTop`.
         static let windowKeepsOnTopKey = "windowKeepsOnTop"
         /// Share of a wide popover's width the task editor beside the list takes.

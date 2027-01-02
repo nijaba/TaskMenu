@@ -25,7 +25,7 @@ Rules for a catch-up:
 
 ## Mac
 
-- There is no separate window. A pinned popover takes its place, and the keyboard shortcut opens and pins it; the next press unpins and closes it.
+- There is no separate window. A pinned popover takes its place, and the keyboard shortcut opens and closes it. A setting, off at first, keeps what the shortcut opens open until it is closed on purpose, without touching the pin. (Since 2 January 2027 as in crazytan's version; before, the shortcut pinned it.)
 - The shortcut is ⌥⇧⌘T at first. Shortcuts already stored stay valid.
 - The popover can show several panes. When it gets small, the editor hides first, then the lists, never the one used last. The smallest size is 320 × 480.
 - The "…" menu is the same in every pane. Editing or deleting a view is in the list picker. Commands for several selected tasks are only in the bar and the right-click menu.
@@ -39,7 +39,7 @@ Rules for a catch-up:
 
 - Return in an existing row saves and closes; in a new row it starts another task.
 - New tasks and subtasks go last.
-- On iPad, a task's details are a popover beside it, and two lists can be shown.
+- One list at a time, also on iPad. There a task's details take the place of the list, and Back saves. (Since 2 January 2027 as in crazytan's version; before, they were a popover beside the row, and two lists could be shown.)
 - Views cannot be made, edited or deleted here; those from the shared settings are listed below the four.
 - Coming back to the app fetches every list.
 
