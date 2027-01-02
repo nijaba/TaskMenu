@@ -392,17 +392,19 @@ def record(platform, path=None):
 def set_profiles_aside(app_id, platform):
     """Xcode reuses a profile as long as it finds it: without, it gets a new one."""
     aside = state_folder() / f"old-profiles {now():%Y-%m-%d %H%M%S}"
-    moved = []
+    found = []
     for folder in PROFILES:
         for path in sorted(folder.glob("*.provisionprofile" if platform == "mac" else "*.mobileprovision")):
             granted = plistlib.loads(run("security", "cms", "-D", "-i", path).stdout.encode())["Entitlements"]
             name = granted.get("com.apple.application-identifier") or granted.get("application-identifier", "")
             # After the team, which comes first.
             if name.partition(".")[2] in (app_id, app_id + ".Widget"):
-                aside.mkdir(exist_ok=True)
-                path.rename(aside / path.name)
-                moved.append((aside / path.name, path))
-    return moved
+                found.append(path)
+    # Only once all could be read: a failure above leaves each in its place.
+    aside.mkdir()
+    for path in found:
+        path.rename(aside / path.name)
+    return [(aside / path.name, path) for path in found]
 
 
 def build(platform, commit, out, renewal=False):
