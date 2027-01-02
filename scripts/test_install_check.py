@@ -328,6 +328,25 @@ class MacTests(World):
         self.assertStops("placeholder", "settings", "mac", source)
         self.assertEqual(kept.read_text(), before)
 
+    def test_the_app_ids_come_from_the_settings_and_the_installed_app(self):
+        (self.root / "state/mac.xcconfig").write_text("DEVELOPMENT_TEAM = NEW\nTASKMENU_MAC_BUNDLE_ID = com.example.Mine\n")
+        projects = []
+
+        def run_build(command, source, log):
+            projects.append((source / "TaskMenu.xcodeproj/project.pbxproj").read_text())
+            return 1
+
+        with mock.patch.object(ic, "run_build", run_build):
+            self.command("build", "mac", "--commit", self.versions[2], "--out", self.root / "out")
+        self.assertEqual(projects, ["A = com.example.Mine;\nB = com.example.Mine.Widget;\n"])
+        plist = self.app / "Contents/Info.plist"
+        plist.write_bytes(plist.read_bytes().replace(ic.MAC_ID.encode(), b"com.example.Installed"))
+        ic.quit_mac_app()
+        ic.mac_renewals(ic.now())
+        for call in self.calls[-3:]:
+            if call[0] != "ps":
+                self.assertIn('"com.example.Installed"', " ".join(call))
+
     def test_build(self):
         state, folder = self.root / "state", self.home / "profiles"
         folder.mkdir()

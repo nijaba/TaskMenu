@@ -32,6 +32,7 @@ IS_MAC = sys.platform == "darwin"
 REPO = Path(__file__).resolve().parent.parent
 MAC_APP = HOME / "Applications/TaskMenu Dev.app"
 MAC_BACKUPS = HOME / "Applications/TaskMenu Dev backups"
+# Of Mac builds, unless the settings file has a TASKMENU_MAC_BUNDLE_ID.
 MAC_ID = "dev.nijaba.TaskMenu.dev"
 UBUNTU_ID = "dev.nijaba.TaskMenu"
 PANEL_ID = "taskmenu-panel@nijaba.dev"
@@ -444,7 +445,9 @@ def build(platform, commit, out, renewal=False):
     run("tar", "-xf", archive, "-C", source)
     archive.unlink()
     shutil.copyfile(settings, source / "Config.xcconfig")
-    team, short = parse_settings(settings)["DEVELOPMENT_TEAM"], wanted[:7]
+    values, short = parse_settings(settings), wanted[:7]
+    team = values["DEVELOPMENT_TEAM"]
+    app_id = values.get("TASKMENU_MAC_BUNDLE_ID", MAC_ID) if platform == "mac" else values["TASKMENU_IOS_BUNDLE_ID"]
     common = [
         "xcodebuild", "build", "-project", "TaskMenu.xcodeproj", "-configuration", "Release",
         "-derivedDataPath", out / "dd", f"DEVELOPMENT_TEAM={team}", f"GIT_COMMIT_HASH={short}",
@@ -452,7 +455,7 @@ def build(platform, commit, out, renewal=False):
     ]
     if platform == "mac":
         replace_in(source / "TaskMenu.xcodeproj/project.pbxproj", [
-            ("= dev.crazytan.TaskMenu;", f"= {MAC_ID};"), ("= dev.crazytan.TaskMenu.Widget;", f"= {MAC_ID}.Widget;"),
+            ("= dev.crazytan.TaskMenu;", f"= {app_id};"), ("= dev.crazytan.TaskMenu.Widget;", f"= {app_id}.Widget;"),
         ])
         command = common + [
             "-scheme", "TaskMenu", "-destination", "generic/platform=macOS", "CODE_SIGN_STYLE=Automatic",
@@ -460,7 +463,7 @@ def build(platform, commit, out, renewal=False):
         ]
         product = out / "dd/Build/Products/Release/TaskMenu.app"
     else:
-        group = "group." + parse_settings(settings)["TASKMENU_IOS_BUNDLE_ID"]
+        group = "group." + app_id
         for target in ("TaskMenuiOS", "TaskMenuiOSWidget"):
             replace_in(source / target / f"{target}.entitlements", [("$(APP_GROUP_IDENTIFIER)", group)])
         command = common + [
@@ -468,7 +471,6 @@ def build(platform, commit, out, renewal=False):
             "REGISTER_APP_GROUPS=YES",
         ]
         product = None
-    app_id = MAC_ID if platform == "mac" else parse_settings(settings)["TASKMENU_IOS_BUNDLE_ID"]
     aside = set_profiles_aside(app_id, platform) if renewal else []
     status = 1
     try:
@@ -566,13 +568,18 @@ def mac_program(app):
     return Path(app) / "Contents/MacOS/TaskMenu"
 
 
+def installed_mac_id():
+    """Of the app in place, which can differ from the one of the next build."""
+    return plistlib.loads((MAC_APP / "Contents/Info.plist").read_bytes())["CFBundleIdentifier"]
+
+
 def quit_mac_app():
     # A normal quit, without asking for the right to control the app.
     try:
         run("osascript", "-l", "JavaScript", "-e",
             'ObjC.import("AppKit"); var a=$.NSRunningApplication.runningApplicationsWithBundleIdentifier'
-            f'("{MAC_ID}"); for (var i=0;i<a.count;i++) a.objectAtIndex(i).terminate')
-    except Stop:
+            f'("{installed_mac_id()}"); for (var i=0;i<a.count;i++) a.objectAtIndex(i).terminate')
+    except (Stop, OSError, KeyError, plistlib.InvalidFileException):
         return False
     return wait_until(lambda: not processes(mac_program(MAC_APP)), 30)
 
@@ -748,7 +755,7 @@ def mac_renewals(since):
     start = since.astimezone().strftime("%Y-%m-%d %H:%M:%S")
     text = run(
         "/usr/bin/log", "show", "--start", start, "--style", "compact", "--predicate",
-        f'subsystem == "{MAC_ID}" AND category == "Auth"', timeout=300,
+        f'subsystem == "{installed_mac_id()}" AND category == "Auth"', timeout=300,
     ).stdout
     return (
         set(re.findall(r"Google renewed sign-in ([0-9a-f]{6}|new)\b", text)),
