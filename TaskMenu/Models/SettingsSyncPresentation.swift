@@ -156,6 +156,6 @@ enum SettingsSyncPresentation {
         guard sync.foundLists.values.contains(where: { !$0.isEmpty }) else {
             return "No account has a \(title) list yet. It appears once Settings Sync is on."
         }
-        return "Adds \(title) to the list picker, on this device only. Editing its tasks changes the settings on all your devices."
+        return "Adds \(title) to your lists, on this device only. Editing its tasks changes the settings on all your devices."
     }
 }
