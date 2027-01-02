@@ -1097,18 +1097,6 @@ final class AppStateReplayTests: OfflineEditTestCase {
         let server = await api.serverTasks(in: "list2").first { $0.title == "Water plants" }
         XCTAssertEqual(server?.notes, "Twice a week", "left: \(second.pendingEditConflicts.map(\.reason))")
     }
-}
-
-/// A clock the test moves by hand.
-private final class TestClock: @unchecked Sendable {
-    private let lock = NSLock()
-    private var date = Date(timeIntervalSince1970: 1_800_000_000)
-
-    var now: Date { lock.withLock { date } }
-
-    func advance(by seconds: TimeInterval) {
-        lock.withLock { date += seconds }
-    }
 
     /// A box in the editor's notes ticked and unticked before Google has
     /// answered the tick: the untick counts too.
@@ -1135,5 +1123,17 @@ private final class TestClock: @unchecked Sendable {
         XCTAssertEqual(writes.count, 2, "the untick is sent too")
         XCTAssertEqual(liveTask("t2", in: state)?.notes, "- [ ] Ship")
         XCTAssertTrue(state.pendingEditConflicts.isEmpty)
+    }
+}
+
+/// A clock the test moves by hand.
+private final class TestClock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var date = Date(timeIntervalSince1970: 1_800_000_000)
+
+    var now: Date { lock.withLock { date } }
+
+    func advance(by seconds: TimeInterval) {
+        lock.withLock { date += seconds }
     }
 }
