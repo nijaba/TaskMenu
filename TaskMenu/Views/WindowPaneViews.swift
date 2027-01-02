@@ -405,8 +405,8 @@ final class WindowEditorPaneViewController: NSViewController {
             detail.view.translatesAutoresizingMaskIntoConstraints = false
             body.addSubview(detail.view)
             TaskMenuAppKit.pin(detail.view, to: body)
-            // ×, View / Edit and the formatting buttons go in the pane's
-            // own header row, in place of "Editor" (#42).
+            // ×, the title and the trash go in the pane's own
+            // header row, in place of "Editor" (#42).
             header.setEditorControls(detail.headerView)
             self.detail = detail
             detailPaneID = list.paneID
