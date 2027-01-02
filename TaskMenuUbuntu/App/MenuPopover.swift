@@ -23,7 +23,10 @@ final class MenuPopover {
         popover.addCSSClass("menu")
         popover.onClosed { [weak popover] in
             // Later: the item clicked still has to run.
-            Task { @MainActor in popover?.unparent() }
+            Task { @MainActor in
+                popover?.unparent()
+                OpenPopovers.shared.remove(popover)
+            }
         }
     }
 
@@ -125,5 +128,6 @@ final class MenuPopover {
 
     func open(from parent: Widget, x: Int? = nil, y: Int? = nil) {
         _ = popover.present(from: parent, x: x, y: y)
+        OpenPopovers.shared.add(popover)
     }
 }

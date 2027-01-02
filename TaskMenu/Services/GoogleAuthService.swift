@@ -95,11 +95,18 @@ enum OAuthCallbackParser {
 
 @MainActor
 protocol WebAuthenticating: AnyObject {
+    /// Where Google should send its answer to the next sign-in, when that is
+    /// not the app's own link scheme.
+    func redirectURI() throws -> String?
     func authenticate(
         url: URL,
         callbackScheme: String,
         presentationContextProvider: any ASWebAuthenticationPresentationContextProviding
     ) async throws -> URL
+}
+
+extension WebAuthenticating {
+    func redirectURI() throws -> String? { nil }
 }
 
 @MainActor
@@ -267,8 +274,9 @@ final class GoogleAuthService: Sendable {
         let codeChallenge = generateCodeChallenge(from: codeVerifier)
         let state = try generateState()
         let nonce = try generateState()
-        let redirectScheme = Constants.googleRedirectScheme
-        let redirectURI = Constants.googleRedirectURI
+        let ownRedirectURI = try webAuthenticator.redirectURI()
+        let redirectURI = ownRedirectURI ?? Constants.googleRedirectURI
+        let redirectScheme = ownRedirectURI.flatMap { URL(string: $0)?.scheme } ?? Constants.googleRedirectScheme
 
         var components = URLComponents(string: Constants.googleAuthURL)!
         components.queryItems = [
@@ -471,13 +479,14 @@ final class GoogleAuthService: Sendable {
         request.httpMethod = "POST"
         request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
 
-        let params = [
+        var params = [
             "code": code,
             "client_id": Constants.googleClientId,
             "code_verifier": codeVerifier,
             "grant_type": "authorization_code",
             "redirect_uri": redirectURI,
         ]
+        params["client_secret"] = SharedConstants.googleClientSecret
         request.httpBody = params.urlEncodedString().data(using: .utf8)
 
         let (data, response) = try await session.data(for: request)

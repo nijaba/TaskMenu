@@ -1,3 +1,4 @@
 // For `swift test`: no real sign-in.
 GOOGLE_CLIENT_ID = 1-test.apps.googleusercontent.com
 GOOGLE_REDIRECT_SCHEME = com.googleusercontent.apps.1-test
+GOOGLE_CLIENT_SECRET = test-secret

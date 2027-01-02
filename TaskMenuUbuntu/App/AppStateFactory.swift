@@ -16,14 +16,17 @@ enum AppStateFactory {
         let userDefaults = SavingUserDefaults.app
         joinSettingsSync(userDefaults)
         useUpdates(UbuntuUpdateChecker(), defaults: userDefaults)
+        // An iPhone-type client, without a secret, answers by link scheme.
+        let browser = SharedConstants.googleClientSecret == nil ? nil : LoopbackWebAuthenticator()
         let state = AppState(
+            authService: GoogleAuthService(webAuthenticator: browser),
             userDefaults: userDefaults,
             dueDateNotificationService: DueDateNotificationService(center: reminders, defaults: userDefaults),
             widgetSnapshotPublisher: TaskWidgetSnapshotPublisher(store: TaskWidgetSnapshotStore(directoryURL: nil)),
             taskCacheStore: FileTaskCacheStore(),
             pendingEditStore: FilePendingEditStore(),
             networkMonitor: SystemNetworkPathMonitor(),
-            accountProvider: KeychainGoogleAccountProvider(),
+            accountProvider: KeychainGoogleAccountProvider(webAuthenticator: browser),
             currentAppVersion: InstalledVersion.shared.version ?? "dev",
             currentBuildCommit: InstalledVersion.shared.commit,
             globalHotKeys: shortcut
