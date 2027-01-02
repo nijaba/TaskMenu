@@ -134,6 +134,7 @@
 - Opening a task's editor no longer leaves a blank strip on the left of the popover, or pushes two side-by-side lists sideways: the editor fills its list's full width.
 
 ### Changed
+- **Long notes no longer push the rest of a task off the screen, on iPhone and iPad.** An open task shows about eight lines of its notes, then Show More. A tap in the notes opens them all too, ready to type.
 - **Every pane has the same “…” menu, on the Mac and Ubuntu.** The editor’s now has Settings, Sign out and Quit too. Edit View and Delete View moved to the end of the list picker, where lists have Rename and Delete. The commands for several selected tasks are in the bar below the list and in the right-click menu only.
 - **An account’s icon is beside its name everywhere**, on the Mac, iPhone, iPad and Ubuntu, with two or more accounts: also in New List, Add a task, the view editor, Settings Sync and the iPhone’s menus and search. The name of a list, or of a saved view with lists of one account only, has it too, now also on iPhone and iPad, in their widgets and on Ubuntu.
 - **Mark a task done while you edit it, on iPhone and iPad.** Details has the task's circle beside its title: a tap saves what you typed and marks the task done, and a second tap undoes it, with the subtasks it ticked. In the list, the circle of the row you are typing in now also ends the typing. The blue checkmark that saved and closed looked like marking the task done: in Details it is now an ×, in the list a button that puts the keyboard away. Both still save.
