@@ -3,88 +3,88 @@ import Carbon.HIToolbox
 import XCTest
 @testable import TaskMenu
 
-/// The shortcut value, what a key press means while recording, macOS's own
-/// shortcuts and the real hot key registration.
-@MainActor
+/// The shortcut value, the recorder's key interpretation, and the Carbon
+/// modifier mapping.
 final class GlobalShortcutTests: XCTestCase {
-    func testShownInTheOrderMenusUse() {
-        let all = GlobalShortcut(keyCode: UInt16(kVK_ANSI_K), modifiers: [.command, .shift, .control, .option], keyLabel: "K")
-        XCTAssertEqual(all.displayString, "⌃⌥⇧⌘K")
+    func testDefaultIsOptionShiftCommandT() {
+        let shortcut = GlobalShortcut.defaultShortcut
+        XCTAssertEqual(shortcut.keyCode, UInt16(kVK_ANSI_T))
+        XCTAssertEqual(shortcut.modifiers, [.command, .option, .shift])
+        XCTAssertEqual(shortcut.displayString, "⌥⇧⌘T")
     }
 
-    func testNeedsCommandOrControl() {
-        func has(_ modifiers: NSEvent.ModifierFlags) -> Bool {
-            GlobalShortcut(keyCode: 1, modifiers: modifiers, keyLabel: "S").hasRequiredModifier
-        }
-        XCTAssertTrue(has([.command]))
-        XCTAssertTrue(has([.control, .shift]))
-        XCTAssertFalse(has([.option]))
-        XCTAssertFalse(has([.option, .shift]))
-        XCTAssertFalse(has([]))
+    func testDisplayUsesTheMacModifierOrder() {
+        let shortcut = GlobalShortcut(keyCode: UInt16(kVK_ANSI_K), modifiers: [.command, .shift, .control, .option], keyLabel: "K")
+        XCTAssertEqual(shortcut.displayString, "⌃⌥⇧⌘K")
     }
 
-    func testModifiersMatchAppKitAndCarbon() {
-        let pairs: [(NSEvent.ModifierFlags, Int)] = [
-            (.command, cmdKey), (.option, optionKey), (.control, controlKey), (.shift, shiftKey)
+    func testRequiredModifier() {
+        XCTAssertTrue(GlobalShortcut(keyCode: 1, modifiers: [.control], keyLabel: "S").hasRequiredModifier)
+        XCTAssertTrue(GlobalShortcut(keyCode: 1, modifiers: [.option], keyLabel: "S").hasRequiredModifier)
+        XCTAssertFalse(GlobalShortcut(keyCode: 1, modifiers: [.shift], keyLabel: "S").hasRequiredModifier)
+        XCTAssertFalse(GlobalShortcut(keyCode: 1, modifiers: [], keyLabel: "S").hasRequiredModifier)
+    }
+
+    func testCodableRoundTrip() throws {
+        let data = try JSONEncoder().encode(GlobalShortcut.defaultShortcut)
+        XCTAssertEqual(try JSONDecoder().decode(GlobalShortcut.self, from: data), .defaultShortcut)
+    }
+
+    /// The stored form is shared with other platforms and settings files, so
+    /// the raw modifier values must stay AppKit's.
+    func testStoredFormKeepsAppKitRawModifierValues() throws {
+        let raw: [(UInt, NSEvent.ModifierFlags)] = [
+            (1 << 17, .shift), (1 << 18, .control), (1 << 19, .option), (1 << 20, .command)
         ]
-        for (flag, carbon) in pairs {
-            let shortcut = GlobalShortcut(keyCode: 1, modifiers: [flag, .capsLock, .function], keyLabel: "S")
-            XCTAssertEqual(shortcut.modifiers, flag, "Caps Lock and Fn are left out")
-            XCTAssertEqual(shortcut.carbonModifiers, UInt32(carbon))
+        for (value, flag) in raw {
+            XCTAssertEqual(GlobalShortcut(keyCode: 1, modifiers: flag, keyLabel: "S").modifierFlagsRawValue, value)
         }
+        XCTAssertEqual(GlobalShortcut.defaultShortcut.modifierFlagsRawValue, 1 << 17 | 1 << 19 | 1 << 20)
     }
 
-    func testEscapeCancelsAndDeleteClears() {
-        XCTAssertEqual(interpret(kVK_Escape, [], "\u{1b}"), .cancel)
-        XCTAssertEqual(interpret(kVK_Delete, [], "\u{7f}"), .clear)
-        XCTAssertEqual(interpret(kVK_ForwardDelete, [.function], "\u{f728}"), .clear)
+    func testRawModifiersMatchTheAppKitInitializerAndDropExtraFlags() {
+        let caps = NSEvent.ModifierFlags.capsLock.rawValue
+        let raw = NSEvent.ModifierFlags([.command, .shift]).rawValue | caps
+        XCTAssertEqual(
+            GlobalShortcut(keyCode: 1, modifierFlagsRawValue: raw, keyLabel: "S"),
+            GlobalShortcut(keyCode: 1, modifiers: [.command, .shift], keyLabel: "S")
+        )
     }
 
-    func testRecordsAnyKeyWithCommandOrControl() {
-        XCTAssertEqual(interpret(kVK_ANSI_J, [.control, .option], "j"), record(kVK_ANSI_J, [.control, .option], "J"))
-        XCTAssertEqual(interpret(kVK_Space, [.command, .shift], " "), record(kVK_Space, [.command, .shift], "Space"))
-        XCTAssertEqual(interpret(kVK_LeftArrow, [.control, .function], "\u{f702}"), record(kVK_LeftArrow, [.control], "←"))
-        XCTAssertEqual(interpret(kVK_Escape, [.command], "\u{1b}"), record(kVK_Escape, [.command], "⎋"))
+    func testRecorderEscapeCancelsAndDeleteClears() {
+        XCTAssertEqual(ShortcutRecorderInput.interpret(keyCode: UInt16(kVK_Escape), modifiers: [], characters: "\u{1b}"), .cancel)
+        XCTAssertEqual(ShortcutRecorderInput.interpret(keyCode: UInt16(kVK_Delete), modifiers: [], characters: "\u{7f}"), .clear)
+        XCTAssertEqual(ShortcutRecorderInput.interpret(keyCode: UInt16(kVK_ForwardDelete), modifiers: [], characters: nil), .clear)
     }
 
-    func testRejectsTypingAndKeysWithoutAName() {
-        XCTAssertEqual(interpret(kVK_ANSI_T, [], "t"), .reject)
-        XCTAssertEqual(interpret(kVK_ANSI_T, [.shift], "t"), .reject)
-        XCTAssertEqual(interpret(kVK_ANSI_T, [.option], "t"), .reject)
-        XCTAssertEqual(interpret(kVK_Help, [.command], "\u{f746}"), .reject)
-        XCTAssertEqual(interpret(kVK_ANSI_Grave, [.command], ""), .reject)
+    func testRecorderRecordsACombinationWithCommandOptionOrControl() {
+        XCTAssertEqual(
+            ShortcutRecorderInput.interpret(keyCode: UInt16(kVK_ANSI_J), modifiers: [.control, .option], characters: "j"),
+            .record(GlobalShortcut(keyCode: UInt16(kVK_ANSI_J), modifiers: [.control, .option], keyLabel: "J"))
+        )
+        // Caps Lock and the function flag are not part of a shortcut.
+        XCTAssertEqual(
+            ShortcutRecorderInput.interpret(keyCode: UInt16(kVK_ANSI_T), modifiers: [.command, .shift, .capsLock], characters: "t"),
+            .record(GlobalShortcut(keyCode: UInt16(kVK_ANSI_T), modifiers: [.command, .shift], keyLabel: "T"))
+        )
     }
 
-    func testMacOSShortcutsAreReserved() {
-        let turnedOn = CarbonSystemShortcuts { [(keyCode: UInt16(kVK_ANSI_J), carbonModifiers: UInt32(controlKey))] }
-        XCTAssertTrue(turnedOn.isReservedBySystem(shortcut(kVK_ANSI_J, [.control], "J")))
-        XCTAssertFalse(turnedOn.isReservedBySystem(shortcut(kVK_ANSI_J, [.control, .shift], "J")))
-
-        let notListed = CarbonSystemShortcuts { [] }
-        XCTAssertTrue(notListed.isReservedBySystem(shortcut(kVK_Space, [.command], "Space")))
-        XCTAssertFalse(notListed.isReservedBySystem(shortcut(kVK_ANSI_T, [.command, .option, .shift], "T")))
+    func testRecorderRejectsPlainAndShiftOnlyKeys() {
+        XCTAssertEqual(ShortcutRecorderInput.interpret(keyCode: UInt16(kVK_ANSI_T), modifiers: [], characters: "t"), .reject)
+        XCTAssertEqual(ShortcutRecorderInput.interpret(keyCode: UInt16(kVK_ANSI_T), modifiers: [.shift], characters: "T"), .reject)
+        // Escape with a modifier is a combination, not a cancel, and is still recorded.
+        XCTAssertEqual(
+            ShortcutRecorderInput.interpret(keyCode: UInt16(kVK_Space), modifiers: [.option], characters: " "),
+            .record(GlobalShortcut(keyCode: UInt16(kVK_Space), modifiers: [.option], keyLabel: "Space"))
+        )
     }
 
-    /// The keys are too odd for anything else to hold.
-    func testTheSameKeysCanBeRegisteredAgain() {
-        let service = CarbonGlobalHotKeyService()
-        defer { service.unregister() }
-        let odd = shortcut(kVK_F19, [.control, .option, .shift, .command], "F19")
-        XCTAssertTrue(service.register(odd) {})
-        XCTAssertTrue(service.register(odd) {})
-        service.unregister()
-        XCTAssertTrue(service.register(odd) {})
-    }
-
-    private func shortcut(_ key: Int, _ modifiers: NSEvent.ModifierFlags, _ label: String) -> GlobalShortcut {
-        GlobalShortcut(keyCode: UInt16(key), modifiers: modifiers, keyLabel: label)
-    }
-
-    private func record(_ key: Int, _ modifiers: NSEvent.ModifierFlags, _ label: String) -> ShortcutRecorderInput {
-        .record(shortcut(key, modifiers, label))
-    }
-
-    private func interpret(_ key: Int, _ modifiers: NSEvent.ModifierFlags, _ character: String) -> ShortcutRecorderInput {
-        ShortcutRecorderInput.interpret(keyCode: UInt16(key), modifiers: modifiers, character: character)
+    @MainActor
+    func testCarbonModifierMapping() {
+        XCTAssertEqual(
+            CarbonGlobalHotKeyService.carbonModifiers(for: [.command, .option, .shift]),
+            UInt32(cmdKey | optionKey | shiftKey)
+        )
+        XCTAssertEqual(CarbonGlobalHotKeyService.carbonModifiers(for: [.control]), UInt32(controlKey))
     }
 }

@@ -40,6 +40,25 @@ struct TaskCheckbox: View {
     }
 }
 
+/// In place of the circle while several tasks are selected.
+struct SelectionMark: View {
+    let isSelected: Bool
+    var isSubtask = false
+    @ScaledMetric(relativeTo: .body) private var size: CGFloat = 23
+    @ScaledMetric(relativeTo: .body) private var subtaskSize: CGFloat = 20
+    @ScaledMetric(relativeTo: .body) private var width: CGFloat = 28
+
+    var body: some View {
+        // Filled in blue only when selected, also for a completed task.
+        Image(systemName: isSelected ? "checkmark.circle.fill" : "circle.dotted")
+            .font(.system(size: isSubtask ? subtaskSize : size))
+            .foregroundStyle(isSelected ? Color.accentColor : .secondary)
+            .frame(width: width, alignment: .leading)
+            .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 6 }
+            .accessibilityHidden(true)
+    }
+}
+
 /// The arrow at the end of a row that folds the subtasks of its task.
 struct FoldButton: View {
     let isFolded: Bool
@@ -63,26 +82,6 @@ struct FoldButton: View {
     }
 }
 
-/// In place of the circle while several tasks are selected, and in the row of
-/// a new task.
-struct SelectionMark: View {
-    let isSelected: Bool
-    var isSubtask = false
-    @ScaledMetric(relativeTo: .body) private var size: CGFloat = 23
-    @ScaledMetric(relativeTo: .body) private var subtaskSize: CGFloat = 20
-    @ScaledMetric(relativeTo: .body) private var width: CGFloat = 28
-
-    var body: some View {
-        // Filled in blue only when selected, also for a completed task.
-        Image(systemName: isSelected ? "checkmark.circle.fill" : "circle.dotted")
-            .font(.system(size: isSubtask ? subtaskSize : size))
-            .foregroundStyle(isSelected ? Color.accentColor : .secondary)
-            .frame(width: width, alignment: .leading)
-            .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 6 }
-            .accessibilityHidden(true)
-    }
-}
-
 /// The title over the whole width, the notes preview, then a line with the
 /// date and, in a view, the list.
 struct TaskRowText: View {
@@ -97,6 +96,8 @@ struct TaskRowText: View {
     let isPending: Bool
     /// In a view: the task's list.
     var listTag: String?
+    /// The account `listTag` names, unless the row shows its icon already.
+    var tagAccount: AccountSummary?
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
@@ -107,7 +108,7 @@ struct TaskRowText: View {
                 .lineLimit(typeSize.isAccessibilitySize ? nil : 4)
             TaskRowDetails(
                 task: task, showsNotes: showsNotes, formatsNotes: formatsNotes, showsDate: showsDate,
-                isPending: isPending, listTag: listTag
+                isPending: isPending, listTag: listTag, tagAccount: tagAccount
             )
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -124,14 +125,9 @@ struct TaskRowDetails: View {
     var showsDate = true
     let isPending: Bool
     var listTag: String?
+    var tagAccount: AccountSummary?
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.today) private var today
-
-    private var notesPreview: AttributedString? {
-        formatsNotes
-            ? task.notes.flatMap(MarkdownText.preview)
-            : taskNotesPreview(for: task).map { AttributedString($0) }
-    }
 
     var body: some View {
         if showsNotes, let notes = notesPreview {
@@ -154,6 +150,12 @@ struct TaskRowDetails: View {
         return showsDate || label.flagTone != nil ? label : nil
     }
 
+    private var notesPreview: AttributedString? {
+        formatsNotes
+            ? task.notes.flatMap(MarkdownText.preview)
+            : taskNotesPreview(for: task).map { AttributedString($0) }
+    }
+
     @ViewBuilder
     private var details: some View {
         if let dates {
@@ -171,8 +173,12 @@ struct TaskRowDetails: View {
             .accessibilityLabel(dates.spoken)
         }
         if let listTag {
-            Text(listTag).foregroundStyle(.secondary).lineLimit(1)
-                .accessibilityLabel("List: \(listTag)")
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                if let tagAccount { AccountIconImage(account: tagAccount).imageScale(.small) }
+                Text(listTag).foregroundStyle(.secondary).lineLimit(1)
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("List: \(listTag)")
         }
         if isPending {
             HStack(alignment: .firstTextBaseline, spacing: 4) {
@@ -183,6 +189,45 @@ struct TaskRowDetails: View {
             .fixedSize()
             .accessibilityElement(children: .combine)
         }
+    }
+}
+
+/// An account's icon in its color.
+struct AccountIconImage: View {
+    let account: AccountSummary
+
+    var body: some View {
+        Image(systemName: AccountIcon.resolved(account.iconName))
+            .foregroundStyle(account.colorHex.flatMap(Color.init(hex:)) ?? .secondary)
+            .accessibilityHidden(true)
+    }
+}
+
+/// An account's name after its icon, for menus and pickers. They draw a symbol
+/// in their own color, so the icon is a picture in the account's.
+struct AccountLabel: View {
+    let title: String
+    let account: AccountSummary
+
+    init(_ title: String? = nil, account: AccountSummary) {
+        self.title = title ?? account.displayName
+        self.account = account
+    }
+
+    var body: some View {
+        Label {
+            Text(title)
+        } icon: {
+            if let image {
+                Image(uiImage: image)
+            }
+        }
+    }
+
+    private var image: UIImage? {
+        let color = account.colorHex.flatMap(Color.init(hex:)).map { UIColor($0) } ?? .secondaryLabel
+        return UIImage(systemName: AccountIcon.resolved(account.iconName))?
+            .withTintColor(color, renderingMode: .alwaysOriginal)
     }
 }
 
@@ -207,6 +252,19 @@ private extension TaskRowDateLabel.Tone {
         case .dueToday: .accentColor
         case .deadlineSoon: .readableOrange
         case .overdue: .red
+        }
+    }
+}
+
+/// An account over its lists, in a menu or a picker.
+struct ListSectionHeader: View {
+    let section: ListSection
+
+    var body: some View {
+        if let account = section.account {
+            AccountLabel(account: account)
+        } else {
+            Text(section.title ?? "")
         }
     }
 }

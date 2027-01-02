@@ -1,8 +1,8 @@
 import AppKit
 
-/// Settings' shortcut button: click it, then press the new keys. Escape
-/// cancels, Delete removes the shortcut, and keys without Command or Control
-/// beep and are waited for again.
+/// Settings' shortcut field: click, then press the new combination. Escape
+/// cancels, Delete clears (no shortcut), and a combination without Command,
+/// Option or Control beeps and keeps listening. Reports through `onChange`.
 @MainActor
 final class ShortcutRecorderButton: NSButton {
     static let emptyTitle = "Record Shortcut"
@@ -11,23 +11,19 @@ final class ShortcutRecorderButton: NSButton {
     var shortcut: GlobalShortcut? {
         didSet { updateTitle() }
     }
-    private(set) var isRecording = false {
-        didSet {
-            guard isRecording != oldValue else { return }
-            updateTitle()
-            onRecordingChange?(isRecording)
-        }
-    }
     var onChange: ((GlobalShortcut?) -> Void)?
-    var onRecordingChange: ((Bool) -> Void)?
+    private(set) var isRecording = false
 
-    init(title: String) {
+    init(shortcut: GlobalShortcut?, accessibilityLabel: String) {
+        self.shortcut = shortcut
         super.init(frame: .zero)
-        bezelStyle = .push
-        setButtonType(.momentaryPushIn)
+        bezelStyle = .rounded
+        controlSize = .small
+        font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         target = self
-        action = #selector(press)
-        setAccessibilityLabel(title)
+        action = #selector(clicked)
+        setAccessibilityLabel(accessibilityLabel)
+        toolTip = "Click, then press a shortcut. Delete clears it; Escape cancels."
         updateTitle()
     }
 
@@ -36,79 +32,75 @@ final class ShortcutRecorderButton: NSButton {
         fatalError("init(coder:) has not been implemented")
     }
 
-    /// Without Full Keyboard Access, a button doesn't take the keyboard.
     override var acceptsFirstResponder: Bool { true }
 
-    @objc private func press() {
-        if isRecording {
-            isRecording = false
-        } else if window?.makeFirstResponder(self) == true {
-            isRecording = true
-        }
+    func beginRecording() {
+        isRecording = true
+        updateTitle()
+        window?.makeFirstResponder(self)
     }
 
     func apply(_ input: ShortcutRecorderInput) {
         switch input {
         case .cancel:
-            isRecording = false
+            endRecording()
         case .clear:
-            isRecording = false
+            endRecording()
             onChange?(nil)
         case .reject:
             NSSound.beep()
         case let .record(newShortcut):
-            isRecording = false
+            endRecording()
             onChange?(newShortcut)
         }
     }
 
     override func keyDown(with event: NSEvent) {
-        guard isRecording else { return super.keyDown(with: event) }
-        apply(event)
+        guard isRecording else {
+            super.keyDown(with: event)
+            return
+        }
+        apply(input(for: event))
     }
 
-    /// Command combinations come here, before the menus see them.
+    /// Command combinations arrive here before `keyDown`.
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        guard isRecording else { return super.performKeyEquivalent(with: event) }
-        apply(event)
+        guard isRecording, window?.firstResponder === self else {
+            return super.performKeyEquivalent(with: event)
+        }
+        apply(input(for: event))
         return true
     }
 
-    private func apply(_ event: NSEvent) {
-        apply(ShortcutRecorderInput.interpret(
-            keyCode: event.keyCode,
-            modifiers: event.modifierFlags,
-            character: event.characters(byApplyingModifiers: [])
-        ))
-    }
-
-    // MARK: - Leaving
-
     override func resignFirstResponder() -> Bool {
-        isRecording = false
+        if isRecording {
+            endRecording()
+        }
         return super.resignFirstResponder()
     }
 
-    /// Another pane, or another window, ends recording too.
-    override func viewWillMove(toWindow newWindow: NSWindow?) {
-        super.viewWillMove(toWindow: newWindow)
-        isRecording = false
-        let center = NotificationCenter.default
-        center.removeObserver(self, name: NSWindow.didResignKeyNotification, object: nil)
-        if let newWindow {
-            center.addObserver(
-                self, selector: #selector(windowDidResignKey), name: NSWindow.didResignKeyNotification, object: newWindow
-            )
+    @objc private func clicked() {
+        if isRecording {
+            endRecording()
+        } else {
+            beginRecording()
         }
     }
 
-    @objc private func windowDidResignKey(_ notification: Notification) {
+    private func input(for event: NSEvent) -> ShortcutRecorderInput {
+        ShortcutRecorderInput.interpret(
+            keyCode: event.keyCode,
+            modifiers: event.modifierFlags,
+            characters: event.charactersIgnoringModifiers
+        )
+    }
+
+    private func endRecording() {
         isRecording = false
+        updateTitle()
     }
 
     private func updateTitle() {
-        title = isRecording ? Self.recordingTitle : shortcut?.displayString ?? Self.emptyTitle
-        // The label names the setting, so VoiceOver needs the keys as a value.
-        setAccessibilityValue(title)
+        title = isRecording ? Self.recordingTitle : (shortcut?.displayString ?? Self.emptyTitle)
     }
 }

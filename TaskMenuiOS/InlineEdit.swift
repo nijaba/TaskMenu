@@ -17,7 +17,7 @@ final class InlineEdit: Identifiable {
     private(set) var parentID: String?
     /// Whether the notes have a field of their own under the title.
     var showsNotes = false
-    /// The date a new task starts with, see `FixedView.newTaskDueDate`.
+    /// The date a new task starts with, see `SavedViewFilter.newTaskDueDate`.
     private let firstDueDate: Date?
     /// How many tasks were added from this row. Each one moves it down.
     private(set) var addedCount = 0
@@ -63,7 +63,7 @@ final class InlineEdit: Identifiable {
     /// Whether this is the row of `task`, also after Google gave it its real
     /// ID.
     func edits(_ taskID: String, in state: AppState) -> Bool {
-        !isNew && (editor.original.id == taskID || state.adoptedTaskIDs[editor.original.id] == taskID)
+        !isNew && (editor.original.id == taskID || state.syncedTaskIDs[editor.original.id] == taskID)
     }
 
     /// `task` with what is typed, for the lines under the title.
@@ -84,18 +84,23 @@ final class InlineEdit: Identifiable {
 
     // MARK: - Saving
 
-    /// Saves what is typed. A new task without a title is not added. Returns
-    /// whether there was something to add; `added` gets the task.
+    /// Saves what is typed. A new task without a title is not added, unless it
+    /// has notes: their first line is then its title, so they are kept. Returns
+    /// whether there was something to add.
     @discardableResult
     func save(in state: AppState, isLast: Bool, added: (@MainActor (TaskItem) -> Void)? = nil) -> Bool {
         guard isNew else {
             editor.save(in: state)
             return false
         }
-        let title = editor.title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !title.isEmpty else { return false }
-        let listID = state.adoptedListIDs[self.listID] ?? self.listID
-        guard state.taskLists.contains(where: { $0.id == listID }) else { return false }
+        let firstLine = { (text: String) in
+            text.split(whereSeparator: \.isNewline).lazy
+                .map { $0.trimmingCharacters(in: .whitespaces) }.first { !$0.isEmpty }
+        }
+        let typed = editor.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let title = typed.isEmpty ? firstLine(editor.notes) : typed else { return false }
+        let listID = state.syncedListIDs[self.listID] ?? self.listID
+        guard state.taskLists.contains(where: { $0.id == listID }) || state.isHiddenSettingsList(listID) else { return false }
         // Its parent can be gone by now; the task is not lost with it.
         let parent = parentID.flatMap { state.currentTask($0, inList: listID) }
         state.saveNewTask(
@@ -116,31 +121,29 @@ final class InlineEdit: Identifiable {
 }
 
 extension AppState {
-    /// The lists a new task can go to here.
-    func listsForNewTask(in pane: TaskListPane) -> [TaskList] { taskLists }
-
     /// Whether a task typed at the end of `pane` stays there: in Google's own
-    /// order, from top to bottom. In All, at the end of its list.
+    /// order, from top to bottom.
     func addsAtEnd(in pane: TaskListPane) -> Bool {
-        canReorderWithinLists(in: pane) || (canReorderTasks(in: pane) && !pane.isSortReversed)
+        canReorderTasks(in: pane) && (savedView(in: pane) != nil || !pane.isSortReversed)
     }
 
     /// The new row of `pane`, under `parentID` if given; nil without a list to
-    /// add to, as in Completed.
-    func newInlineEdit(in pane: TaskListPane, parentID: String? = nil) -> InlineEdit? {
-        guard fixedView(in: pane) != .completed,
+    /// add to.
+    func newInlineEdit(in pane: TaskListPane, parentID: String? = nil, now: Date = Date()) -> InlineEdit? {
+        let show = savedView(in: pane)?.show
+        guard show != .completed,
               let listID = parentID.flatMap({ self.listID(ofTaskID: $0, in: pane) })
-                ?? addTargetList(in: pane)?.id ?? selectedList(in: pane)?.id
+                ?? addTarget(in: pane, selectedTaskIDs: [])?.id
         else { return nil }
         return InlineEdit(
-            newIn: listID, parentID: parentID, dueDate: fixedView(in: pane)?.newTaskDueDate(now: now),
+            newIn: listID, parentID: parentID, dueDate: show?.newTaskDueDate(now: now),
             shownIn: selection(in: pane)
         )
     }
 
     /// The task a new last row would go under: the last open top-level one.
     func parentForNewLastRow(in pane: TaskListPane) -> String? {
-        guard canReorderTasks(in: pane), !pane.isSearching else { return nil }
+        guard savedView(in: pane) == nil, canReorderTasks(in: pane), !pane.isSearching else { return nil }
         return TaskListPresentation.incompleteRootTasks(from: self, pane: pane).last?.id
     }
 }

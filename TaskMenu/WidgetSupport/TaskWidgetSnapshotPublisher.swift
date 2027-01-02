@@ -37,11 +37,30 @@ protocol TaskWidgetSnapshotPublishing: Sendable {
     /// Primary-pane selection change.
     func setDefaultListID(_ id: String?)
 
-    /// The default account (`TaskWidgetAccountKey`).
+    /// Which account the snapshot shows while its ID is unknown
+    /// (`TaskWidgetAccountKey`).
     func setAccountKey(_ key: String?)
 
     /// Sign-out, disconnect, or demo exit: wipes all shared widget state.
     func clear()
+
+    /// Each account's color and icon for the widget header; empty with one
+    /// account. Never emails or short names.
+    func publishAccountLooks(_ looks: [TaskWidgetAccountLook])
+
+    /// The saved views widgets can show. Never emails or short names.
+    func publishSavedViews(_ views: [TaskWidgetViewSnapshot])
+}
+
+extension TaskWidgetSnapshotPublishing {
+    /// Publishers that keep no widget state ignore the account key.
+    func setAccountKey(_ key: String?) {}
+
+    /// Publishers that keep no widget state ignore account looks.
+    func publishAccountLooks(_ looks: [TaskWidgetAccountLook]) {}
+
+    /// Publishers that keep no widget state ignore saved views.
+    func publishSavedViews(_ views: [TaskWidgetViewSnapshot]) {}
 }
 
 /// Default publisher for any context that must never write shared widget
@@ -126,13 +145,21 @@ struct TaskWidgetSnapshotPublisher: TaskWidgetSnapshotPublishing {
                 // its tasks. `.distantPast` guarantees this can never win a
                 // race against a real task publish for the same list id.
                 try store.replaceList(
-                    TaskWidgetListSnapshot(id: list.id, title: list.title),
+                    TaskWidgetListSnapshot(id: list.id, title: list.title, accountID: list.accountID),
                     requestStartedAt: .distantPast
                 )
             }
-            try store.setAccountIDs(
-                Dictionary(lists.compactMap { list in list.accountID.map { (list.id, $0) } }, uniquingKeysWith: { first, _ in first })
-            )
+            // Each list's account (never its email), also for lists stored
+            // before accounts were recorded.
+            var accountIDsByListID: [String: String] = [:]
+            for list in lists {
+                if let accountID = list.accountID {
+                    accountIDsByListID[list.id] = accountID
+                }
+            }
+            if !accountIDsByListID.isEmpty {
+                try store.setAccountIDs(accountIDsByListID)
+            }
             try store.setDefaultListID(defaultListID)
             try store.setAuthentication(authentication)
             reloadTimelines()
@@ -176,6 +203,24 @@ struct TaskWidgetSnapshotPublisher: TaskWidgetSnapshotPublishing {
             reloadTimelines()
         } catch {
             logFailure("setDefaultListID", error)
+        }
+    }
+
+    func publishAccountLooks(_ looks: [TaskWidgetAccountLook]) {
+        do {
+            try store.setAccountLooks(looks)
+            reloadTimelines()
+        } catch {
+            logFailure("publishAccountLooks", error)
+        }
+    }
+
+    func publishSavedViews(_ views: [TaskWidgetViewSnapshot]) {
+        do {
+            try store.setViews(views)
+            reloadTimelines()
+        } catch {
+            logFailure("publishSavedViews", error)
         }
     }
 

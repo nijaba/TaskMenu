@@ -16,6 +16,10 @@ final class WidgetKeychainMigrationTests: XCTestCase {
     // Only a real signed host models an omitted access group's wildcard
     // matching. Each run uses its own disposable service, never OAuth items.
     private func signedKeychains() throws -> (legacy: KeychainService, shared: KeychainService) {
+        // iOS has one Keychain, so there is no second place to migrate from.
+        guard KeychainService.legacyLoginKeychain != nil else {
+            throw XCTSkip("Requires the Mac's legacy login Keychain")
+        }
         guard let group = SharedConstants.keychainAccessGroup else {
             throw XCTSkip("Requires a signed host with the shared Keychain group")
         }
@@ -91,6 +95,61 @@ final class WidgetKeychainMigrationTests: XCTestCase {
         XCTAssertEqual(try legacy.readString(key: SharedConstants.Keychain.refreshTokenKey), "legacy-refresh")
     }
 
+    // MARK: - No legacy login keychain (iOS)
+
+    /// iOS has one Keychain, so a "legacy" store would see the shared items
+    /// and cleanup would delete the sign-in. There is none to migrate from.
+    func testLaunchWithoutALegacyKeychainKeepsAnUnqualifiedSignIn() throws {
+        let shared = InMemoryKeychainService(accessGroup: "shared-group")
+        try shared.save(key: SharedConstants.Keychain.refreshTokenKey, string: "shared-refresh")
+
+        let migration = KeychainMigration(legacyKeychain: nil, sharedKeychain: shared)
+        XCTAssertEqual(migration.migrateIfNeeded(), Dictionary(
+            uniqueKeysWithValues: allKeys.map { ($0, KeychainItemMigrationState.skippedNoLegacyKeychain) }
+        ))
+
+        for _ in 0..<2 {
+            let auth = GoogleAuthService(keychain: shared, legacyKeychain: nil, migration: migration)
+            XCTAssertTrue(auth.isSignedIn)
+        }
+        XCTAssertEqual(try shared.readString(key: SharedConstants.Keychain.refreshTokenKey), "shared-refresh")
+    }
+
+    /// The same store passed twice stands in for iOS, where both queries
+    /// reach the same items: this is what the missing legacy store avoids.
+    func testOneKeychainUsedAsBothLocationsLosesTheSignIn() throws {
+        let only = InMemoryKeychainService(accessGroup: "shared-group")
+        try only.save(key: SharedConstants.Keychain.refreshTokenKey, string: "shared-refresh")
+
+        KeychainMigration(legacyKeychain: only, sharedKeychain: only).migrateIfNeeded()
+
+        XCTAssertNil(try only.read(key: SharedConstants.Keychain.refreshTokenKey))
+    }
+
+    func testSignOutWithoutALegacyKeychainLeavesAPendingSignInAlone() throws {
+        let shared = InMemoryKeychainService(accessGroup: "shared-group")
+        try shared.save(key: SharedConstants.Keychain.refreshTokenKey, string: "pending-refresh")
+        let accountID = "100000000000000000001"
+        let accountKey = GoogleAccountKeychain.key(SharedConstants.Keychain.refreshTokenKey, for: .account(accountID))
+        try shared.save(key: accountKey, string: "account-refresh")
+
+        let auth = GoogleAuthService(keychain: shared, legacyKeychain: nil, startingLocation: .account(accountID))
+        XCTAssertTrue(auth.isSignedIn)
+        auth.signOut()
+
+        XCTAssertNil(try shared.read(key: accountKey))
+        XCTAssertEqual(try shared.readString(key: SharedConstants.Keychain.refreshTokenKey), "pending-refresh")
+    }
+
+    func testTheMacHasALegacyLoginKeychain() {
+        #if os(macOS)
+        XCTAssertNotNil(KeychainService.legacyLoginKeychain)
+        XCTAssertNil(KeychainService.legacyLoginKeychain?.accessGroup)
+        #else
+        XCTAssertNil(KeychainService.legacyLoginKeychain)
+        #endif
+    }
+
     // MARK: - Fresh shared save/read/delete
 
     func testFreshSharedKeychainSaveReadDeleteRoundTrips() throws {
@@ -101,37 +160,6 @@ final class WidgetKeychainMigrationTests: XCTestCase {
 
         try shared.delete(key: SharedConstants.Keychain.accessTokenKey)
         XCTAssertNil(try shared.readString(key: SharedConstants.Keychain.accessTokenKey))
-    }
-
-    // MARK: - No legacy login keychain (iOS)
-
-    func testWithoutALegacyKeychainLaunchKeepsTheSignInAndSignOutDeletesIt() throws {
-        let shared = InMemoryKeychainService(accessGroup: "shared-group")
-        try shared.save(key: SharedConstants.Keychain.refreshTokenKey, string: "shared-refresh")
-
-        for _ in 0..<2 {
-            XCTAssertTrue(GoogleAuthService(keychain: shared, legacyKeychain: nil).isSignedIn)
-        }
-        XCTAssertEqual(try shared.readString(key: SharedConstants.Keychain.refreshTokenKey), "shared-refresh")
-
-        GoogleAuthService(keychain: shared, legacyKeychain: nil).signOut()
-        XCTAssertNil(try shared.read(key: SharedConstants.Keychain.refreshTokenKey))
-    }
-
-    /// On iOS both locations would be the same items. This is what the missing
-    /// legacy store prevents there.
-    func testOneKeychainAsBothLocationsLosesTheSignIn() throws {
-        let only = InMemoryKeychainService(accessGroup: "shared-group")
-        try only.save(key: SharedConstants.Keychain.refreshTokenKey, string: "shared-refresh")
-
-        KeychainMigration(legacyKeychain: only, sharedKeychain: only).migrateIfNeeded()
-
-        XCTAssertNil(try only.read(key: SharedConstants.Keychain.refreshTokenKey))
-    }
-
-    func testTheMacStillHasALegacyLoginKeychain() {
-        XCTAssertNotNil(KeychainService.legacyLoginKeychain)
-        XCTAssertNil(KeychainService.legacyLoginKeychain?.accessGroup)
     }
 
     // MARK: - Legacy-only install

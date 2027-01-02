@@ -46,10 +46,10 @@ struct TaskMenuiOSApp: App {
     }
 
     private func checkSignIn() {
-        guard isLive, !state.isSignedIn, !state.isSigningIn, state.errorMessage == nil else { return }
+        guard isLive, !state.isSignedIn, state.errorMessage == nil else { return }
         // iOS can launch the app before the first unlock after a restart,
         // when the Keychain and the saved tasks cannot be read yet.
-        if AppStateFactory.hasStoredSignIn() {
+        if GoogleAuthService().isSignedIn {
             state = AppStateFactory.live()
         } else {
             state.finishLostSignIn()

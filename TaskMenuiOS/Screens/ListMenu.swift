@@ -6,6 +6,7 @@ struct ListMenu: View {
     let state: AppState
     let pane: TaskListPane
     @Binding var showsCompleted: Bool
+    var showsTwoLists: Binding<Bool>?
     let select: () -> Void
     @State private var renames = false
     @State private var newTitle = ""
@@ -24,6 +25,7 @@ struct ListMenu: View {
                 Toggle("Reverse order", isOn: Binding { pane.isSortReversed } set: { state.setSortReversed($0, in: pane) })
                 Toggle("Show completed", isOn: $showsCompleted)
             }
+            TwoListsToggle(isOn: showsTwoLists)
             if let list = state.selectedList(in: pane) {
                 Section {
                     Button("Rename List…") {
@@ -44,11 +46,12 @@ struct ListMenu: View {
                 }
             }
         }
-        .holdsLayout(while: renames || deletion != nil)
-        .alert("Rename List", isPresented: $renames, presenting: listToRename) { list in
-            TextField("Name", text: $newTitle)
-            Button("Cancel", role: .cancel) {}
-            Button("Rename") { Task { await state.renameTaskList(list.id, to: newTitle) } }
+        .holdsLayout(while: deletion != nil)
+        .nameAlert(
+            "Rename List", isPresented: $renames, name: $newTitle, oldName: listToRename?.title ?? "", action: "Rename"
+        ) {
+            guard let listToRename else { return }
+            Task { await state.renameTaskList(listToRename.id, to: newTitle) }
         }
         .alert(
             deletion.map { TaskListManagementPresentation.deleteAlert(for: $0).title } ?? "",
@@ -63,13 +66,87 @@ struct ListMenu: View {
     }
 }
 
-/// The "…" menu of a view, which is always sorted the same way.
+/// Asks for a list's name. Cancel asks once more before it drops one typed.
+private struct NameAlert: ViewModifier {
+    let title: LocalizedStringKey
+    @Binding var isPresented: Bool
+    @Binding var name: String
+    let oldName: String
+    let action: LocalizedStringKey
+    let save: () -> Void
+    @State private var asksToDiscard = false
+
+    private var question: InAppAlert { .discardListName }
+
+    func body(content: Content) -> some View {
+        content
+            .holdsLayout(while: isPresented || asksToDiscard)
+            .alert(title, isPresented: $isPresented) {
+                TextField("Name", text: $name)
+                Button("Cancel", role: .cancel) {
+                    let typed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+                    asksToDiscard = !typed.isEmpty && typed != oldName
+                }
+                Button(action, action: save)
+            }
+            .alert(question.title, isPresented: $asksToDiscard) {
+                Button("Keep Editing", role: .cancel) { isPresented = true }
+                Button("Discard", role: .destructive) {}
+            } message: {
+                Text(question.message)
+            }
+    }
+}
+
+extension View {
+    func nameAlert(
+        _ title: LocalizedStringKey, isPresented: Binding<Bool>, name: Binding<String>, oldName: String = "",
+        action: LocalizedStringKey, save: @escaping () -> Void
+    ) -> some View {
+        modifier(NameAlert(
+            title: title, isPresented: isPresented, name: name, oldName: oldName, action: action, save: save
+        ))
+    }
+}
+
+/// The "…" menu of the shown view. The four fixed ones are what they are; a
+/// saved view keeps how it is sorted.
 struct ViewMenu: View {
+    let state: AppState
+    let pane: TaskListPane
+    let view: SavedView
+    var showsTwoLists: Binding<Bool>?
     let select: () -> Void
 
     var body: some View {
         Menu("View Options", systemImage: "ellipsis") {
             Button("Select Tasks", systemImage: "checkmark.circle", action: select)
+            if FixedView(id: view.id) == nil {
+                Picker("Sort by", selection: Binding { view.sort } set: { state.setViewSort($0, in: pane) }) {
+                    ForEach(SavedViewSort.allCases, id: \.self) { Text($0.displayName).tag($0) }
+                }
+                .pickerStyle(.inline)
+                Section {
+                    Toggle("Reverse order", isOn: Binding { view.isSortReversed } set: {
+                        state.setViewSortReversed($0, in: pane)
+                    })
+                    Toggle("Show completed", isOn: Binding { view.showsCompleted } set: {
+                        state.setViewShowsCompleted($0, in: pane)
+                    })
+                }
+            }
+            TwoListsToggle(isOn: showsTwoLists)
+        }
+    }
+}
+
+/// Only on an iPad, in a window with room for both.
+private struct TwoListsToggle: View {
+    let isOn: Binding<Bool>?
+
+    var body: some View {
+        if let isOn {
+            Section { Toggle("Show Two Lists", systemImage: "rectangle.split.2x1", isOn: isOn) }
         }
     }
 }

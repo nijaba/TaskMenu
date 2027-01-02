@@ -3,19 +3,17 @@ name: CI
 permissions:
   contents: read
 
-# Pushes to main don't run this, because GitHub is often short of Macs. To check
-# main or any other branch: gh workflow run ci.yml --ref <branch>
 on:
+  push:
+    branches: [main]
   pull_request:
     branches: [main]
-  workflow_dispatch:
 
 jobs:
   build-and-test:
     runs-on: macos-26
-    timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v4
 
       - name: Create Config.xcconfig with dummy values
         run: |
@@ -33,32 +31,50 @@ jobs:
       - name: Generate Xcode project
         run: xcodegen generate
 
-      # Signed ad hoc, because Apple's local StoreKit test store refuses an
-      # unsigned app, and the tip tests then wait for an App Store sign-in.
-      # Both steps use the same signing, so the app is built only once.
       - name: Build
-        run: xcodebuild build -project TaskMenu.xcodeproj -scheme TaskMenu -destination "platform=macOS" CODE_SIGN_IDENTITY="-" CODE_SIGN_ENTITLEMENTS=.github/ci.entitlements CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM=""
+        run: xcodebuild build -project TaskMenu.xcodeproj -scheme TaskMenu -destination "platform=macOS" CODE_SIGN_IDENTITY="" CODE_SIGNING_REQUIRED=NO CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM=""
 
-      # A test still running after 2 minutes is stopped and fails.
       - name: Test
-        run: xcodebuild test -project TaskMenu.xcodeproj -scheme TaskMenu -destination "platform=macOS" -test-timeouts-enabled YES -default-test-execution-time-allowance 120 CODE_SIGN_IDENTITY="-" CODE_SIGN_ENTITLEMENTS=.github/ci.entitlements CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM=""
+        run: xcodebuild test -project TaskMenu.xcodeproj -scheme TaskMenu -destination "platform=macOS" CODE_SIGN_IDENTITY="" CODE_SIGNING_REQUIRED=NO CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM=""
 
-      - name: Test the iPhone and iPad app
+  build-and-test-ios:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Create Config.xcconfig with dummy values
+        run: |
+          cat > Config.xcconfig <<'EOF'
+          GOOGLE_CLIENT_ID = dummy-client-id.apps.googleusercontent.com
+          GOOGLE_REDIRECT_SCHEME = com.googleusercontent.apps.dummy-client-id
+          EOF
+
+      - name: Stamp build metadata
+        run: ./scripts/stamp_build_metadata.sh .
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Pick an iPhone simulator
         run: |
           udid="$(xcrun simctl list devices available | sed -nE 's/^ *iPhone.*\(([0-9A-F-]{36})\).*/\1/p' | head -1)"
           test -n "$udid"
-          xcodebuild test -project TaskMenu.xcodeproj -scheme TaskMenuiOS -destination "id=$udid" -test-timeouts-enabled YES -default-test-execution-time-allowance 120
+          echo "SIMULATOR_UDID=$udid" >> "$GITHUB_ENV"
+
+      - name: Build and test
+        run: xcodebuild test -project TaskMenu.xcodeproj -scheme TaskMenuiOS -destination "id=$SIMULATOR_UDID"
 
   # The build that ships in the DMG, with Sparkle linked.
   direct-download:
     runs-on: macos-26
-    timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v4
 
-      - name: Test the release scripts
+      - name: Test the update scripts
         run: |
-          python3 scripts/test_app_store_connect.py
           python3 scripts/test_generate_appcast.py
           ./scripts/verify_update_signature.swift --self-test
 
@@ -76,4 +92,4 @@ jobs:
           xcodegen generate --spec project-direct.yml
 
       - name: Test
-        run: xcodebuild test -project TaskMenuDirect.xcodeproj -scheme TaskMenu -destination "platform=macOS" -only-testing:TaskMenuTests/SoftwareUpdateServiceTests -only-testing:TaskMenuTests/DistributionChannelTests -test-timeouts-enabled YES -default-test-execution-time-allowance 120 CODE_SIGN_IDENTITY="" CODE_SIGNING_REQUIRED=NO CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM=""
+        run: xcodebuild test -project TaskMenuDirect.xcodeproj -scheme TaskMenu -destination "platform=macOS" -only-testing:TaskMenuTests/SoftwareUpdateServiceTests -only-testing:TaskMenuTests/DistributionChannelTests CODE_SIGN_IDENTITY="" CODE_SIGNING_REQUIRED=NO CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM=""

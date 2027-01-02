@@ -79,36 +79,82 @@ final class ForceOfflineTests: OfflineEditTestCase {
         XCTAssertFalse(relaunched.forcesOffline)
     }
 
-    // MARK: Settings
+    // MARK: --force-offline launch argument
 
-    func testSettingsHasTheSwitchExceptInTheDemo() async throws {
-        let state = await makeOnlineState()
-        let controller = SettingsWindowController(appState: state)
-        defer { controller.window?.close() }
-        controller.select(.general)
-        let content = try XCTUnwrap(controller.window?.contentViewController?.view)
-        let toggle = try XCTUnwrap(
-            switches(in: content).first { $0.accessibilityLabel() == "Force Offline" }
-        )
-        XCTAssertEqual(toggle.state, .off)
-        XCTAssertFalse(toggle.isHiddenOrHasHiddenAncestor)
-
-        toggle.performClick(nil)
-        XCTAssertTrue(state.forcesOffline)
-        toggle.performClick(nil)
-        XCTAssertFalse(state.forcesOffline)
-
-        state.signOut()
-        state.enterDemoMode()
-        let deadline = ContinuousClock.now + .seconds(2)
-        while !toggle.isHiddenOrHasHiddenAncestor, ContinuousClock.now < deadline {
-            try await Task.sleep(for: .milliseconds(5))
-        }
-        XCTAssertTrue(toggle.isHiddenOrHasHiddenAncestor, "the demo never talks to Google")
+    func testTheLaunchArgumentTurnsForceOfflineOn() {
+        XCTAssertTrue(AppState.forcesOfflineAtLaunch(arguments: ["TaskMenu", "--force-offline"]))
+        XCTAssertFalse(AppState.forcesOfflineAtLaunch(arguments: ["TaskMenu"]))
     }
 
-    private func switches(in view: NSView) -> [SettingsSwitch] {
-        ((view as? SettingsSwitch).map { [$0] } ?? []) + view.subviews.flatMap { switches(in: $0) }
+    /// A launch forced offline opens on the saved copy and asks Google for
+    /// nothing, the way a launch with no connection would.
+    func testAForcedOfflineLaunchShowsSavedTasksWithoutAskingGoogle() async throws {
+        let first = await makeOnlineState()
+        await first.waitForTaskCacheSave()
+        await api.editElsewhere("t1", in: "list1", title: "Changed on the web")
+
+        let relaunched = makeState()
+        relaunched.forcesOffline = true
+        await relaunched.bootstrapSignedInState()
+        await relaunched.refreshForMenuPresentation()
+        await relaunched.refreshTasks()
+
+        XCTAssertTrue(relaunched.isOffline)
+        XCTAssertNotNil(relaunched.savedTasksDate, "the saved copy is what is shown")
+        XCTAssertEqual(relaunched.tasks.first { $0.id == "t1" }?.title, "Buy milk", "Google was not asked")
+        XCTAssertNotNil(relaunched.savedTasksDate)
+        XCTAssertNil(relaunched.errorMessage, "offline is a state, not an error")
+        XCTAssertEqual(relaunched.statusLine()?.kind, .offline)
+        XCTAssertEqual(
+            relaunched.statusLine()?.text.hasPrefix("Offline · showing tasks saved "),
+            true,
+            "the status line says the tasks are a saved copy, as with no connection"
+        )
+    }
+
+    func testTurningForceOfflineOffAfterLaunchRefreshesFromGoogle() async throws {
+        let first = await makeOnlineState()
+        await first.waitForTaskCacheSave()
+        await api.editElsewhere("t1", in: "list1", title: "Changed on the web")
+        let relaunched = makeState()
+        relaunched.forcesOffline = true
+        await relaunched.bootstrapSignedInState()
+
+        relaunched.forcesOffline = false
+        await waitUntil { await MainActor.run { relaunched.savedTasksDate == nil } }
+
+        XCTAssertFalse(relaunched.isOffline)
+        XCTAssertNil(relaunched.errorMessage)
+        XCTAssertNil(relaunched.statusLine(), "the saved-copy line goes away")
+        XCTAssertEqual(relaunched.tasks.first { $0.id == "t1" }?.title, "Changed on the web")
+    }
+
+    // MARK: "…" menu
+
+    func testTheOverflowMenuOffersForceOfflineWithItsState() throws {
+        let header = TaskListHeaderView()
+        var toggled = 0
+        header.onToggleForceOffline = { toggled += 1 }
+
+        header.isForcingOffline = false
+        let off = try XCTUnwrap(header.overflowMenu().items.first { $0.title == "Force Offline" })
+        XCTAssertEqual(off.state, .off)
+
+        header.isForcingOffline = true
+        let on = try XCTUnwrap(header.overflowMenu().items.first { $0.title == "Force Offline" })
+        XCTAssertEqual(on.state, .on)
+
+        let menu = header.overflowMenu()
+        let index = try XCTUnwrap(menu.items.firstIndex { $0.title == "Force Offline" })
+        menu.performActionForItem(at: index)
+        XCTAssertEqual(toggled, 1)
+    }
+
+    func testDemoModeHasNoForceOffline() {
+        let header = TaskListHeaderView()
+        header.isDemoMode = true
+
+        XCTAssertFalse(header.overflowMenu().items.contains { $0.title == "Force Offline" })
     }
 }
 #endif

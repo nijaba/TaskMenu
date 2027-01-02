@@ -10,21 +10,26 @@ private enum TaskDetailViewMetrics {
     /// Just taller than its controls, so three rows fit beside a tall title.
     static let metaRowHeight: CGFloat = 28
     static let subtaskRowHeight: CGFloat = 32
+    /// Before a subtask's circle, which steps in from the title's.
+    static let subtaskIndent: CGFloat = 18
+    /// "Add subtask" and five subtasks; the rest scroll and the notes get
+    /// the room.
     static let maxVisibleSubtaskRows: CGFloat = 6
     /// Rows the subtask list keeps when the editor runs short of height (a
     /// wrapped title, the demo banner or error strip): it scrolls instead.
     static let minVisibleSubtaskRows: CGFloat = 2
+    static var subtaskScrollMaxHeight: CGFloat {
+        subtaskRowHeight * maxVisibleSubtaskRows
+    }
     /// The subtask list's wanted height gives way below this, under the
     /// controls' compression resistance (750), so a tall title takes its
     /// rows rather than pushing the editor out of the popover.
     static let subtaskPreferredHeightPriority = NSLayoutConstraint.Priority(rawValue: 740)
-    /// Above the notes' wanted height (745) and under the labels' compression
-    /// resistance (750).
-    static let metaRowPreferredHeightPriority = NSLayoutConstraint.Priority(rawValue: 747)
-    /// At the popover's usual width.
     static var contentWidth: CGFloat {
         TaskMenuMetrics.popoverWidth - horizontalInset * 2
     }
+    /// Fixed notes height in the popover, and the floor when filling.
+    static let notesMinimumHeight: CGFloat = 62
 }
 
 @MainActor
@@ -33,24 +38,27 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
     /// The pane this editor was pushed from; every read and mutation goes
     /// through it, so the second pane's editor never touches the first's list.
     private let pane: TaskListPane
-    /// The task's own list, which a view mixes with others.
-    private var listID: String? { appState.listID(ofTaskID: task.id, in: pane) }
-    /// All of the task's subtasks, those a view hides included.
-    private var subtasks: [TaskItem] {
-        tasksSortedByGooglePosition(
-            appState.siblingTasks(ofTaskID: task.id, in: pane).filter { $0.parent == task.id }
-        )
-    }
     private var task: TaskItem
-    private let onDismiss: () -> Void
+    private let closeEditor: () -> Void
+    /// Whether the editor is gone, so a refused deadline can't be shown in it.
+    private var hasLeft: Bool { isDismissed || (wasRemoved && parent == nil) }
+    private var isDismissed = false
+    /// Hosts also take it out to put it elsewhere, as the popover resizes.
+    private var wasRemoved = false
     /// Back button label; defaults to the list title. A subtask editor pushed
     /// from its parent's editor names the parent instead.
-    private let backTitle: String?
+    var backTitle: String? {
+        didSet {
+            guard backTitle != oldValue, isViewLoaded else { return }
+            showBackTitle()
+        }
+    }
     /// Set by the host to push a subtask's editor when a subtask row is clicked.
     var onOpenSubtask: ((TaskItem) -> Void)?
-    /// Set once Done, Delete or a list move has started: the editor closes
+    /// Set once ×, Back, Delete or a list move has started: the editor closes
     /// when that lands, so no subtask editor may open over it meanwhile.
     private(set) var isClosing = false
+    private var isDeleting = false
     /// Set when Return in the title started the save that closes the
     /// editor. A subtask editor closed that way hands focus to its parent's
     /// editor, not its title, so a held Return does not save the parent too.
@@ -91,30 +99,29 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
     let dueDateField: TaskDetailDateField
     let deadlineField: TaskDetailDateField
     /// The deadline the editor opened with; see `changesDeadline`.
-    private let originalDeadline: Date?
-    /// The task as the fields were filled from it. `task` follows later
-    /// refreshes and the fields don't, so what the user changed is judged
-    /// against this.
-    private let openedTask: TaskItem
+    private var originalDeadline: Date?
+    /// The task as the fields were filled from it, or last saved while the
+    /// editor stayed open. `task` follows later refreshes and the fields
+    /// don't, so what the user changed is judged against this.
+    private var openedTask: TaskItem
     /// The notes this editor opened with or sent by ticking a box. Any
     /// other notes on the task were written elsewhere; see `savedBaseline`.
     private var ownNotes: Set<String?>
     /// The last of them known to be saved.
     private var savedNotes: String?
-    /// What the last ticked box sent, while ticks are still being saved.
+    /// What was last sent to be saved, while ticks are still being saved.
     private var sentNotes: String?
     private var ticksBeingSaved = 0
-    /// The list the task was opened from: a save as the pane changes to
-    /// another list still goes there.
-    private let openedListID: String?
     /// Internal so tests can inspect the list picker's items and state.
     let listPopup = NSPopUpButton(frame: .zero, pullsDown: false)
-    private let subtaskScrollView = NSScrollView()
+    /// Internal so tests can measure the editor's layout.
+    let subtaskScrollView = NSScrollView()
     private let subtaskDocumentView = TaskDetailFlippedDocumentView()
     let subtaskListStack = NSStackView()
-    /// The subtask list's wanted height (up to six rows), its floor (up to
-    /// two rows) and its cap (all of its rows); see `updateSubtaskScrollMetrics`.
+    /// The wanted height (up to six rows).
     private var subtaskScrollHeightConstraint: NSLayoutConstraint?
+    /// The floor (up to two rows) and cap, so a three-line title shrinks the
+    /// list instead of pushing the last rows out of view.
     private var subtaskScrollMinHeightConstraint: NSLayoutConstraint?
     private var subtaskScrollMaxHeightConstraint: NSLayoutConstraint?
     private(set) var addSubtaskField: TaskMenuTextField?
@@ -123,50 +130,200 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
     var dueDatePicker: NSDatePicker? { dueDateField.picker }
     var dueDateClearButton: NSButton? { dueDateField.clearButton }
     /// The open calendar, of either date row.
-    var calendarPicker: NSDatePicker? { calendarOverlay?.picker }
     private var calendarOverlay: TaskCalendarOverlay?
+    var calendarPicker: NSDatePicker? { calendarOverlay?.picker }
     private(set) weak var backButton: NSButton?
     /// Internal so tests can press it and check where it sits.
     private(set) weak var deleteButton: NSButton?
-    private(set) weak var doneButton: NSButton?
+    /// The task's own circle, beside its title.
+    private(set) weak var doneCircle: NSButton?
+    /// What the circle shows while a tap is being saved; nil is the task's own
+    /// state. The count tells an older tap that a newer one has taken over.
+    private var tappedCompletion: Bool?
+    private var tapCount = 0
+    /// The open subtasks that were ticked with the task here.
+    private var tickedWithTask: [String] = []
+    /// The last save of a tap on the circle, which its tick waits for; false
+    /// when Google refused it.
+    private var savingEdits: Task<Bool, Never>?
     /// The notes box's wanted height; View mode fits it to the notes.
     private(set) var notesHeightConstraint: NSLayoutConstraint?
     private let appStateObserver = TaskMenuAppStateObserver()
-    private let textScaleObserver = TaskMenuAppStateObserver()
-    /// The text size the editor is drawn at; see `applyTextScale`.
-    private var textScale: CGFloat
-    /// Resizes the labels and rows that are built once.
-    private var textScaleUpdates: [(CGFloat) -> Void] = []
+
+    var taskID: String { task.id }
+    var isCalendarOpen: Bool { calendarOverlay != nil }
+    /// The notes box; internal so tests can measure it.
+    var notesScrollView: NSScrollView? { notesTextView.enclosingScrollView }
+
+    /// Beside the list, or in the editor pane, where no page is under it.
+    var standsBesideList = false {
+        didSet {
+            guard standsBesideList != oldValue, isViewLoaded else { return }
+            showBackTitle()
+        }
+    }
+    /// A subtask's editor over its parent's goes back with an arrow. Every
+    /// other one closes with ×, and both save.
+    var returnsToParent: Bool { backTitle != nil && !standsBesideList }
+    /// In a pane, or beside the list, the editor stretches to its host: fields
+    /// span the width, subtasks show every row that fits, and notes take
+    /// the remaining height. Over the list it keeps the fixed 320 pt layout.
+    /// Set before the view loads.
+    var fillsAvailableSpace = false
+    /// Set by a host with a header row of its own (the editor pane): the
+    /// editor's header (×, the title and the trash) is then not added above
+    /// the editor, and the host shows `headerView` in its own row instead, so
+    /// there is one header.
+    var hostsHeaderElsewhere = false
+    /// The editor's header row, built with the view.
+    private(set) var headerView: NSView?
+    /// The text size: the title, notes, labels and
+    /// subtask rows grow with it. A change after the view
+    /// loads re-sizes the title, notes and subtask rows in place.
+    var textScale: CGFloat = 1 {
+        didSet {
+            guard textScale != oldValue, isViewLoaded else { return }
+            titleField.font = .systemFont(ofSize: 13 * textScale, weight: .medium)
+            if formatsMarkdown, notesMode == .view {
+                // Re-render rather than flatten the formatted runs to one font.
+                renderNotesView()
+            } else {
+                notesTextView.font = .systemFont(ofSize: 13 * textScale)
+                notesTextView.typingAttributes = plainNotesAttributes
+            }
+            notesPlaceholderLabel.font = .systemFont(ofSize: 13 * textScale)
+            renderSubtasks()
+            renderCompletion()
+        }
+    }
+
+    /// A subtask row's height at this editor's text size.
     private var subtaskRowHeight: CGFloat {
         (TaskDetailViewMetrics.subtaskRowHeight * textScale).rounded()
     }
 
-    var taskID: String { task.id }
-    var isCalendarOpen: Bool { calendarOverlay != nil }
+    private var subtaskScrollMaxHeight: CGFloat {
+        subtaskRowHeight * TaskDetailViewMetrics.maxVisibleSubtaskRows
+    }
+
+    /// The list the task was opened from: a save as the pane changes to
+    /// another list still goes there.
+    private let openedListID: String?
+
+    /// Saves typed changes without leaving; used when the editor beside the
+    /// list switches to another task or goes away. Does nothing when the
+    /// title, notes, due day and deadline are unchanged.
+    func saveIfEdited() {
+        // An edit of a task being deleted has nowhere to go.
+        guard isViewLoaded, !isDeleting else { return }
+        // A move takes care of what is typed itself.
+        if !isClosing { addSubtask() }
+        guard hasUnsavedChanges else { return }
+        let edited = editedTaskFromFields()
+        let changesDeadline = changesDeadline
+        // The editor may stay open: the same change is not sent again.
+        let opened = savedBaseline()
+        let unsavedFrom = originalDeadline
+        openedTask = edited
+        ownNotes.insert(edited.notes)
+        savedNotes = edited.notes
+        sentNotes = edited.notes
+        originalDeadline = deadlineField.date
+        Task { [appState, pane, openedListID, savingEdits] in
+            _ = await savingEdits?.value
+            let outcome = await appState.updateTask(
+                edited, openedAs: opened, changesDeadline: changesDeadline, in: pane, openedInListID: openedListID
+            )
+            guard outcome == .deadlineRefused else { return }
+            self.originalDeadline = unsavedFrom
+            self.openedTask.deadline = opened.deadline
+            await saveWithoutDeadline(edited, openedAs: opened)
+        }
+    }
+
+    /// After Google refused the deadline of an editor that is gone: nothing is
+    /// left to come back to, so the rest of the edit is saved without it. The
+    /// error strip says why it is missing.
+    private func saveWithoutDeadline(_ edited: TaskItem, openedAs opened: TaskItem) async {
+        var rest = edited
+        rest.deadline = opened.deadline
+        await appState.updateTask(
+            rest, openedAs: opened, in: pane, openedInListID: openedListID, keepsDeadlineRefusal: true
+        )
+    }
+
+    private func onDismiss() {
+        isDismissed = true
+        closeEditor()
+    }
+
+    override func removeFromParent() {
+        wasRemoved = true
+        super.removeFromParent()
+    }
+
+    private var hasUnsavedChanges: Bool {
+        var lastSaved = openedTask
+        lastSaved.notes = savedNotes
+        return changesDeadline || !PendingEditQueue.hasSameFields(editedTaskFromFields(), lastSaved)
+    }
+
+    /// Whether Escape would drop something typed here. Notes sent by ticking a
+    /// box are on their way already.
+    private var hasChangesToDrop: Bool {
+        guard isViewLoaded else { return false }
+        var edited = editedTaskFromFields()
+        if ownNotes.contains(edited.notes) { edited.notes = openedTask.notes }
+        return changesDeadline || hasTypedSubtask || !PendingEditQueue.hasSameFields(edited, openedTask)
+    }
+
+    private var hasTypedSubtask: Bool {
+        addSubtaskField?.stringValue.contains { !$0.isWhitespace } == true
+    }
+
+    /// × and Back: saves, a subtask still being typed too, and closes.
+    func saveAndClose() {
+        closeCalendar()
+        guard !isClosing else {
+            // Pressed again while it saves: the save goes on without the
+            // editor, with what was typed meanwhile.
+            if !isDeleting { addSubtask() }
+            saveIfEdited()
+            onDismiss()
+            return
+        }
+        addSubtask()
+        if hasUnsavedChanges { saveTask() } else { onDismiss() }
+    }
+
+    func focusTitleField() {
+        view.window?.makeFirstResponder(titleField)
+    }
 
     init(
         appState: AppState,
         pane: TaskListPane? = nil,
         task: TaskItem,
         backTitle: String? = nil,
+        alerts: AlertService? = nil,
         onDismiss: @escaping () -> Void
     ) {
         self.appState = appState
         self.pane = pane ?? appState.primaryPane
         self.task = task
+        self.openedListID = appState.listID(ofTaskID: task.id, in: self.pane)
         self.dueDateField = TaskDetailDateField(date: task.dueDate, calendarLabel: "Choose a scheduled date")
         self.deadlineField = TaskDetailDateField(date: task.deadlineDate, calendarLabel: "Choose a deadline")
         self.originalDeadline = task.deadlineDate
         self.openedTask = task
         self.ownNotes = [task.notes]
         self.savedNotes = task.notes
-        self.openedListID = appState.listID(ofTaskID: task.id, in: self.pane)
         self.backTitle = backTitle
         self.formatsMarkdown = appState.markdownNotesEnabled
-        self.textScale = CGFloat(appState.taskTextScale)
         self.notesSource = task.notes ?? ""
-        self.onDismiss = onDismiss
-        linkOpener = .system(alerts: appState.alerts)
+        closeEditor = onDismiss
+        self.alerts = alerts ?? appState.alerts
+        linkOpener = .system(alerts: self.alerts)
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -182,46 +339,16 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         rootStack.translatesAutoresizingMaskIntoConstraints = false
         view = rootStack
 
-        rootStack.addArrangedSubview(header())
-        rootStack.addArrangedSubview(TaskMenuAppKit.separator())
+        let header = header()
+        headerView = header
+        if !hostsHeaderElsewhere {
+            rootStack.addArrangedSubview(header)
+            rootStack.addArrangedSubview(TaskMenuAppKit.separator())
+        }
         let content = content()
         rootStack.addArrangedSubview(content)
         contentView = content
-        // The stack's `.width` alignment gives way to the rows' own widths.
-        for row in rootStack.arrangedSubviews {
-            row.widthAnchor.constraint(equalTo: rootStack.widthAnchor).isActive = true
-        }
-        // The usual width where nothing else sets it.
-        let usualWidth = rootStack.widthAnchor.constraint(equalToConstant: TaskMenuMetrics.popoverWidth)
-        usualWidth.priority = .defaultLow
-        usualWidth.isActive = true
-    }
-
-    /// The fields follow the popover's width through constraints; what the
-    /// scroll views hold has frames, and follows here.
-    override func viewDidLayout() {
-        super.viewDidLayout()
-        // Else the scroll views still have the width of the pass before.
-        rootStack.arrangedSubviews.forEach { $0.layoutSubtreeIfNeeded() }
-        if let scrollView = notesTextView.enclosingScrollView,
-           abs(notesTextView.frame.width - scrollView.contentSize.width) > 0.5 {
-            notesTextView.setFrameSize(NSSize(width: scrollView.contentSize.width, height: notesTextView.frame.height))
-            if notesMode == .view { fitNotesHeightToRenderedText() }
-        }
-        // The text fills its box, so a click below the last line counts too.
-        if let height = notesTextView.enclosingScrollView?.contentSize.height,
-           abs(notesTextView.minSize.height - height) > 0.5 {
-            notesTextView.minSize = NSSize(width: 0, height: height)
-            notesTextView.sizeToFit()
-        }
-        if abs(subtaskDocumentView.frame.width - subtaskDocumentWidth) > 0.5 {
-            updateSubtaskScrollMetrics()
-        }
-    }
-
-    private var subtaskDocumentWidth: CGFloat {
-        let width = subtaskScrollView.contentSize.width
-        return width > 0 ? width : TaskDetailViewMetrics.contentWidth
+        stretchArrangedSubviewsIfFilling(of: rootStack, only: [content])
     }
 
     override func viewDidLoad() {
@@ -229,9 +356,51 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         configureDateFields()
         renderSubtasks()
         observeAppState()
-        observeTextScale()
         // Empty notes are ready to type.
         setNotesMode(hasNotes ? .view : .edit, focus: false)
+    }
+
+    override func viewDidLayout() {
+        super.viewDidLayout()
+        guard fillsAvailableSpace else {
+            // The text fills its box, so a click below the last line counts too.
+            if let height = notesTextView.enclosingScrollView?.contentSize.height,
+               abs(notesTextView.minSize.height - height) > 0.5 {
+                notesTextView.minSize = NSSize(width: 0, height: height)
+                notesTextView.sizeToFit()
+            }
+            return
+        }
+        // Else the scroll views still have the width of the pass before.
+        rootStack.arrangedSubviews.forEach { $0.layoutSubtreeIfNeeded() }
+        // Frame-based document views follow their scroll views' width.
+        if let notesScrollView = notesTextView.enclosingScrollView {
+            let size = notesScrollView.contentSize
+            notesTextView.minSize = NSSize(width: 0, height: size.height)
+            if abs(notesTextView.frame.width - size.width) > 0.5 || notesTextView.frame.height < size.height {
+                notesTextView.setFrameSize(NSSize(width: size.width, height: max(notesTextView.frame.height, size.height)))
+            }
+        }
+        if abs(subtaskDocumentView.frame.width - subtaskDocumentWidth) > 0.5 {
+            updateSubtaskScrollMetrics()
+        }
+    }
+
+    /// A stack's `.width` alignment only stretches its views at the stack's
+    /// low hugging priority, so the views' own fitting widths win. Filling,
+    /// pin them to the stack's width instead.
+    private func stretchArrangedSubviewsIfFilling(of stack: NSStackView, only views: [NSView]? = nil) {
+        guard fillsAvailableSpace else { return }
+        for view in views ?? stack.arrangedSubviews {
+            view.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+        }
+    }
+
+    /// Pins `view` to the popover's content width; in the window the
+    /// stack's `.width` alignment stretches it instead.
+    private func fixWidthUnlessFilling(_ view: NSView) {
+        guard !fillsAvailableSpace else { return }
+        view.widthAnchor.constraint(equalToConstant: TaskDetailViewMetrics.contentWidth).isActive = true
     }
 
     override func cancelOperation(_ sender: Any?) {
@@ -240,12 +409,22 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
             closeCalendar()
             return
         }
-        onDismiss()
+        guard hasChangesToDrop else {
+            onDismiss()
+            return
+        }
+        alerts.confirmDiscard(TaskDetailEditing.discardAlert()) { [weak self] in
+            guard let self, !hasLeft else { return }
+            onDismiss()
+        }
     }
 
     /// Opens a link clicked in the notes (or pressed with VoiceOver), asking
     /// first for an app link. Tests inject one that records instead of opening.
     var linkOpener: TaskLinkOpener
+
+    /// Draws this editor's questions.
+    private let alerts: AlertService
 
     func textDidChange(_ notification: Notification) {
         guard notesMode == .edit else { return }
@@ -290,30 +469,39 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         let stack = NSStackView()
         stack.orientation = .horizontal
         stack.alignment = .centerY
-        stack.spacing = 8
+        stack.spacing = Self.headerSpacing
         container.addSubview(stack)
-        TaskMenuAppKit.pin(
-            stack,
-            to: container,
-            insets: NSEdgeInsets(top: 9, left: 10, bottom: 8, right: 10)
-        )
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        let leading = stack.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 4)
+        NSLayoutConstraint.activate([
+            leading,
+            stack.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -10),
+            stack.topAnchor.constraint(equalTo: container.topAnchor, constant: 9),
+            stack.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -8)
+        ])
 
-        let backName = backTitle ?? appState.paneTitle(pane)
-        let backButton = TaskMenuActionButton(title: backName, symbolName: "chevron.left", pointSize: 12, weight: .medium, accessibilityDescription: "Back") { [weak self] in
-            self?.onDismiss()
+        let backButton = TaskMenuActionButton(title: "") { [weak self] in
+            self?.saveAndClose()
         }
-        backButton.imagePosition = .imageLeading
         backButton.contentTintColor = .controlAccentColor
         // Keep long list names from colliding with the centered title.
         backButton.cell?.lineBreakMode = .byTruncatingTail
-        backButton.widthAnchor.constraint(lessThanOrEqualToConstant: 110).isActive = true
+        backButton.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        NSLayoutConstraint.activate([
+            backButton.widthAnchor.constraint(lessThanOrEqualToConstant: 110),
+            backButton.widthAnchor.constraint(greaterThanOrEqualToConstant: Self.headerIconSize),
+            backButton.heightAnchor.constraint(equalToConstant: Self.headerIconSize)
+        ])
         stack.addArrangedSubview(backButton)
         self.backButton = backButton
+        showBackTitle()
 
-        stack.addArrangedSubview(TaskMenuAppKit.spacer())
+        let spacer = TaskMenuAppKit.spacer()
+        stack.addArrangedSubview(spacer)
+        // One gap between its neighbours, not two.
+        stack.setCustomSpacing(0, after: spacer)
 
-        // An icon, because the 320 pt header also holds Back, the title and
-        // Done. It sits right beside Done, so it asks first.
+        // An icon, because the 320 pt header also holds × or Back and the title.
         let deleteButton = TaskMenuActionButton(
             symbolName: "trash",
             pointSize: 13,
@@ -330,12 +518,6 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         stack.addArrangedSubview(deleteButton)
         self.deleteButton = deleteButton
 
-        let doneButton = NSButton(title: "Done", target: self, action: #selector(saveTask))
-        doneButton.bezelStyle = .rounded
-        doneButton.controlSize = .small
-        stack.addArrangedSubview(doneButton)
-        self.doneButton = doneButton
-
         let title = TaskMenuAppKit.label(
             "Edit Task",
             font: .boldSystemFont(ofSize: 13),
@@ -344,12 +526,37 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         container.addSubview(title)
         NSLayoutConstraint.activate([
             title.centerXAnchor.constraint(equalTo: container.centerXAnchor),
+            // In a narrow pane Back's name is cut shorter.
+            title.leadingAnchor.constraint(greaterThanOrEqualTo: backButton.trailingAnchor, constant: 4),
             title.centerYAnchor.constraint(equalTo: stack.centerYAnchor)
         ])
         return container
     }
 
-    /// Every format, in one row that fits the 320 pt popover.
+    /// Shows × or Back, and names where Back goes: on the button and in
+    /// its tooltip. Not a checkmark or "Done": that
+    /// would look like marking the task done.
+    private func showBackTitle() {
+        guard let backButton else { return }
+        let parentTitle = returnsToParent ? backTitle : nil
+        backButton.image = TaskMenuAppKit.symbol(
+            parentTitle == nil ? "xmark" : "chevron.left", pointSize: 12, weight: .medium,
+            accessibilityDescription: parentTitle == nil ? "Close" : "Back"
+        )
+        backButton.title = parentTitle ?? ""
+        backButton.imagePosition = backButton.title.isEmpty ? .imageOnly : .imageLeading
+        backButton.toolTip = parentTitle ?? "Save and close"
+        backButton.setAccessibilityLabel(parentTitle.map { "Back to \($0)" } ?? "Close")
+    }
+
+    /// Between the header's groups.
+    private static let headerSpacing: CGFloat = 5
+
+    /// The icons are about 10 pt; the buttons are as tall as the trash and at
+    /// least as wide, so a click just beside an icon counts.
+    private static let headerIconSize: CGFloat = 22
+
+    /// Every format, in one row that fits the narrowest editor pane (280 pt).
     private func makeFormatButtons() -> NSStackView {
         let stack = NSStackView()
         stack.orientation = .horizontal
@@ -381,7 +588,7 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
             // Else a click could take the cursor out of the notes.
             button.refusesFirstResponder = true
             NSLayoutConstraint.activate([
-                button.widthAnchor.constraint(equalToConstant: 24),
+                button.widthAnchor.constraint(equalToConstant: 22),
                 button.heightAnchor.constraint(equalToConstant: 22)
             ])
             stack.addArrangedSubview(button)
@@ -466,7 +673,7 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
     private func endNotesEditing() {
         // Without a window the popover is closed, and with a question on
         // screen the cursor comes back: both leave the notes as they are.
-        guard isTypingNotes, !isClosing, let window = view.window, appState.alerts.current == nil else { return }
+        guard isTypingNotes, !isClosing, let window = view.window, alerts.current == nil else { return }
         if clickedOutsideNotes, window.firstResponder === notesTextView {
             // Comes back here once the focus has moved.
             clickedOutsideNotes = false
@@ -559,8 +766,7 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         let inset = notesTextView.textContainerInset
         let padding = notesTextView.textContainer?.lineFragmentPadding ?? 5
         // Bezel border (1 pt each side) and the text container's insets.
-        let boxWidth = notesTextView.enclosingScrollView?.frame.width ?? 0
-        let textWidth = (boxWidth > 0 ? boxWidth : TaskDetailViewMetrics.contentWidth) - 2 - inset.width * 2 - padding * 2
+        let textWidth = TaskDetailViewMetrics.contentWidth - 2 - inset.width * 2 - padding * 2
         let bounds = storage.boundingRect(
             with: NSSize(width: textWidth, height: .greatestFiniteMagnitude),
             options: [.usesLineFragmentOrigin, .usesFontLeading]
@@ -578,7 +784,7 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
     }
 
     /// Ticks or unticks a checklist item clicked in View and saves the notes
-    /// right away, like a completion; other unsaved fields wait for Done.
+    /// right away, like a completion; other unsaved fields wait for ×.
     /// Internal so tests can click a box without a mouse.
     func toggleChecklistItem(atBoxLocation boxLocation: Int) {
         guard notesMode == .view, !isClosing,
@@ -594,9 +800,7 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         sentNotes = edited.notes
         ticksBeingSaved += 1
         Task { [weak self, appState, pane, openedListID, edited] in
-            let outcome = await appState.updateTask(
-                edited, openedAs: baseline, in: pane, openedInListID: openedListID
-            )
+            let outcome = await appState.updateTask(edited, openedAs: baseline, in: pane, openedInListID: openedListID)
             guard let self else { return }
             ticksBeingSaved -= 1
             if outcome == .saved { savedNotes = edited.notes }
@@ -617,14 +821,13 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         baseline.notes = savedNotes
         // A tick may have failed or wait to be sent: then what the list shows
         // is what the next save starts from.
-        let listed = appState.siblingTasks(ofTaskID: task.id, in: pane)
-        if let current = listed.first(where: { $0.id == task.id }), ownNotes.contains(current.notes) {
+        if let current = liveTask, ownNotes.contains(current.notes) {
             baseline.notes = current.notes
         }
         return baseline
     }
 
-    /// Applies a formatting button, menu item or shortcut to the notes.
+    /// Applies a formatting button or shortcut to the notes.
     /// Internal so tests can drive it. Switches to Edit first if needed.
     func applyNotesFormat(_ format: TaskDetailNotesFormat) {
         guard formatsMarkdown else { return }
@@ -676,7 +879,7 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
 
         let stack = NSStackView()
         stack.orientation = .vertical
-        stack.alignment = .leading
+        stack.alignment = fillsAvailableSpace ? .width : .leading
         stack.distribution = .fill
         stack.spacing = 10
         container.addSubview(stack)
@@ -692,42 +895,33 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         )
 
         configureTitleField()
-        let notesField = notesFieldContainer()
-        var fields: [NSView] = [titleField, notesField, metaGroup()]
-        for field in fields {
-            stack.addArrangedSubview(field)
-            // Right after the notes, for VoiceOver's order as well.
-            if field === notesField, formatsMarkdown {
-                let formatButtons = makeFormatButtons()
-                formatButtons.isHidden = true
-                stack.addArrangedSubview(formatButtons)
-                self.formatButtons = formatButtons
-                titleField.nextKeyView = notesTextView
-            }
-        }
-
+        stack.addArrangedSubview(titleRow())
         if task.parent == nil {
-            let subtasksLabel = TaskMenuAppKit.label(
-                "Subtasks",
-                font: .boldSystemFont(ofSize: 11 * textScale),
-                color: .secondaryLabelColor
-            )
-            textScaleUpdates.append { subtasksLabel.font = .boldSystemFont(ofSize: 11 * $0) }
-            stack.addArrangedSubview(subtasksLabel)
-            let subtasks = subtaskSection()
-            stack.addArrangedSubview(subtasks)
-            fields.append(subtasks)
+            stack.addArrangedSubview(subtaskSection())
         }
+        stack.addArrangedSubview(notesFieldContainer())
+        titleField.nextKeyView = notesTextView
+        // Right after the notes, for VoiceOver's order as well.
+        if formatsMarkdown {
+            let formatButtons = makeFormatButtons()
+            formatButtons.isHidden = true
+            stack.addArrangedSubview(formatButtons)
+            self.formatButtons = formatButtons
+        }
+        stack.addArrangedSubview(metaGroup())
 
-        // The spacer is empty, so a gap above it would only take height the
-        // rows need.
-        if let lastRow = stack.arrangedSubviews.last {
-            stack.setCustomSpacing(0, after: lastRow)
+        // Filling, the notes take the spare height instead of a spacer.
+        if !fillsAvailableSpace {
+            // The spacer is empty, so a gap above it would only take height
+            // the rows need.
+            if let lastRow = stack.arrangedSubviews.last {
+                stack.setCustomSpacing(0, after: lastRow)
+            }
+            stack.addArrangedSubview(detailContentSpacer())
         }
-        let spacer = detailContentSpacer()
-        stack.addArrangedSubview(spacer)
-        fields.append(spacer)
-        NSLayoutConstraint.activate(fields.map { $0.widthAnchor.constraint(equalTo: stack.widthAnchor) })
+        // The hidden format buttons are not in the stack yet, and keep their
+        // own width.
+        stretchArrangedSubviewsIfFilling(of: stack, only: stack.arrangedSubviews.filter { $0 !== formatButtons })
 
         // Fills the editor when nothing else sets its height. In the popover
         // the pane's height wins, so a wrapped title or a strip above the
@@ -748,6 +942,147 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         // Grows with the title, so it keeps its own height over the stack's.
         titleField.setContentHuggingPriority(.required, for: .vertical)
         titleField.setContentCompressionResistancePriority(.required, for: .vertical)
+        // Takes the width the circle leaves.
+        titleField.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        titleField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+    }
+
+    /// The task's circle and its title, as in the list.
+    private func titleRow() -> NSView {
+        let circle = TaskMenuActionButton { [weak self] in self?.toggleDone() }
+        circle.imagePosition = .imageOnly
+        circle.usesPointingHandCursor = true
+        let size = circle.widthAnchor.constraint(equalToConstant: Self.circleSize * textScale)
+        NSLayoutConstraint.activate([size, circle.heightAnchor.constraint(equalTo: circle.widthAnchor)])
+        circleSizeConstraint = size
+        doneCircle = circle
+        let row = NSStackView(views: [circle, titleField])
+        row.orientation = .horizontal
+        // On the first line of a title that wraps.
+        row.alignment = .top
+        row.spacing = 6
+        row.translatesAutoresizingMaskIntoConstraints = false
+        row.setContentHuggingPriority(.required, for: .vertical)
+        fixWidthUnlessFilling(row)
+        renderCompletion()
+        return row
+    }
+
+    private static let circleSize: CGFloat = 22
+    private var circleSizeConstraint: NSLayoutConstraint?
+
+    private var showsCompleted: Bool { tappedCompletion ?? task.isCompleted }
+
+    private func renderCompletion() {
+        guard let doneCircle else { return }
+        let isDone = showsCompleted
+        let label = isDone ? "Mark incomplete" : "Mark complete"
+        doneCircle.image = TaskMenuAppKit.symbol(
+            isDone ? "checkmark.circle.fill" : "circle", pointSize: 16 * textScale, weight: .regular,
+            accessibilityDescription: label
+        )
+        doneCircle.contentTintColor = isDone ? .controlAccentColor : .secondaryLabelColor
+        doneCircle.toolTip = label
+        doneCircle.setAccessibilityLabel(label)
+        circleSizeConstraint?.constant = Self.circleSize * textScale
+        titleField.isCrossedOut = isDone
+    }
+
+    // MARK: - Marking the open task done
+
+    /// Whether the editor stays although its row has left the list: ticked
+    /// here, and not by its circle in the list.
+    private(set) var staysWithoutRow = false
+
+    /// The circle: saves what is typed, then ticks or unticks the task, and
+    /// stays open. Unticking undoes a tick made here, with the subtasks it
+    /// ticked. Internal so tests can press it.
+    func toggleDone() {
+        guard !isClosing else { return }
+        closeCalendar()
+        tappedCompletion = !showsCompleted
+        staysWithoutRow = tappedCompletion == true
+        tapCount += 1
+        let tap = tapCount
+        renderCompletion()
+        saveAndStayOpen()
+        Task {
+            let isSaved = await savingEdits?.value ?? true
+            // A later tap does what is left to do.
+            guard tap == tapCount else { return }
+            if isSaved, let completed = tappedCompletion { await setCompleted(completed) }
+            guard tap == tapCount else { return }
+            tappedCompletion = nil
+            syncTaskFromAppState()
+            staysWithoutRow = task.isCompleted
+            renderCompletion()
+        }
+    }
+
+    private func setCompleted(_ completed: Bool) async {
+        let task = liveTask ?? task
+        guard task.isCompleted != completed else { return }
+        let subtasks = liveListTasks.filter { $0.parent == task.id }
+        var changed = [task]
+        if completed {
+            tickedWithTask = subtasks.filter { !$0.isCompleted }.map(\.id)
+        } else {
+            let ticked = Set(tickedWithTask.map { appState.syncedTaskIDs[$0] ?? $0 })
+            changed += subtasks.filter { $0.isCompleted && ticked.contains($0.id) }
+            tickedWithTask = []
+        }
+        let toggles = changed.map { task in
+            Task { [appState, pane, listID = liveListID] in
+                await appState.toggleTask(task, in: pane, listID: listID)
+            }
+        }
+        for toggle in toggles { await toggle.value }
+    }
+
+    /// The open task's list, also where a view no longer shows the task.
+    private var liveListID: String? { openedListID.map { appState.syncedListIDs[$0] ?? $0 } }
+    private var liveListTasks: [TaskItem] { liveListID.map { appState.tasks(in: $0) } ?? pane.tasks }
+    /// All of the task's subtasks, those a view leaves out included.
+    private var subtasks: [TaskItem] {
+        let id = appState.syncedTaskIDs[task.id] ?? task.id
+        return tasksSortedByGooglePosition(liveListTasks.filter { $0.parent == id })
+    }
+    private var liveTask: TaskItem? {
+        let id = appState.syncedTaskIDs[task.id] ?? task.id
+        return liveListTasks.first { $0.id == id }
+    }
+
+    /// Saves what is typed, for a tap on the circle or before closing. From
+    /// here on it counts as saved, so what is typed next is told apart. If Google refuses the
+    /// save, nothing is saved and the fields count as unsaved again.
+    private func saveAndStayOpen(evenIfUnchanged: Bool = false) {
+        guard evenIfUnchanged || hasUnsavedChanges else { return }
+        let edited = editedTaskFromFields()
+        let changesDeadline = changesDeadline
+        let baseline = savedBaseline()
+        let unsaved = (task: openedTask, notes: savedNotes, sentNotes: sentNotes, ownNotes: ownNotes, deadline: originalDeadline)
+        openedTask = edited
+        ownNotes.insert(edited.notes)
+        savedNotes = edited.notes
+        sentNotes = edited.notes
+        originalDeadline = deadlineField.date
+        savingEdits = Task { [earlier = savingEdits] in
+            // The fields went back to unsaved with the earlier edit.
+            guard await earlier?.value ?? true else { return false }
+            let outcome = await appState.updateTask(
+                edited, openedAs: baseline, changesDeadline: changesDeadline, in: pane, openedInListID: openedListID
+            )
+            guard isRefused(outcome) else { return true }
+            guard !hasLeft else {
+                if outcome == .deadlineRefused { await saveWithoutDeadline(edited, openedAs: baseline) }
+                return true
+            }
+            savingEdits = nil
+            (openedTask, savedNotes, sentNotes, ownNotes, originalDeadline) = (
+                unsaved.task, unsaved.notes, unsaved.sentNotes, unsaved.ownNotes, unsaved.deadline
+            )
+            return false
+        }
     }
 
     private func notesFieldContainer() -> NSView {
@@ -773,11 +1108,14 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         notesTextView.textContainerInset = NSSize(width: 6, height: 5)
         notesTextView.backgroundColor = .textBackgroundColor
         notesTextView.setAccessibilityLabel("Notes")
-        notesTextView.isVerticallyResizable = true
-        notesTextView.isHorizontallyResizable = false
-        notesTextView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
-        notesTextView.textContainer?.widthTracksTextView = true
         TaskLinkText.applyLinks(to: notesTextView, appResolver: linkOpener.appResolver)
+        if fillsAvailableSpace {
+            notesTextView.isVerticallyResizable = true
+            notesTextView.isHorizontallyResizable = false
+            notesTextView.autoresizingMask = [.width]
+            notesTextView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+            notesTextView.textContainer?.widthTracksTextView = true
+        }
         scrollView.documentView = notesTextView
 
         notesPlaceholderLabel.isHidden = !notesTextView.string.isEmpty
@@ -787,17 +1125,30 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
             notesPlaceholderLabel.topAnchor.constraint(equalTo: notesTextView.topAnchor, constant: 5)
         ])
 
-        // View mode grows the box to fit the formatted notes, up to
-        // `notesMaxHeight`; it gives way to the title but only after the
-        // subtask list's preferred height (740).
-        let height = scrollView.heightAnchor.constraint(equalToConstant: TaskDetailViewMetrics.notesMinHeight)
-        height.priority = NSLayoutConstraint.Priority(rawValue: 745)
-        NSLayoutConstraint.activate([
-            scrollView.heightAnchor.constraint(greaterThanOrEqualToConstant: TaskDetailViewMetrics.notesMinHeight),
-            scrollView.heightAnchor.constraint(lessThanOrEqualToConstant: TaskDetailViewMetrics.notesMaxHeight),
-            height
-        ])
-        notesHeightConstraint = height
+        if fillsAvailableSpace {
+            // Takes whatever height is left, whatever the notes (Markdown
+            // View too). Under the window's stay-put priority (500), so it
+            // never resizes it.
+            let grow = scrollView.heightAnchor.constraint(equalToConstant: 10_000)
+            grow.priority = NSLayoutConstraint.Priority(rawValue: 10)
+            NSLayoutConstraint.activate([
+                scrollView.heightAnchor.constraint(greaterThanOrEqualToConstant: TaskDetailViewMetrics.notesMinimumHeight),
+                grow
+            ])
+        } else {
+            // View mode grows the box to fit the formatted notes, up to
+            // `notesMaxHeight`; it gives way before Delete Task does but after
+            // the subtask list's preferred height (740).
+            let height = scrollView.heightAnchor.constraint(equalToConstant: TaskDetailViewMetrics.notesMinHeight)
+            height.priority = NSLayoutConstraint.Priority(rawValue: 745)
+            NSLayoutConstraint.activate([
+                scrollView.widthAnchor.constraint(equalToConstant: TaskDetailViewMetrics.contentWidth),
+                scrollView.heightAnchor.constraint(greaterThanOrEqualToConstant: TaskDetailViewMetrics.notesMinHeight),
+                scrollView.heightAnchor.constraint(lessThanOrEqualToConstant: TaskDetailViewMetrics.notesMaxHeight),
+                height
+            ])
+            notesHeightConstraint = height
+        }
         return scrollView
     }
 
@@ -808,6 +1159,7 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         group.spacing = 0
         group.setContentHuggingPriority(.required, for: .vertical)
         group.setContentCompressionResistancePriority(.required, for: .vertical)
+        fixWidthUnlessFilling(group)
 
         group.addArrangedSubview(metaRow(label: "Scheduled", control: dueDateField.controls))
         group.addArrangedSubview(TaskMenuAppKit.separator())
@@ -824,8 +1176,7 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         stack.spacing = 8
         stack.translatesAutoresizingMaskIntoConstraints = false
 
-        let titleLabel = TaskMenuAppKit.label(label, font: .systemFont(ofSize: 13 * textScale))
-        stack.addArrangedSubview(titleLabel)
+        stack.addArrangedSubview(TaskMenuAppKit.label(label, font: .systemFont(ofSize: 13 * textScale)))
         stack.addArrangedSubview(TaskMenuAppKit.spacer())
         stack.addArrangedSubview(control)
 
@@ -837,24 +1188,10 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
             to: container,
             insets: NSEdgeInsets(top: 3, left: 10, bottom: 3, right: 10)
         )
-        // A row grown for larger text gives the extra height back before the
-        // title does, down to what its label and controls need.
-        let height = container.heightAnchor.constraint(equalToConstant: Self.metaRowHeight(scale: textScale))
-        height.priority = TaskDetailViewMetrics.metaRowPreferredHeightPriority
-        NSLayoutConstraint.activate([
-            height,
-            container.heightAnchor.constraint(greaterThanOrEqualToConstant: TaskDetailViewMetrics.metaRowHeight)
-        ])
-        textScaleUpdates.append { scale in
-            titleLabel.font = .systemFont(ofSize: 13 * scale)
-            height.constant = Self.metaRowHeight(scale: scale)
-        }
+        container.heightAnchor.constraint(
+            equalToConstant: (TaskDetailViewMetrics.metaRowHeight * textScale).rounded()
+        ).isActive = true
         return container
-    }
-
-    /// Smaller text doesn't shrink the row: its controls keep their size.
-    private static func metaRowHeight(scale: CGFloat) -> CGFloat {
-        (TaskDetailViewMetrics.metaRowHeight * max(scale, 1)).rounded()
     }
 
     private func detailContentSpacer() -> NSView {
@@ -862,28 +1199,31 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         spacer.setContentHuggingPriority(.defaultLow, for: .vertical)
         spacer.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
         spacer.translatesAutoresizingMaskIntoConstraints = false
+        spacer.widthAnchor.constraint(equalToConstant: TaskDetailViewMetrics.contentWidth).isActive = true
         // Short of height, the subtask list gives way, not this (it would go negative).
         spacer.heightAnchor.constraint(greaterThanOrEqualToConstant: 0).isActive = true
         return spacer
     }
 
-    /// The List row: every task list of the account keyed by ID (two lists may share a
+    /// The List row: every task list keyed by ID (two lists may share a
     /// title), built once at load like the rest of the meta rows. Enabled for
     /// top-level tasks when there is somewhere else to go; subtasks travel
     /// with their parent, so theirs stays disabled.
     private func configuredListPopup() -> NSPopUpButton {
         let menu = NSMenu()
         menu.autoenablesItems = false
-        // Google can't move a task to another account's list.
+        // The task's own list plus the lists it can move to, which are those
+        // of the same Google account.
+        let ownListID = appState.listID(ofTaskID: task.id, in: pane)
         let destinationIDs = Set(appState.moveDestinationLists(for: task, in: pane).map(\.id))
-        let lists = appState.taskLists.filter { $0.id == listID || destinationIDs.contains($0.id) }
+        let lists = appState.taskLists.filter { $0.id == ownListID || destinationIDs.contains($0.id) }
         for list in lists {
             let item = NSMenuItem(title: list.title, action: nil, keyEquivalent: "")
             item.representedObject = list.id
             menu.addItem(item)
         }
         listPopup.menu = menu
-        if let index = lists.firstIndex(where: { $0.id == listID }) {
+        if let index = lists.firstIndex(where: { $0.id == ownListID }) {
             listPopup.selectItem(at: index)
         }
         listPopup.controlSize = .small
@@ -898,20 +1238,27 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
 
     @objc private func listPopupChanged(_ sender: NSPopUpButton) {
         guard let listID = sender.selectedItem?.representedObject as? String,
-              listID != self.listID
+              listID != appState.listID(ofTaskID: task.id, in: pane)
         else { return }
         moveTask(toList: listID)
     }
 
-    /// Saves pending edits the way "Done" would, then moves the task and pops
+    /// Saves pending edits the way × does, then moves the task and pops
     /// back to the list. Internal so tests can drive it without a menu.
     func moveTask(toList destinationListID: String) {
         closeCalendar()
         let edited = editedTaskFromFields()
         let baseline = savedBaseline()
         let hasUnsavedEdits = !PendingEditQueue.hasSameFields(edited, baseline)
+        let addingSubtask = addSubtask()
         isClosing = true
-        Task { [appState, pane, onDismiss, changesDeadline, baseline] in
+        Task { [appState, pane, changesDeadline, baseline] in
+            // The move takes the task and its subtasks as they are by then.
+            await addingSubtask?.value
+            guard await savingEdits?.value ?? true else {
+                keepEditingAfterRefusal()
+                return
+            }
             if hasUnsavedEdits {
                 let outcome = await appState.updateTask(
                     edited,
@@ -919,8 +1266,8 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
                     changesDeadline: changesDeadline,
                     in: pane
                 )
-                if outcome == .deadlineRefused {
-                    self.keepEditingAfterRefusedDeadline()
+                if isRefused(outcome) {
+                    keepEditingAfterRefusal()
                     return
                 }
             }
@@ -943,7 +1290,7 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
             height: subtaskRowHeight
         )
         subtaskListStack.orientation = .vertical
-        subtaskListStack.alignment = .leading
+        subtaskListStack.alignment = fillsAvailableSpace ? .width : .leading
         subtaskListStack.spacing = 0
         subtaskDocumentView.addSubview(subtaskListStack)
         TaskMenuAppKit.pin(subtaskListStack, to: subtaskDocumentView)
@@ -960,11 +1307,8 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         subtaskScrollHeightConstraint = heightConstraint
         subtaskScrollMinHeightConstraint = minHeightConstraint
         subtaskScrollMaxHeightConstraint = maxHeightConstraint
-        NSLayoutConstraint.activate([
-            heightConstraint,
-            minHeightConstraint,
-            maxHeightConstraint
-        ])
+        NSLayoutConstraint.activate([heightConstraint, minHeightConstraint, maxHeightConstraint])
+        fixWidthUnlessFilling(subtaskScrollView)
         return subtaskScrollView
     }
 
@@ -978,32 +1322,25 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         }
 
         if addRow.superview == nil {
-            insertSubtaskRow(addRow, at: 0)
+            subtaskListStack.insertArrangedSubview(addRow, at: 0)
         }
 
         // The add row leads the section, so existing subtasks start below it.
         var index = 1
         for child in subtasksWithCompletedLast(subtasks) {
-            insertSubtaskRow(subtaskRow(for: child), at: index)
+            subtaskListStack.insertArrangedSubview(subtaskRow(for: child), at: index)
             index += 1
         }
         updateSubtaskScrollMetrics()
     }
 
-    private func insertSubtaskRow(_ row: NSView, at index: Int) {
-        subtaskListStack.insertArrangedSubview(row, at: index)
-        row.widthAnchor.constraint(equalTo: subtaskListStack.widthAnchor).isActive = true
-    }
-
     private func updateSubtaskScrollMetrics() {
         let rowCount = max(subtaskListStack.arrangedSubviews.count, 1)
         let documentHeight = CGFloat(rowCount) * subtaskRowHeight
-        let visibleHeight = min(documentHeight, subtaskRowHeight * TaskDetailViewMetrics.maxVisibleSubtaskRows)
-        // Bigger rows keep the floor of normal ones, so the larger text above
-        // them still fits the popover.
+        let visibleHeight = min(documentHeight, subtaskScrollMaxHeight)
         let minimumHeight = min(
             documentHeight,
-            min(subtaskRowHeight, TaskDetailViewMetrics.subtaskRowHeight) * TaskDetailViewMetrics.minVisibleSubtaskRows
+            subtaskRowHeight * TaskDetailViewMetrics.minVisibleSubtaskRows
         )
 
         let previousOffset = subtaskScrollView.contentView.bounds.origin.y
@@ -1020,8 +1357,9 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
             width: subtaskDocumentWidth,
             height: documentHeight
         )
-        // The scroller stays on and hides itself (`autohidesScrollers`)
-        // whenever the rows fit the height the list was actually given.
+        // The overlay scroller hides itself (`autohidesScrollers`) whenever
+        // the rows fit the height the list was actually given.
+        subtaskScrollView.hasVerticalScroller = true
 
         let restoredOffset = TaskDetailEditing.clampedScrollOffset(
             previousOffset,
@@ -1032,8 +1370,19 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         subtaskScrollView.reflectScrolledClipView(subtaskScrollView.contentView)
     }
 
+    /// The popover's content width, or the scroll view's width when filling.
+    private var subtaskDocumentWidth: CGFloat {
+        let width = subtaskScrollView.contentSize.width
+        return fillsAvailableSpace && width > 0 ? width : TaskDetailViewMetrics.contentWidth
+    }
+
     private func subtaskRow(for child: TaskItem) -> NSView {
-        let row = TaskDetailSubtaskRow(task: child, textScale: textScale) { [weak self] in
+        let row = TaskDetailSubtaskRow(
+            task: child,
+            fixedWidth: !fillsAvailableSpace,
+            rowHeight: subtaskRowHeight,
+            textScale: textScale
+        ) { [weak self] in
             Task {
                 guard let self else { return }
                 await self.appState.toggleTask(child, in: self.pane)
@@ -1069,14 +1418,20 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         stack.spacing = 8
 
         if let addSubtaskField {
-            addSubtaskField.font = .systemFont(ofSize: 13 * textScale)
             stack.addArrangedSubview(addSubtaskPlusIcon(onPress: nil))
             stack.addArrangedSubview(addSubtaskField)
             addSubtaskField.onCommit = { [weak self] _ in
                 self?.addSubtask()
             }
             addSubtaskField.onEscape = { [weak self] in
-                self?.closeAddSubtaskField()
+                guard let self else { return }
+                guard hasTypedSubtask else {
+                    closeAddSubtaskField()
+                    return
+                }
+                alerts.confirmDiscard(.discardSubtask) { [weak self] in
+                    self?.closeAddSubtaskField()
+                }
             }
             focusAddSubtaskFieldIfNeeded()
             return paddedRow(stack)
@@ -1086,7 +1441,6 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
             self?.openAddSubtaskField()
         }
         button.alignment = .left
-        button.font = .systemFont(ofSize: 13 * textScale)
         button.contentTintColor = .tertiaryLabelColor
         button.toolTip = "Add subtask"
         stack.addArrangedSubview(addSubtaskPlusIcon { [weak self] in
@@ -1097,7 +1451,7 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         return paddedRow(stack)
     }
 
-    /// Leading icon column for the add-subtask row. It matches the toggle
+    /// Leading icon column for the add-subtask row. It matches the 22pt toggle
     /// slot in `TaskDetailSubtaskRow` so the plus lines up with the subtask
     /// circles and the title lines up with the subtask labels. The icon is
     /// hidden from accessibility because the row's button already carries the
@@ -1105,7 +1459,7 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
     private func addSubtaskPlusIcon(onPress: (() -> Void)?) -> NSView {
         let icon = TaskMenuActionButton(
             symbolName: "plus",
-            pointSize: 13 * textScale,
+            pointSize: 13,
             weight: .medium,
             accessibilityDescription: "Add subtask",
             onPress: onPress
@@ -1113,8 +1467,8 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         icon.contentTintColor = .tertiaryLabelColor
         icon.setAccessibilityElement(false)
         NSLayoutConstraint.activate([
-            icon.widthAnchor.constraint(equalToConstant: 22 * textScale),
-            icon.heightAnchor.constraint(equalToConstant: 22 * textScale)
+            icon.widthAnchor.constraint(equalToConstant: 22),
+            icon.heightAnchor.constraint(equalToConstant: 22)
         ])
         return icon
     }
@@ -1122,12 +1476,15 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
     func openAddSubtaskField() {
         addSubtaskField = TaskMenuTextField(placeholder: "Add subtask")
         addSubtaskField?.setAccessibilityLabel("Add subtask")
+        titleField.nextKeyView = addSubtaskField
+        addSubtaskField?.nextKeyView = notesTextView
         addSubtaskFieldNeedsInitialFocus = true
         rebuildAddSubtaskRow()
     }
 
     private func closeAddSubtaskField() {
         addSubtaskField = nil
+        titleField.nextKeyView = notesTextView
         addSubtaskFieldNeedsInitialFocus = false
         rebuildAddSubtaskRow()
     }
@@ -1163,64 +1520,27 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         TaskMenuAppKit.pin(
             child,
             to: container,
-            insets: NSEdgeInsets(top: 5, left: 8, bottom: 5, right: 8)
+            insets: NSEdgeInsets(top: 5, left: TaskDetailViewMetrics.subtaskIndent, bottom: 5, right: 8)
         )
         container.heightAnchor.constraint(equalToConstant: subtaskRowHeight).isActive = true
+        fixWidthUnlessFilling(container)
         return container
     }
 
     private func observeAppState() {
-        appStateObserver.observe { [appState, pane, task] in
+        appStateObserver.observe { [weak self, pane] in
             _ = pane.tasks
-            _ = appState.siblingTasks(ofTaskID: task.id, in: pane)
+            _ = self?.subtasks
         } onChange: { [weak self] in
             self?.syncTaskFromAppState()
             self?.renderSubtasks()
         }
     }
 
-    private func observeTextScale() {
-        textScaleObserver.observe { [appState] in
-            _ = appState.taskTextScale
-        } onChange: { [weak self] in
-            guard let self else { return }
-            applyTextScale(CGFloat(appState.taskTextScale))
-        }
-    }
-
-    /// Redraws the open editor at another text size without losing what was
-    /// typed, the undo history or the caret.
-    private func applyTextScale(_ scale: CGFloat) {
-        guard scale != textScale else { return }
-        textScale = scale
-        titleField.font = .systemFont(ofSize: 13 * scale, weight: .medium)
-        (titleField.currentEditor() as? NSTextView)?.font = titleField.font
-        titleField.invalidateIntrinsicContentSize()
-        notesPlaceholderLabel.font = .systemFont(ofSize: 13 * scale)
-        if notesMode == .view {
-            renderNotesView()
-        } else {
-            notesTextView.font = .systemFont(ofSize: 13 * scale)
-        }
-        textScaleUpdates.forEach { $0(scale) }
-        resizeAddSubtaskRow()
-    }
-
-    /// The add-subtask row is rebuilt, which takes an open field out of the
-    /// window for a moment, so its caret is put back.
-    private func resizeAddSubtaskRow() {
-        let selection = addSubtaskField?.currentEditor()?.selectedRange
-        if selection != nil {
-            view.window?.makeFirstResponder(nil)
-        }
-        rebuildAddSubtaskRow()
-        guard let selection, let field = addSubtaskField, view.window?.makeFirstResponder(field) == true else { return }
-        field.currentEditor()?.selectedRange = selection
-    }
-
     private func syncTaskFromAppState() {
-        guard let updated = appState.siblingTasks(ofTaskID: task.id, in: pane).first(where: { $0.id == task.id }) else { return }
+        guard let updated = pane.tasks.first(where: { $0.id == task.id }) ?? liveTask else { return }
         task = updated
+        renderCompletion()
     }
 
     private func configureDateFields() {
@@ -1242,6 +1562,10 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         }
     }
 
+    /// Shows the graphical calendar inside the detail view rather than in an
+    /// `NSPopover`. A nested popover would live in its own window, which both
+    /// the status item's `.transient` popover and its outside-click monitors
+    /// treat as a click elsewhere, closing the whole task detail mid-edit.
     func openCalendar(for field: TaskDetailDateField) {
         guard !isCalendarOpen, let date = field.date, let anchor = field.calendarButton else { return }
 
@@ -1267,20 +1591,30 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         TaskDetailDeadline.isChanged(from: originalDeadline, to: deadlineField.date)
     }
 
-    /// Google refused the deadline, and the error strip says why: nothing was
+    /// Whether Google turned the save down, so that closing would lose it. Not
+    /// for a task that is gone, or after signing out.
+    private func isRefused(_ outcome: TaskSaveOutcome) -> Bool {
+        switch outcome {
+        case .saved: false
+        case .deadlineRefused: true
+        case .failed: appState.isSignedIn && liveTask != nil
+        }
+    }
+
+    /// Google refused the save, and the error strip says why: nothing was
     /// saved, so the editor stays open with every edit in it.
-    private func keepEditingAfterRefusedDeadline() {
+    private func keepEditingAfterRefusal() {
         isClosing = false
         isClosingFromReturn = false
         // A move that was waiting for the save did not happen.
         if let index = listPopup.itemArray.firstIndex(where: {
-            $0.representedObject as? String == listID
+            $0.representedObject as? String == appState.listID(ofTaskID: task.id, in: pane)
         }) {
             listPopup.selectItem(at: index)
         }
     }
 
-    /// The task as "Done" would save it: as it was opened, with the title,
+    /// The task as × would save it: as it was opened, with the title,
     /// notes, and dates in the fields. Shared by save and move so the two
     /// cannot drift.
     private func editedTaskFromFields() -> TaskItem {
@@ -1302,7 +1636,7 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         return edited
     }
 
-    /// The title stays one paragraph (#33): Return is Done, and the
+    /// The title stays one paragraph (#33): Return saves and closes, and the
     /// line-break commands that would put a newline in it do nothing.
     func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
         guard control === titleField else { return false }
@@ -1324,51 +1658,32 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         }
     }
 
-    /// Internal so tests can save without clicking Done. Does nothing once
-    /// Done, Return, Delete or a move has started closing the editor, so a
+    /// Internal so tests can save without clicking ×. Does nothing once
+    /// ×, Return, Delete or a move has started closing the editor, so a
     /// second press never sends a second, out-of-order save.
     @objc func saveTask() {
         guard !isClosing else { return }
-        let updatedTask = editedTaskFromFields()
-        let baseline = savedBaseline()
+        addSubtask()
         isClosing = true
-        Task { [appState, pane, onDismiss, changesDeadline, baseline, openedListID] in
-            let outcome = await appState.updateTask(
-                updatedTask,
-                openedAs: baseline,
-                changesDeadline: changesDeadline,
-                in: pane,
-                openedInListID: openedListID
-            )
-            if outcome == .deadlineRefused {
-                self.keepEditingAfterRefusedDeadline()
-                return
+        saveAndStayOpen(evenIfUnchanged: true)
+        Task {
+            while true {
+                guard await savingEdits?.value ?? true else {
+                    if hasLeft { onDismiss() } else { keepEditingAfterRefusal() }
+                    return
+                }
+                // Typed while that was being saved.
+                guard !hasLeft, hasUnsavedChanges || hasTypedSubtask else { break }
+                guard alerts.current != TaskDetailEditing.discardAlert() else {
+                    // Escape is asking about it: the answer decides.
+                    isClosing = false
+                    isClosingFromReturn = false
+                    return
+                }
+                addSubtask()
+                saveAndStayOpen()
             }
             onDismiss()
-        }
-    }
-
-    /// Saves typed changes as the editor goes away for a clicked reminder.
-    /// Does nothing when nothing changed, or once Done, Delete or a move is
-    /// under way.
-    func saveIfEdited() {
-        guard !isClosing else { return }
-        let edited = editedTaskFromFields()
-        let baseline = savedBaseline()
-        guard changesDeadline || !PendingEditQueue.hasSameFields(edited, baseline) else { return }
-        isClosing = true
-        Task { [appState, pane, changesDeadline, baseline, openedListID] in
-            let outcome = await appState.updateTask(
-                edited, openedAs: baseline, changesDeadline: changesDeadline, in: pane, openedInListID: openedListID
-            )
-            guard outcome == .deadlineRefused else { return }
-            // Nothing is left to come back to: save the rest of the edit
-            // without the deadline. The error strip says why it is missing.
-            var rest = edited
-            rest.deadline = baseline.deadline
-            await appState.updateTask(
-                rest, openedAs: baseline, in: pane, openedInListID: openedListID, keepsDeadlineRefusal: true
-            )
         }
     }
 
@@ -1377,15 +1692,15 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
     private func askToDeleteTask() {
         guard !isClosing else { return }
         closeCalendar()
-        let listID = self.listID
+        let listID = pane.selectedListId
         let alert = TaskDetailEditing.deleteAlert(
             title: TaskDetailEditing.effectiveTitle(fieldText: titleField.stringValue, existingTitle: task.title),
             subtaskCount: subtasks.count
         )
-        appState.alerts.present(alert) { [weak self] button in
+        alerts.present(alert) { [weak self] button in
             // A refresh can move the pane to another list meanwhile, where
             // this task isn't.
-            guard let self, button.role == .destructive, self.listID == listID else { return }
+            guard let self, button.role == .destructive, pane.selectedListId == listID else { return }
             deleteTask()
         }
     }
@@ -1394,21 +1709,23 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
     /// tests can start a delete directly.
     func deleteTask() {
         guard !isClosing else { return }
-        let task = task
+        closeCalendar()
         isClosing = true
-        Task { [appState, pane, onDismiss] in
+        isDeleting = true
+        Task { [appState, pane, task] in
             await appState.deleteTask(task, in: pane)
             onDismiss()
         }
     }
 
-    private func addSubtask() {
-        guard let field = addSubtaskField else { return }
+    @discardableResult
+    private func addSubtask() -> Task<Void, Never>? {
+        guard let field = addSubtaskField else { return nil }
         let title = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !title.isEmpty else { return }
+        guard !title.isEmpty else { return nil }
         field.stringValue = ""
-        Task { [appState, pane, task] in
-            await appState.addSubtask(title: title, parentId: task.id, in: pane)
+        return Task { [appState, pane, task] in
+            _ = await appState.addSubtask(title: title, parentId: task.id, in: pane)
         }
     }
 }
@@ -1536,20 +1853,27 @@ final class TaskDetailSubtaskRow: NSView {
     private let onOpen: () -> Void
     private weak var toggle: NSButton?
 
+    private let rowHeight: CGFloat
     private let textScale: CGFloat
 
     init(
         task: TaskItem,
+        fixedWidth: Bool = true,
+        rowHeight: CGFloat = 32,
         textScale: CGFloat = 1,
         onToggle: @escaping () -> Void,
         onOpen: @escaping () -> Void
     ) {
-        self.textScale = textScale
         self.taskID = task.id
         self.title = task.title
         self.onOpen = onOpen
+        self.rowHeight = rowHeight
+        self.textScale = textScale
         super.init(frame: .zero)
         setup(task: task, onToggle: onToggle)
+        if fixedWidth {
+            widthAnchor.constraint(equalToConstant: TaskDetailViewMetrics.contentWidth).isActive = true
+        }
     }
 
     @available(*, unavailable)
@@ -1607,9 +1931,7 @@ final class TaskDetailSubtaskRow: NSView {
                 return self != nil
             }
         ])
-        NSLayoutConstraint.activate([
-            heightAnchor.constraint(equalToConstant: (TaskDetailViewMetrics.subtaskRowHeight * textScale).rounded())
-        ])
+        heightAnchor.constraint(equalToConstant: rowHeight).isActive = true
 
         let stack = NSStackView()
         stack.orientation = .horizontal
@@ -1619,7 +1941,7 @@ final class TaskDetailSubtaskRow: NSView {
         TaskMenuAppKit.pin(
             stack,
             to: self,
-            insets: NSEdgeInsets(top: 5, left: 8, bottom: 5, right: 8)
+            insets: NSEdgeInsets(top: 5, left: TaskDetailViewMetrics.subtaskIndent, bottom: 5, right: 8)
         )
 
         let toggle = TaskMenuActionButton(
@@ -1643,10 +1965,7 @@ final class TaskDetailSubtaskRow: NSView {
             color: task.isCompleted ? .tertiaryLabelColor : .labelColor
         )
         if task.isCompleted {
-            let attributed = NSMutableAttributedString(
-                string: task.title,
-                attributes: [.font: NSFont.systemFont(ofSize: 12.5 * textScale)]
-            )
+            let attributed = NSMutableAttributedString(string: task.title)
             attributed.addAttribute(
                 .strikethroughStyle,
                 value: NSUnderlineStyle.single.rawValue,
@@ -1728,6 +2047,13 @@ enum TaskDetailEditing {
             title: title.isEmpty ? "Delete this task?" : "Delete “\(title)”?",
             message: subtasks + noUndo,
             buttons: [.cancel, InAppAlert.Button(title: "Delete", role: .destructive)]
+        )
+    }
+
+    static func discardAlert() -> InAppAlert {
+        .discard(
+            title: "Discard your changes?",
+            message: "What you changed in this task since it was last saved will be lost."
         )
     }
 

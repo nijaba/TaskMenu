@@ -3,7 +3,7 @@ import XCTest
 @testable import TaskMenu
 
 /// A clicked due-date reminder opens its task: what is asked of the app, and
-/// the task in the popover's list.
+/// the task in the popover's list and in its editor pane.
 @MainActor
 final class ReminderClickTests: XCTestCase {
     private final class Presenter: ReminderTaskPresenting {
@@ -12,21 +12,18 @@ final class ReminderClickTests: XCTestCase {
         func openTask(_ taskID: String, inList listID: String) async { events.append("open \(taskID) in \(listID)") }
     }
 
-    private var suiteName: String!
-    private var defaults: UserDefaults!
+    private var isolated: IsolatedDefaults!
     private var windows: [NSWindow] = []
 
     override func setUp() async throws {
-        suiteName = "dev.crazytan.TaskMenu.tests.reminderclick.\(UUID().uuidString)"
-        defaults = UserDefaults(suiteName: suiteName)
+        isolated = IsolatedDefaults()
     }
 
     override func tearDown() async throws {
         windows.forEach { $0.orderOut(nil) }
         windows = []
-        defaults.removePersistentDomain(forName: suiteName)
-        defaults = nil
-        suiteName = nil
+        isolated.tearDown()
+        isolated = nil
     }
 
     private static let prefix = Constants.Notifications.dueDateIdentifierPrefix
@@ -51,9 +48,10 @@ final class ReminderClickTests: XCTestCase {
     }
 
     func testOpensTheTaskInItsList() async {
-        let identifier = DueDateNotificationService.identifier(forTaskID: "milk", listID: "home")
-        let events = await route(identifier)
+        let events = await route("\(Self.prefix).account.home.milk")
         XCTAssertEqual(events, ["activate", "present", "open milk in home"])
+        let withoutAccount = await route("\(Self.prefix).home.milk")
+        XCTAssertEqual(withoutAccount, events)
     }
 
     func testAClickThatLaunchedTheAppLoadsTheListsFirst() async {
@@ -75,34 +73,14 @@ final class ReminderClickTests: XCTestCase {
 
     // MARK: - Opening the task
 
-    /// Signed in on the demo lists, showing "Today".
-    private func makeSignedInState() async -> AppState {
-        let state = AppState(
-            authService: GoogleAuthService(keychain: InMemoryKeychainService()),
-            api: DemoTasksAPI(),
-            userDefaults: defaults,
-            dueDateNotificationService: TestDueDateNotificationService()
-        )
-        state.isSignedIn = true
-        await state.loadTaskLists()
-        return state
-    }
-
-    private func settle() async {
-        for _ in 0..<20 {
-            await Task.yield()
-            try? await Task.sleep(for: .milliseconds(5))
-        }
-    }
-
     private func showPopoverContent(_ state: AppState) async throws -> (TaskPopoverViewController, TaskListAppKitViewController) {
         let content = TaskPopoverViewController(appState: state, onRequestClose: {})
         let window = NSWindow(contentViewController: content)
         window.isReleasedWhenClosed = false
         windows.append(window)
         window.layoutIfNeeded()
-        await settle()
-        let list = try XCTUnwrap(content.children.lazy.compactMap { $0 as? TaskListAppKitViewController }.first)
+        await WindowTestSupport.settle()
+        let list = try XCTUnwrap(WindowTestSupport.listControllers(in: content).first)
         list.prefersReducedMotion = { true }
         return (content, list)
     }
@@ -119,28 +97,28 @@ final class ReminderClickTests: XCTestCase {
     }
 
     func testPopoverSwitchesListAndOpensTheEditor() async throws {
-        let state = await makeSignedInState()
+        let state = await WindowTestSupport.makeSignedInState(userDefaults: isolated.defaults)
         let other = try await otherTask(in: state)
         let (content, list) = try await showPopoverContent(state)
 
         await content.openTask(other.task.id, inList: other.listID)
-        await settle()
+        await WindowTestSupport.settle()
         XCTAssertEqual(state.primaryPane.selectedListId, other.listID)
         XCTAssertEqual(list.openEditor?.taskID, other.task.id)
     }
 
     func testPopoverSavesTheOpenEditorInItsOwnListFirst() async throws {
-        let state = await makeSignedInState()
+        let state = await WindowTestSupport.makeSignedInState(userDefaults: isolated.defaults)
         let other = try await otherTask(in: state)
         let firstListID = try XCTUnwrap(state.primaryPane.selectedListId)
         let (content, list) = try await showPopoverContent(state)
         let edited = try XCTUnwrap(state.tasks.first { !$0.isCompleted && $0.parent == nil })
         list.presentTaskDetail(for: edited)
-        await settle()
+        await WindowTestSupport.settle()
         list.openEditor?.titleField.stringValue = "Typed before the click"
 
         await content.openTask(other.task.id, inList: other.listID)
-        await settle()
+        await WindowTestSupport.settle()
         XCTAssertEqual(list.openEditor?.taskID, other.task.id)
         XCTAssertNil(state.errorMessage)
         await state.selectList(firstListID)
@@ -148,11 +126,11 @@ final class ReminderClickTests: XCTestCase {
     }
 
     func testAReminderOfTheOpenTaskLeavesItsEditorAlone() async throws {
-        let state = await makeSignedInState()
+        let state = await WindowTestSupport.makeSignedInState(userDefaults: isolated.defaults)
         let (content, list) = try await showPopoverContent(state)
         let task = try XCTUnwrap(state.tasks.first { !$0.isCompleted })
         list.presentTaskDetail(for: task)
-        await settle()
+        await WindowTestSupport.settle()
         let editor = try XCTUnwrap(list.openEditor)
         editor.titleField.stringValue = "Half typed"
 
@@ -162,30 +140,35 @@ final class ReminderClickTests: XCTestCase {
     }
 
     func testATaskThatIsGoneShowsItsList() async throws {
-        let state = await makeSignedInState()
+        let state = await WindowTestSupport.makeSignedInState(userDefaults: isolated.defaults)
         let other = try await otherTask(in: state)
         let (content, list) = try await showPopoverContent(state)
         await content.openTask("deleted-elsewhere", inList: other.listID)
-        await settle()
+        await WindowTestSupport.settle()
         XCTAssertEqual(state.primaryPane.selectedListId, other.listID)
         XCTAssertNil(list.openEditor)
         XCTAssertNil(state.errorMessage)
     }
 
-    func testWithTwoListsItOpensWhereTheTaskIsShown() async throws {
-        let state = await makeSignedInState()
+    func testPanesOpenItInTheEditorPaneAndSaveTheOneBefore() async throws {
+        let state = await WindowTestSupport.makeSignedInState(userDefaults: isolated.defaults)
         let other = try await otherTask(in: state)
-        let firstListID = state.primaryPane.selectedListId
-        state.sideBySideListsEnabled = true
-        await state.selectList(other.listID, in: state.secondaryPane)
-        let (content, first) = try await showPopoverContent(state)
-        let second = try XCTUnwrap(content.children.lazy.compactMap { $0 as? TaskListAppKitViewController }.last)
-        second.prefersReducedMotion = { true }
+        let firstListID = try XCTUnwrap(state.primaryPane.selectedListId)
+        state.setPopoverPanesSize(CGSize(width: 800, height: 600))
+        state.popoverShowsPanes = true
+        let (content, list) = try await showPopoverContent(state)
+        let editor = try XCTUnwrap(content.children.lazy.compactMap { $0 as? WindowEditorPaneViewController }.first)
+        let edited = try XCTUnwrap(state.tasks.first { !$0.isCompleted && $0.parent == nil })
+        list.selectTasks(withIDs: [edited.id])
+        await WindowTestSupport.settle()
+        editor.detail?.titleField.stringValue = "Typed in the pane"
 
         await content.openTask(other.task.id, inList: other.listID)
-        await settle()
-        XCTAssertEqual(second.openEditor?.taskID, other.task.id)
-        XCTAssertNil(first.openEditor)
-        XCTAssertEqual(state.primaryPane.selectedListId, firstListID)
+        await WindowTestSupport.settle()
+        XCTAssertEqual(editor.taskID, other.task.id)
+        XCTAssertEqual(list.selectedTaskIDs, [other.task.id])
+        XCTAssertNil(state.errorMessage)
+        await state.selectList(firstListID)
+        XCTAssertEqual(state.tasks.first { $0.id == edited.id }?.title, "Typed in the pane")
     }
 }

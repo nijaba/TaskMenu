@@ -338,6 +338,7 @@ final class TaskDeadlineTests: XCTestCase {
 
             if leave == "back" {
                 editor.cancelOperation(nil)
+                state.alerts.answer(try XCTUnwrap(state.alerts.current?.buttons.last))
                 list.presentTaskDetail(for: other)
                 XCTAssertEqual(list.detailController?.taskID, "t2")
             } else {
@@ -374,6 +375,38 @@ final class TaskDeadlineTests: XCTestCase {
         XCTAssertEqual(moveCount, 0)
         XCTAssertEqual(dismissals.count, 0)
         XCTAssertEqual(editor.listPopup.indexOfSelectedItem, 0)
+    }
+
+    /// Beside the list, picking another task saves the open one.
+    @MainActor
+    func testSwitchingTasksSavesTheDeadlineOnce() async {
+        let (editor, _, api, _) = makeEditor(task: makeTask())
+        editor.deadlineField.setDate()
+        editor.saveIfEdited()
+        await waitUntil { await api.updates.count == 1 }
+        editor.saveIfEdited()
+        await waitUntil { await api.updates.count == 2 }
+
+        let updates = await api.updates
+        XCTAssertEqual(updates.map(\.changesDeadline), [true])
+        XCTAssertNotNil(updates.first?.task.deadline)
+    }
+
+    /// The editor is gone by then, so the title must not be lost with it.
+    @MainActor
+    func testSwitchingTasksWithARefusedDeadlineStillSavesTheRest() async {
+        let (editor, state, api, _) = makeEditor(task: makeTask(), rejection: Self.repeatingRejection)
+        editor.titleField.stringValue = "Renamed"
+        editor.deadlineField.setDate()
+        editor.saveIfEdited()
+        await waitUntil { await api.updates.count == 2 }
+        await waitUntil { state.tasks.first?.title == "Renamed" }
+
+        let updates = await api.updates
+        XCTAssertEqual(updates.map(\.changesDeadline), [true, false])
+        XCTAssertEqual(state.tasks.first?.title, "Renamed")
+        XCTAssertNil(state.tasks.first?.deadline)
+        XCTAssertNotNil(state.errorMessage)
     }
 }
 

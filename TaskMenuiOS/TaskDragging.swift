@@ -8,8 +8,8 @@ import Foundation
 ///
 /// `offset` is SwiftUI's: the row index, before the move, to insert at. Nil
 /// when the drop makes no sense, such as a subtask above every parent.
-/// `reversed` is true while My order runs bottom to top. In All, `listIDs` has
-/// each task's list: a task can only land among its own list's.
+/// `reversed` is true while My order runs bottom to top. In a saved view
+/// `listIDs` has each task's list: a task can only land among its own list's.
 func taskDropDestination(
     in rows: [TaskListTaskEntry],
     from source: Int,

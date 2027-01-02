@@ -1,20 +1,21 @@
 # TaskMenuiOSTests
 
-Tests of the iOS app target, run in a Simulator. Shared behavior is tested in `TaskMenuTests`; put here only what the iOS screens add.
+Runs in the iOS Simulator, inside the app, which starts signed out on fakes while testing.
 
-- `IOSAppTests.swift` - launch switches, the testing states (accounts, demo, offline), lists by account, the rows of a list (folding, search, empty states) and their date label.
-- `IOSTickPauseTests.swift` - ticking: at once, the pause, undoing with subtasks, a refused change, leaving the list.
-- `IOSLayoutTests.swift` - when the bar shrinks, which layout a window gets, the sidebar's room, and the layout waiting for open sheets.
+- `IOSAppTests.swift` - launch switches, the testing states (two accounts, demo, offline, a conflict, Add Account), lists grouped by account, task rows and search, due-date and "Updated" labels.
+- `IOSTaskEditingTests.swift` - saving an open task (including refused, offline and after another list opened), adding with notes and a due date, drops (also within a saved view), due-date choices, hiding completed tasks, the circle of an open task (saves first, undone by a second tap).
+- `IOSInlineEditTests.swift` - typing in a row: new tasks one after the other, with every detail, as subtasks, offline, in Today, after another list opened; the title of an existing task; the sections of a list and the place of the new row; the keyboard at Return and in the notes.
+- `IOSStatusTests.swift` - the line for a lost connection, an error or a conflict, the two cards of a conflict, the search in every list.
+- `IOSAccountLookTests.swift` - an account's name, color, icon and place among the accounts.
+- `IOSTickPauseTests.swift` - a tap on a circle in the task list: ticked and sent at once, the row stays for a moment, a second tap undoes it, a refused change opens the circle again.
+- `IOSSavedViewTests.swift` - a saved view on the task side: its rows and count, switching to and from a list, searching, hidden tasks, new tasks, a view without lists or of an account that has to sign in again, demo mode, deleting it.
+- `IOSMarkdownNotesTests.swift` - Markdown notes: the formatted blocks, styles and links, the preview, the format buttons and Return in the notes field, ticking a box.
+- `IOSOfflineReminderTests.swift` - opening on saved tasks, reminders for every list, opening a reminder, the background refresh.
+- `IOSWidgetTests.swift` - the widget's snapshot, links to a task, list or view, the Lock Screen counts, a task ticked offline, the widget's testing mode.
+- `IOSTwoListsTests.swift` - two lists on iPad: list, search, sort, tick and open task of each side.
 - `IOSPicksTests.swift` - selecting several tasks, the arrow keys, and which keys work when.
-- `IOSTaskEditingTests.swift` - `TaskEditor` against a fake Google (refused, offline, changed or moved meanwhile), where drops land, the date choices, hiding completed tasks.
-- `IOSInlineEditTests.swift` - typing in a row: new tasks one after the other, subtasks, other lists, offline, the demo, the place of the new row, and the keyboard of the title and notes fields.
-- `IOSTaskDetailsTests.swift` - the open task: its draft, saving once, ticking a box and then typing, conflicts.
-- `IOSMarkdownNotesTests.swift` - formatted notes, the preview, the notes field with its format buttons, ticking a box.
-- `IOSLinksTests.swift` - addresses in titles and plain notes that a tap opens.
-- `IOSFixedViewTests.swift` - the four views on the task side (headings, list names, ticking, dragging in All, a row's date at midnight, a task's details), the list for new tasks, and the search in every list.
-- `IOSOfflineReminderTests.swift` - opening on the saved tasks, reminders for every list, a tapped reminder, the refresh in the background, a lost sign-in.
-- `IOSStatusTests.swift` - what the line under the title says, and the two versions of a conflict.
-- `IOSWidgetTests.swift` - what the app does for its widget: opening a tapped list or view, the shared counts, taking over tasks ticked offline, and the sample tasks of testing mode.
-- `IOSKeychainTests.swift` - a sign-in survives relaunches in the Simulator's real Keychain. Needs a signed test host, which the Simulator's default signing gives.
+- `IOSLinksTests.swift` - addresses in titles and plain notes, and when a tap on one opens it.
+- `IOSLayoutTests.swift` - when the bottom bar shrinks, the layout for each window, dragging the divider, waiting for sheets, and what is typed in the open task while the layout changes.
+- `IOSKeychainTests.swift` - a sign-in in the Simulator's real Keychain survives relaunches.
 
-The target also compiles `AppStateTaskCacheTests.swift`, `TaskWidgetIntentMetadataTests.swift` and the test doubles of `TaskMenuTests` listed in `project.yml`.
+The target also compiles the Mac tests of the shared code, listed one by one in `project.yml` under `TaskMenuiOSTests`. Left out: tests of AppKit views and windows.

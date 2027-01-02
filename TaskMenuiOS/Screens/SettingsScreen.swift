@@ -7,11 +7,21 @@ struct SettingsScreen: View {
     @Environment(\.openURL) private var openURL
     @Environment(\.scenePhase) private var scenePhase
     @State private var confirmsSignOut = false
-    /// iOS doesn't let the app show any.
     @State private var notificationsAreOff = false
+    @State private var versionClicks = VersionClicks()
     @AppStorage(BackgroundRefresh.isOnKey) private var refreshesInBackground = true
+    @State private var accountOfListToDelete: String?
 
     var body: some View {
+        ScrollViewReader { scroll in
+            settings.onChange(of: state.settingsSync.showsList) { _, isShown in
+                // It appears below the version number, mostly out of sight.
+                if isShown { withAnimation { scroll.scrollTo(Self.settingsListRow, anchor: .center) } }
+            }
+        }
+    }
+
+    private var settings: some View {
         NavigationStack {
             Form {
                 if state.isDemoMode {
@@ -24,22 +34,54 @@ struct SettingsScreen: View {
                 } else {
                     accountsSection
                 }
-                tasksSection
                 if !state.taskLists.isEmpty { newTasksSection }
+                tasksSection
                 if !state.isDemoMode {
                     refreshSection
-                    signOutSection
+                    if !state.settingsSyncAccounts.isEmpty || state.settingsSync.isOn { syncSection }
+                }
+                Section {
+                    if !state.isDemoMode {
+                        Button(state.hasMultipleAccounts ? "Sign Out of All Accounts" : "Sign Out", role: .destructive) {
+                            confirmsSignOut = true
+                        }
+                        .confirmationDialog(
+                            unsynced?.messageText ?? "Sign out of TaskMenu?",
+                            isPresented: $confirmsSignOut,
+                            titleVisibility: .visible
+                        ) {
+                            if let syncFirst = unsynced?.syncFirstTitle {
+                                Button(syncFirst) {
+                                    dismiss()
+                                    Task { await state.signOutAfterSync() }
+                                }
+                            }
+                            Button(unsynced?.discardTitle ?? "Sign Out", role: .destructive) {
+                                dismiss()
+                                // An old error would show on the sign-in screen.
+                                state.errorMessage = nil
+                                state.signOut()
+                            }
+                        } message: {
+                            Text(unsynced?.informativeText ?? "Your tasks stay in Google Tasks.")
+                        }
+                    }
                 }
                 Section {
                     Link("Support", destination: Constants.supportURL)
+                    Link("Discord", destination: Constants.discordURL)
                     Link("Privacy", destination: Constants.privacyURL)
                 } footer: {
                     Text("TaskMenu \(state.currentAppVersionDisplay)")
+                        .contentShape(.rect)
+                        .onTapGesture { if versionClicks.click() { withAnimation { state.settingsSync.showsList = true } } }
                 }
+                if state.settingsSync.showsList { settingsListSection }
             }
-            .listSectionSpacing(.compact)
+            .compactTop()
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
+            .asksAboutSettingsSync(state)
             .navigationDestination(for: String.self) { AccountScreen(state: state, accountID: $0) }
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("Done", systemImage: "checkmark") { dismiss() } }
@@ -47,41 +89,64 @@ struct SettingsScreen: View {
         }
     }
 
-    private var accountsSection: some View {
-        Section {
-            ForEach(state.accounts) { account in
-                NavigationLink(value: account.id) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(account.displayName)
-                        if account.needsSignIn {
-                            Text("Needs to sign in again").font(.footnote).foregroundStyle(.red)
-                        } else if account.isDefault {
-                            Text("Default").font(.footnote).foregroundStyle(.secondary)
+    private var syncSection: some View {
+        let sync = state.settingsSync
+        let accounts = state.settingsSyncAccounts
+        return Section {
+            Toggle("Sync settings between devices", isOn: Binding {
+                sync.isOn
+            } set: { isOn in
+                if isOn, let account = accounts.first {
+                    sync.turnOn(accountID: account.id)
+                } else {
+                    sync.turnOff()
+                }
+            })
+            if sync.isOn, accounts.count > 1 {
+                Picker("Keep them in", selection: Binding {
+                    sync.accountID ?? ""
+                } set: {
+                    sync.turnOn(accountID: $0)
+                }) {
+                    ForEach(accounts) { AccountLabel(account: $0).tag($0.id) }
+                }
+            }
+            if let clashes = SettingsSyncPresentation.clashes(of: sync) {
+                Text(clashes).foregroundStyle(.red)
+                Button("Choose…") { sync.askAgainAboutClashes() }
+            }
+            ForEach(accounts.filter { SettingsSyncPresentation.canDeleteList(of: $0.id, in: sync) }) { account in
+                Button(role: .destructive) { accountOfListToDelete = account.id } label: {
+                    if accounts.count > 1 {
+                        HStack(spacing: 6) {
+                            AccountIconImage(account: account)
+                            Text("Delete Synced Settings from \(account.displayName)")
                         }
+                    } else {
+                        Text("Delete Synced Settings")
                     }
                 }
             }
-            .onMove(perform: state.hasSeveralAccounts ? { move(from: $0, to: $1) } : nil)
-            // Not identified yet, or offline.
-            if state.accounts.isEmpty { Text(state.googleAccountProfile?.displayEmail ?? "Google Account") }
-            if state.canAddAccount {
-                Button("Add Account…") { Task { await state.addAccount() } }.disabled(state.isAddingAccount)
-            }
         } header: {
-            Text("Accounts")
+            Text("Settings Sync")
         } footer: {
-            if let error = state.accountErrorMessage {
-                Text(error).foregroundStyle(.red)
-            } else if state.hasSeveralAccounts {
-                Text("Touch and hold an account to drag it into another place.")
+            VStack(alignment: .leading, spacing: 6) {
+                Text(SettingsSyncPresentation.status(of: sync))
+                if let mistakes = SettingsSyncPresentation.mistakes(of: sync) {
+                    Text(mistakes).foregroundStyle(.red)
+                }
             }
         }
-    }
-
-    private func move(from source: IndexSet, to offset: Int) {
-        guard let index = source.first, state.accounts.indices.contains(index) else { return }
-        // `offset` counts the account at its old place too.
-        state.moveAccount(state.accounts[index].id, to: offset > index ? offset - 1 : offset)
+        .confirmationDialog(
+            SettingsSyncPresentation.deleteQuestion,
+            isPresented: Binding { accountOfListToDelete != nil } set: { if !$0 { accountOfListToDelete = nil } },
+            titleVisibility: .visible,
+            presenting: accountOfListToDelete
+        ) { accountID in
+            Button("Delete", role: .destructive) { Task { await sync.deleteList(accountID: accountID) } }
+        } message: { _ in
+            Text(SettingsSyncPresentation.deleteExplanation)
+        }
     }
 
     /// Demo mode reminds of nothing.
@@ -109,6 +174,49 @@ struct SettingsScreen: View {
         }
     }
 
+    private static let settingsListRow = "settingsList"
+
+    /// Hidden until five taps on the version number above it.
+    private var settingsListSection: some View {
+        Section {
+            Toggle(SettingsSyncPresentation.showListTitle, isOn: Binding { state.settingsSync.showsList } set: { isOn in
+                withAnimation { state.settingsSync.showsList = isOn }
+            })
+            .id(Self.settingsListRow)
+        } footer: {
+            Text(SettingsSyncPresentation.showListNote(of: state.settingsSync))
+        }
+    }
+
+    private var newTasksSection: some View {
+        Section {
+            Picker(selection: Binding { state.newTaskList?.id } set: { state.setNewTaskList($0) }) {
+                ForEach(ListSections.make(taskLists: state.ordinaryLists, accounts: state.accounts).filter { !$0.lists.isEmpty }) { section in
+                    Section {
+                        ForEach(section.lists) { Text($0.title).tag(Optional($0.id)) }
+                    } header: {
+                        ListSectionHeader(section: section)
+                    }
+                }
+            } label: {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Default list")
+                    if let account = state.newTaskList.flatMap(state.account(of:)) {
+                        HStack(spacing: 4) {
+                            AccountIconImage(account: account)
+                            Text(account.displayName).foregroundStyle(.secondary)
+                        }
+                        .font(.footnote)
+                    }
+                }
+            }
+        } header: {
+            Text("New Tasks")
+        } footer: {
+            Text("Tasks you add in Today, Scheduled or All go here, unless you pick another list while typing.")
+        }
+    }
+
     private var refreshSection: some View {
         Section("Sync") {
             Toggle("Refresh in the background", isOn: $refreshesInBackground)
@@ -122,90 +230,73 @@ struct SettingsScreen: View {
         }
     }
 
-    private var newTasksSection: some View {
-        Section {
-            Picker(selection: Binding { state.newTaskList?.id } set: { state.setNewTaskList($0) }) {
-                ForEach(ListSections.make(taskLists: state.taskLists, accounts: state.accounts).filter { !$0.lists.isEmpty }) { section in
-                    Section(section.title ?? "") {
-                        ForEach(section.lists) { Text($0.title).tag(Optional($0.id)) }
-                    }
-                }
-            } label: {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Default list")
-                    if state.hasSeveralAccounts, let account = state.accounts.first(where: { $0.id == state.newTaskList?.accountID }) {
-                        Text(account.displayName).font(.footnote).foregroundStyle(.secondary)
-                    }
-                }
-            }
-        } header: {
-            Text("New Tasks")
-        } footer: {
-            Text("Tasks you add in Today, Scheduled or All go here, unless you pick another list while typing.")
-        }
-    }
-
     /// Signing out loses changes that never reached Google, so it says so.
     private var unsynced: PendingEditPresentation.SignOutConfirmation? {
         guard state.requiresSignOutConfirmation else { return nil }
         return PendingEditPresentation.signOutConfirmation(
-            queuedCount: state.unsentChangeCount,
+            queuedCount: state.pendingEditCount,
             conflictCount: state.pendingEditConflicts.count,
             action: "Sign Out"
         )
     }
 
-    private var signOutSection: some View {
+    private var accountsSection: some View {
         Section {
-            Button(state.hasSeveralAccounts ? "Sign Out of All Accounts" : "Sign Out", role: .destructive) {
-                confirmsSignOut = true
-            }
-            .confirmationDialog(
-                unsynced?.messageText ?? "Sign out of TaskMenu?",
-                isPresented: $confirmsSignOut,
-                titleVisibility: .visible
-            ) {
-                if let syncFirst = unsynced?.syncFirstTitle {
-                    Button(syncFirst) {
-                        dismiss()
-                        Task { await state.signOutAfterSync() }
+            ForEach(state.accounts) { account in
+                NavigationLink(value: account.id) {
+                    HStack(spacing: 12) {
+                        // As everywhere, looks only tell several apart.
+                        if state.hasMultipleAccounts {
+                            AccountIconImage(account: account).frame(width: 24)
+                        }
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(account.displayName)
+                            if account.needsSignIn {
+                                Text("Needs to sign in again").font(.footnote).foregroundStyle(.red)
+                            } else if account.isDefault {
+                                Text("Default").font(.footnote).foregroundStyle(.secondary)
+                            }
+                        }
                     }
                 }
-                Button(unsynced?.discardTitle ?? "Sign Out", role: .destructive) {
-                    dismiss()
-                    // An old error would show on the sign-in screen.
-                    state.errorMessage = nil
-                    state.signOut()
-                }
-            } message: {
-                Text(unsynced?.informativeText ?? "Your tasks stay in Google Tasks.")
+            }
+            .onMove(perform: state.hasMultipleAccounts ? { state.moveAccounts(from: $0, to: $1) } : nil)
+            Button("Add Account…") { Task { await state.addAccount() } }
+                .disabled(state.isAddingAccount)
+        } header: {
+            Text("Accounts")
+        } footer: {
+            if let error = state.accountErrorMessage {
+                Text(error).foregroundStyle(.red)
+            } else if state.hasMultipleAccounts {
+                Text("Touch and hold an account to drag it into another place.")
             }
         }
     }
 }
 
-/// One account: make it the default, sign in again, or remove it.
+/// One account: how it looks, make it the default, sign in again, or remove
+/// it.
 struct AccountScreen: View {
     let state: AppState
     let accountID: String
     @Environment(\.dismiss) private var dismiss
     @State private var confirmsRemoval = false
 
-    private var account: SignedInAccount? { state.accounts.first { $0.id == accountID } }
-
     var body: some View {
         Form {
-            if let account {
+            if let account = state.accounts.first(where: { $0.id == accountID }) {
                 Section {
                     LabeledContent("Google account", value: account.email ?? "Unknown")
                     if account.needsSignIn {
-                        Button("Sign In Again…") { Task { await state.addAccount(signingInAgainTo: accountID) } }
+                        Button("Sign In Again…") { Task { await state.reauthenticateAccount(accountID) } }
                             .disabled(state.isAddingAccount)
                     }
                 } footer: {
                     if let error = state.accountErrorMessage { Text(error).foregroundStyle(.red) }
                 }
-                if state.hasSeveralAccounts {
+                if state.hasMultipleAccounts {
+                    AccountLookSections(state: state, account: account)
                     Section {
                         if account.isDefault {
                             LabeledContent("Default account", value: "Yes")
@@ -213,28 +304,37 @@ struct AccountScreen: View {
                             Button("Make Default") { state.setDefaultAccount(accountID) }
                         }
                     }
-                    Section { removeButton(account) }
+                    Section {
+                        Button("Remove Account", role: .destructive) { confirmsRemoval = true }
+                            .confirmationDialog(
+                                "Remove \(account.email ?? "this Google account")?",
+                                isPresented: $confirmsRemoval,
+                                titleVisibility: .visible
+                            ) {
+                                Button("Remove", role: .destructive) {
+                                    dismiss()
+                                    Task { await state.removeAccount(accountID) }
+                                }
+                            } message: {
+                                let warning = PendingEditPresentation.removeAccountWarning(
+                                    unsyncedCount: state.unsyncedChangeCount(forAccountID: accountID)
+                                )
+                                Text((warning.map { $0 + "\n" } ?? "") + """
+                                    TaskMenu signs this account out and revokes its access, which can also sign it \
+                                    out of TaskMenu on your other devices. Your other accounts stay.
+                                    """)
+                            }
+                    }
                 }
             }
         }
-        .listSectionSpacing(.compact)
-        .navigationTitle(account?.displayName ?? "Account")
+        .compactTop()
+        .navigationTitle(state.accounts.first { $0.id == accountID }?.displayName ?? "Account")
         .navigationBarTitleDisplayMode(.inline)
-    }
-
-    private func removeButton(_ account: SignedInAccount) -> some View {
-        Button("Remove Account", role: .destructive) { confirmsRemoval = true }
-            .confirmationDialog(
-                "Remove \(account.displayName)?", isPresented: $confirmsRemoval, titleVisibility: .visible
-            ) {
-                Button("Remove", role: .destructive) {
-                    dismiss()
-                    Task { await state.removeAccount(accountID) }
-                }
-            } message: {
-                Text(AccountRemovalPresentation.message(
-                    unsyncedChangeCount: state.unsyncedChangeCount(forAccount: accountID)
-                ))
+        .toolbar {
+            if state.hasMultipleAccounts, let account = state.accounts.first(where: { $0.id == accountID }) {
+                ToolbarItem(placement: .principal) { BarTitle(title: account.displayName, account: account) }
             }
+        }
     }
 }

@@ -18,10 +18,10 @@ enum WidgetServices {
         return KeychainService(accessGroup: SharedConstants.keychainAccessGroup)
     }
 
-    static func api(slot: GoogleCredentialSlot) -> any TasksAPIProtocol {
+    @Sendable static func api(accountID: String?) -> any TasksAPIProtocol {
         #if DEBUG && os(iOS)
         if let store = WidgetTestingMode.store { return WidgetTestingAPI(store: store) }
         #endif
-        return GoogleTasksAPI(tokenProvider: WidgetGoogleAccessTokenProvider(slot: slot))
+        return GoogleTasksAPI(tokenProvider: WidgetGoogleAccessTokenProvider(accountID: accountID))
     }
 }

@@ -31,23 +31,30 @@ enum SettingsPane: String, CaseIterable, Sendable {
     }
 
     @MainActor
-    func makeViewController(
-        appState: AppState,
-        launchAtLoginService: any LaunchAtLoginServicing
-    ) -> SettingsPaneViewController {
+    func makeViewController(context: SettingsPaneContext) -> SettingsPaneViewController {
         switch self {
         case .general:
-            GeneralSettingsViewController(appState: appState, launchAtLoginService: launchAtLoginService)
+            GeneralSettingsViewController(
+                appState: context.appState,
+                launchAtLoginService: context.launchAtLoginService
+            )
         case .tasks:
-            TasksSettingsViewController(appState: appState)
+            TasksSettingsViewController(appState: context.appState)
         case .account:
-            AccountSettingsViewController(appState: appState)
+            AccountSettingsViewController(appState: context.appState)
         case .sync:
-            SyncSettingsViewController(appState: appState)
+            SyncSettingsViewController(appState: context.appState)
         case .about:
-            AboutSettingsViewController(appState: appState)
+            AboutSettingsViewController(appState: context.appState)
         }
     }
+}
+
+/// What the panes are built from.
+@MainActor
+struct SettingsPaneContext {
+    let appState: AppState
+    let launchAtLoginService: any LaunchAtLoginServicing
 }
 
 /// Base for the panes: builds its rows once, then keeps them current. Every
@@ -62,6 +69,16 @@ class SettingsPaneViewController: NSViewController {
     private let observer = TaskMenuAppStateObserver()
     private var refreshers: [() -> Void] = []
     private var formView: SettingsFormView?
+    private weak var versionView: NSView?
+    private var versionClicks = VersionClicks()
+    private var versionMonitor: Any?
+    /// The tallest a pane gets before it scrolls, which only several accounts
+    /// can reach. Tests replace it.
+    static var maximumContentHeight: () -> CGFloat = {
+        let screenHeight = NSScreen.main?.visibleFrame.height ?? 800
+        // The title bar with the tabs, and some room around the window.
+        return max(300, screenHeight - 140)
+    }
 
     init(appState: AppState) {
         self.appState = appState
@@ -78,16 +95,34 @@ class SettingsPaneViewController: NSViewController {
 
     override func loadView() {
         let form = SettingsFormView(sections: makeSections())
+        form.translatesAutoresizingMaskIntoConstraints = false
         formView = form
-        view = form
+        let scrollView = NSScrollView()
+        scrollView.drawsBackground = false
+        TaskMenuAppKit.configureTaskListScrollIndicators(scrollView)
+        scrollView.verticalScrollElasticity = .none
+        scrollView.documentView = form
+        let clip = scrollView.contentView
+        NSLayoutConstraint.activate([
+            form.topAnchor.constraint(equalTo: clip.topAnchor),
+            form.leadingAnchor.constraint(equalTo: clip.leadingAnchor),
+            form.widthAnchor.constraint(equalTo: clip.widthAnchor),
+            form.heightAnchor.constraint(greaterThanOrEqualTo: clip.heightAnchor)
+        ])
+        view = scrollView
         observer.observe({ [weak self] in self?.refresh() }, onChange: {})
-        view.setFrameSize(form.contentSize)
+        view.setFrameSize(contentSize)
     }
 
     var contentSize: NSSize {
         loadViewIfNeeded()
-        return formView?.contentSize ?? view.fittingSize
+        guard let formView else { return view.fittingSize }
+        let size = formView.contentSize
+        return NSSize(width: size.width, height: min(size.height, Self.maximumContentHeight()))
     }
+
+    /// The window is about to be shown anew.
+    func prepareForOpening() {}
 
     /// Copies the current state into every row.
     func refresh() {
@@ -124,6 +159,44 @@ class SettingsPaneViewController: NSViewController {
         return SettingsRowView(title: title, detail: detail, control: popUp)
     }
 
+    /// The hidden switch under the version number, which five clicks on
+    /// `version` bring up, already on. Off, it goes again.
+    func settingsListRow(clicksOn version: NSView) -> SettingsRowView {
+        let sync = appState.settingsSync
+        versionView = version
+        let row = switchRow(
+            SettingsSyncPresentation.showListTitle, isOn: { sync.showsList }, onChange: { sync.showsList = $0 }
+        )
+        onRefresh {
+            row.isHidden = !sync.showsList
+            row.detailText = SettingsSyncPresentation.showListNote(of: sync)
+        }
+        return row
+    }
+
+    override func viewDidAppear() {
+        super.viewDidAppear()
+        guard versionView != nil, versionMonitor == nil else { return }
+        // A selectable label takes its clicks before any gesture on it.
+        versionMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
+            guard let self, let versionView, event.window === versionView.window,
+                  versionView.bounds.contains(versionView.convert(event.locationInWindow, from: nil))
+            else { return event }
+            versionClicked()
+            return event
+        }
+    }
+
+    override func viewDidDisappear() {
+        super.viewDidDisappear()
+        versionMonitor.map(NSEvent.removeMonitor)
+        versionMonitor = nil
+    }
+
+    func versionClicked(at now: Date = Date()) {
+        if versionClicks.click(at: now) { appState.settingsSync.showsList = true }
+    }
+
     /// Shows `alert` as a sheet on the Settings window.
     func present(_ alert: NSAlert, completion: @escaping (NSApplication.ModalResponse) -> Void) {
         if let window = view.window {
@@ -146,6 +219,21 @@ private final class GeneralSettingsViewController: SettingsPaneViewController {
     }
 
     override func makeSections() -> [NSView] {
+        let recorder = ShortcutRecorderButton(
+            shortcut: appState.globalShortcut,
+            accessibilityLabel: "Keyboard shortcut"
+        )
+        recorder.onChange = { [appState] in appState.setGlobalShortcut($0) }
+        let shortcutRow = SettingsRowView(title: "Keyboard shortcut", control: recorder)
+        // A refused combination (macOS's own, or another app's) leaves the
+        // previous one and says why under the title.
+        onRefresh { [appState] in
+            if recorder.shortcut != appState.globalShortcut { recorder.shortcut = appState.globalShortcut }
+            shortcutRow.detailText = appState.globalShortcutRefusal?.message
+                ?? "Opens and pins TaskMenu from any app, or closes it."
+            shortcutRow.detailColor = appState.globalShortcutRefusal == nil ? .secondaryLabelColor : .systemRed
+        }
+
         var sections: [NSView] = [
             SettingsSectionView(rows: [
                 switchRow(
@@ -171,67 +259,14 @@ private final class GeneralSettingsViewController: SettingsPaneViewController {
                     isOn: { [appState] in appState.dueDateNotificationsEnabled },
                     onChange: { [appState] in appState.dueDateNotificationsEnabled = $0 }
                 ),
-                globalShortcutRow(),
-                switchRow(
-                    "Keep open when opened with the shortcut",
-                    detail: "TaskMenu then stays open until you press the shortcut again, or click its icon or the pin.",
-                    isOn: { [appState] in appState.shortcutKeepsPopoverOpen },
-                    onChange: { [appState] in appState.shortcutKeepsPopoverOpen = $0 }
-                )
+                shortcutRow
             ])
         ]
         // Only the direct download updates itself (guideline 2.4.5(vii)).
         #if DIRECT_DOWNLOAD_BUILD
         sections.append(updatesSection())
         #endif
-        #if DEBUG
-        sections.append(debugSection())
-        #endif
         return sections
-    }
-
-    #if DEBUG
-    /// For trying offline mode on a real account; no released version has it.
-    private func debugSection() -> NSView {
-        let section = SettingsSectionView(title: "Debug", rows: [
-            switchRow(
-                "Force Offline",
-                detail: "Act as if the network were down. Off again at the next launch.",
-                isOn: { [appState] in appState.forcesOffline },
-                onChange: { [appState] in appState.forcesOffline = $0 }
-            )
-        ])
-        // The demo never talks to Google.
-        onRefresh { [appState] in section.isHidden = appState.isDemoMode }
-        return section
-    }
-    #endif
-
-    private func globalShortcutRow() -> SettingsRowView {
-        let title = "Keyboard shortcut"
-        let recorder = ShortcutRecorderButton(title: title)
-        recorder.onChange = { [appState] in appState.setGlobalShortcut($0) }
-        let row = SettingsRowView(title: title, control: recorder)
-        let updateDetail = { [appState, weak recorder, weak row] in
-            guard let recorder, let row else { return }
-            let refusal = recorder.isRecording ? nil : appState.globalShortcutRefusal
-            row.isDetailAnError = refusal != nil
-            row.detailText = refusal?.message ?? (recorder.isRecording
-                ? "Press the new shortcut. Delete removes it, Escape cancels."
-                : "Opens and closes TaskMenu from any app.")
-            recorder.setAccessibilityHelp(row.detailText)
-        }
-        recorder.onRecordingChange = { [weak self, appState] isRecording in
-            appState.setGlobalShortcutPaused(isRecording)
-            updateDetail()
-            self?.onContentSizeChange?()
-        }
-        onRefresh { [appState, weak recorder] in
-            recorder?.shortcut = appState.globalShortcut
-            _ = appState.globalShortcutRefusal
-            updateDetail()
-        }
-        return row
     }
 
     private func setLaunchAtLogin(_ enabled: Bool) {
@@ -295,13 +330,15 @@ private final class GeneralSettingsViewController: SettingsPaneViewController {
         let updates = SoftwareUpdateService.shared
         let checkButton = SettingsButton(title: "Check Now") { updates.checkForUpdates() }
         onRefresh { checkButton.isEnabled = updates.canCheckForUpdates }
+        let version = SettingsRowView(title: "Version \(appState.currentAppVersionDisplay)", control: checkButton)
         return SettingsSectionView(title: "Updates", rows: [
             switchRow(
                 "Automatically check for updates",
                 isOn: { updates.automaticallyChecksForUpdates },
                 onChange: { updates.automaticallyChecksForUpdates = $0 }
             ),
-            SettingsRowView(title: "Version \(appState.currentAppVersionDisplay)", control: checkButton)
+            version,
+            settingsListRow(clicksOn: version.titleView)
         ])
     }
     #endif
@@ -332,22 +369,12 @@ private final class TasksSettingsViewController: SettingsPaneViewController {
                     isOn: { [appState] in appState.reduceTransparency },
                     onChange: { [appState] in appState.reduceTransparency = $0 }
                 ),
-                popUpRow(
-                    "Text size",
-                    detail: "For tasks and the task editor. Press ⌘+, ⌘− or ⌘0 in the popover to change it there.",
-                    options: TaskTextSize.steps.map(TaskTextSize.percentLabel),
-                    selectedIndex: { [appState] in TaskTextSize.steps.firstIndex(of: appState.taskTextScale) },
-                    onChange: { [appState] index in
-                        guard TaskTextSize.steps.indices.contains(index) else { return }
-                        appState.setTextSize(TaskTextSize.steps[index])
-                    }
-                ),
                 popoverSizeRow()
             ]),
             SettingsSectionView(title: "Notes", rows: [
                 switchRow(
                     "Show notes in the task list",
-                    detail: "A task's notes under its title, with more lines in a wide popover.",
+                    detail: "One line of a task's notes under its title.",
                     isOn: { [appState] in appState.notesPreviewEnabled },
                     onChange: { [appState] in appState.notesPreviewEnabled = $0 }
                 ),
@@ -376,29 +403,57 @@ private final class TasksSettingsViewController: SettingsPaneViewController {
 
 @MainActor
 private final class AccountSettingsViewController: SettingsPaneViewController {
-    /// Holds the accounts' section, built again when they change.
-    private let accountList = NSStackView()
-    private var shownAccounts: [SignedInAccount] = []
-    private var isShowingBusyAccounts = false
+    private let accountsStack = NSStackView()
+    /// What `accountsStack` was last built from. It is rebuilt only when this
+    /// changes, so an unrelated change never takes the keyboard from a name.
+    private var shownAccounts: [AccountSummary] = []
+    private var shownIsAdding = false
 
     override func makeSections() -> [NSView] {
-        let single = SettingsSectionView(title: "Google Account", rows: [singleAccountRow()])
-        accountList.orientation = .vertical
-        accountList.spacing = 0
-        let more = moreSection()
-        onRefresh { [weak self] in
-            guard let self else { return }
-            single.isHidden = appState.hasSeveralAccounts
-            accountList.isHidden = !appState.hasSeveralAccounts
-            more.isHidden = !appState.canAddAccount
-            refreshAccountList()
+        let single = singleAccountSection()
+
+        accountsStack.orientation = .vertical
+        accountsStack.alignment = .leading
+        accountsStack.translatesAutoresizingMaskIntoConstraints = false
+
+        let addButton = SettingsButton(title: "Add Account…") { [appState] in
+            Task { await appState.addAccount() }
         }
-        return [single, accountList, more]
+        addButton.image = TaskMenuAppKit.symbol("plus", pointSize: 11)
+        addButton.imagePosition = .imageLeading
+        let disconnectAll = SettingsButton(title: "Disconnect All…") { [weak self] in self?.confirmDisconnect() }
+        disconnectAll.hasDestructiveAction = true
+        let buttonRow = NSStackView(views: [addButton, TaskMenuAppKit.spacer(), disconnectAll])
+        buttonRow.translatesAutoresizingMaskIntoConstraints = false
+        // Why the last Add Account failed, under the button.
+        let error = SettingsRowView.detailLabel("")
+        error.textColor = .systemRed
+        error.preferredMaxLayoutWidth = SettingsFormMetrics.groupWidth
+        let actions = NSStackView(views: [buttonRow, error])
+        actions.orientation = .vertical
+        actions.alignment = .leading
+        actions.spacing = 8
+        actions.translatesAutoresizingMaskIntoConstraints = false
+        buttonRow.widthAnchor.constraint(equalTo: actions.widthAnchor).isActive = true
+
+        onRefresh { [weak self, appState] in
+            let isConnected = appState.isSignedIn && !appState.isDemoMode && !appState.accounts.isEmpty
+            let hasSeveral = isConnected && appState.accounts.count > 1
+            single.isHidden = hasSeveral
+            self?.accountsStack.isHidden = !hasSeveral
+            self?.showAccounts(hasSeveral ? appState.accounts : [])
+            actions.isHidden = !isConnected
+            addButton.title = appState.isAddingAccount ? "Waiting for Google…" : "Add Account…"
+            addButton.isEnabled = !appState.isAddingAccount
+            disconnectAll.isHidden = !hasSeveral
+            disconnectAll.isEnabled = !appState.isDisconnecting
+            error.stringValue = appState.accountErrorMessage ?? ""
+            error.isHidden = error.stringValue.isEmpty
+        }
+        return [single, accountsStack, actions]
     }
 
-    // MARK: One account
-
-    private func singleAccountRow() -> SettingsRowView {
+    private func singleAccountSection() -> NSView {
         let button = SettingsButton(title: "") { [weak self] in
             guard let self else { return }
             // Demo mode holds no credentials, so there is nothing to revoke.
@@ -414,7 +469,6 @@ private final class AccountSettingsViewController: SettingsPaneViewController {
             control: button
         )
         onRefresh { [appState] in
-            row.titleToolTip = appState.isDemoMode ? nil : appState.googleAccountProfile?.displayEmail
             if appState.isDemoMode {
                 row.title = "Demo mode"
                 row.detailText = "Sample data. Nothing is saved or sent to Google."
@@ -430,116 +484,175 @@ private final class AccountSettingsViewController: SettingsPaneViewController {
                 : appState.isDisconnecting ? "Disconnecting…" : "Disconnect…"
             button.hasDestructiveAction = !appState.isDemoMode
             button.isHidden = !appState.isSignedIn
-            button.isEnabled = !appState.isDisconnecting && !appState.isAddingAccount
+            button.isEnabled = !appState.isDisconnecting
         }
-        return row
+        return SettingsSectionView(title: "Google Account", rows: [row])
     }
 
-    // MARK: Several accounts
-
-    private var isBusy: Bool { appState.isAddingAccount || appState.isDisconnecting }
-
-    private func refreshAccountList() {
-        let accounts = appState.hasSeveralAccounts ? appState.accounts : []
-        guard accounts != shownAccounts || isBusy != isShowingBusyAccounts else { return }
+    /// Several accounts: one row each, in the user's order.
+    private func showAccounts(_ accounts: [AccountSummary]) {
+        let isAdding = appState.isAddingAccount
+        guard accounts != shownAccounts || isAdding != shownIsAdding else { return }
         shownAccounts = accounts
-        isShowingBusyAccounts = isBusy
-        guard !accounts.isEmpty else {
-            accountList.setViews([], in: .top)
-            return
-        }
-        let table = SettingsAccountsListView(
+        shownIsAdding = isAdding
+        accountsStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        guard !accounts.isEmpty else { return }
+        let list = SettingsAccountsListView(
             accounts: accounts,
-            makeRow: { [weak self] in self?.accountRow($0) ?? NSView() },
-            onMove: { [appState] in appState.moveAccount($0, to: $1) }
+            makeRow: { [weak self] account in
+                self?.accountRow(account, accountCount: accounts.count) ?? NSView()
+            },
+            onMove: { [appState] accountID, index in
+                appState.moveAccount(accountID, to: index)
+            }
         )
-        let section = SettingsSectionView(
+        accountsStack.addArrangedSubview(SettingsSectionView(
             title: "Google Accounts",
-            content: table,
-            footer: "Drag to change the order of the list picker. New tasks in Today, Scheduled and All go to the default account."
-        )
-        accountList.setViews([section], in: .top)
-        section.widthAnchor.constraint(equalTo: accountList.widthAnchor).isActive = true
+            rows: [SettingsCustomRowView(list, insets: NSEdgeInsets())],
+            footer: "Drag to reorder. The default account is the one the widget shows."
+        ))
     }
 
-    private func accountRow(_ account: SignedInAccount) -> NSView {
-        let menu = SettingsActionsMenuButton(
-            accessibilityLabel: "Actions for \(account.displayName)",
-            actions: accountActions(account)
+    /// One account among several: its email, whether it is the default or
+    /// needs to sign in again, its look, and its actions.
+    private func accountRow(_ account: AccountSummary, accountCount: Int) -> NSView {
+        let handle = NSImageView(image: TaskMenuAppKit.symbol("line.3.horizontal", pointSize: 11) ?? NSImage())
+        handle.contentTintColor = .tertiaryLabelColor
+        handle.setAccessibilityElement(false)
+        handle.setContentHuggingPriority(.required, for: .horizontal)
+
+        let title = TaskMenuAppKit.label(account.email ?? "Google Account")
+        title.lineBreakMode = .byTruncatingMiddle
+        title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let status = SettingsRowView.detailLabel(
+            account.needsSignIn ? "Needs to sign in again" : account.isDefault ? "Default" : ""
         )
-        menu.isEnabled = !isBusy
-        var controls: [NSView] = [menu]
+        status.textColor = account.needsSignIn ? .systemRed : .secondaryLabelColor
+        status.isHidden = status.stringValue.isEmpty
+
+        // The look sits under the email: icon, color, then short name.
+        let look = NSStackView(views: [
+            AccountIconButton(
+                iconName: account.iconName ?? AccountIcon.defaultName,
+                colorHex: account.colorHex
+            ) { [appState] name in
+                appState.setAccountIcon(name, for: account.id)
+            },
+            colorWell(for: account),
+            shortNameField(for: account)
+        ])
+        look.spacing = 6
+
+        let text = NSStackView(views: [title, status, look])
+        text.orientation = .vertical
+        text.alignment = .leading
+        text.spacing = 2
+        text.setCustomSpacing(6, after: status.isHidden ? title : status)
+
+        let row = NSStackView(views: [handle, text, TaskMenuAppKit.spacer()])
+        row.spacing = 8
         if account.needsSignIn {
-            let signIn = SettingsButton(title: "Sign In Again…") { [appState] in
-                Task { await appState.addAccount(signingInAgainTo: account.id) }
+            let signIn = SettingsButton(title: "Sign In Again") { [appState] in
+                Task { await appState.reauthenticateAccount(account.id) }
             }
-            signIn.isEnabled = !isBusy
-            controls.insert(signIn, at: 0)
+            signIn.isEnabled = !appState.isAddingAccount
+            row.addArrangedSubview(signIn)
         }
-        let row = SettingsRowView(
-            title: account.displayName,
-            detail: account.needsSignIn
-                ? "Its lists are hidden until you sign in again"
-                : account.isDefault ? "Default" : "Connected to Google Tasks",
-            image: TaskMenuAppKit.symbol("person.crop.circle.fill", pointSize: 28),
-            control: NSStackView(views: controls)
-        )
-        row.titleToolTip = account.email
-        row.isDetailAnError = account.needsSignIn
-        row.showsSeparator = account.id != shownAccounts.first?.id
+        row.addArrangedSubview(actionsMenu(for: account, accountCount: accountCount))
+        let inset = SettingsFormMetrics.rowInset
+        row.edgeInsets = NSEdgeInsets(top: 0, left: inset, bottom: 0, right: inset)
+        row.translatesAutoresizingMaskIntoConstraints = false
         return row
     }
 
-    private func accountActions(_ account: SignedInAccount) -> [SettingsActionsMenuButton.Action?] {
-        let index = shownAccounts.firstIndex(of: account) ?? 0
-        return [
-            .init(title: "Make Default", isEnabled: !account.isDefault) { [appState] in
-                appState.setDefaultAccount(account.id)
-            },
-            .init(title: "Move Up", isEnabled: index > 0) { [appState] in
-                appState.moveAccount(account.id, to: index - 1)
-            },
-            .init(title: "Move Down", isEnabled: index < shownAccounts.count - 1) { [appState] in
-                appState.moveAccount(account.id, to: index + 1)
-            },
-            nil,
-            .init(title: "Remove…", isDestructive: true) { [weak self] in
-                self?.confirmRemove(account)
-            }
-        ]
+    private func actionsMenu(for account: AccountSummary, accountCount: Int) -> NSView {
+        let index = appState.accounts.firstIndex(of: account) ?? 0
+        var actions: [SettingsActionsMenuButton.Action?] = []
+        if account.needsSignIn {
+            actions.append(.init(title: "Sign In Again…") { [appState] in
+                Task { await appState.reauthenticateAccount(account.id) }
+            })
+        }
+        actions.append(.init(title: "Make Default", isEnabled: !account.isDefault && !account.needsSignIn) {
+            [appState] in appState.setDefaultAccount(account.id)
+        })
+        actions.append(.init(title: "Move Up", isEnabled: index > 0) { [appState] in
+            appState.moveAccount(account.id, to: index - 1)
+        })
+        actions.append(.init(title: "Move Down", isEnabled: index < accountCount - 1) { [appState] in
+            appState.moveAccount(account.id, to: index + 1)
+        })
+        actions.append(nil)
+        actions.append(.init(title: "Remove…", isDestructive: true) { [weak self] in
+            self?.confirmRemove(account)
+        })
+        return SettingsActionsMenuButton(
+            accessibilityLabel: "Actions for \(account.email ?? "Google Account")",
+            actions: actions
+        )
     }
 
-    // MARK: Add and disconnect
-
-    private func moreSection() -> SettingsSectionView {
-        let addButton = SettingsButton(title: "") { [appState] in
-            Task { await appState.addAccount() }
-        }
-        let addRow = SettingsRowView(title: "Add another Google account", control: addButton)
-        let disconnectButton = SettingsButton(title: "") { [weak self] in self?.confirmDisconnect() }
-        disconnectButton.hasDestructiveAction = true
-        let disconnectRow = SettingsRowView(title: "Disconnect all accounts", control: disconnectButton)
-        onRefresh { [appState] in
-            addButton.title = appState.isAddingAccount ? "Waiting for Google…" : "Add Account…"
-            addButton.isEnabled = !appState.isAddingAccount && !appState.isDisconnecting
-            addRow.detailText = appState.accountErrorMessage ?? "See its lists next to the ones you have."
-            addRow.isDetailAnError = appState.accountErrorMessage != nil
-            disconnectButton.title = appState.isDisconnecting ? "Disconnecting…" : "Disconnect All…"
-            disconnectButton.isEnabled = !appState.isAddingAccount && !appState.isDisconnecting
-            disconnectRow.isHidden = !appState.hasSeveralAccounts
-        }
-        return SettingsSectionView(rows: [addRow, disconnectRow])
+    /// The account's color, shown wherever two or more accounts meet.
+    private func colorWell(for account: AccountSummary) -> NSView {
+        let well = NSColorWell(style: .minimal)
+        well.translatesAutoresizingMaskIntoConstraints = false
+        well.color = account.colorHex.flatMap { NSColor(accountHex: $0) } ?? .systemBlue
+        well.target = self
+        well.action = #selector(accountColorChanged(_:))
+        well.identifier = NSUserInterfaceItemIdentifier(account.id)
+        well.setAccessibilityLabel("Color for \(account.email ?? "Google Account")")
+        well.toolTip = "Account color"
+        NSLayoutConstraint.activate([
+            well.widthAnchor.constraint(equalToConstant: 26),
+            well.heightAnchor.constraint(equalToConstant: 16)
+        ])
+        return well
     }
 
-    private func confirmRemove(_ account: SignedInAccount) {
+    /// Up to 12 characters shown instead of the email, e.g. "Work".
+    private func shortNameField(for account: AccountSummary) -> NSView {
+        let field = NSTextField(string: account.shortName ?? "")
+        field.placeholderString = "Short name"
+        field.controlSize = .small
+        field.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        field.translatesAutoresizingMaskIntoConstraints = false
+        field.target = self
+        field.action = #selector(accountShortNameChanged(_:))
+        field.cell?.sendsActionOnEndEditing = true
+        field.identifier = NSUserInterfaceItemIdentifier(account.id)
+        field.setAccessibilityLabel("Short name for \(account.email ?? "Google Account")")
+        field.toolTip = "Shown instead of the email, up to \(AccountShortName.maxLength) characters"
+        field.widthAnchor.constraint(equalToConstant: 110).isActive = true
+        return field
+    }
+
+    @objc private func accountColorChanged(_ sender: NSColorWell) {
+        guard let accountID = sender.identifier?.rawValue else { return }
+        appState.setAccountColor(sender.color.accountHex, for: accountID)
+    }
+
+    @objc private func accountShortNameChanged(_ sender: NSTextField) {
+        guard let accountID = sender.identifier?.rawValue else { return }
+        let name = AccountShortName.normalized(sender.stringValue)
+        guard name != appState.accounts.first(where: { $0.id == accountID })?.shortName else { return }
+        appState.setAccountShortName(sender.stringValue, for: accountID)
+    }
+
+    private func confirmRemove(_ account: AccountSummary) {
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = "Remove \(account.displayName)?"
-        alert.informativeText = AccountRemovalPresentation.message(
-            unsyncedChangeCount: appState.unsyncedChangeCount(forAccount: account.id)
-        )
+        alert.messageText = "Remove \(account.email ?? "this Google account")?"
+        alert.informativeText = "TaskMenu will sign this account out and revoke its access. "
+            + "Its lists leave TaskMenu; your other accounts stay."
+        // Only this account's unsynced changes are lost.
+        if let warning = PendingEditPresentation.removeAccountWarning(
+            unsyncedCount: appState.unsyncedChangeCount(forAccountID: account.id)
+        ) {
+            alert.informativeText += "\n\n" + warning
+        }
         alert.addButton(withTitle: "Remove")
         alert.addButton(withTitle: "Cancel")
+
         present(alert) { [appState] response in
             guard response == .alertFirstButtonReturn else { return }
             Task { await appState.removeAccount(account.id) }
@@ -554,11 +667,10 @@ private final class AccountSettingsViewController: SettingsPaneViewController {
         }
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = appState.hasSeveralAccounts
-            ? "Disconnect All Google Accounts?"
-            : "Disconnect Google Account?"
+        let isMultiple = appState.hasMultipleAccounts
+        alert.messageText = isMultiple ? "Disconnect All Google Accounts?" : "Disconnect Google Account?"
         alert.informativeText = "TaskMenu will clear its stored Google credentials and remove local task data from this Mac."
-        alert.addButton(withTitle: "Disconnect")
+        alert.addButton(withTitle: isMultiple ? "Disconnect All" : "Disconnect")
         alert.addButton(withTitle: "Cancel")
         present(alert) { [appState] response in
             guard response == .alertFirstButtonReturn else { return }
@@ -605,6 +717,13 @@ private final class SyncSettingsViewController: SettingsPaneViewController {
                 accountPopUp.removeAllItems()
                 accountPopUp.addItems(withTitles: names)
             }
+            // `addItems` drops a name that is there already.
+            if accountPopUp.numberOfItems == accounts.count {
+                for (item, account) in zip(accountPopUp.itemArray, accounts) {
+                    item.image = AccountBadge.icon(of: account)
+                    item.alwaysShowsImage()
+                }
+            }
             accountPopUp.selectItem(at: accounts.firstIndex { $0.id == sync.accountID } ?? -1)
             accountRow.isHidden = !sync.isOn || accounts.count < 2
             self?.showSyncStatus()
@@ -619,7 +738,8 @@ private final class SyncSettingsViewController: SettingsPaneViewController {
     private func showSyncStatus() {
         let sync = appState.settingsSync
         let accounts = appState.settingsSyncAccounts
-        let needsSignIn = accounts.isEmpty && !sync.isOn
+        // Not while a sign-in's account ID is still being looked up.
+        let needsSignIn = !sync.isOn && appState.accounts.allSatisfy(\.needsSignIn)
         let lines: [(text: String, color: NSColor)] = [
             (SettingsSyncPresentation.status(of: sync), NSColor.secondaryLabelColor),
             (needsSignIn ? "Sign in with Google to turn this on." : nil, NSColor.secondaryLabelColor),
@@ -632,7 +752,7 @@ private final class SyncSettingsViewController: SettingsPaneViewController {
         // Rebuilt only when it says something else, so the keyboard stays
         // where it is.
         let shown = lines.map(\.text) + ["\(hasClashes)", "\(accounts.count > 1)"]
-            + deletable.map { "\($0.id) \($0.displayName)" }
+            + deletable.map { "\($0.id) \($0.displayName) \($0.iconName ?? "") \($0.colorHex ?? "")" }
         guard shown != shownSyncStatus else { return }
         shownSyncStatus = shown
         syncStatus.arrangedSubviews.forEach { $0.removeFromSuperview() }
@@ -644,8 +764,7 @@ private final class SyncSettingsViewController: SettingsPaneViewController {
         }
         if hasClashes {
             syncStatus.addArrangedSubview(SettingsButton(title: "Choose…") { [weak self] in
-                guard let self else { return }
-                chooseBetweenViews(appState.settingsSync.viewClashes)
+                self?.chooseBetweenViews()
             })
         }
         for account in deletable {
@@ -654,26 +773,21 @@ private final class SyncSettingsViewController: SettingsPaneViewController {
                 self?.confirmDeleteSettingsList(accountID: account.id)
             }
             button.hasDestructiveAction = true
+            if accounts.count > 1 {
+                button.image = AccountBadge.icon(of: account)
+                button.imagePosition = .imageLeading
+                button.imageHugsTitle = true
+            }
             syncStatus.addArrangedSubview(button)
         }
     }
 
-    /// One question after the other; Later ends them.
-    private func chooseBetweenViews(_ clashes: [SettingsSyncViewClash]) {
-        guard let clash = clashes.first else { return }
-        let question = SettingsSyncPresentation.question(about: clash, in: appState)
-        let choices = SettingsSyncViewClash.Choice.allCases
-        let alert = NSAlert()
-        alert.messageText = question.title
-        alert.informativeText = question.message
-        for choice in choices { alert.addButton(withTitle: question.buttonTitle(choice)) }
-        // Escape is the last one, which changes nothing.
-        alert.addButton(withTitle: question.laterTitle).keyEquivalent = "\u{1b}"
-        present(alert) { [weak self] response in
-            let index = response.rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
-            guard let self, choices.indices.contains(index) else { return }
-            appState.settingsSync.settle(clash, choices[index])
-            chooseBetweenViews(Array(clashes.dropFirst()))
+    private func chooseBetweenViews() {
+        let sync = appState.settingsSync
+        for clash in sync.viewClashes {
+            let question = SettingsSyncPresentation.question(about: clash, in: appState)
+            guard let choice = SettingsSyncAlerts.ask(question) else { return }
+            sync.settle(clash, choice)
         }
     }
 
@@ -695,29 +809,40 @@ private final class SyncSettingsViewController: SettingsPaneViewController {
 
 @MainActor
 private final class AboutSettingsViewController: SettingsPaneViewController {
-    private let discordURL = URL(string: "https://discord.gg/2QaR8xVJJm")!
     private let githubURL = URL(string: "https://github.com/crazytan/TaskMenu")!
 
     override func makeSections() -> [NSView] {
-        [
-            identityView(),
-            SettingsSectionView(rows: [
-                SettingsRowView(
-                    title: "Support TaskMenu",
-                    detail: "TaskMenu is free and open source, built with help from its contributors. Tips help keep it going.",
-                    control: SettingsButton(title: "Leave a Tip…") {
-                        NSApp.sendAction(
-                            #selector(TaskMenuAppDelegate.showSupportWindow(_:)),
-                            to: NSApp.delegate,
-                            from: nil
-                        )
-                    }
-                )
-            ])
-        ]
+        let version = versionLabel()
+        let settingsList = SettingsSectionView(rows: [settingsListRow(clicksOn: version)])
+        onRefresh { [appState] in settingsList.isHidden = !appState.settingsSync.showsList }
+        var sections: [NSView] = [identityView(version: version), settingsList]
+        // Guideline 3.1.1: donations must use In-App Purchase, so Mac App
+        // Store builds drop this section.
+        #if !APP_STORE_BUILD
+        sections.append(SettingsSectionView(rows: [
+            SettingsRowView(
+                title: "Support TaskMenu",
+                detail: "TaskMenu is free and open source, built with help from its contributors. Tips help keep it going.",
+                control: SettingsButton(title: "Leave a Tip…") {
+                    NSApp.sendAction(#selector(TaskMenuAppDelegate.showSupportWindow(_:)), to: NSApp.delegate, from: nil)
+                }
+            )
+        ]))
+        #endif
+        return sections
     }
 
-    private func identityView() -> NSView {
+    private func versionLabel() -> NSTextField {
+        // Selectable, so the version can be pasted into a bug report.
+        let version = TaskMenuAppKit.label(
+            "Version \(appState.currentAppVersionDisplay)",
+            color: .secondaryLabelColor
+        )
+        version.isSelectable = true
+        return version
+    }
+
+    private func identityView(version: NSTextField) -> NSView {
         let icon = NSImageView(image: NSApplication.shared.applicationIconImage)
         icon.setAccessibilityElement(false)
         icon.translatesAutoresizingMaskIntoConstraints = false
@@ -726,12 +851,6 @@ private final class AboutSettingsViewController: SettingsPaneViewController {
             icon.heightAnchor.constraint(equalToConstant: 72)
         ])
         let name = TaskMenuAppKit.label("TaskMenu", font: .systemFont(ofSize: 20, weight: .semibold))
-        // Selectable, so the version can be pasted into a bug report.
-        let version = TaskMenuAppKit.label(
-            "Version \(appState.currentAppVersionDisplay)",
-            color: .secondaryLabelColor
-        )
-        version.isSelectable = true
 
         let stack = NSStackView(views: [icon, name, version])
         stack.orientation = .vertical
@@ -745,7 +864,7 @@ private final class AboutSettingsViewController: SettingsPaneViewController {
 
         let links = NSStackView(views: [
             SettingsButton(link: "Support", symbolName: "questionmark.circle", url: Constants.supportURL),
-            SettingsButton(link: "Discord", symbolName: "bubble.left.and.bubble.right", url: discordURL),
+            SettingsButton(link: "Discord", symbolName: "bubble.left.and.bubble.right", url: Constants.discordURL),
             SettingsButton(link: "GitHub", symbolName: "chevron.left.forwardslash.chevron.right", url: githubURL),
             SettingsButton(link: "Privacy", symbolName: "hand.raised", url: Constants.privacyURL)
         ])

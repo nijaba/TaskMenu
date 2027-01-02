@@ -5,7 +5,10 @@ final class TestingWindowController: NSWindowController {
     private let networkToggle: TestingWindowNetworkToggle?
     private var networkButton: NSButton?
 
-    init(appState: AppState, networkToggle: TestingWindowNetworkToggle? = nil) {
+    init(
+        appState: AppState,
+        networkToggle: TestingWindowNetworkToggle? = nil
+    ) {
         self.networkToggle = networkToggle
         let window = NSWindow(
             contentRect: NSRect(

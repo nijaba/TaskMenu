@@ -9,15 +9,17 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     private let tabViewController: SettingsTabViewController
     private var hasCenteredWindow = false
 
+    /// Tests and the testing window inject `launchAtLoginService` so they
+    /// never register a real login item.
     init(
         appState: AppState,
         launchAtLoginService: any LaunchAtLoginServicing = SystemLaunchAtLoginService()
     ) {
         self.appState = appState
-        tabViewController = SettingsTabViewController(
+        tabViewController = SettingsTabViewController(context: SettingsPaneContext(
             appState: appState,
             launchAtLoginService: launchAtLoginService
-        )
+        ))
 
         let window = NSWindow(contentViewController: tabViewController)
         window.styleMask = [.titled, .closable]
@@ -60,6 +62,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     /// `showSettings()` calls it before showing the window; tests call it
     /// directly, without activating the app.
     func prepareToShow() {
+        tabViewController.prepareForOpening()
         tabViewController.refreshSelectedPane()
         refreshAccountProfile()
     }
@@ -87,10 +90,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
 private final class SettingsTabViewController: NSTabViewController {
     private let panes: [SettingsPaneViewController]
 
-    init(appState: AppState, launchAtLoginService: any LaunchAtLoginServicing) {
-        panes = SettingsPane.allCases.map {
-            $0.makeViewController(appState: appState, launchAtLoginService: launchAtLoginService)
-        }
+    init(context: SettingsPaneContext) {
+        panes = SettingsPane.allCases.map { $0.makeViewController(context: context) }
         super.init(nibName: nil, bundle: nil)
         tabStyle = .toolbar
         transitionOptions = []
@@ -125,6 +126,10 @@ private final class SettingsTabViewController: NSTabViewController {
 
     func select(_ pane: SettingsPane) {
         selectedTabViewItemIndex = SettingsPane.allCases.firstIndex(of: pane) ?? 0
+    }
+
+    func prepareForOpening() {
+        panes.forEach { $0.prepareForOpening() }
     }
 
     func refreshSelectedPane() {

@@ -1,5 +1,20 @@
 import Foundation
 
+/// A row among the open tasks: a task, or the one being typed.
+enum TaskListRow: Identifiable {
+    case task(TaskListTaskEntry, id: String)
+    case newTask
+
+    static let newTaskID = "new-task"
+
+    var id: String {
+        switch self {
+        case .task(_, let id): id
+        case .newTask: Self.newTaskID
+        }
+    }
+}
+
 /// Rows under one heading: the days of Today and Scheduled, the lists of All.
 /// A list is one section without a heading.
 struct TaskSection: Identifiable {

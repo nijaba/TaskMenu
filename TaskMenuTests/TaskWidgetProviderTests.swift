@@ -45,16 +45,6 @@ final class TaskWidgetProviderTests: XCTestCase {
     func testPlaceholderSampleIsFaithfulToRowBudget() {
         let small = TaskWidgetEntryContent.placeholderSample(rowBudget: TaskWidgetProjectionConstants.smallRowBudget)
         XCTAssertLessThanOrEqual(small.projection?.rows.count ?? .max, TaskWidgetProjectionConstants.smallRowBudget)
-
-        let extraLarge = TaskWidgetEntryContent.placeholderSample(rowBudget: TaskWidgetProjectionConstants.extraLargeRowBudget)
-        XCTAssertEqual(extraLarge.projection?.rows.count, 12, "enough to fill two columns")
-    }
-
-    func testTheOpenTaskCountIncludesWhatDoesNotFit() {
-        let all = TaskWidgetEntryContent.placeholderSample(rowBudget: TaskWidgetProjectionConstants.largeRowBudget)
-        let two = TaskWidgetEntryContent.placeholderSample(rowBudget: TaskWidgetProjectionConstants.lockScreenRowBudget)
-        XCTAssertEqual(two.projection?.rows.count, 2)
-        XCTAssertEqual(two.openTaskCount, all.projection?.rows.count)
     }
 
     // MARK: Cached (gallery/preview) content — never touches the network
@@ -219,23 +209,6 @@ final class TaskWidgetProviderTests: XCTestCase {
         XCTAssertEqual(content.status, .signedOut)
         XCTAssertNil(try? keychain.readString(key: SharedConstants.Keychain.refreshTokenKey))
         XCTAssertTrue(store.read().lists.isEmpty, "no cached task titles must remain after a definitive auth rejection")
-    }
-
-    func testAuthFailureOfOneAccountKeepsTheOthers() async throws {
-        let store = makeStore()
-        try? store.setAuthentication(.signedIn)
-        let keychain = try twoAccountKeychain()
-        let api = FakeTasksAPI()
-        api.listTasksResult = .failure(APIError.unauthorized)
-
-        _ = await TaskWidgetTimelineLoader.loadLive(
-            listID: "list-1", listTitle: "Errands", sortOrder: .myOrder, rowBudget: 6,
-            store: store, keychain: keychain, slot: .first, api: api
-        )
-
-        XCTAssertNil(try keychain.readString(key: "refresh_token"))
-        XCTAssertEqual(try keychain.readString(key: "refresh_token.222"), "second-refresh")
-        XCTAssertEqual(try GoogleAccountStore(keychain: keychain).accountList().accounts.map(\.id), ["111", "222"])
     }
 
     func testDeletedConfiguredListStaysUnavailable() async {

@@ -10,8 +10,11 @@ struct TaskWidgetPendingCompletion: Codable, Sendable, Equatable, Identifiable {
     let listID: String
     let task: TaskWidgetTaskSnapshot
     let queuedAt: Date
-    /// The account the widget showed (`TaskWidgetAccountKey`); nil when the
-    /// app did not know its email.
+    /// The account (stable ID) of the list the widget showed; nil while the
+    /// app did not know it.
+    let accountID: String?
+    /// The same by email (`TaskWidgetAccountKey`), for a sign-in without an
+    /// account ID; nil when the app did not know its email either.
     let accountKey: String?
 
     init(
@@ -19,12 +22,14 @@ struct TaskWidgetPendingCompletion: Codable, Sendable, Equatable, Identifiable {
         listID: String,
         task: TaskWidgetTaskSnapshot,
         queuedAt: Date = Date(),
+        accountID: String? = nil,
         accountKey: String? = nil
     ) {
         self.id = id
         self.listID = listID
         self.task = task
         self.queuedAt = queuedAt
+        self.accountID = accountID
         self.accountKey = accountKey
     }
 }
@@ -88,8 +93,10 @@ struct TaskWidgetPendingCompletionStore: TaskWidgetPendingCompletionStoring {
     /// Whether a failed request means "offline": worth queuing rather than
     /// reporting. Matches the app's own rule for its queue.
     static func isOfflineError(_ error: Error) -> Bool {
-        if case APIError.networkError = error { return true }
-        return error is URLError
+        switch error as? APIError {
+        case .networkError, .appNotRecognized: return true
+        default: return error is URLError
+        }
     }
 
     // MARK: Reading

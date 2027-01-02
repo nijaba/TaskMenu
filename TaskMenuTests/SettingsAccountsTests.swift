@@ -2,115 +2,112 @@ import AppKit
 import XCTest
 @testable import TaskMenu
 
-/// Settings > Account with several accounts.
+/// A failed Add Account is explained in Settings > Accounts, where it was
+/// started, not only in the popover's error strip.
 @MainActor
-final class SettingsAccountsTests: SeveralAccountsTestCase {
-    private var controller: SettingsWindowController?
+final class SettingsAccountsTests: XCTestCase {
+    private typealias D = AccountTestData
+
+    private var userDefaults: UserDefaults!
+    private var suiteName: String!
+
+    override func setUp() async throws {
+        suiteName = "dev.crazytan.TaskMenu.tests.settingsaccounts.\(UUID().uuidString)"
+        userDefaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+    }
 
     override func tearDown() async throws {
-        controller?.window?.close()
-        controller = nil
-        try await super.tearDown()
+        userDefaults.removePersistentDomain(forName: suiteName)
     }
 
-    private func openAccountPane(_ state: AppState) throws -> NSView {
-        let controller = SettingsWindowController(appState: state)
-        self.controller = controller
-        controller.select(.account)
-        let content = try XCTUnwrap(controller.window?.contentViewController?.view)
-        content.layoutSubtreeIfNeeded()
-        return content
-    }
-
-    private func views<View: NSView>(of type: View.Type, in view: NSView) -> [View] {
-        ((view as? View).map { [$0] } ?? []) + view.subviews.flatMap { views(of: type, in: $0) }
-    }
-
-    private func isShown(_ view: NSView) -> Bool { !view.isHiddenOrHasHiddenAncestor }
-
-    private func rowTitles(in content: NSView) -> [String] {
-        views(of: SettingsRowView.self, in: content).filter(isShown).map(\.title)
-    }
-
-    func testEveryAccountHasARowThatFits() async throws {
-        let content = try openAccountPane(await makeLoadedState())
-
-        let titles = rowTitles(in: content)
-        XCTAssertEqual(
-            titles,
-            ["first@example.com", "second@example.com", "Add another Google account", "Disconnect all accounts"]
+    private func makeState(provider: any GoogleAccountProviding) -> AppState {
+        let api = AccountFakeTasksAPI(lists: [D.list("a1", "Work")])
+        return AppState(
+            authService: GoogleAuthService(keychain: InMemoryKeychainService(), legacyKeychain: InMemoryKeychainService()),
+            api: api,
+            userDefaults: userDefaults,
+            dueDateNotificationService: TestDueDateNotificationService(),
+            accountProvider: provider,
+            accountSessions: [GoogleAccountSession(accountID: D.accountA, email: D.emailA, api: api)]
         )
-        for row in views(of: SettingsRowView.self, in: content).filter(isShown) {
-            let frame = row.convert(row.bounds, to: content)
-            XCTAssertTrue(content.bounds.contains(frame), "\(row.title) is cut off")
+    }
+
+    /// Google's consent screen lets the user leave Google Tasks unticked;
+    /// the sign-in then succeeds without the permission TaskMenu needs.
+    func testAddWithoutTasksPermissionSaysSoForTheAccounts() async {
+        let provider = ThrowingAccountProvider(error: GoogleAuthError.missingTasksPermission)
+        let state = makeState(provider: provider)
+
+        await state.addAccount()
+
+        let message = state.accountErrorMessage
+        XCTAssertTrue(message?.contains("Google Tasks") == true, message ?? "nil")
+        XCTAssertTrue(message?.contains("tick") == true, message ?? "nil")
+        XCTAssertEqual(state.accounts.map(\.id), [D.accountA])
+    }
+
+    func testASuccessfulAddClearsTheAccountError() async {
+        let provider = ThrowingAccountProvider(error: GoogleAuthError.canceled)
+        let state = makeState(provider: provider)
+        await state.addAccount()
+        XCTAssertNotNil(state.accountErrorMessage)
+
+        provider.error = nil
+        provider.nextSignIn = GoogleAccountSession(
+            accountID: D.accountB, email: D.emailB, api: AccountFakeTasksAPI(lists: [D.list("b1", "Home")])
+        )
+        await state.addAccount()
+
+        XCTAssertNil(state.accountErrorMessage)
+        XCTAssertEqual(state.accounts.map(\.id), [D.accountA, D.accountB])
+    }
+
+    func testSettingsShowsTheAccountError() async throws {
+        let provider = ThrowingAccountProvider(error: GoogleAuthError.missingTasksPermission)
+        let state = makeState(provider: provider)
+        let controller = SettingsWindowController(appState: state)
+        defer { controller.window?.close() }
+        let content = try XCTUnwrap(controller.window?.contentViewController)
+        content.loadViewIfNeeded()
+        controller.select(.account)
+
+        await state.addAccount()
+        for _ in 0..<20 { await Task.yield() }
+
+        let message = try XCTUnwrap(state.accountErrorMessage)
+        XCTAssertNotNil(label(withText: message, in: content.view), "Settings does not show: \(message)")
+    }
+
+    private func label(withText text: String, in view: NSView) -> NSTextField? {
+        if let field = view as? NSTextField, field.stringValue == text { return field }
+        for subview in view.subviews {
+            if let found = label(withText: text, in: subview) { return found }
         }
+        return nil
+    }
+}
+
+/// A provider whose account chooser fails with `error` until it is cleared.
+@MainActor
+private final class ThrowingAccountProvider: GoogleAccountProviding {
+    var error: Error?
+    var nextSignIn: GoogleAccountSession?
+    var accountOrder: [String] = [AccountTestData.accountA]
+    var defaultAccountID: String? = AccountTestData.accountA
+
+    init(error: Error) {
+        self.error = error
     }
 
-    func testAnAccountsRowHasItsWholeEmailAsToolTip() async throws {
-        let content = try openAccountPane(await makeLoadedState())
+    func storedSessions(excluding accountID: String?) -> [GoogleAccountSession] { [] }
 
-        let toolTips = views(of: SettingsRowView.self, in: content).filter(isShown).compactMap(\.titleToolTip)
-
-        XCTAssertEqual(toolTips, ["first@example.com", "second@example.com"])
+    func signInAccount() async throws -> GoogleAccountSession {
+        if let error { throw error }
+        guard let nextSignIn else { throw GoogleAccountError.accountNotIdentified }
+        return nextSignIn
     }
 
-    func testRemovingBackToOneAccountShowsTheSingleRow() async throws {
-        let state = await makeLoadedState()
-        let content = try openAccountPane(state)
-
-        await state.removeAccount("222")
-        await waitUntil { self.rowTitles(in: content).contains("second@example.com") == false }
-
-        XCTAssertEqual(rowTitles(in: content), ["first@example.com", "Add another Google account"])
-    }
-
-    func testOneAccountOffersToAddAnother() async throws {
-        try provider.removeAccount("222")
-        let content = try openAccountPane(await makeLoadedState())
-
-        XCTAssertEqual(rowTitles(in: content), ["first@example.com", "Add another Google account"])
-    }
-
-    func testAnExpiredAccountOffersToSignInAgain() async throws {
-        let state = await makeLoadedState()
-        await expireSecondAccount(state)
-        let content = try openAccountPane(state)
-
-        let buttons = views(of: SettingsButton.self, in: content).filter(isShown).map(\.title)
-
-        XCTAssertEqual(buttons.filter { $0 == "Sign In Again…" }.count, 1)
-    }
-
-    func testActionsMenuMovesAnAccount() async throws {
-        let state = await makeLoadedState()
-        let content = try openAccountPane(state)
-        let menu = try XCTUnwrap(views(of: SettingsActionsMenuButton.self, in: content).last?.menu)
-        XCTAssertEqual(menu.items.map(\.title), ["", "Make Default", "Move Up", "Move Down", "", "Remove…"])
-        XCTAssertFalse(try XCTUnwrap(menu.item(withTitle: "Move Down")).isEnabled)
-
-        menu.performActionForItem(at: menu.indexOfItem(withTitle: "Move Up"))
-
-        XCTAssertEqual(state.accounts.map(\.id), ["222", "111"])
-    }
-
-    func testDropIndexAccountsForTheRowLeaving() {
-        XCTAssertEqual(SettingsAccountsListView.destinationIndex(from: 0, droppedAboveRow: 2), 1)
-        XCTAssertEqual(SettingsAccountsListView.destinationIndex(from: 2, droppedAboveRow: 0), 0)
-        XCTAssertEqual(SettingsAccountsListView.destinationIndex(from: 1, droppedAboveRow: 1), 1)
-    }
-
-    func testARowDroppedOntoAnotherTakesItsPlace() {
-        for from in 0..<3 {
-            for row in 0..<3 {
-                let above = SettingsAccountsListView.dropRow(from: from, ontoRow: row)
-                XCTAssertEqual(SettingsAccountsListView.destinationIndex(from: from, droppedAboveRow: above), row)
-            }
-        }
-    }
-
-    func testRemovalNamesWhatWouldBeLost() {
-        XCTAssertFalse(AccountRemovalPresentation.message(unsyncedChangeCount: 0).contains("lost"))
-        XCTAssertTrue(AccountRemovalPresentation.message(unsyncedChangeCount: 1).hasPrefix("1 change to it hasn’t"))
-        XCTAssertTrue(AccountRemovalPresentation.message(unsyncedChangeCount: 3).hasPrefix("3 changes to it haven’t"))
-    }
+    func removeAccount(_ session: GoogleAccountSession) async -> Bool { true }
+    func saveOrder(_ accountIDs: [String]) { accountOrder = accountIDs }
+    func setDefaultAccount(_ accountID: String) { defaultAccountID = accountID }
 }

@@ -13,14 +13,10 @@ actor ServerTasksAPI: TasksAPIProtocol {
     private var taskLists: [TaskList]
     private var tasksByListID: [String: [TaskItem]]
     private var isOffline = false
-    private var refusesSignIn = false
     private var nextID = 1
     private var writeStamp = 0
     /// Writes in the order Google received them, e.g. "update t1 Buy oat milk".
     private(set) var writes: [String] = []
-    /// The lists whose tasks were asked for, in order.
-    private(set) var fetches: [String] = []
-    private var fetchError: Error?
     private var failures: [String: Error] = [:]
     private var pauseBeforeWrite: Int?
     private var pausedFetch: String?
@@ -38,16 +34,6 @@ actor ServerTasksAPI: TasksAPIProtocol {
 
     func setOffline(_ offline: Bool) {
         isOffline = offline
-    }
-
-    /// Every fetch of a list's tasks throws `error` until this is nil.
-    func failFetches(with error: Error?) {
-        fetchError = error
-    }
-
-    /// Google refuses the account's sign-in, on every request.
-    func setRefusesSignIn(_ refuses: Bool) {
-        refusesSignIn = refuses
     }
 
     /// The next write whose log line starts with `prefix` throws `error`.
@@ -103,6 +89,15 @@ actor ServerTasksAPI: TasksAPIProtocol {
         tasksByListID[listID]?[index] = Self.copy(task, title: title, updated: Self.elsewhereUpdated)
     }
 
+    /// Sets a deadline the way another device would.
+    func setDeadlineElsewhere(_ taskID: String, in listID: String, to deadline: TaskDeadline?, updated: String = elsewhereUpdated) {
+        guard let index = tasksByListID[listID]?.firstIndex(where: { $0.id == taskID }) else { return }
+        tasksByListID[listID]?[index].deadline = deadline
+        if let task = tasksByListID[listID]?[index] {
+            tasksByListID[listID]?[index] = Self.copy(task, updated: updated)
+        }
+    }
+
     /// Completes a task the way another device would.
     func completeElsewhere(_ taskID: String, in listID: String) {
         guard let index = tasksByListID[listID]?.firstIndex(where: { $0.id == taskID }),
@@ -127,18 +122,6 @@ actor ServerTasksAPI: TasksAPIProtocol {
     }
 
     /// Deletes a task the way another device would.
-    func addElsewhere(
-        _ taskID: String, in listID: String, updated: String, isCompleted: Bool = true, dueDate: Date? = nil,
-        parent: String? = nil
-    ) {
-        var task = TaskItem(
-            id: taskID, title: taskID, notes: nil, status: isCompleted ? .completed : .needsAction, due: nil,
-            selfLink: nil, parent: parent, position: nil, updated: updated
-        )
-        task.dueDate = dueDate
-        tasksByListID[listID, default: []].append(task)
-    }
-
     func deleteElsewhere(_ taskID: String, in listID: String) {
         tasksByListID[listID]?.removeAll { $0.id == taskID }
     }
@@ -184,7 +167,6 @@ actor ServerTasksAPI: TasksAPIProtocol {
         if isOffline {
             throw APIError.networkError(URLError(.notConnectedToInternet))
         }
-        if refusesSignIn { throw APIError.unauthorized }
     }
 
     private static let listsFetch = "lists"
@@ -249,6 +231,19 @@ actor ServerTasksAPI: TasksAPIProtocol {
         return answer
     }
 
+    func renameTaskList(listId: String, title: String) async throws -> TaskList {
+        try await write("renameList \(listId) \(title)")
+        guard let index = taskLists.firstIndex(where: { $0.id == listId }) else { throw APIError.serverError(404, nil) }
+        taskLists[index].title = title
+        return taskLists[index]
+    }
+
+    func deleteTaskList(listId: String) async throws {
+        try await write("deleteList \(listId)")
+        taskLists.removeAll { $0.id == listId }
+        tasksByListID[listId] = nil
+    }
+
     func createTaskList(title: String) async throws -> TaskList {
         try await write("createList \(title)")
         let list = TaskList(id: "srv-list-\(nextID)", title: title, selfLink: nil, updated: nil)
@@ -259,30 +254,7 @@ actor ServerTasksAPI: TasksAPIProtocol {
         return list
     }
 
-    func renameTaskList(listId: String, title: String) async throws -> TaskList {
-        try await write("renameList \(listId) \(title)")
-        guard let index = taskLists.firstIndex(where: { $0.id == listId }) else {
-            throw APIError.serverError(404, nil)
-        }
-        let renamed = TaskList(id: listId, title: title, selfLink: taskLists[index].selfLink, updated: nil)
-        taskLists[index] = renamed
-        return renamed
-    }
-
-    func deleteTaskList(listId: String) async throws {
-        try await write("deleteList \(listId)")
-        guard taskLists.contains(where: { $0.id == listId }) else {
-            throw APIError.serverError(404, nil)
-        }
-        taskLists.removeAll { $0.id == listId }
-        tasksByListID[listId] = nil
-    }
-
     func listTasks(listId: String, showCompleted: Bool, showHidden: Bool) async throws -> [TaskItem] {
-        fetches.append(listId)
-        if let fetchError { throw fetchError }
-        // A lost connection can take a while to be noticed.
-        if isOffline { await pauseIfAsked(fetching: listId) }
         try failIfOffline()
         guard taskLists.contains(where: { $0.id == listId }) else {
             throw APIError.serverError(404, nil)
@@ -318,13 +290,20 @@ actor ServerTasksAPI: TasksAPIProtocol {
         try await updateTask(listId: listId, taskId: taskId, task: task, changesDeadline: false)
     }
 
-    /// Every field but the deadline, unless asked, like `GoogleTasksAPI`.
+    /// Every field but the deadline, unless asked, like `GoogleTasksAPI`. A
+    /// sent deadline is part of the logged line: "update t1 Buy milk deadline
+    /// 2027-1-9".
     func updateTask(listId: String, taskId: String, task: TaskItem, changesDeadline: Bool) async throws -> TaskItem {
         if changesDeadline, task.deadline != nil, refusesDeadlines {
             try failIfOffline()
             throw APIError.serverError(400, "Deadlines are not permitted on recurring tasks")
         }
-        try await write("update \(taskId) \(task.title)" + (task.isCompleted ? " completed" : ""))
+        var line = "update \(taskId) \(task.title)" + (task.isCompleted ? " completed" : "")
+        if changesDeadline {
+            line += task.deadline?.date.map { " deadline \($0.year ?? 0)-\($0.month ?? 0)-\($0.day ?? 0)" }
+                ?? " deadline cleared"
+        }
+        try await write(line)
         guard let index = tasksByListID[listId]?.firstIndex(where: { $0.id == taskId }) else {
             throw APIError.serverError(404, nil)
         }

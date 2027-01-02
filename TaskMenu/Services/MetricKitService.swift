@@ -23,7 +23,7 @@ struct MetricKitPayloadStore: Sendable {
         let applicationSupport = FileManager.default.urls(
             for: .applicationSupportDirectory,
             in: .userDomainMask
-        ).first ?? URL.homeDirectory
+        ).first ?? URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
 
         return applicationSupport
             .appendingPathComponent("TaskMenu", isDirectory: true)

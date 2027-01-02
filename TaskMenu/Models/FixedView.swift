@@ -1,9 +1,9 @@
 import Foundation
 
 /// The four views every account's tasks are in, with nothing to set up:
-/// Today, Scheduled, All and Completed. They are ordinary `SavedView`s, defined
-/// in `Resources/DefaultViews.txt`; this is what the app adds to them. One that
-/// someone changed in the settings list comes from there (`AppState.view(withID:)`).
+/// Today, Scheduled, All and Completed. They are ordinary `SavedView`s that
+/// the app fills in, and not to be edited there. One that someone changed in
+/// the settings list comes from that (`AppState.view(withID:)`).
 enum FixedView: CaseIterable, Sendable {
     case today, scheduled, all, completed
 
@@ -23,7 +23,18 @@ enum FixedView: CaseIterable, Sendable {
         self = match
     }
 
-    var name: String { view.name }
+    var name: String {
+        switch self {
+        case .today: "Today"
+        case .scheduled: "Scheduled"
+        case .all: "All"
+        case .completed: "Completed"
+        }
+    }
+
+    /// Finished tasks add up over the years, and on a computer every row takes
+    /// time to draw: Completed shows this many, and as many more each time.
+    static let completedRowLimit = 200
 
     /// Its icon, an SF Symbol.
     var symbolName: String {
@@ -35,23 +46,48 @@ enum FixedView: CaseIterable, Sendable {
         }
     }
 
-    /// As TaskMenu comes with it.
+    /// As TaskMenu comes with it. The same as in `Resources/DefaultViews.txt`,
+    /// which the widgets don't have; a test compares the two.
     var view: SavedView {
-        SettingsDefaults.view(withID: id) ?? SavedView(
-            id: id, name: "\(self)".capitalized, members: [], searchText: "", showsCompleted: false, sort: .dueDate,
-            defaultListID: nil
+        SavedView(
+            id: id,
+            name: name,
+            members: [],
+            searchText: "",
+            showsCompleted: self == .completed,
+            sort: sort,
+            defaultListID: nil,
+            show: show,
+            includesEveryAccount: true
         )
+    }
+
+    private var show: SavedViewFilter {
+        switch self {
+        case .today: .dueToday
+        case .scheduled: .scheduled
+        case .all: .open
+        case .completed: .completed
+        }
+    }
+
+    private var sort: SavedViewSort {
+        switch self {
+        case .today, .scheduled: .dueDate
+        case .all: .byList
+        // Google says when a task was completed only as its last change.
+        case .completed: .lastModified
+        }
     }
 
     /// Whether `view`, this one as someone changed it, still goes by the same
     /// days or lists, and so keeps its headings.
     func keepsHeadings(in view: SavedView) -> Bool {
-        let own = self.view
-        return view.show == own.show && view.sort == own.sort && view.isSortReversed == own.isSortReversed
+        view.show == show && view.sort == sort && !view.isSortReversed
     }
 
     func newTaskDueDate(now: Date = Date(), calendar: Calendar = .current) -> Date? {
-        view.show.newTaskDueDate(now: now, calendar: calendar)
+        show.newTaskDueDate(now: now, calendar: calendar)
     }
 }
 
@@ -68,13 +104,13 @@ enum SavedViewFilter: String, Codable, Sendable, CaseIterable {
     case completed
 
     func includes(
-        isCompleted: Bool, dueDate: @autoclosure () -> Date?, now: Date = Date(), calendar: Calendar = .current
+        isCompleted: Bool, dueDate: Date?, now: Date = Date(), calendar: Calendar = .current
     ) -> Bool {
         switch self {
         case .all: true
         case .dueToday:
-            !isCompleted && dueDate().map { calendar.compare($0, to: now, toGranularity: .day) != .orderedDescending } ?? false
-        case .scheduled: !isCompleted && dueDate() != nil
+            !isCompleted && dueDate.map { calendar.compare($0, to: now, toGranularity: .day) != .orderedDescending } ?? false
+        case .scheduled: !isCompleted && dueDate != nil
         case .open: !isCompleted
         case .completed: isCompleted
         }
@@ -121,6 +157,25 @@ enum FixedViewHeading: Hashable {
     case tomorrow
     case day(Date)
     case list(String)
+
+    /// Of its row: two lists can have the same name.
+    var rowID: String {
+        switch self {
+        case .overdue: "heading:overdue"
+        case .today: "heading:today"
+        case .tomorrow: "heading:tomorrow"
+        case .day(let date): "heading:day-\(date.timeIntervalSinceReferenceDate)"
+        case .list(let listID): "heading:list-\(listID)"
+        }
+    }
+
+    /// The heading of a single day says the date of its tasks already.
+    var saysDate: Bool {
+        switch self {
+        case .today, .tomorrow, .day: true
+        case .overdue, .list: false
+        }
+    }
 
     /// The heading of a task; nil in Completed, which has none.
     static func of(

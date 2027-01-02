@@ -5,10 +5,9 @@ struct TaskList: Codable, Identifiable, Sendable, Equatable {
     var title: String
     let selfLink: String?
     let updated: String?
-    /// The Google account the list belongs to (OpenID `sub`). Google doesn't
-    /// send it: `AppState` fills it in, and it is saved with the task cache.
-    /// Nil until the account is identified.
-    var accountID: String?
+    /// The Google account this list belongs to (its stable account ID), set
+    /// by `AppState` when the list is fetched. Not part of Google's JSON.
+    var accountID: String? = nil
 }
 
 struct TaskListCollection: Codable, Sendable {

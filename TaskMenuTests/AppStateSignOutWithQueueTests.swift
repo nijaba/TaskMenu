@@ -455,11 +455,37 @@ final class AppStateSignOutWithQueueTests: OfflineEditTestCase {
         XCTAssertEqual(editStore.snapshot?.kept?.first?.queue.count, 2)
     }
 
-    /// Google answers the next profile request with `email`.
-    private func serveProfile(_ email: String) {
+    /// With the account's ID known there is no question: each account has its
+    /// own file, so the other's edits just wait there.
+    func testAnAccountWithAnIDKeepsAnotherAccountsEditsWithoutAsking() async throws {
+        _ = try await expireWithTwoEdits()
+        await api.switchAccount(
+            taskLists: [Self.list("other1", "Theirs")],
+            tasksByListID: ["other1": [Self.task("o1", "Water plants")]]
+        )
+        signIn()
+        let state = makeState()
+        await state.loadTaskLists()
+        serveProfile("someone.else@example.com", id: "1")
+        await state.refreshGoogleAccountProfileIfNeeded()
+        await state.waitForPendingEditSync()
+
+        XCTAssertEqual(state.googleAccountProfile?.email, "someone.else@example.com")
+        XCTAssertNil(state.otherAccountEdits)
+        XCTAssertTrue(state.isSignedIn)
+        let writes = await api.writes
+        XCTAssertEqual(writes, [], "nothing goes to the wrong account")
+        XCTAssertEqual(editStore.snapshot?.kept?.map(\.accountEmail), ["me@example.com"])
+        XCTAssertEqual(editStore.snapshot?.kept?.first?.queue.count, 2)
+    }
+
+    /// Google answers the next profile request with `email`, and the
+    /// account's ID when there is one.
+    private func serveProfile(_ email: String, id: String? = nil) {
+        let sub = id.map { #","sub":"\#($0)""# } ?? ""
         MockURLProtocol.requestHandler = { request in
             let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
-            return (response, Data(#"{"email":"\#(email)","email_verified":true,"sub":"1"}"#.utf8))
+            return (response, Data(#"{"email":"\#(email)","email_verified":true\#(sub)}"#.utf8))
         }
     }
 
@@ -501,7 +527,7 @@ final class AppStateSignOutWithQueueTests: OfflineEditTestCase {
 
             XCTAssertEqual(state.pendingEditCount, 2)
             XCTAssertFalse(state.isShowingInitialTaskLoad, "\(error)")
-            XCTAssertNotNil(state.pendingEditStatusMessage)
+            XCTAssertNotNil(state.statusLine())
         }
     }
 
@@ -802,7 +828,7 @@ final class AppStateSignOutWithQueueTests: OfflineEditTestCase {
             let signOut = Task { await state.signOutAfterSync() }
             await waitUntil { await MainActor.run { state.pendingSignOut != nil } }
             XCTAssertTrue(state.isSignedIn)
-            XCTAssertEqual(state.pendingEditStatusMessage, "Waiting for Google to save your changes…")
+            XCTAssertEqual(state.statusLine()?.text, "Signing out after the last change")
 
             if isLost {
                 await api.failWrite(
@@ -954,7 +980,8 @@ final class AppStateSignOutWithQueueTests: OfflineEditTestCase {
 
         let relaunched = makeState()
         XCTAssertEqual(relaunched.pendingEditCount, 2)
-        XCTAssertEqual(relaunched.pendingEditStatusMessage, "Offline. 2 changes will sync when you're back online.")
+        XCTAssertEqual(relaunched.statusLine()?.kind, .offline)
+        XCTAssertEqual(relaunched.statusLine()?.text.hasPrefix("Offline · 2 changes waiting"), true)
         await goOnline(relaunched)
 
         let writes = await api.writes

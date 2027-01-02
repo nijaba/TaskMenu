@@ -1,12 +1,19 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 /// Extension-safe (Foundation only) refresh-token request building and
 /// response/error policy shared by `GoogleAuthService` (app) and
 /// `WidgetGoogleAccessTokenProvider` (extension), so the "definitive
 /// rejection" rule lives in exactly one place:
 ///
-/// - `invalid_grant` / `invalid_client` on HTTP 400/401 is a **definitive
-///   rejection** — callers must clear stored credentials.
+/// - `invalid_grant` on HTTP 400/401 is a **definitive rejection** — callers
+///   must clear stored credentials.
+/// - `invalid_client` / `unauthorized_client` say that the app was built with
+///   a wrong client ID, not that the sign-in is bad. Callers must preserve
+///   stored credentials (`APIError.appNotRecognized`): a properly built copy
+///   can use them again.
 /// - Anything else (429, 5xx, undecodable body, network failure) is
 ///   **transient** — callers must preserve stored credentials and may retry
 ///   later.
@@ -78,8 +85,13 @@ struct GoogleTokenRefresher: Sendable {
         }
 
         if httpResponse.statusCode != 200 {
-            if Self.isDefinitiveRejection(statusCode: httpResponse.statusCode, data: data) {
+            switch Self.rejection(statusCode: httpResponse.statusCode, data: data) {
+            case "invalid_grant":
                 throw GoogleTokenRefresherError.definitiveRejection
+            case "invalid_client", "unauthorized_client":
+                throw GoogleTokenRefresherError.transient(.appNotRecognized)
+            default:
+                break
             }
             throw GoogleTokenRefresherError.transient(
                 .serverError(httpResponse.statusCode, String(data: data, encoding: .utf8))
@@ -100,16 +112,12 @@ struct GoogleTokenRefresher: Sendable {
         )
     }
 
-    /// Only 400/401 responses whose body decodes to Google's `invalid_grant`
-    /// or `invalid_client` OAuth error are definitive; everything else
-    /// (including an undecodable 400/401 body) is treated as transient so a
+    /// Google's OAuth error code in a 400/401 answer. Nil for everything else
+    /// (including an undecodable 400/401 body), which is transient, so a
     /// flaky proxy or gateway cannot destroy a valid refresh token.
-    static func isDefinitiveRejection(statusCode: Int, data: Data) -> Bool {
-        guard statusCode == 400 || statusCode == 401 else { return false }
-        guard let tokenError = try? JSONDecoder().decode(RefreshTokenErrorResponse.self, from: data) else {
-            return false
-        }
-        return tokenError.error == "invalid_grant" || tokenError.error == "invalid_client"
+    private static func rejection(statusCode: Int, data: Data) -> String? {
+        guard statusCode == 400 || statusCode == 401 else { return nil }
+        return (try? JSONDecoder().decode(RefreshTokenErrorResponse.self, from: data))?.error
     }
 }
 

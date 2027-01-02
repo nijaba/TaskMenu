@@ -21,6 +21,9 @@ enum SettingsFormMetrics {
 final class SettingsFormView: NSView {
     private let stack = NSStackView()
 
+    /// Top-down, so that a pane taller than the screen scrolls from its top.
+    override var isFlipped: Bool { true }
+
     init(sections: [NSView]) {
         super.init(frame: .zero)
         stack.orientation = .vertical
@@ -30,12 +33,14 @@ final class SettingsFormView: NSView {
         addSubview(stack)
         stack.translatesAutoresizingMaskIntoConstraints = false
         let margin = SettingsFormMetrics.paneMargin
-        // No bottom constraint: the window follows `contentSize`, and must be
-        // free to pass through other heights while it animates between panes.
+        // The bottom only has to fit: the window follows `contentSize`, and
+        // must be free to pass through other heights while it animates
+        // between panes.
         NSLayoutConstraint.activate([
             stack.topAnchor.constraint(equalTo: topAnchor, constant: margin),
             stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: margin),
-            stack.widthAnchor.constraint(equalToConstant: SettingsFormMetrics.groupWidth)
+            stack.widthAnchor.constraint(equalToConstant: SettingsFormMetrics.groupWidth),
+            stack.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor, constant: -margin)
         ])
         for section in sections {
             section.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
@@ -47,7 +52,7 @@ final class SettingsFormView: NSView {
         fatalError("init(coder:) has not been implemented")
     }
 
-    /// The size that shows every visible row without scrolling.
+    /// The size that shows every visible row.
     var contentSize: NSSize {
         stack.layoutSubtreeIfNeeded()
         return NSSize(
@@ -66,16 +71,7 @@ protocol SettingsSectionRow: NSView {
 /// A titled group of rows, with an optional explanation under it.
 @MainActor
 final class SettingsSectionView: NSStackView {
-    convenience init(title: String? = nil, rows: [any SettingsSectionRow], footer: String? = nil) {
-        self.init(title: title, group: SettingsGroupView(rows: rows), footer: footer)
-    }
-
-    /// A group with one view that lays out its own rows.
-    convenience init(title: String? = nil, content: NSView, footer: String? = nil) {
-        self.init(title: title, group: SettingsGroupView(content: content), footer: footer)
-    }
-
-    private init(title: String?, group: SettingsGroupView, footer: String?) {
+    init(title: String? = nil, rows: [any SettingsSectionRow], footer: String? = nil) {
         super.init(frame: .zero)
         orientation = .vertical
         alignment = .leading
@@ -87,6 +83,7 @@ final class SettingsSectionView: NSStackView {
             addArrangedSubview(inset(header))
         }
 
+        let group = SettingsGroupView(rows: rows)
         group.setAccessibilityElement(true)
         group.setAccessibilityRole(.group)
         group.setAccessibilityLabel(title)
@@ -118,19 +115,7 @@ final class SettingsSectionView: NSStackView {
 /// time, so it follows light, dark and increased-contrast changes by itself.
 @MainActor
 private final class SettingsGroupView: NSBox {
-    convenience init(rows: [any SettingsSectionRow]) {
-        let stack = NSStackView(views: rows)
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.spacing = 0
-        self.init(content: stack)
-        for (index, row) in rows.enumerated() {
-            row.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
-            row.showsSeparator = index > 0
-        }
-    }
-
-    init(content: NSView) {
+    init(rows: [any SettingsSectionRow]) {
         super.init(frame: .zero)
         boxType = .custom
         titlePosition = .noTitle
@@ -140,10 +125,18 @@ private final class SettingsGroupView: NSBox {
         contentViewMargins = .zero
         translatesAutoresizingMaskIntoConstraints = false
 
-        let container = NSView()
-        contentView = container
-        container.addSubview(content)
-        TaskMenuAppKit.pin(content, to: self)
+        let stack = NSStackView(views: rows)
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 0
+        let content = NSView()
+        contentView = content
+        content.addSubview(stack)
+        TaskMenuAppKit.pin(stack, to: self)
+        for (index, row) in rows.enumerated() {
+            row.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+            row.showsSeparator = index > 0
+        }
     }
 
     @available(*, unavailable)
@@ -166,11 +159,7 @@ final class SettingsRowView: NSView, SettingsSectionRow {
         set { titleLabel.stringValue = newValue }
     }
 
-    /// The whole title, where a long one is cut short.
-    var titleToolTip: String? {
-        get { titleLabel.toolTip }
-        set { titleLabel.toolTip = newValue }
-    }
+    var titleView: NSView { titleLabel }
 
     /// Empty hides the detail line.
     var detailText: String {
@@ -181,8 +170,9 @@ final class SettingsRowView: NSView, SettingsSectionRow {
         }
     }
 
-    var isDetailAnError = false {
-        didSet { detail.textColor = isDetailAnError ? .systemRed : .secondaryLabelColor }
+    var detailColor: NSColor {
+        get { detail.textColor ?? .secondaryLabelColor }
+        set { detail.textColor = newValue }
     }
 
     var showsSeparator: Bool {
@@ -280,13 +270,14 @@ final class SettingsCustomRowView: NSView, SettingsSectionRow {
         set { separator.isHidden = !newValue }
     }
 
-    init(_ content: NSView) {
+    /// `insets` nil gives the view the text position of the other rows.
+    init(_ content: NSView, insets: NSEdgeInsets? = nil) {
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         let side = SettingsFormMetrics.rowInset
         let vertical = SettingsFormMetrics.rowVerticalInset
         addSubview(content)
-        TaskMenuAppKit.pin(content, to: self, insets: NSEdgeInsets(
+        TaskMenuAppKit.pin(content, to: self, insets: insets ?? NSEdgeInsets(
             top: vertical, left: side, bottom: vertical, right: side
         ))
         addSubview(separator)

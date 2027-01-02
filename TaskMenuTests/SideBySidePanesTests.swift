@@ -97,6 +97,7 @@ final class SideBySidePanesTests: XCTestCase {
         XCTAssertTrue(state.visiblePanes[1] === state.secondaryPane)
     }
 
+    #if os(macOS)
     /// The header button is the only control for the layout, so it has to
     /// switch it both ways and be remembered at the next launch.
     func testHeaderButtonSwitchesTheLayoutAndIsRemembered() async throws {
@@ -118,6 +119,7 @@ final class SideBySidePanesTests: XCTestCase {
         if let button = view as? NSButton, button.accessibilityLabel() == "Two lists side by side" { return button }
         return view.subviews.lazy.compactMap { self.layoutButton(in: $0) }.first
     }
+    #endif
 
     func testInitialStateReadsStoredSideBySidePreference() {
         userDefaults.set(true, forKey: Constants.UserDefaults.sideBySideListsEnabledKey)
@@ -370,6 +372,7 @@ final class SideBySidePanesTests: XCTestCase {
         state.sideBySideListsEnabled = true
         await signInAndLoad()
 
+        await state.waitForNotificationWork()
         let syncCalls = await dueDateNotificationService.syncCalls
         let syncedListIDs = Set(syncCalls.map(\.list.id))
         XCTAssertTrue(syncedListIDs.isSuperset(of: ["demo-today", "demo-work"]))
@@ -392,6 +395,7 @@ final class SideBySidePanesTests: XCTestCase {
         // secondary's list waits for its own fetch.
         await signInAndLoad()
 
+        await state.waitForNotificationWork()
         let workSyncs = await dueDateNotificationService.syncCalls.filter { $0.list.id == "demo-work" }
         XCTAssertFalse(workSyncs.isEmpty, "the secondary's own load syncs its list")
         XCTAssertTrue(workSyncs.allSatisfy { !$0.tasks.isEmpty }, "never synced as empty: \(workSyncs.map(\.tasks.count))")
@@ -410,12 +414,14 @@ final class SideBySidePanesTests: XCTestCase {
         // list has never been fetched, so it is skipped rather than emptied.
         await state.addTask(title: "X")
 
+        await state.waitForNotificationWork()
         let workSyncsDuringLoad = await dueDateNotificationService.syncCalls.filter { $0.list.id == "demo-work" }
         XCTAssertTrue(workSyncsDuringLoad.isEmpty, "synced as: \(workSyncsDuringLoad.map(\.tasks.count))")
 
         // Once the list has actually been fetched, it is synced like any other.
         await waitUntil { !self.state.secondaryPane.isLoading }
         await state.refreshTasks(in: state.secondaryPane)
+        await state.waitForNotificationWork()
         let workSyncs = await dueDateNotificationService.syncCalls.filter { $0.list.id == "demo-work" }
         XCTAssertFalse(workSyncs.isEmpty)
         XCTAssertTrue(workSyncs.allSatisfy { !$0.tasks.isEmpty })

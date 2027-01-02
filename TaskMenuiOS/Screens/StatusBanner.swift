@@ -29,6 +29,7 @@ struct StatusBanner: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
             .background(background(note.kind), in: .rect(cornerRadius: 14))
+            .holdsLayout(while: reviews)
             .sheet(isPresented: $reviews) { ReviewChangesSheet(state: state) }
         }
     }
@@ -76,13 +77,22 @@ struct ReviewChangesSheet: View {
 
     private func review(_ conflict: PendingEditConflict) -> some View {
         let review = ConflictReview(
-            conflict, accountName: state.accountName(for: conflict),
+            conflict, accountEmail: state.accountEmail(for: conflict),
             listTitle: state.taskLists.first { $0.id == conflict.edit.listID }?.title
         )
         return VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 4) {
                 Text(review.question).font(.title3.bold())
-                if let place = review.place { Text(place).font(.subheadline).foregroundStyle(.secondary) }
+                if let place = review.place {
+                    HStack(alignment: .firstTextBaseline, spacing: 5) {
+                        if let email = state.accountEmail(for: conflict),
+                           let account = state.accounts.first(where: { $0.email == email }) {
+                            AccountIconImage(account: account)
+                        }
+                        Text(place).foregroundStyle(.secondary)
+                    }
+                    .font(.subheadline)
+                }
             }
             .padding(.horizontal, 4)
             card(review.mine) { resolve(conflict, keepingMine: true) }
@@ -131,9 +141,18 @@ struct ReviewChangesSheet: View {
     }
 }
 
-extension Color {
-    /// System orange is too pale for small text on a light background.
-    static let readableOrange = Color(uiColor: UIColor {
-        $0.userInterfaceStyle == .dark ? .systemOrange : UIColor(red: 0.6, green: 0.3, blue: 0, alpha: 1)
-    })
+/// Nothing to show because Google could not be reached.
+struct CantLoadView: View {
+    let title: LocalizedStringKey
+    let retry: @MainActor () async -> Void
+
+    var body: some View {
+        ContentUnavailableView {
+            Label(title, systemImage: "exclamationmark.icloud")
+        } description: {
+            Text("Check your connection, then try again.")
+        } actions: {
+            Button("Try Again") { Task { await retry() } }
+        }
+    }
 }

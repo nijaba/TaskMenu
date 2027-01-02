@@ -1,8 +1,15 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 enum APIError: Error, Sendable {
     case unauthorized
     case insufficientScope
+    /// Google doesn't know the client ID this copy of the app was built with,
+    /// or doesn't let it use this sign-in. Nothing is wrong with the sign-in:
+    /// keep it, and keep edits waiting, for a properly built copy.
+    case appNotRecognized
     case networkError(URLError)
     case serverError(Int, String?)
     case decodingError(Error)
@@ -289,7 +296,7 @@ extension URLSession {
     /// a cap on the whole request, so slow but working connections are fine.
     ///
     /// It keeps no answers on disk: `URLSessionConfiguration.default` saved
-    /// them, tasks included, where signing out didn't reach them.
+    /// them, tasks and email included, where signing out didn't reach them.
     static let googleAPI: URLSession = makeGoogleAPI()
 
     /// `oldCache` is where earlier versions left Google's answers.
@@ -299,7 +306,9 @@ extension URLSession {
         configuration.urlCache = nil
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
         configuration.timeoutIntervalForRequest = 15
+        #if !os(Linux)
         configuration.waitsForConnectivity = false
+        #endif
         return URLSession(configuration: configuration)
     }
 }

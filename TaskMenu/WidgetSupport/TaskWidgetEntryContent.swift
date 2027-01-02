@@ -21,6 +21,10 @@ enum TaskWidgetTimelineStatus: Sendable, Equatable {
     /// cancellation, decode/server error); `projection` reflects the most
     /// recent cache. `lastUpdated` backs the "Last updated" treatment.
     case stale(lastUpdated: Date?)
+    /// The account the widget was set to has been removed from TaskMenu.
+    case accountRemoved
+    /// The widget's saved view no longer exists.
+    case viewDeleted
 }
 
 /// Everything one widget rendering needs, independent of `WidgetFamily`
@@ -37,26 +41,41 @@ struct TaskWidgetEntryContent: Sendable, Equatable {
     /// for `.live`/`.stale` (including an empty list, which projects to zero
     /// rows and a zero remainder).
     let projection: TaskWidgetProjectedList?
-    /// Set when the widget shows a view; `listID` is then nil, and `listTitle`
-    /// the view's name.
-    var view: FixedView? = nil
+    /// The account the rows belong to, for `CompleteTaskIntent`.
+    var accountID: String? = nil
+    /// Its color and icon for the header, with two or more accounts.
+    var accountLook: TaskWidgetAccountLook? = nil
+    /// Set when the widget shows a saved view; `listTitle` is then its name.
+    var viewID: String? = nil
+    /// Every task the view shows, the rows past the budget included.
+    var taskCount: Int? = nil
 
-    /// What it says without tasks. Today can be empty while there are some.
+    /// Every open task of the list or view, subtasks and the rows past the
+    /// budget included; nil when there is nothing to count.
+    var openTaskCount: Int? {
+        taskCount ?? projection.map { $0.rows.count + $0.remainderCount }
+    }
+
+    /// The view of every account it shows, if it shows one.
+    var fixedView: FixedView? {
+        viewID.flatMap(UUID.init(uuidString:)).flatMap(FixedView.init(id:))
+    }
+
+    /// What it says without tasks: Today can be empty while there are some.
     var emptyMessage: String {
-        switch view {
+        switch fixedView {
         case .today: "Nothing due today"
         case .scheduled: "Nothing scheduled"
         case .all, .completed, nil: "No open tasks"
         }
     }
 
-    /// The list `row` is completed in: in a view, the task's own.
-    func listID(of row: TaskWidgetProjectedRow) -> String { row.listID ?? listID ?? "" }
-
-    /// Every open task of the list or view, subtasks and the rows past the budget
-    /// included; nil when there is nothing to count.
-    var openTaskCount: Int? {
-        projection.map { $0.rows.count + $0.remainderCount }
+    /// Where `row`'s Complete button sends the task: in a view, the task's
+    /// own list and account. Nil when a view's row has no known list: then
+    /// it gets no button.
+    func completionTarget(for row: TaskWidgetProjectedRow) -> (listID: String, accountID: String?)? {
+        guard viewID != nil else { return (listID ?? "", accountID) }
+        return row.listID.map { ($0, row.accountID) }
     }
 
     /// Fictional, clearly-sample content for the widget placeholder and the
@@ -81,7 +100,7 @@ struct TaskWidgetEntryContent: Sendable, Equatable {
             TaskWidgetTaskSnapshot(id: "sample-5", title: "Review the open pull request", position: "00005"),
         ]
         if rowBudget > TaskWidgetProjectionConstants.largeRowBudget {
-            // Enough to show the Extra Large widget's two columns.
+            // Enough to show what the Extra Large sizes have room for.
             sampleTasks += [
                 TaskWidgetTaskSnapshot(id: "sample-6", title: "Plan the team dinner", due: due(3), position: "00006"),
                 TaskWidgetTaskSnapshot(id: "sample-6a", title: "Ask about food allergies", parent: "sample-6", position: "00001"),
@@ -101,7 +120,7 @@ struct TaskWidgetEntryContent: Sendable, Equatable {
         return TaskWidgetEntryContent(status: .live, listID: nil, listTitle: "Sample List", sortOrder: .myOrder, projection: projection)
     }
 
-    /// The same for a widget that starts on Today: made up, and no row has a
+    /// The same for the widget that shows Today: made up, and no row has a
     /// real list or task to address.
     static func todaySample(rowBudget: Int, now: Date = Date(), calendar: Calendar = .current) -> TaskWidgetEntryContent {
         let samples = [
@@ -121,10 +140,12 @@ struct TaskWidgetEntryContent: Sendable, Equatable {
             )
         }
         let visible = Array(rows.prefix(max(0, rowBudget)))
-        return TaskWidgetEntryContent(
+        var content = TaskWidgetEntryContent(
             status: .live, listID: nil, listTitle: FixedView.today.name, sortOrder: .myOrder,
-            projection: TaskWidgetProjectedList(rows: visible, remainderCount: rows.count - visible.count),
-            view: .today
+            projection: TaskWidgetProjectedList(rows: visible, remainderCount: rows.count - visible.count)
         )
+        content.viewID = FixedView.today.id.uuidString
+        content.taskCount = rows.count
+        return content
     }
 }

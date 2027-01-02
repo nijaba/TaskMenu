@@ -768,7 +768,16 @@ final class TaskListViewTests: XCTestCase {
         header.render(listTitle: "Tasks", taskLists: [], selectedListID: nil, sortOrder: .dueDate, isLoading: false)
 
         let menu = header.overflowMenu()
-        XCTAssertEqual(menu.items.map(\.title), ["Settings…", "Support TaskMenu…", "Quit"])
+        #if DEBUG
+        // Debug builds add the Force Offline switch; Release and AppStore do not.
+        let expected = ["Settings…", "Sign out", "Force Offline", "Quit"]
+        #else
+        let expected = ["Settings…", "Sign out", "Quit"]
+        #endif
+        XCTAssertEqual(menu.items.map(\.title), expected)
+
+        header.isDemoMode = true
+        XCTAssertEqual(header.overflowMenu().items[1].title, "Exit demo")
     }
 
     @MainActor
@@ -1253,13 +1262,9 @@ final class TaskListViewTests: XCTestCase {
         let popup = try XCTUnwrap(findPopUpButton(in: header))
         XCTAssertTrue(popup.isEnabled, "one list still needs the picker for New List…")
         let items = try XCTUnwrap(popup.menu?.items)
-        XCTAssertEqual(
-            items.map(\.title),
-            ["Today", "Scheduled", "All", "Completed", "", "Inbox", "", "New List…", "Rename List…", "Delete List…"]
-        )
-        XCTAssertTrue(items[4].isSeparatorItem)
-        XCTAssertTrue(items[6].isSeparatorItem)
-        XCTAssertTrue(items[7].isEnabled)
+        XCTAssertEqual(items.map(\.title), ["Inbox", "", "New List…", "Rename List…", "Delete List…"])
+        XCTAssertTrue(items[1].isSeparatorItem)
+        XCTAssertTrue(items[2].isEnabled)
 
         header.render(listTitle: "Tasks", taskLists: [], selectedListID: nil, sortOrder: .myOrder, isLoading: false)
         XCTAssertEqual(popup.menu?.items.map(\.title), ["New List…"])
@@ -1280,22 +1285,50 @@ final class TaskListViewTests: XCTestCase {
         header.onBeginNewList = { beginCount += 1 }
         let popup = try XCTUnwrap(findPopUpButton(in: header))
         let menu = try XCTUnwrap(popup.menu)
-        XCTAssertEqual(
-            menu.items.map(\.title),
-            ["Today", "Scheduled", "All", "Completed", "", "A", "B", "", "New List…", "Rename List…", "Delete List…"]
-        )
-        XCTAssertEqual(popup.indexOfSelectedItem, 6)
+        XCTAssertEqual(menu.items.map(\.title), ["A", "B", "", "New List…", "Rename List…", "Delete List…"])
+        XCTAssertEqual(popup.indexOfSelectedItem, 1)
 
         // The item's own action.
-        menu.performActionForItem(at: 8)
+        menu.performActionForItem(at: 3)
         XCTAssertEqual(beginCount, 1)
-        XCTAssertEqual(popup.indexOfSelectedItem, 6, "the picker snaps back to the current list")
+        XCTAssertEqual(popup.indexOfSelectedItem, 1, "the picker snaps back to the current list")
 
         // The popup's action, with "New List…" selected.
-        popup.selectItem(at: 8)
+        popup.selectItem(at: 3)
         _ = popup.sendAction(popup.action, to: popup.target)
         XCTAssertEqual(beginCount, 2)
-        XCTAssertEqual(popup.indexOfSelectedItem, 6)
+        XCTAssertEqual(popup.indexOfSelectedItem, 1)
+    }
+
+    @MainActor
+    func testChoosingNewViewWhileAViewIsShownSnapsThePickerBackToThatView() throws {
+        let header = makeHostedHeaderView()
+        let view = SavedView(
+            id: UUID(), name: "Mine", members: [SavedViewAccountMember(accountID: nil, includesAllLists: true, listIDs: [])],
+            searchText: "", showsCompleted: true, sort: .byList, defaultListID: nil
+        )
+        header.render(
+            listTitle: "Mine",
+            taskLists: makeLists(["A"]),
+            selectedListID: nil,
+            sortOrder: .myOrder,
+            isLoading: false,
+            viewSort: .byList,
+            savedViews: [view],
+            selectedViewID: view.id,
+            offersSavedViews: true
+        )
+        var beginCount = 0
+        header.onBeginNewView = { beginCount += 1 }
+        let popup = try XCTUnwrap(findPopUpButton(in: header))
+        XCTAssertEqual(popup.titleOfSelectedItem, "Mine")
+        let newViewIndex = try XCTUnwrap(popup.itemArray.firstIndex { $0.title == "New View…" })
+
+        popup.selectItem(at: newViewIndex)
+        _ = popup.sendAction(popup.action, to: popup.target)
+
+        XCTAssertEqual(beginCount, 1)
+        XCTAssertEqual(popup.titleOfSelectedItem, "Mine", "the picker snaps back to the shown view")
     }
 
     @MainActor

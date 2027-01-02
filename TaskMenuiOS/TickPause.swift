@@ -3,19 +3,23 @@ import SwiftUI
 /// Keeps the rows of the task list where they are for a moment after a tap
 /// on a circle, showing the new circles; the change itself is sent at once.
 /// A second tap in that time undoes the first, with the subtasks it ticked.
+/// The Mac lists do the same (`TaskListContentView`).
 @MainActor @Observable
 final class TickPause {
     /// What the list shows. Only the same list, search and sort is held still.
     struct Shown: Equatable {
         var selection: Selection?
+        var view: SavedView?
         var search: String
         var sort: TaskSortOrder
         var isSortReversed: Bool
         var showsCompleted: Bool
 
         @MainActor
-        init(state: AppState, pane: TaskListPane, showsCompleted: Bool = true) {
+        init(state: AppState, pane: TaskListPane? = nil, showsCompleted: Bool) {
+            let pane = pane ?? state.primaryPane
             selection = state.selection(in: pane)
+            view = state.savedView(in: pane)
             search = pane.searchText
             sort = pane.sortOrder
             isSortReversed = pane.isSortReversed
@@ -50,7 +54,11 @@ final class TickPause {
     }
 
     /// A tap on the circle of `task`, a row of what the list shows now.
-    func toggle(_ task: TaskItem, in state: AppState, pane: TaskListPane, showsCompleted: Bool = true) {
+    /// `saved` is the task as it was just typed in that row.
+    func toggle(
+        _ task: TaskItem, in state: AppState, pane: TaskListPane? = nil, showsCompleted: Bool, saved: TaskItem? = nil
+    ) {
+        let pane = pane ?? state.primaryPane
         let shown = Shown(state: state, pane: pane, showsCompleted: showsCompleted)
         var hold = hold.flatMap { $0.shown == shown ? $0 : nil }
             ?? Hold(shown: shown, rows: TaskRows(state: state, pane: pane, showsCompleted: showsCompleted))
@@ -58,8 +66,8 @@ final class TickPause {
         var changed = [task]
         hold.completion[task.id] = completes
         if completes {
-            // As `AppState.toggleTask` does, also those a search or a view hides.
-            let subtasks = state.siblingTasks(ofTaskID: task.id, in: pane).filter {
+            // As `AppState.toggleTask` does, also those a search hides.
+            let subtasks = pane.tasks.filter {
                 $0.parent == task.id && !(hold.completion[$0.id] ?? $0.isCompleted)
             }
             hold.tickedWithParent[task.id] = subtasks
@@ -73,7 +81,10 @@ final class TickPause {
         }
         self.hold = hold
         for task in changed {
-            Task { await state.toggleTask(task, in: pane) }
+            Task {
+                await state.finishSaving(saved)
+                await state.toggleTask(task, in: pane)
+            }
         }
 
         end?.cancel()

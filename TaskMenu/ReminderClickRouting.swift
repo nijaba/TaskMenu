@@ -1,7 +1,8 @@
 import AppKit
 import UserNotifications
 
-/// Shows the menu bar popover and opens a task in it.
+/// Shows TaskMenu and opens a task in it: the menu bar popover, or the
+/// window when it is on screen.
 @MainActor
 protocol ReminderTaskPresenting: AnyObject {
     func presentForReminder()

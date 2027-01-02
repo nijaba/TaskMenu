@@ -83,6 +83,13 @@ final class MarkdownNotesTests: XCTestCase {
         XCTAssertEqual(spans("<mailto:a@example.com>").map(\.kind), [.link(URL(string: "mailto:a@example.com")!)])
     }
 
+    func testCodeInsideALinkAddressKeepsTheLinkAsText() {
+        let line = "[a](https://x.com/`b`)"
+        XCTAssertEqual(spans(line).map(\.kind), [.code])
+        let rendered = MarkdownNotesRenderer.render(line, font: .systemFont(ofSize: 13), color: .labelColor)
+        XCTAssertEqual(rendered.string, "[a](https://x.com/b)")
+    }
+
     func testRangesAreUTF16AroundEmojiAndAccents() {
         let text = "🎉 **déjà vu**"
         let bold = spans(text).first
@@ -109,24 +116,6 @@ final class MarkdownNotesTests: XCTestCase {
         XCTAssertEqual(rendered.attribute(.link, at: linkStart, effectiveRange: nil) as? URL, URL(string: "https://example.com/launch"))
     }
 
-    /// The code background must follow light and dark mode while the notes
-    /// stay on screen, not keep the look they were rendered in.
-    func testCodeBackgroundFollowsTheAppearanceItIsDrawnIn() throws {
-        for source in ["`code`", "```\ncode\n```"] {
-            let rendered = MarkdownNotesRenderer.render(source, font: .systemFont(ofSize: 13), color: .labelColor)
-            let background = try XCTUnwrap(rendered.attribute(.backgroundColor, at: 0, effectiveRange: nil) as? NSColor)
-            func white(in name: NSAppearance.Name) throws -> CGFloat {
-                var resolved: NSColor?
-                try XCTUnwrap(NSAppearance(named: name)).performAsCurrentDrawingAppearance {
-                    resolved = background.usingColorSpace(.sRGB)
-                }
-                return try XCTUnwrap(resolved).redComponent
-            }
-            XCTAssertLessThan(try white(in: .aqua), 0.5, source)
-            XCTAssertGreaterThan(try white(in: .darkAqua), 0.5, source)
-        }
-    }
-
     func testRenderedChecklistBoxesLinkBackToTheirSource() throws {
         let source = "- [ ] Check build\n- [x] Draft notes"
         let rendered = MarkdownNotesRenderer.render(source, font: .systemFont(ofSize: 13), color: .labelColor)
@@ -143,9 +132,27 @@ final class MarkdownNotesTests: XCTestCase {
         )
     }
 
-    func testCheckboxLocationIgnoresOtherLinks() {
-        XCTAssertNil(MarkdownNotesRenderer.checkboxLocation(from: URL(string: "https://example.com")!))
-        XCTAssertEqual(MarkdownNotesRenderer.checkboxLocation(from: "taskmenu-checkbox:12"), 12)
+    func testBareLinksStayClickableInTheRenderedView() {
+        let rendered = MarkdownNotesRenderer.render("See https://example.com/a", font: .systemFont(ofSize: 13), color: .labelColor)
+        XCTAssertEqual(rendered.attribute(.link, at: 4, effectiveRange: nil) as? URL, URL(string: "https://example.com/a"))
+    }
+
+    /// The code background must follow light and dark mode while the notes
+    /// stay on screen, not keep the look they were rendered in.
+    func testCodeBackgroundFollowsTheAppearanceItIsDrawnIn() throws {
+        for source in ["`code`", "```\ncode\n```"] {
+            let rendered = MarkdownNotesRenderer.render(source, font: .systemFont(ofSize: 13), color: .labelColor)
+            let background = try XCTUnwrap(rendered.attribute(.backgroundColor, at: 0, effectiveRange: nil) as? NSColor)
+            func white(in name: NSAppearance.Name) throws -> CGFloat {
+                var resolved: NSColor?
+                try XCTUnwrap(NSAppearance(named: name)).performAsCurrentDrawingAppearance {
+                    resolved = background.usingColorSpace(.sRGB)
+                }
+                return try XCTUnwrap(resolved).redComponent
+            }
+            XCTAssertLessThan(try white(in: .aqua), 0.5, source)
+            XCTAssertGreaterThan(try white(in: .darkAqua), 0.5, source)
+        }
     }
 
     /// Without an explicit font the ticked and empty boxes come from two
@@ -167,9 +174,21 @@ final class MarkdownNotesTests: XCTestCase {
         XCTAssertEqual(empty.height, ticked.height, accuracy: 0.2)
     }
 
-    func testBareLinksStayClickableInTheRenderedView() {
-        let rendered = MarkdownNotesRenderer.render("See https://example.com/a", font: .systemFont(ofSize: 13), color: .labelColor)
-        XCTAssertEqual(rendered.attribute(.link, at: 4, effectiveRange: nil) as? URL, URL(string: "https://example.com/a"))
+    func testRenderedLinksOpenAndAppLinksNeedAnApp() {
+        let none = TaskAppLinkResolver { _ in nil }
+        let slack = TaskAppLinkResolver { _ in "Slack" }
+        let source = "[chat](slack://channel?id=1) [site](https://example.com)"
+        let without = MarkdownNotesRenderer.render(source, font: .systemFont(ofSize: 13), color: .labelColor, appResolver: none)
+        XCTAssertEqual(without.string, "chat site")
+        XCTAssertNil(without.attribute(.link, at: 0, effectiveRange: nil))
+        XCTAssertEqual(without.attribute(.link, at: 5, effectiveRange: nil) as? URL, URL(string: "https://example.com"))
+        let with = MarkdownNotesRenderer.render(source, font: .systemFont(ofSize: 13), color: .labelColor, appResolver: slack)
+        XCTAssertEqual(with.attribute(.link, at: 0, effectiveRange: nil) as? URL, URL(string: "slack://channel?id=1"))
+    }
+
+    func testCheckboxLocationIgnoresOtherLinks() {
+        XCTAssertNil(MarkdownNotesRenderer.checkboxLocation(from: URL(string: "https://example.com")!))
+        XCTAssertEqual(MarkdownNotesRenderer.checkboxLocation(from: "taskmenu-checkbox:12"), 12)
     }
 
     // MARK: - Preview
@@ -263,47 +282,6 @@ final class MarkdownNotesTests: XCTestCase {
         XCTAssertEqual(ten.applied(to: numbered), "9. nine\n10. ")
 
         XCTAssertNil(MarkdownEditing.continueList(in: "plain", selection: NSRange(location: 5, length: 0)))
-    }
-
-    /// Notes written on Windows end their lines with two characters.
-    func testListCommandsInNotesWithWindowsLineEndings() throws {
-        let text = "Milk\r\nEggs\r\nBread"
-        let one = MarkdownEditing.toggleLinePrefix(.checklist, in: text, selection: NSRange(location: 1, length: 0))
-        XCTAssertEqual(one.applied(to: text), "- [ ] Milk\r\nEggs\r\nBread", "only the cursor's line")
-        let two = MarkdownEditing.toggleLinePrefix(.bullet, in: text, selection: NSRange(location: 0, length: 8))
-        let on = two.applied(to: text)
-        XCTAssertEqual(on, "- Milk\r\n- Eggs\r\nBread")
-        let off = MarkdownEditing.toggleLinePrefix(.bullet, in: on, selection: two.selection)
-        XCTAssertEqual(off.applied(to: on), text)
-
-        let list = "- a\r\n- \r\ntext"
-        let end = try XCTUnwrap(MarkdownEditing.continueList(in: list, selection: NSRange(location: 7, length: 0)))
-        XCTAssertEqual(end.applied(to: list), "- a\r\n\r\ntext", "Return on an empty item ends the list")
-    }
-
-    func testFormatsLeaveOutWhiteSpaceAtTheEndsOfTheSelection() {
-        let text = "one\n two \n"
-        let line = MarkdownEditing.toggleWrap("**", in: text, selection: NSRange(location: 0, length: 4))
-        XCTAssertEqual(line.applied(to: text), "**one**\n two \n", "a whole line comes with its line break")
-        let word = MarkdownEditing.toggleWrap("_", in: text, selection: NSRange(location: 4, length: 5))
-        XCTAssertEqual(word.applied(to: text), "one\n _two_ \n")
-        let link = MarkdownEditing.insertLink(in: text, selection: NSRange(location: 0, length: 4))
-        XCTAssertEqual(link.applied(to: text), "[one](https://)\n two \n")
-    }
-
-    func testFormatsKeepTheMarkOfASelectedListLine() {
-        for mark in ["- [ ] ", "  - ", "2. ", "> ", "# "] {
-            let text = mark + "Buy cake\nnext"
-            let wholeLine = NSRange(location: 0, length: (mark as NSString).length + 9)
-            let bold = MarkdownEditing.toggleWrap("**", in: text, selection: wholeLine)
-            XCTAssertEqual(bold.applied(to: text), mark + "**Buy cake**\nnext")
-            let plain = MarkdownEditing.toggleWrap("**", in: bold.applied(to: text), selection: bold.selection)
-            XCTAssertEqual(plain.applied(to: bold.applied(to: text)), text)
-            let link = MarkdownEditing.insertLink(in: text, selection: wholeLine)
-            XCTAssertEqual(link.applied(to: text), mark + "[Buy cake](https://)\nnext")
-        }
-        let onlyTheMark = MarkdownEditing.toggleWrap("**", in: "- a", selection: NSRange(location: 0, length: 1))
-        XCTAssertEqual(onlyTheMark.applied(to: "- a"), "**-** a", "as selected")
     }
 
     func testToggleCheckboxOnlyTouchesARealBox() {
@@ -440,8 +418,6 @@ final class MarkdownNotesTests: XCTestCase {
         let state = AppState(api: FakeTasksAPI(), userDefaults: userDefaults)
         state.markdownNotesEnabled = markdown
         state.isSignedIn = true
-        // A save is refused once the task's list is gone.
-        state.taskLists = [TaskList(id: "list", title: "List", selfLink: nil, updated: nil)]
         state.selectedListId = "list"
         let task = TaskItem(
             id: "t1", title: "Launch", notes: notes, status: .needsAction,
@@ -464,13 +440,6 @@ final class MarkdownNotesTests: XCTestCase {
         XCTAssertEqual(empty.notesMode, .edit)
         XCTAssertTrue(empty.notesTextView.isEditable)
         XCTAssertEqual(empty.formatButtons?.isHidden, true, "not before the cursor is in the notes")
-    }
-
-    func testWithoutMarkdownTheEditorIsUnchanged() {
-        let (_, editor) = makeEditor(notes: "**Hi**", markdown: false)
-        XCTAssertEqual(editor.notesMode, .edit)
-        XCTAssertEqual(editor.notesTextView.string, "**Hi**")
-        XCTAssertNil(editor.formatButtons)
     }
 
     private func host(_ editor: TaskDetailAppKitViewController) -> NSWindow {
@@ -578,6 +547,23 @@ final class MarkdownNotesTests: XCTestCase {
         XCTAssertEqual(editor.currentNotesText, "Hi _there_")
     }
 
+    /// The first Escape ends the typing; the next one asks before it drops
+    /// what was typed.
+    func testASecondEscapeAsksBeforeDroppingTheTypedNotes() async throws {
+        let (state, editor) = makeEditor(notes: "Hi")
+        let window = host(editor)
+        defer { window.close() }
+        editor.startEditingNotes()
+        editor.notesTextView.string = "Hi there"
+        editor.notesTextView.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+        XCTAssertNil(state.alerts.current)
+        await settle { editor.notesMode == .view }
+
+        editor.cancelOperation(nil)
+        XCTAssertEqual(state.alerts.current, TaskDetailEditing.discardAlert())
+        XCTAssertEqual(editor.currentNotesText, "Hi there")
+    }
+
     func testEmptyNotesShowTheFormatButtonsOnlyWithTheCursorInThem() async {
         let (_, editor) = makeEditor(notes: nil)
         let window = host(editor)
@@ -623,26 +609,6 @@ final class MarkdownNotesTests: XCTestCase {
         XCTAssertEqual(location("milk"), expected("milk"))
         XCTAssertEqual(location("\u{2610}"), expected("Buy"), "a marker counts as the start of its text")
         XCTAssertEqual(location("let x", end: true), expected("let x", end: true))
-    }
-
-    func testFormatButtonAppliesToTheEditText() {
-        let (_, editor) = makeEditor(notes: "word")
-        editor.setNotesMode(.edit, focus: false)
-        editor.notesTextView.setSelectedRange(NSRange(location: 0, length: 4))
-        editor.applyNotesFormat(.bold)
-        XCTAssertEqual(editor.notesTextView.string, "**word**")
-        XCTAssertEqual(editor.currentNotesText, "**word**")
-    }
-
-    func testClickingABoxInViewTicksItAndSaves() async {
-        let (state, editor) = makeEditor(notes: "- [ ] Ship")
-        editor.toggleChecklistItem(atBoxLocation: 2)
-        XCTAssertEqual(editor.currentNotesText, "- [x] Ship")
-        XCTAssertTrue(editor.notesTextView.string.hasPrefix("\u{2611}"))
-        for _ in 0..<50 where state.tasks.first?.notes != "- [x] Ship" {
-            try? await Task.sleep(nanoseconds: 10_000_000)
-        }
-        XCTAssertEqual(state.tasks.first?.notes, "- [x] Ship")
     }
 
     /// Buttons such as a subtask's circle don't take the cursor themselves.
@@ -706,6 +672,64 @@ final class MarkdownNotesTests: XCTestCase {
         XCTAssertEqual(editor.notesMode, .view)
     }
 
+    func testReturnAndShortcutsReachTheNotes() throws {
+        let (_, editor) = makeEditor(notes: "- [x] one")
+        let window = NSWindow(contentViewController: editor)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        editor.setNotesMode(.edit, focus: true)
+        XCTAssertTrue(window.firstResponder === editor.notesTextView)
+        editor.notesTextView.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        XCTAssertEqual(editor.notesTextView.string, "- [x] one\n- [ ] ")
+
+        let shortcuts: [(String, NSEvent.ModifierFlags, String)] = [
+            ("b", [.command], "**word**"),
+            ("i", [.command], "_word_"),
+            ("k", [.command], "[word](https://)"),
+            ("x", [.command, .shift], "~~word~~"),
+            ("B", [.command, .capsLock], "**word**"),
+            ("X", [.command, .shift, .capsLock], "~~word~~")
+        ]
+        for (key, modifiers, expected) in shortcuts {
+            editor.notesTextView.string = "word"
+            editor.notesTextView.setSelectedRange(NSRange(location: 0, length: 4))
+            let event = try XCTUnwrap(NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0,
+                windowNumber: window.windowNumber, context: nil, characters: key,
+                charactersIgnoringModifiers: key, isARepeat: false, keyCode: 0
+            ))
+            XCTAssertTrue(window.performKeyEquivalent(with: event), key)
+            XCTAssertEqual(editor.notesTextView.string, expected)
+        }
+    }
+
+    func testWithoutMarkdownTheEditorIsUnchanged() {
+        let (_, editor) = makeEditor(notes: "**Hi**", markdown: false)
+        XCTAssertEqual(editor.notesMode, .edit)
+        XCTAssertEqual(editor.notesTextView.string, "**Hi**")
+        XCTAssertNil(editor.formatButtons)
+    }
+
+    func testFormatButtonAppliesToTheEditText() {
+        let (_, editor) = makeEditor(notes: "word")
+        editor.setNotesMode(.edit, focus: false)
+        editor.notesTextView.setSelectedRange(NSRange(location: 0, length: 4))
+        editor.applyNotesFormat(.bold)
+        XCTAssertEqual(editor.notesTextView.string, "**word**")
+        XCTAssertEqual(editor.currentNotesText, "**word**")
+    }
+
+    func testClickingABoxInViewTicksItAndSaves() async {
+        let (state, editor) = makeEditor(notes: "- [ ] Ship")
+        editor.toggleChecklistItem(atBoxLocation: 2)
+        XCTAssertEqual(editor.currentNotesText, "- [x] Ship")
+        XCTAssertTrue(editor.notesTextView.string.hasPrefix("\u{2611}"))
+        for _ in 0..<50 where state.tasks.first?.notes != "- [x] Ship" {
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertEqual(state.tasks.first?.notes, "- [x] Ship")
+    }
+
     private func settle(until done: () -> Bool) async {
         for _ in 0..<100 where !done() {
             try? await Task.sleep(nanoseconds: 10_000_000)
@@ -756,49 +780,6 @@ final class MarkdownNotesTests: XCTestCase {
         XCTAssertEqual(state.tasks.first?.title, "New title")
         XCTAssertEqual(state.tasks.first?.notes, "Rewritten on the phone")
         XCTAssertEqual(state.pendingEditCount, 0)
-    }
-
-    func testReturnAndShortcutsReachTheNotes() throws {
-        let (_, editor) = makeEditor(notes: "- [x] one")
-        let window = NSWindow(contentViewController: editor)
-        window.isReleasedWhenClosed = false
-        defer { window.close() }
-        editor.setNotesMode(.edit, focus: true)
-        XCTAssertTrue(window.firstResponder === editor.notesTextView)
-        editor.notesTextView.doCommand(by: #selector(NSResponder.insertNewline(_:)))
-        XCTAssertEqual(editor.notesTextView.string, "- [x] one\n- [ ] ")
-
-        let shortcuts: [(String, NSEvent.ModifierFlags, String)] = [
-            ("b", [.command], "**word**"),
-            ("i", [.command], "_word_"),
-            ("k", [.command], "[word](https://)"),
-            ("x", [.command, .shift], "~~word~~"),
-            ("B", [.command, .capsLock], "**word**"),
-            ("X", [.command, .shift, .capsLock], "~~word~~")
-        ]
-        for (key, modifiers, expected) in shortcuts {
-            editor.notesTextView.string = "word"
-            editor.notesTextView.setSelectedRange(NSRange(location: 0, length: 4))
-            let event = try XCTUnwrap(NSEvent.keyEvent(
-                with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0,
-                windowNumber: window.windowNumber, context: nil, characters: key,
-                charactersIgnoringModifiers: key, isARepeat: false, keyCode: 0
-            ))
-            XCTAssertTrue(window.performKeyEquivalent(with: event), key)
-            XCTAssertEqual(editor.notesTextView.string, expected)
-        }
-    }
-
-    func testRenderedLinksOpenAndAppLinksNeedAnApp() {
-        let none = TaskAppLinkResolver { _ in nil }
-        let slack = TaskAppLinkResolver { _ in "Slack" }
-        let source = "[chat](slack://channel?id=1) [site](https://example.com)"
-        let without = MarkdownNotesRenderer.render(source, font: .systemFont(ofSize: 13), color: .labelColor, appResolver: none)
-        XCTAssertEqual(without.string, "chat site")
-        XCTAssertNil(without.attribute(.link, at: 0, effectiveRange: nil))
-        XCTAssertEqual(without.attribute(.link, at: 5, effectiveRange: nil) as? URL, URL(string: "https://example.com"))
-        let with = MarkdownNotesRenderer.render(source, font: .systemFont(ofSize: 13), color: .labelColor, appResolver: slack)
-        XCTAssertEqual(with.attribute(.link, at: 0, effectiveRange: nil) as? URL, URL(string: "slack://channel?id=1"))
     }
 
     func testViewModeGrowsTheNotesBoxToFitAndEditKeepsIt() {

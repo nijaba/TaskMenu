@@ -170,8 +170,8 @@ final class SupportCardTests: XCTestCase {
         state.isSignedIn = true
         state.updateSupportCard()
         let pane = makePane(state, state.primaryPane)
-        pane.view.layoutSubtreeIfNeeded()
-        XCTAssertEqual(cards(in: pane.view).first?.frame.width, TaskMenuMetrics.popoverWidth)
+        XCTAssertEqual(cards(in: pane.view).count, 1)
+        XCTAssertEqual(pane.view.fittingSize.width, TaskMenuMetrics.popoverWidth, accuracy: 0.5)
     }
 
     func testTheCardFollowsABiggerPopover() throws {
@@ -191,6 +191,76 @@ final class SupportCardTests: XCTestCase {
             popover.view.layoutSubtreeIfNeeded()
             XCTAssertEqual(try XCTUnwrap(cards(in: popover.view).first).frame.width, width, accuracy: 0.5)
         }
+    }
+
+    func testTheCardFitsInANarrowPaneAndLeavesALowOne() async throws {
+        makeDue()
+        let state = makeState(now: days(30))
+        state.isSignedIn = true
+        state.updateSupportCard()
+        let controller = makePane(state, state.primaryPane)
+        let host = NSView(frame: NSRect(x: 0, y: 0, width: 240, height: 480))
+        host.addSubview(controller.view)
+        TaskMenuAppKit.pin(controller.view, to: host)
+        host.layoutSubtreeIfNeeded()
+        let card = try XCTUnwrap(cards(in: host).first)
+        XCTAssertEqual(card.frame.width, 240, accuracy: 0.5)
+        let decline = try XCTUnwrap(button("No Thanks", in: card))
+        let leaveTip = try XCTUnwrap(button("Leave a Tip", in: card))
+        host.layoutSubtreeIfNeeded()
+        XCTAssertEqual(decline.frame.minX, leaveTip.frame.minX, accuracy: 0.5)
+        XCTAssertNotEqual(decline.frame.minY, leaveTip.frame.minY)
+
+        host.setFrameSize(NSSize(width: 240, height: 200))
+        host.layoutSubtreeIfNeeded()
+        await waitForCardToLeave(controller)
+        XCTAssertTrue(cards(in: host).isEmpty)
+        XCTAssertTrue(state.showsSupportCard, "it waits for a bigger pane")
+    }
+
+    func testTheCardNeedsAPaneFourHundredTwentyPointsHigh() async throws {
+        makeDue()
+        let state = makeState(now: days(30))
+        state.isSignedIn = true
+        state.updateSupportCard()
+        let controller = makePane(state, state.primaryPane)
+        let host = NSView(frame: NSRect(x: 0, y: 0, width: 240, height: 420))
+        host.addSubview(controller.view)
+        TaskMenuAppKit.pin(controller.view, to: host)
+        host.layoutSubtreeIfNeeded()
+        // Long enough for a card that should leave to be gone.
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(cards(in: host).count, 1, "at the limit")
+
+        host.setFrameSize(NSSize(width: 240, height: 419))
+        host.layoutSubtreeIfNeeded()
+        await waitForCardToLeave(controller)
+        XCTAssertTrue(cards(in: host).isEmpty, "just under it")
+    }
+
+    func testTheFirstShownPaneHasTheCardWithoutThePrimaryList() throws {
+        makeDue()
+        let state = makeState(now: days(30))
+        state.isSignedIn = true
+        state.hasCompletedInitialTaskLoad = true
+        state.windowPaneLayout = WindowPaneLayout(root: .leaf(WindowPaneLeaf(paneID: .secondary, role: .list)))
+        state.popoverShowsPanes = true
+        state.updateSupportCard()
+        let popover = TaskPopoverViewController(appState: state, onRequestClose: {})
+        popover.view.layoutSubtreeIfNeeded()
+        XCTAssertEqual(cards(in: popover.view).count, 1)
+    }
+
+    // MARK: - The window
+
+    func testTheWindowOpensTheCoffeePageAndAnswersTheCard() throws {
+        var opened: [URL] = []
+        var tips = 0
+        let controller = SupportWindowController(openURL: { opened.append($0) }, onTip: { tips += 1 })
+        let content = try XCTUnwrap(controller.window?.contentView)
+        try XCTUnwrap(button("Buy Me a Coffee", in: content)).performClick(nil)
+        XCTAssertEqual(opened, [Constants.coffeeURL])
+        XCTAssertEqual(tips, 1)
     }
 
     func testOnlyTheFirstPaneShowsTheCard() {

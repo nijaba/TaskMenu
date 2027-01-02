@@ -80,8 +80,7 @@ final class AppStateBehaviorTests: XCTestCase {
 
     private func makeState(
         api: any TasksAPIProtocol,
-        menuBarCountRefreshInterval: Duration = .seconds(300),
-        currentDate: @escaping @Sendable () -> Date = { Date() }
+        menuBarCountRefreshInterval: Duration = .seconds(300)
     ) -> AppState {
         let authService = GoogleAuthService(keychain: keychain, session: MockURLProtocol.mockSession())
         return AppState(
@@ -89,7 +88,6 @@ final class AppStateBehaviorTests: XCTestCase {
             api: api,
             userDefaults: userDefaults,
             dueDateNotificationService: dueDateNotificationService,
-            currentDate: currentDate,
             menuBarCountRefreshInterval: menuBarCountRefreshInterval
         )
     }
@@ -305,6 +303,47 @@ final class AppStateBehaviorTests: XCTestCase {
 
         XCTAssertEqual(state.tasks.count, 2)
         XCTAssertFalse(state.isLoading)
+    }
+
+    /// Without a network monitor (iOS) nothing else would clear "Offline".
+    func testALoadedListEndsOffline() async {
+        state.isSignedIn = true
+        state.selectedListId = "list1"
+        state.taskLists = [TaskList(id: "list1", title: "Inbox", selfLink: nil, updated: nil)]
+        MockURLProtocol.requestHandler = { _ in throw URLError(.notConnectedToInternet) }
+        await state.refreshTasks()
+        XCTAssertTrue(state.isOffline)
+
+        stubResponse(json: #"{"items":[]}"#)
+        await state.refreshTasks()
+        XCTAssertFalse(state.isOffline)
+    }
+
+    /// The next account must not open filtered by the last one's search.
+    func testSignOutClearsTheSearch() {
+        state.isSignedIn = true
+        state.searchText = "milk"
+        state.signOut()
+        XCTAssertEqual(state.searchText, "")
+    }
+
+    /// The iOS app's "Updated" line: only a load that worked moves it.
+    func testTasksUpdatedDateFollowsSuccessfulLoadsAndSignOut() async {
+        state.isSignedIn = true
+        state.selectedListId = "list1"
+        state.taskLists = [TaskList(id: "list1", title: "Inbox", selfLink: nil, updated: nil)]
+        XCTAssertNil(state.tasksUpdatedDate)
+
+        stubResponse(statusCode: 500, json: "{}")
+        await state.refreshTasks()
+        XCTAssertNil(state.tasksUpdatedDate)
+
+        stubResponse(json: #"{"items":[]}"#)
+        await state.refreshTasks()
+        XCTAssertNotNil(state.tasksUpdatedDate)
+
+        state.signOut()
+        XCTAssertNil(state.tasksUpdatedDate)
     }
 
     func testRefreshTasksGuardWithNoSelectedList() async {
@@ -621,7 +660,9 @@ final class AppStateBehaviorTests: XCTestCase {
         XCTAssertTrue(state.errorMessage!.contains("parse"))
     }
 
-    func testHandleErrorNetworkErrorSetsMessage() async {
+    /// Signed in, a lost connection is shown by the status line ("Offline"),
+    /// not as an error.
+    func testHandleErrorNetworkErrorShowsOfflineInsteadOfAnError() async {
         state.selectedListId = "list1"
 
         MockURLProtocol.requestHandler = { _ in
@@ -630,8 +671,8 @@ final class AppStateBehaviorTests: XCTestCase {
 
         await state.refreshTasks()
 
-        XCTAssertNotNil(state.errorMessage)
-        XCTAssertTrue(state.errorMessage!.contains("Network error"))
+        XCTAssertNil(state.errorMessage)
+        XCTAssertEqual(state.statusLine()?.kind, .offline)
     }
 
     // MARK: - addTask
@@ -746,6 +787,7 @@ final class AppStateBehaviorTests: XCTestCase {
 
         XCTAssertEqual(state.tasks.count, 1)
         XCTAssertEqual(state.tasks[0].id, "t1")
+        await state.waitForNotificationWork()
         let removedTaskIDs = await dueDateNotificationService.removedTaskIDs
         let removedListIDs = await dueDateNotificationService.removedListIDs
         XCTAssertEqual(removedTaskIDs, [["t2"]])
@@ -940,6 +982,7 @@ final class AppStateBehaviorTests: XCTestCase {
 
         await state.refreshTasks()
 
+        await state.waitForNotificationWork()
         let syncCall = await dueDateNotificationService.latestSyncCall()
         XCTAssertEqual(syncCall?.list.id, "list1")
         XCTAssertEqual(syncCall?.tasks.map(\.id), ["t1"])
@@ -1855,6 +1898,7 @@ final class AppStateBehaviorTests: XCTestCase {
         await state.selectList("list2")
         await state.selectList("list1")
         let notificationService: TestDueDateNotificationService = dueDateNotificationService
+        await state.waitForNotificationWork()
         let eventsBefore = await notificationService.eventLog.count
 
         await state.moveTask(state.tasks[1], toList: "list2")
@@ -1883,6 +1927,7 @@ final class AppStateBehaviorTests: XCTestCase {
         state.taskLists = crossListLists
         await state.selectList("list1")
         let notificationService: TestDueDateNotificationService = dueDateNotificationService
+        await state.waitForNotificationWork()
         let eventsBefore = await notificationService.eventLog.count
 
         await state.moveTask(state.tasks[1], toList: "list2")
@@ -1914,6 +1959,7 @@ final class AppStateBehaviorTests: XCTestCase {
         let notificationService: TestDueDateNotificationService = dueDateNotificationService
 
         await state.moveTask(state.tasks[1], toList: "list2")
+        await state.waitForNotificationWork()
         let eventsBetween = await notificationService.eventLog.count
         await state.moveTask(state.tasks[0], toList: "list2")
 
@@ -1929,6 +1975,7 @@ final class AppStateBehaviorTests: XCTestCase {
         // Loading the list replaces the partial cache with the server's, and
         // that load's own sync covers every task in it.
         await state.selectList("list2")
+        await state.waitForNotificationWork()
         let list2Sync = await notificationService.syncCalls.last { $0.list.id == "list2" }
         XCTAssertEqual(
             Set(list2Sync?.tasks.map(\.id) ?? []),
@@ -2003,6 +2050,7 @@ final class AppStateBehaviorTests: XCTestCase {
         // The nested grandchild must not linger as an invisible orphan, and
         // its due-date notification must be removed with the rest.
         XCTAssertEqual(state.tasks.map(\.id), ["unrelated"])
+        await state.waitForNotificationWork()
         let removedTaskIDs = await dueDateNotificationService.removedTaskIDs
         XCTAssertEqual(removedTaskIDs, [["parent", "child", "grandchild"]])
     }
@@ -2569,137 +2617,6 @@ final class AppStateBehaviorTests: XCTestCase {
         XCTAssertEqual(calls["l3"], 1)
     }
 
-    // MARK: - List picker counts
-
-    func testPickerCountsFetchTheListsNotOnScreen() async {
-        let api = makeCounterAPI()
-        let state = makeState(api: api)
-        await state.loadTaskLists()
-        XCTAssertEqual(state.openTaskCount(ofListID: "l1"), 2, "the completed task is not counted")
-        XCTAssertNil(state.openTaskCount(ofListID: "l2"))
-
-        await state.refreshPickerCounts()
-
-        XCTAssertEqual(state.openTaskCount(ofListID: "l1"), 2)
-        XCTAssertEqual(state.openTaskCount(ofListID: "l2"), 3)
-        XCTAssertEqual(state.openTaskCount(ofListID: "l3"), 1)
-        XCTAssertEqual(state.selectedListId, "l1")
-        XCTAssertFalse(state.isLoading)
-        let calls = await api.listTasksCallsByListID
-        XCTAssertEqual(calls, ["l1": 1, "l2": 1, "l3": 1], "the list on screen is not fetched again")
-    }
-
-    func testPickerCountsLeaveListsFetchedInTheLastFiveMinutesAlone() async {
-        let clock = PickerCountClock()
-        let api = makeCounterAPI()
-        let state = makeState(api: api, currentDate: { clock.now })
-        await state.loadTaskLists()
-        await state.refreshPickerCounts()
-        await api.setTasks([makeTask(id: "b1")], for: "l2")
-
-        clock.now += 4 * 60
-        await state.refreshPickerCounts()
-        XCTAssertEqual(state.openTaskCount(ofListID: "l2"), 3)
-
-        clock.now += 2 * 60
-        await state.refreshPickerCounts()
-        XCTAssertEqual(state.openTaskCount(ofListID: "l2"), 1)
-        let calls = await api.listTasksCallsByListID
-        XCTAssertEqual(calls, ["l1": 1, "l2": 2, "l3": 2])
-    }
-
-    func testPickerCountsIncludeSubtasksAndFollowLocalChanges() async {
-        let api = DelayedTasksAPI(
-            taskLists: counterLists,
-            tasksByListID: ["l1": [makeTask(id: "p"), makeTask(id: "c", parent: "p")]]
-        )
-        let state = makeState(api: api)
-        await state.loadTaskLists()
-        XCTAssertEqual(state.openTaskCount(ofListID: "l1"), 2)
-
-        await state.addTask(title: "New")
-
-        XCTAssertEqual(state.openTaskCount(ofListID: "l1"), 3)
-    }
-
-    /// Moving a task into a list never opened leaves only that task known.
-    func testPickerDoesNotCountAListOfWhichOnlyAMovedTaskIsKnown() async throws {
-        let api = makeCounterAPI()
-        await api.setMoveTaskSuccess()
-        let state = makeState(api: api)
-        await state.loadTaskLists()
-
-        await state.moveTask(try XCTUnwrap(state.tasks.first), toList: "l2")
-
-        XCTAssertEqual(state.openTaskCount(ofListID: "l1"), 1)
-        XCTAssertNil(state.openTaskCount(ofListID: "l2"))
-        await state.refreshPickerCounts()
-        XCTAssertEqual(state.openTaskCount(ofListID: "l2"), 4)
-    }
-
-    func testPickerCountsWaitForARunningSweepInsteadOfFetchingTwice() async {
-        let api = makeCounterAPI(delaysByListID: ["l2": .milliseconds(100)])
-        let state = makeState(api: api)
-        state.menuBarCounterMode = .openTasks
-        defer { state.menuBarCounterMode = .off }
-        await state.loadTaskLists()
-        XCTAssertTrue(state.isMenuBarCountSweepInFlight)
-
-        await state.refreshPickerCounts()
-
-        XCTAssertEqual(state.openTaskCount(ofListID: "l2"), 3)
-        XCTAssertEqual(state.openTaskCount(ofListID: "l3"), 1)
-        let calls = await api.listTasksCallsByListID
-        XCTAssertEqual(calls, ["l1": 1, "l2": 1, "l3": 1])
-    }
-
-    /// The answer the picker waits for is older than the sweep's.
-    func testASweepWaitsForThePickersFetchSoItsNewerCountStays() async {
-        let api = makeCounterAPI(delaysByListID: ["l2": .milliseconds(150)])
-        let state = makeState(api: api)
-        await state.loadTaskLists()
-        let picker = Task { await state.refreshPickerCounts() }
-        await waitUntil { await api.listTasksCallsByListID["l2"] == 1 }
-        await api.setTasks([makeTask(id: "b1")], for: "l2")
-        await api.setDelay(nil, for: "l2")
-
-        state.menuBarCounterMode = .openTasks
-        defer { state.menuBarCounterMode = .off }
-        await picker.value
-        await waitUntil { !state.isMenuBarCountSweepInFlight }
-
-        XCTAssertEqual(state.openTaskCount(ofListID: "l2"), 1)
-    }
-
-    func testOpeningThePickerAgainWaitsForTheCountsOnTheirWay() async {
-        let api = makeCounterAPI(delaysByListID: ["l2": .milliseconds(100)])
-        let state = makeState(api: api)
-        await state.loadTaskLists()
-        let first = Task { await state.refreshPickerCounts() }
-        await waitUntil { await api.listTasksCallsByListID["l2"] == 1 }
-
-        await state.refreshPickerCounts()
-
-        XCTAssertEqual(state.openTaskCount(ofListID: "l2"), 3)
-        await first.value
-        let calls = await api.listTasksCallsByListID
-        XCTAssertEqual(calls, ["l1": 1, "l2": 1, "l3": 1])
-    }
-
-    func testAFailedPickerCountIsSilentAndLeavesTheOthers() async {
-        let api = makeCounterAPI()
-        await api.setListTasksError(.unauthorized, for: "l2")
-        let state = makeState(api: api)
-        await state.loadTaskLists()
-
-        await state.refreshPickerCounts()
-
-        XCTAssertNil(state.openTaskCount(ofListID: "l2"))
-        XCTAssertEqual(state.openTaskCount(ofListID: "l3"), 1)
-        XCTAssertTrue(state.isSignedIn)
-        XCTAssertNil(state.errorMessage)
-    }
-
     // MARK: - Reminders for every list
 
     private func makeReminderState(interval: Duration = .seconds(300)) -> (AppState, DelayedTasksAPI) {
@@ -2778,30 +2695,6 @@ final class AppStateBehaviorTests: XCTestCase {
         XCTAssertTrue(state.isMenuBarCountRefreshLoopRunning, "the counter still needs the lists")
         state.menuBarCounterMode = .off
         XCTAssertFalse(state.isMenuBarCountRefreshLoopRunning)
-    }
-
-    func testTheCounterSweepUpdatesRemindersToo() async {
-        let (state, _) = makeReminderState()
-        state.menuBarCounterMode = .openTasks
-        await state.loadTaskLists()
-        await waitUntil { await self.remindedListIDs().count == 3 }
-
-        let reminded = await remindedListIDs()
-        XCTAssertEqual(reminded, ["l1", "l2", "l3"])
-        state.menuBarCounterMode = .off
-        state.dueDateNotificationsEnabled = false
-    }
-
-    func testListsDeletedElsewhereLoseTheirReminders() async {
-        let (state, _) = makeReminderState()
-        defer { state.dueDateNotificationsEnabled = false }
-        state.taskLists = counterLists + [TaskList(id: "gone", title: "Old", selfLink: nil, updated: nil)]
-        await state.loadTaskLists()
-        let service: TestDueDateNotificationService = dueDateNotificationService
-        await waitUntil { await service.removedAllForListIDs == ["gone"] }
-
-        let removed = await service.removedAllForListIDs
-        XCTAssertEqual(removed, ["gone"])
     }
 
     // MARK: - Notification preference toggling
@@ -2959,10 +2852,6 @@ private final class HeldMovesTasksAPI: TasksAPIProtocol {
     func deleteTask(listId: String, taskId: String) async throws {}
 }
 
-private final class PickerCountClock: @unchecked Sendable {
-    var now = Date()
-}
-
 private actor DelayedTasksAPI: TasksAPIProtocol {
     struct UpdateStub {
         let delay: Duration?
@@ -3110,10 +2999,6 @@ private actor DelayedTasksAPI: TasksAPIProtocol {
     }
 
     func deleteTaskList(listId: String) async throws {}
-
-    func setDelay(_ delay: Duration?, for listID: String) {
-        delaysByListID[listID] = delay
-    }
 
     func listTasks(listId: String, showCompleted: Bool, showHidden: Bool) async throws -> [TaskItem] {
         listTasksCallsByListID[listId, default: 0] += 1

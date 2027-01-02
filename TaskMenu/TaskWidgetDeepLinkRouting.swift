@@ -11,10 +11,18 @@ protocol DeepLinkAppStateRouting: AnyObject {
     var primaryPane: TaskListPane { get }
     func bootstrapSignedInState() async
     func selectList(_ listId: String, in pane: TaskListPane?) async
-    func selectView(_ id: UUID, in pane: TaskListPane?) async
 }
 
 extension AppState: DeepLinkAppStateRouting {}
+
+/// What routing a saved-view link needs besides `DeepLinkAppStateRouting`.
+@MainActor
+protocol DeepLinkViewRouting: AnyObject {
+    func view(withID id: UUID) -> SavedView?
+    func selectView(_ id: UUID, in pane: TaskListPane?) async
+}
+
+extension AppState: DeepLinkViewRouting {}
 
 /// Narrow view of `StatusBarController` that widget deep-link routing
 /// depends on. Lets routing be unit-tested without a live `NSStatusItem`.
@@ -25,7 +33,7 @@ protocol DeepLinkPopoverPresenting: AnyObject {
     func showPopover()
 }
 
-/// Routes one parsed `taskmenu://widget/...` URL into the running
+/// Routes one parsed `taskmenu://widget/list?id=...` URL into the running
 /// app. Pure decision logic: no `NSAppleEventManager`, no AppKit event
 /// plumbing, and no direct dependency on a live status item — those are
 /// supplied by the caller through `activate` and the two protocols above, so
@@ -37,7 +45,7 @@ protocol DeepLinkPopoverPresenting: AnyObject {
 /// 2. Activate TaskMenu.
 /// 3. If signed out, show the popover (on the sign-in screen) and stop.
 /// 4. If signed in but the list catalog has not loaded yet, bootstrap it.
-/// 5. Select the view in the primary pane, or the list if it still exists.
+/// 5. If the list still exists, select it in the primary pane.
 /// 6. Present the popover either way — a deleted/unknown list still opens
 ///    the popover without switching lists, and normal refresh reconciles it.
 ///    This never surfaces an error alert.
@@ -67,8 +75,16 @@ enum TaskWidgetDeepLinkRouter {
             if appState.taskLists.contains(where: { $0.id == id }) {
                 await appState.selectList(id, in: appState.primaryPane)
             }
-        case .view(let view):
-            await appState.selectView(view.id, in: appState.primaryPane)
+        case .task:
+            // Only the iOS widget has these links; `OpenRequests` follows them.
+            break
+        case .view(let id):
+            // A saved view's widget: open TaskMenu on that view.
+            if let views = appState as? any DeepLinkViewRouting,
+               let viewID = UUID(uuidString: id),
+               views.view(withID: viewID) != nil {
+                await views.selectView(viewID, in: appState.primaryPane)
+            }
         }
 
         popover.showPopover()

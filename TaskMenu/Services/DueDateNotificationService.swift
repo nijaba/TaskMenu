@@ -12,6 +12,8 @@ protocol DueDateNotificationServicing: Sendable {
     /// Removes every pending and delivered reminder of list `listID`,
     /// including tasks the app never loaded, for a list that was deleted.
     func removeNotifications(forListID listID: String) async
+    /// The same for a whole account that was removed.
+    func removeNotifications(forAccountID accountID: String) async
     /// A list or task created offline got its real ID. A reminder that
     /// already came does not come again; one still to come is removed, and
     /// the next sync schedules it under the new ID.
@@ -115,7 +117,16 @@ struct DueDateNotificationService: DueDateNotificationServicing, Sendable {
 
     func removeNotifications(forListID listID: String) async {
         await serialQueue.run {
-            await self.performRemoveNotifications(forListID: listID)
+            // Whole IDs only, so a list whose id merely starts with `listID`
+            // keeps its reminders.
+            await self.performRemoveNotifications { Self.target(ofIdentifier: $0)?.listID == listID }
+        }
+    }
+
+    func removeNotifications(forAccountID accountID: String) async {
+        await serialQueue.run {
+            let prefix = "\(Constants.Notifications.dueDateIdentifierPrefix).\(accountID)."
+            await self.performRemoveNotifications { $0.hasPrefix(prefix) }
         }
     }
 
@@ -133,12 +144,18 @@ struct DueDateNotificationService: DueDateNotificationServicing, Sendable {
 
     private struct DesiredNotification: Sendable {
         let request: DueDateNotificationRequestData
+        /// The same reminder's identifier from before accounts, if any.
+        var legacyIdentifiers: [String] = []
         let firesToday: Bool
         let fireDate: Date
     }
 
     private func performSyncNotifications(for tasks: [TaskItem], in list: TaskList, accountName: String?) async {
-        let prefix = Self.identifierPrefix(forListID: list.id)
+        // A list with an account also owns the reminders scheduled before
+        // accounts existed (the plain `<prefix>.<listID>.` form): pending
+        // ones are replaced, delivered ones count as already fired.
+        let prefixes = Self.identifierPrefixes(for: list)
+        let belongsToList: (String) -> Bool = { identifier in prefixes.contains { identifier.hasPrefix($0) } }
         let currentDate = now()
         let desiredNotifications = tasks.compactMap {
             desiredNotification(for: $0, in: list, accountName: accountName, now: currentDate)
@@ -147,11 +164,11 @@ struct DueDateNotificationService: DueDateNotificationServicing, Sendable {
 
         let allPendingRequests = await center.pendingNotificationRequests()
         let pendingIdentifiers = Set(
-            allPendingRequests.map(\.identifier).filter { $0.hasPrefix(prefix) }
+            allPendingRequests.map(\.identifier).filter(belongsToList)
         )
         let deliveredIdentifiers = Set(
             await center.deliveredNotificationIdentifiers()
-                .filter { $0.hasPrefix(prefix) }
+                .filter(belongsToList)
         )
 
         let stalePendingIdentifiers = Array(pendingIdentifiers.subtracting(desiredIdentifiers))
@@ -165,7 +182,7 @@ struct DueDateNotificationService: DueDateNotificationServicing, Sendable {
         let activeDueTaskIdentifiers = Set(
             tasks
                 .filter { !$0.isCompleted && $0.due != nil }
-                .map { Self.identifier(forTaskID: $0.id, listID: list.id) }
+                .flatMap { Self.identifierForms(forTaskID: $0.id, in: list) }
         )
         let staleDeliveredIdentifiers = Array(deliveredIdentifiers.subtracting(activeDueTaskIdentifiers))
         if !staleDeliveredIdentifiers.isEmpty {
@@ -178,8 +195,20 @@ struct DueDateNotificationService: DueDateNotificationServicing, Sendable {
         // entry goes away with its notifications.
         let today = dayString(for: currentDate)
         var scheduledRecord = loadScheduledRecord()
+        // Carry a pre-accounts record over to the account form first, so a
+        // reminder that already fired for this due day does not fire again.
+        for notification in desiredNotifications {
+            let identifier = notification.request.identifier
+            guard scheduledRecord[identifier] == nil else { continue }
+            for form in notification.legacyIdentifiers {
+                if let day = scheduledRecord[form] {
+                    scheduledRecord[identifier] = day
+                    break
+                }
+            }
+        }
         for identifier in Array(scheduledRecord.keys)
-        where identifier.hasPrefix(prefix) && !desiredIdentifiers.contains(identifier) {
+        where belongsToList(identifier) && !desiredIdentifiers.contains(identifier) {
             scheduledRecord.removeValue(forKey: identifier)
         }
         pruneScheduledRecord(&scheduledRecord, keepingDaysOnOrAfter: today)
@@ -209,7 +238,9 @@ struct DueDateNotificationService: DueDateNotificationServicing, Sendable {
         for notification in desiredNotifications {
             let request = notification.request
             let fireDay = dayString(for: notification.fireDate)
-            if notification.firesToday, deliveredIdentifiers.contains(request.identifier) {
+            let alreadyDelivered = ([request.identifier] + notification.legacyIdentifiers)
+                .contains { deliveredIdentifiers.contains($0) }
+            if notification.firesToday, alreadyDelivered {
                 // Already fired for this due day; remember that so a later
                 // sync after the user dismisses the banner does not re-add.
                 scheduledRecord[request.identifier] = fireDay
@@ -277,8 +308,21 @@ struct DueDateNotificationService: DueDateNotificationServicing, Sendable {
     }
 
     private func performRemoveNotifications(forTaskIDs taskIDs: [String], inListID listID: String) async {
-        let identifiers = taskIDs.map { Self.identifier(forTaskID: $0, listID: listID) }
-        guard !identifiers.isEmpty else { return }
+        guard !taskIDs.isEmpty else { return }
+        // Both forms: `<prefix>.<listID>.<taskID>` and, under any account,
+        // `<prefix>.<accountID>.<listID>.<taskID>`.
+        var identifiers = taskIDs.map { Self.identifier(forTaskID: $0, listID: listID) }
+        let suffixes = Set(taskIDs.map { ".\(listID).\($0)" })
+        let globalPrefix = "\(Constants.Notifications.dueDateIdentifierPrefix)."
+        let known = await center.pendingNotificationRequests().map(\.identifier)
+            + (await center.deliveredNotificationIdentifiers())
+            + Array(loadScheduledRecord().keys)
+        for identifier in known
+        where identifier.hasPrefix(globalPrefix)
+            && !identifiers.contains(identifier)
+            && suffixes.contains(where: { identifier.hasSuffix($0) }) {
+            identifiers.append(identifier)
+        }
 
         await center.removePendingNotificationRequests(withIdentifiers: identifiers)
         await center.removeDeliveredNotifications(withIdentifiers: identifiers)
@@ -288,13 +332,6 @@ struct DueDateNotificationService: DueDateNotificationServicing, Sendable {
             scheduledRecord.removeValue(forKey: identifier)
         }
         saveScheduledRecord(scheduledRecord)
-    }
-
-    /// Matches on the list's identifier prefix, which ends with a dot, so a
-    /// list whose id merely starts with `listID` keeps its reminders.
-    private func performRemoveNotifications(forListID listID: String) async {
-        let prefix = Self.identifierPrefix(forListID: listID)
-        await performRemoveNotifications { $0.hasPrefix(prefix) }
     }
 
     private func performReplaceID(_ temporaryID: String, with id: String) async {
@@ -339,23 +376,25 @@ struct DueDateNotificationService: DueDateNotificationServicing, Sendable {
     }
 
     private func desiredNotification(
-        for task: TaskItem, in list: TaskList, accountName: String?, now: Date
+        for task: TaskItem,
+        in list: TaskList,
+        accountName: String?,
+        now: Date
     ) -> DesiredNotification? {
         guard !task.isCompleted, let dueDate = task.dueDate(in: calendar) else { return nil }
         guard let trigger = notificationTrigger(for: dueDate, now: now) else { return nil }
 
         let firesToday = isDueToday(dueDate, relativeTo: now)
         let request = DueDateNotificationRequestData(
-            identifier: Self.identifier(forTaskID: task.id, listID: list.id),
+            identifier: Self.identifier(forTaskID: task.id, listID: list.id, accountID: list.accountID),
             title: task.title,
-            // Set ahead of time, but shown on the scheduled day itself.
-            body: (firesToday ? "Scheduled today" : "Scheduled today in \(list.title)")
-                + (accountName.map { " (\($0))" } ?? ""),
+            body: Self.body(listTitle: list.title, firesToday: firesToday, accountName: accountName),
             trigger: trigger
         )
 
         return DesiredNotification(
             request: request,
+            legacyIdentifiers: list.accountID == nil ? [] : [Self.identifier(forTaskID: task.id, listID: list.id)],
             firesToday: firesToday,
             fireDate: fireDate(for: trigger, now: now)
         )
@@ -446,17 +485,53 @@ struct DueDateNotificationService: DueDateNotificationServicing, Sendable {
         record = record.filter { $0.value >= day }
     }
 
-    static func identifier(forTaskID taskID: String, listID: String) -> String {
-        "\(Constants.Notifications.dueDateIdentifierPrefix).\(listID).\(taskID)"
+    static func identifier(forTaskID taskID: String, listID: String, accountID: String?) -> String {
+        guard let accountID else { return identifier(forTaskID: taskID, listID: listID) }
+        return "\(Constants.Notifications.dueDateIdentifierPrefix).\(accountID).\(listID).\(taskID)"
     }
 
-    /// The task a reminder is about. Google's IDs have no dots.
+    /// Every identifier a task's reminder may have: its current one and,
+    /// for a list with an account, the one from before accounts.
+    static func identifierForms(forTaskID taskID: String, in list: TaskList) -> [String] {
+        var forms = [identifier(forTaskID: taskID, listID: list.id, accountID: list.accountID)]
+        if list.accountID != nil {
+            forms.append(identifier(forTaskID: taskID, listID: list.id))
+        }
+        return forms
+    }
+
+    /// The task a reminder is about, from either form of its identifier.
+    /// Google's IDs have no dots.
     static func target(ofIdentifier identifier: String) -> (listID: String, taskID: String)? {
         let prefix = "\(Constants.Notifications.dueDateIdentifierPrefix)."
         guard identifier.hasPrefix(prefix) else { return nil }
         let parts = identifier.dropFirst(prefix.count).split(separator: ".").map(String.init)
-        guard parts.count == 2 else { return nil }
-        return (parts[0], parts[1])
+        switch parts.count {
+        case 2: return (parts[0], parts[1])
+        case 3: return (parts[1], parts[2])
+        default: return nil
+        }
+    }
+
+    static func identifierPrefixes(for list: TaskList) -> [String] {
+        var prefixes = [identifierPrefix(forListID: list.id)]
+        if let accountID = list.accountID {
+            prefixes.insert("\(Constants.Notifications.dueDateIdentifierPrefix).\(accountID).\(list.id).", at: 0)
+        }
+        return prefixes
+    }
+
+    /// "Scheduled today", or "Scheduled today in <list>" when set ahead of time
+    /// (it still shows on the scheduled day itself), followed by the account in
+    /// parentheses when one is named (two or more accounts).
+    static func body(listTitle: String, firesToday: Bool, accountName: String?) -> String {
+        let base = firesToday ? "Scheduled today" : "Scheduled today in \(listTitle)"
+        guard let accountName, !accountName.isEmpty else { return base }
+        return "\(base) (\(accountName))"
+    }
+
+    static func identifier(forTaskID taskID: String, listID: String) -> String {
+        "\(Constants.Notifications.dueDateIdentifierPrefix).\(listID).\(taskID)"
     }
 
     static func identifierPrefix(forListID listID: String) -> String {

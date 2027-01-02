@@ -43,19 +43,6 @@ final class TaskMenuMainMenuTests: XCTestCase {
         XCTAssertEqual(file.items.map(\.title), ["New Task", "Close"])
     }
 
-    func testViewMenuContainsTheTextSizeCommands() throws {
-        let view = try submenu("View", in: makeMenu())
-
-        // The second Bigger is the hidden one that answers ⌘= without Shift.
-        XCTAssertEqual(view.items.map(\.title), ["Bigger", "Bigger", "Smaller", "Default Size"])
-        XCTAssertEqual(view.items.map(\.isHidden), [false, true, false, false])
-        XCTAssertTrue(view.items[1].allowsKeyEquivalentWhenHidden)
-        for item in view.items {
-            let action = try XCTUnwrap(item.action)
-            XCTAssertTrue(TaskPopoverViewController.instancesRespond(to: action), item.title)
-        }
-    }
-
     // MARK: - Dispatch
 
     func testEditItemsSendTheFirstResponderTextEditingSelectors() throws {
@@ -153,11 +140,11 @@ final class TaskMenuMainMenuTests: XCTestCase {
             ("a", .command, "Select All"),
             ("f", .command, "Filter Tasks"),
             ("n", .command, "New Task"),
-            ("w", .command, "Close"),
             ("+", .command, "Bigger"),
             ("=", .command, "Bigger"),
             ("-", .command, "Smaller"),
             ("0", .command, "Default Size"),
+            ("w", .command, "Close"),
             (",", .command, "Settings…"),
             ("q", .command, "Quit \(Self.fixtureName)")
         ]
@@ -168,6 +155,40 @@ final class TaskMenuMainMenuTests: XCTestCase {
                 title,
                 "\(key) + \(modifiers) must resolve to \(title)"
             )
+        }
+    }
+
+    func testViewMenuListsTheTextSizeCommands() throws {
+        let view = try submenu("View", in: makeMenu())
+
+        XCTAssertEqual(
+            view.items.filter { !$0.isHidden && !$0.isSeparatorItem }.map(\.title).prefix(3),
+            ["Bigger", "Smaller", "Default Size"]
+        )
+        let hidden = try XCTUnwrap(view.items.first(where: \.isHidden))
+        XCTAssertEqual(hidden.keyEquivalent, "=")
+        XCTAssertTrue(hidden.allowsKeyEquivalentWhenHidden)
+        XCTAssertEqual(
+            view.items.compactMap(\.action).map(NSStringFromSelector),
+            ["increaseTextSize:", "increaseTextSize:", "decreaseTextSize:", "resetTextSize:",
+             "splitPaneRight:", "splitPaneDown:", "closeFocusedPane:",
+             "focusPaneLeft:", "focusPaneRight:", "focusPaneUp:", "focusPaneDown:"]
+        )
+    }
+
+    func testPaneShortcuts() throws {
+        let view = try submenu("View", in: makeMenu())
+        let expected: [(String, String, NSEvent.ModifierFlags)] = [
+            ("Split Right", "d", .command),
+            ("Split Down", "d", [.command, .shift]),
+            ("Close Pane", "w", [.command, .option]),
+            ("Focus Pane on the Left", TaskMenuMainMenu.arrowKeyEquivalent(NSLeftArrowFunctionKey), [.control, .option]),
+            ("Focus Pane Below", TaskMenuMainMenu.arrowKeyEquivalent(NSDownArrowFunctionKey), [.control, .option])
+        ]
+        for (title, key, modifiers) in expected {
+            let item = try XCTUnwrap(view.item(withTitle: title), title)
+            XCTAssertEqual(item.keyEquivalent, key, title)
+            XCTAssertEqual(item.keyEquivalentModifierMask, modifiers, title)
         }
     }
 

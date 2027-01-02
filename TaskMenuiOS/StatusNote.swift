@@ -44,43 +44,21 @@ struct StatusNote: Equatable {
     private static func changes(_ count: Int) -> String { count == 1 ? "1 change" : "\(count) changes" }
 }
 
-/// "Updated just now", "Updated 5 min ago", "Updated 9:38 AM".
-func updatedText(_ date: Date, now: Date) -> String {
-    let minutes = Int(now.timeIntervalSince(date) / 60)
-    if minutes < 1 { return "Updated just now" }
-    if minutes < 60 { return "Updated \(minutes) min ago" }
-    let isToday = Calendar.current.isDate(date, inSameDayAs: now)
-    return "Updated " + date.formatted(date: isToday ? .omitted : .abbreviated, time: .shortened)
-}
-
 extension AppState {
     var statusNote: StatusNote? {
         // Demo mode has only its own errors.
         guard !isDemoMode else {
             return errorMessage.map { StatusNote(kind: .error, text: $0) }
         }
-        // A new task can wait as several edits, but is one change to whoever
-        // added it.
-        let waiting = Set(pendingEdits.edits.map { $0.taskID ?? $0.id.uuidString })
         return StatusNote.make(
-            // Being offline is a state, not an error.
-            error: isConnectionError ? nil : errorMessage,
+            error: errorMessage,
             isOffline: isOffline,
-            // Opened without a connection, only the saved tasks have a time.
-            savedAt: tasksUpdatedDate ?? savedTasksDate,
-            waitingCount: waiting.count,
+            savedAt: tasksUpdatedDate,
+            waitingCount: pendingItemCount,
             conflictCount: pendingEditConflicts.count,
-            isSigningOut: pendingSignOut != nil,
-            now: now
+            isSigningOut: statusLine()?.action == .cancelSignOut,
+            now: Date()
         )
-    }
-
-    /// The account a conflict belongs to, where there are several.
-    func accountName(for conflict: PendingEditConflict) -> String? {
-        guard hasSeveralAccounts else { return nil }
-        let accountID = conflict.edit.accountID
-            ?? taskLists.first { $0.id == conflict.edit.listID }?.accountID
-        return accounts.first { $0.id == accountID }?.displayName
     }
 }
 
@@ -102,10 +80,10 @@ struct ConflictReview: Equatable {
     var mine: Card
     var googles: Card
 
-    init(_ conflict: PendingEditConflict, accountName: String?, listTitle: String?) {
+    init(_ conflict: PendingEditConflict, accountEmail: String?, listTitle: String?) {
         let alert = PendingEditPresentation.conflictAlert(for: conflict)
         question = alert.messageText
-        let place = [accountName, listTitle].compactMap { $0 }.joined(separator: " · ")
+        let place = [accountEmail, listTitle].compactMap { $0 }.joined(separator: " · ")
         self.place = place.isEmpty ? nil : place
 
         mine = Card(

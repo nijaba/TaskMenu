@@ -35,18 +35,6 @@ struct PendingEditSnapshot: Codable, Sendable, Equatable {
         self.kept = kept.isEmpty ? nil : kept
         self.widgetCompletionIDs = widgetCompletionIDs.isEmpty ? nil : widgetCompletionIDs
     }
-
-    /// Takes one account's edits and conflicts out, as a snapshot of its own.
-    /// `widgetCompletionIDs` stay here: any snapshot may name them.
-    mutating func extract(accountID: String?, email: String?) -> PendingEditSnapshot {
-        let theirs = PendingEditSnapshot(
-            accountEmail: email,
-            queue: queue.extract { $0.accountID == accountID },
-            conflicts: conflicts.filter { $0.edit.accountID == accountID }
-        )
-        conflicts.removeAll { $0.edit.accountID == accountID }
-        return theirs
-    }
 }
 
 /// Edits an earlier session left unsent, found while another account signs in.
@@ -66,13 +54,28 @@ protocol PendingEditStoring: Sendable {
     func save(_ snapshot: PendingEditSnapshot)
     /// Sign-out: removes everything saved, files set aside included.
     func clear()
-    /// The queue was sent: removes the saved queue, but keeps anything set
-    /// aside because it could not be read.
     func clearQueue()
+    /// One account's file, named by its account ID (never its email);
+    /// `nil` is the single file saved before accounts.
+    func load(accountID: String?) -> PendingEditSnapshot?
+    func save(_ snapshot: PendingEditSnapshot, accountID: String?)
+    func clear(accountID: String?)
+    /// The queue was sent: removes the account's saved queue, but keeps
+    /// anything set aside because it could not be read.
+    func clearQueue(accountID: String?)
+    /// Every account's file and the single file saved before accounts.
+    func clearAll()
 }
 
+/// Stores that know only the single file (test doubles) keep working for a
+/// session without an account ID.
 extension PendingEditStoring {
+    func load(accountID: String?) -> PendingEditSnapshot? { accountID == nil ? load() : nil }
+    func save(_ snapshot: PendingEditSnapshot, accountID: String?) { if accountID == nil { save(snapshot) } }
+    func clear(accountID: String?) { if accountID == nil { clear() } }
+    func clearQueue(accountID: String?) { if accountID == nil { clearQueue() } else { clear(accountID: accountID) } }
     func clearQueue() { clear() }
+    func clearAll() { clear() }
 }
 
 /// Default for tests and `--testing-window`: remembers nothing.
@@ -91,14 +94,32 @@ struct NoOpPendingEditStore: PendingEditStoring {
 /// can still be recovered, and the app starts a new queue. Sign-out's
 /// `clear()` removes those files too.
 struct FilePendingEditStore: PendingEditStoring {
+    static let baseName = "PendingEdits"
     static let fileName = "PendingEdits.json"
     static let setAsidePrefix = "PendingEdits-unreadable-"
+    /// Files set aside from one account's queue name it.
+    private static let accountSetAsidePrefix = setAsidePrefix + "account-"
 
+    private static func setAsidePrefix(accountID: String?) -> String {
+        accountID.map { "\(accountSetAsidePrefix)\($0)-" } ?? setAsidePrefix
+    }
+
+    /// The single file saved before accounts.
     let fileURL: URL
+    let directoryURL: URL
 
     init(directoryURL: URL? = nil) {
         let directory = directoryURL ?? Self.defaultDirectoryURL()
+        self.directoryURL = directory
         self.fileURL = directory.appendingPathComponent(Self.fileName)
+    }
+
+    /// `PendingEdits.<accountID>.json`; nil for an ID that is not a plain
+    /// Google account ID, so nothing can be written outside the directory.
+    func fileURL(accountID: String?) -> URL? {
+        guard let accountID else { return fileURL }
+        guard GoogleAccountKeychain.isValidAccountID(accountID) else { return nil }
+        return directoryURL.appendingPathComponent("\(Self.baseName).\(accountID).json")
     }
 
     static func defaultDirectoryURL() -> URL {
@@ -108,27 +129,34 @@ struct FilePendingEditStore: PendingEditStoring {
         return support.appendingPathComponent(bundleID, isDirectory: true)
     }
 
-    func load() -> PendingEditSnapshot? {
-        guard let data = try? Data(contentsOf: fileURL) else { return nil }
+    func load() -> PendingEditSnapshot? { load(accountID: nil) }
+    func save(_ snapshot: PendingEditSnapshot) { save(snapshot, accountID: nil) }
+    func clear() { clear(accountID: nil) }
+
+    func load(accountID: String?) -> PendingEditSnapshot? {
+        guard let fileURL = fileURL(accountID: accountID),
+              let data = try? Data(contentsOf: fileURL)
+        else { return nil }
         guard let snapshot = try? JSONDecoder().decode(PendingEditSnapshot.self, from: data),
               snapshot.schemaVersion == PendingEditSnapshot.currentSchemaVersion
         else {
-            setAside()
+            setAside(accountID: accountID)
             return nil
         }
         return snapshot
     }
 
     /// Moves the queue file out of the way, keeping its contents.
-    private func setAside() {
+    private func setAside(accountID: String?) {
+        guard let fileURL = fileURL(accountID: accountID) else { return }
         let stamp = ISO8601DateFormatter().string(from: Date())
             .replacingOccurrences(of: ":", with: "-")
         let directory = fileURL.deletingLastPathComponent()
-        var destination = directory.appendingPathComponent("\(Self.setAsidePrefix)\(stamp).json")
+        var destination = directory.appendingPathComponent("\(Self.setAsidePrefix(accountID: accountID))\(stamp).json")
         var attempt = 1
         while FileManager.default.fileExists(atPath: destination.path) {
             attempt += 1
-            destination = directory.appendingPathComponent("\(Self.setAsidePrefix)\(stamp)-\(attempt).json")
+            destination = directory.appendingPathComponent("\(Self.setAsidePrefix(accountID: accountID))\(stamp)-\(attempt).json")
         }
         do {
             try FileManager.default.moveItem(at: fileURL, to: destination)
@@ -137,7 +165,8 @@ struct FilePendingEditStore: PendingEditStoring {
         }
     }
 
-    func save(_ snapshot: PendingEditSnapshot) {
+    func save(_ snapshot: PendingEditSnapshot, accountID: String?) {
+        guard let fileURL = fileURL(accountID: accountID) else { return }
         guard let data = try? JSONEncoder().encode(snapshot) else { return }
         do {
             try FileManager.default.createDirectory(
@@ -150,16 +179,33 @@ struct FilePendingEditStore: PendingEditStoring {
         }
     }
 
-    func clearQueue() {
+    func clearQueue() { clearQueue(accountID: nil) }
+
+    func clearQueue(accountID: String?) {
+        guard let fileURL = fileURL(accountID: accountID) else { return }
         try? FileManager.default.removeItem(at: fileURL)
     }
 
-    func clear() {
-        clearQueue()
-        let directory = fileURL.deletingLastPathComponent()
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
-        for name in names where name.hasPrefix(Self.setAsidePrefix) {
-            try? FileManager.default.removeItem(at: directory.appendingPathComponent(name))
+    func clear(accountID: String?) {
+        clearQueue(accountID: accountID)
+        guard fileURL(accountID: accountID) != nil else { return }
+        let prefix = Self.setAsidePrefix(accountID: accountID)
+        removeFiles { name in
+            name.hasPrefix(prefix) && (accountID != nil || !name.hasPrefix(Self.accountSetAsidePrefix))
+        }
+    }
+
+    func clearAll() {
+        removeFiles { name in
+            name == Self.fileName || name.hasPrefix(Self.setAsidePrefix)
+                || (name.hasPrefix(Self.baseName + ".") && name.hasSuffix(".json"))
+        }
+    }
+
+    private func removeFiles(where matches: (String) -> Bool) {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: directoryURL.path)) ?? []
+        for name in names where matches(name) {
+            try? FileManager.default.removeItem(at: directoryURL.appendingPathComponent(name))
         }
     }
 }

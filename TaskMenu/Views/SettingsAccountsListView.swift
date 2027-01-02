@@ -1,21 +1,22 @@
 import AppKit
 
-/// Settings > Account with two or more accounts: one row per account, in
+/// Settings > Accounts with two or more accounts: one row per account, in
 /// the user's order, reordered by dragging a row. The rows themselves are
-/// built by the Account pane so they match its other setting rows.
+/// built by `SettingsViewController` so they match its other setting rows.
 @MainActor
 final class SettingsAccountsListView: NSView, NSTableViewDataSource, NSTableViewDelegate {
-    static let rowHeight: CGFloat = 56
+    /// Email, "Default" and the color and short name under them.
+    static let rowHeight: CGFloat = 70
     private static let dragType = NSPasteboard.PasteboardType("dev.crazytan.TaskMenu.account-row")
 
-    private let accounts: [SignedInAccount]
-    private let makeRow: (SignedInAccount) -> NSView
+    private let accounts: [AccountSummary]
+    private let makeRow: (AccountSummary) -> NSView
     private let onMove: (String, Int) -> Void
     private let tableView = NSTableView()
 
     init(
-        accounts: [SignedInAccount],
-        makeRow: @escaping (SignedInAccount) -> NSView,
+        accounts: [AccountSummary],
+        makeRow: @escaping (AccountSummary) -> NSView,
         onMove: @escaping (String, Int) -> Void
     ) {
         self.accounts = accounts
@@ -33,6 +34,8 @@ final class SettingsAccountsListView: NSView, NSTableViewDataSource, NSTableView
         tableView.backgroundColor = .clear
         tableView.style = .plain
         tableView.selectionHighlightStyle = .none
+        tableView.gridStyleMask = .solidHorizontalGridLineMask
+        tableView.gridColor = .separatorColor
         tableView.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
         tableView.dataSource = self
         tableView.delegate = self
@@ -67,15 +70,8 @@ final class SettingsAccountsListView: NSView, NSTableViewDataSource, NSTableView
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         let cell = NSTableCellView()
         let content = makeRow(accounts[row])
-        content.translatesAutoresizingMaskIntoConstraints = false
         cell.addSubview(content)
-        // Centered, not pinned to the top and bottom: the row keeps the
-        // height its text needs.
-        NSLayoutConstraint.activate([
-            content.leadingAnchor.constraint(equalTo: cell.leadingAnchor),
-            content.trailingAnchor.constraint(equalTo: cell.trailingAnchor),
-            content.centerYAnchor.constraint(equalTo: cell.centerYAnchor)
-        ])
+        TaskMenuAppKit.pin(content, to: cell)
         return cell
     }
 
@@ -91,9 +87,9 @@ final class SettingsAccountsListView: NSView, NSTableViewDataSource, NSTableView
         proposedRow row: Int,
         proposedDropOperation dropOperation: NSTableView.DropOperation
     ) -> NSDragOperation {
-        guard info.draggingSource as? NSTableView === tableView, let from = draggedIndex(info) else { return [] }
+        guard info.draggingSource as? NSTableView === tableView else { return [] }
         if dropOperation == .on {
-            tableView.setDropRow(Self.dropRow(from: from, ontoRow: row), dropOperation: .above)
+            tableView.setDropRow(row, dropOperation: .above)
         }
         return .move
     }
@@ -104,23 +100,13 @@ final class SettingsAccountsListView: NSView, NSTableViewDataSource, NSTableView
         row: Int,
         dropOperation: NSTableView.DropOperation
     ) -> Bool {
-        guard let from = draggedIndex(info) else { return false }
-        let target = Self.destinationIndex(from: from, droppedAboveRow: row)
+        guard let accountID = info.draggingPasteboard.pasteboardItems?.first?.string(forType: Self.dragType),
+              let from = accounts.firstIndex(where: { $0.id == accountID })
+        else { return false }
+        let target = SettingsAccountsListView.destinationIndex(from: from, droppedAboveRow: row)
         guard target != from else { return false }
-        onMove(accounts[from].id, target)
+        onMove(accountID, target)
         return true
-    }
-
-    private func draggedIndex(_ info: any NSDraggingInfo) -> Int? {
-        guard let accountID = info.draggingPasteboard.pasteboardItems?.first?.string(forType: Self.dragType)
-        else { return nil }
-        return accounts.firstIndex { $0.id == accountID }
-    }
-
-    /// The row to drop above when a row dragged from `from` is dropped onto
-    /// `row`, so that it takes that row's place in either direction.
-    nonisolated static func dropRow(from: Int, ontoRow row: Int) -> Int {
-        row > from ? row + 1 : row
     }
 
     /// The index a row dragged from `from` lands at when dropped above
@@ -187,5 +173,117 @@ final class SettingsActionsMenuButton: NSPopUpButton {
     @objc private func choose(_ sender: NSMenuItem) {
         guard actions.indices.contains(sender.tag), let action = actions[sender.tag] else { return }
         action.perform()
+    }
+}
+
+/// Settings > Accounts: the account's icon, which opens a grid of presets.
+@MainActor
+final class AccountIconButton: NSButton {
+    let iconName: String
+    private let colorHex: String?
+    private let onChoose: (String) -> Void
+    private var popover: NSPopover?
+
+    init(iconName: String, colorHex: String?, onChoose: @escaping (String) -> Void) {
+        self.iconName = iconName
+        self.colorHex = colorHex
+        self.onChoose = onChoose
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        isBordered = false
+        bezelStyle = .regularSquare
+        imagePosition = .imageOnly
+        image = AccountBadge.icon(iconName, colorHex: colorHex, pointSize: 13)
+        toolTip = "Account icon"
+        setAccessibilityLabel("Account icon")
+        target = self
+        action = #selector(showGrid(_:))
+        NSLayoutConstraint.activate([
+            widthAnchor.constraint(equalToConstant: 22),
+            heightAnchor.constraint(equalToConstant: 18)
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    func makePresetGrid() -> AccountIconGridViewController {
+        let grid = AccountIconGridViewController(selected: iconName, colorHex: colorHex) { [weak self] name in
+            self?.popover?.close()
+            self?.onChoose(name)
+        }
+        grid.loadViewIfNeeded()
+        return grid
+    }
+
+    @objc private func showGrid(_ sender: Any?) {
+        let popover = NSPopover()
+        popover.behavior = .transient
+        popover.contentViewController = makePresetGrid()
+        self.popover = popover
+        popover.show(relativeTo: bounds, of: self, preferredEdge: .maxY)
+    }
+}
+
+/// The 12 presets in a 6×2 grid, in a popover.
+@MainActor
+final class AccountIconGridViewController: NSViewController {
+    private(set) var presetButtons: [NSButton] = []
+    private let selected: String
+    private let colorHex: String?
+    private let onChoose: (String) -> Void
+
+    init(selected: String, colorHex: String?, onChoose: @escaping (String) -> Void) {
+        self.selected = selected
+        self.colorHex = colorHex
+        self.onChoose = onChoose
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func loadView() {
+        let rows = stride(from: 0, to: AccountIcon.presets.count, by: 6).map { start in
+            Array(AccountIcon.presets[start..<min(start + 6, AccountIcon.presets.count)])
+        }
+        presetButtons = []
+        let grid = NSGridView(views: rows.map { names in
+            names.map { name -> NSView in
+                let button = NSButton()
+                button.bezelStyle = .regularSquare
+                button.setButtonType(.pushOnPushOff)
+                button.isBordered = name == selected
+                button.state = name == selected ? .on : .off
+                button.image = AccountBadge.icon(name, colorHex: colorHex, pointSize: 16)
+                button.imagePosition = .imageOnly
+                button.identifier = NSUserInterfaceItemIdentifier(name)
+                button.setAccessibilityLabel(name)
+                button.toolTip = name
+                button.target = self
+                button.action = #selector(choose(_:))
+                button.translatesAutoresizingMaskIntoConstraints = false
+                button.widthAnchor.constraint(equalToConstant: 30).isActive = true
+                button.heightAnchor.constraint(equalToConstant: 28).isActive = true
+                presetButtons.append(button)
+                return button
+            }
+        })
+        grid.rowSpacing = 4
+        grid.columnSpacing = 4
+        grid.translatesAutoresizingMaskIntoConstraints = false
+        let container = NSView()
+        container.addSubview(grid)
+        TaskMenuAppKit.pin(grid, to: container, insets: NSEdgeInsets(top: 10, left: 10, bottom: 10, right: 10))
+        view = container
+    }
+
+    @objc private func choose(_ sender: NSButton) {
+        guard let name = sender.identifier?.rawValue else { return }
+        onChoose(name)
     }
 }

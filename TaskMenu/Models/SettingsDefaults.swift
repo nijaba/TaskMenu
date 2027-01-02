@@ -7,14 +7,19 @@ import Foundation
 enum SettingsDefaults {
     /// Raise it when a default or a view in the file changes, so that the
     /// "Defaults" task is written again.
-    static let version = 1
+    static let version = 2
 
     static let settings = AppSettings(
-        notesPreviewEnabled: true, markdownNotesEnabled: true, menuBarCounter: .off, reduceTransparency: false,
-        textScale: TaskTextSize.normal, automaticUpdateChecks: true
+        menuBarCounter: .off, reduceTransparency: false, automaticUpdateChecks: true, windowKeepsOnTop: true,
+        globalShortcut: .shortcut(.defaultShortcut), notesPreviewEnabled: true, markdownNotesEnabled: true,
+        windowTextScale: WindowTextScale.defaultScale
     )
 
     static let viewsText: String = {
+        #if os(Linux)
+        // Built into the program, see Package.swift.
+        return String(decoding: PackageResources.DefaultViews_txt, as: UTF8.self)
+        #else
         guard let url = Bundle.main.url(forResource: "DefaultViews", withExtension: "txt"),
               let text = try? String(contentsOf: url, encoding: .utf8)
         else {
@@ -22,6 +27,7 @@ enum SettingsDefaults {
             return ""
         }
         return text
+        #endif
     }()
 
     static let views: [SavedView] = SettingsText.parsePage(
@@ -41,8 +47,8 @@ enum SettingsDefaults {
 
     /// It only shows people what they can change, each default on a line that
     /// starts with #. No space after the #: TaskMenu would show a heading.
-    /// A task with a line that starts with "View:" or a setting's name can be
-    /// read as settings, so no other line here may.
+    /// An older version reads any task with a line that starts with "View:" or
+    /// a setting's name, so no other line here may.
     /// The same in every build, or two of them would keep rewriting it.
     static let taskNotes: String = {
         let commented = { (lines: [String]) in lines.map { $0.isEmpty ? "" : "#\($0)" }.joined(separator: "\n") }
@@ -55,10 +61,10 @@ enum SettingsDefaults {
             Version \(version)
             TaskMenu writes this task and ignores what it says.
 
-            These are the views it comes with. To change one, copy its lines to the notes of a new task in this list, \
-            without the #. Keep the name after View: as it is, because it says which view you change; with another name \
-            you make a new view. Your view then stays as it is when TaskMenu is updated. Delete that task to get the \
-            default back.
+            These are the views it comes with, on all your devices. To change one, copy its lines \
+            to the notes of a new task in this list, without the #. Keep the name after View: as it is, because it says \
+            which view you change; with another name you make a new view. Your view then stays as it is when TaskMenu is updated. Delete \
+            that task to get the default back.
 
             \(commented(views).trimmingCharacters(in: .whitespacesAndNewlines))
 

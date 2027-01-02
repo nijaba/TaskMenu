@@ -8,21 +8,29 @@ final class TaskPopoverViewController: NSViewController {
         case disconnecting
         /// `isDemo` and `isSideBySide` are part of the mode so toggling either
         /// re-renders (the banner, or the number of panes and the width).
-        case signedIn(isDemo: Bool, isSideBySide: Bool)
+        /// `panes` is the layout of a popover that shows panes, nil in one with
+        /// the usual one or two lists. Only its shape, not its shares, so
+        /// dragging a divider never rebuilds the panes.
+        case signedIn(isDemo: Bool, isSideBySide: Bool, panes: WindowPaneNode?)
     }
 
     private let appState: AppState
     private let onRequestClose: () -> Void
     private let onContentSizeChanged: (NSSize) -> Void
     private let clearsWindowBackground: Bool
+    var alerts: AlertService { appState.alerts }
     private let backgroundView = AlertHostView()
     private let opaqueBackgroundView = NSBox()
     private let rootStack = NSStackView()
     private var widthConstraint: NSLayoutConstraint?
     private var currentMode: Mode?
-    /// The second list while the popover shows one: it comes back as it was,
-    /// with what is typed in it.
+    /// The second list while the popover shows one: it keeps what is typed in
+    /// its add field until it comes back.
     private var hiddenSecondList: TaskListAppKitViewController?
+    /// The panes the popover has no room for, in the order they went.
+    private var hiddenPaneIDs: [TaskListPaneID] = []
+    /// Their lists, which keep what is typed in their add fields.
+    private var hiddenPaneLists: [TaskListAppKitViewController] = []
     private var signedInContentHeightConstraint: NSLayoutConstraint?
     private var errorSeparator: NSView?
     private var errorStrip: NSView?
@@ -32,16 +40,24 @@ final class TaskPopoverViewController: NSViewController {
     private var isOnScreen = false
     /// What the question about another account's edits was asked for.
     private var otherAccountQuestion: (alertID: AlertService.ID, edits: OtherAccountEdits)?
-    /// The settings sync's question on screen, if any.
-    private var settingsSyncAlert: (alertID: AlertService.ID, alert: InAppAlert)?
     /// Asks what to do with one conflict: true for Keep Mine (or Try Again),
     /// false for Keep Google's (or Discard), nil for Later. Tests answer
     /// here, because an `NSAlert` would wait for a click.
     var askAboutConflict: @MainActor (PendingEditPresentation.ConflictAlert) -> Bool? =
         TaskPopoverViewController.runConflictAlert
+    /// Asks a new device's one question about the settings sync: whether to
+    /// turn it on. Tests answer here too.
+    var askAboutSettingsSync: @MainActor (SettingsSyncPresentation.Offer) -> Bool = SettingsSyncAlerts.ask
+    /// Asks which of two views with one name to keep; nil for Later.
+    var askAboutViewClash: @MainActor (SettingsSyncPresentation.ClashQuestion) -> SettingsSyncViewClash.Choice? =
+        SettingsSyncAlerts.ask
+    private static var isAskingAboutSettingsSync = false
     private var signInButton: NSButton?
     private var signInErrorLabel: NSTextField?
     private let appStateObserver = TaskMenuAppStateObserver()
+    private let textScaleObserver = TaskMenuAppStateObserver()
+    private let activePaneObserver = TaskMenuAppStateObserver()
+    private var mouseDownMonitor: Any?
     private var resizeHandles: [PopoverResizeHandle] = []
     /// While an edge is dragged: how it began, and the size so far.
     private var resizeStart: PopoverResizing.Start?
@@ -75,7 +91,9 @@ final class TaskPopoverViewController: NSViewController {
         backgroundView.material = .popover
         backgroundView.blendingMode = .behindWindow
         backgroundView.state = .active
+        // The popover sizes itself from the width constraint below.
         backgroundView.translatesAutoresizingMaskIntoConstraints = false
+        backgroundView.autoresizingMask = [.width, .height]
         view = backgroundView
 
         // A native color keeps light/dark appearance changes automatic. This
@@ -119,11 +137,11 @@ final class TaskPopoverViewController: NSViewController {
     }
 
     private func beginResizing(at pointer: NSPoint) {
-        guard case let .signedIn(_, isSideBySide) = currentMode, let window = view.window else { return }
+        guard let mode = currentMode, case .signedIn = mode, let window = view.window else { return }
         var frame = window.convertToScreen(view.convert(view.bounds, to: nil))
         // The demo banner's hairline makes the view a little taller than the
         // size it was given. Starting from that, it would grow with every drag.
-        let height = signedInSize(sideBySide: isSideBySide).height
+        let height = signedInSize(for: mode).height
         frame.origin.y = frame.maxY - height
         frame.size.height = height
         let surroundings = resizeSurroundings()
@@ -137,20 +155,29 @@ final class TaskPopoverViewController: NSViewController {
     }
 
     private func resize(_ edge: PopoverResizing.Edge, to pointer: NSPoint) {
-        guard let resizeStart, case let .signedIn(_, isSideBySide) = currentMode else { return }
+        guard let resizeStart, let mode = currentMode, case .signedIn = mode else { return }
         resizedSize = PopoverResizing.size(
             dragging: edge,
             from: resizeStart,
             to: pointer,
-            minimum: TaskMenuMetrics.minimumPopoverSize(sideBySide: isSideBySide)
+            minimum: minimumSize(for: mode)
         )
-        applyContentSize()
+        // Panes come and go with the room.
+        if currentMode != desiredMode {
+            renderIfNeeded()
+        } else {
+            applyContentSize()
+        }
     }
 
     private func endResizing() {
         guard resizeStart != nil else { return }
-        if let resizedSize, case let .signedIn(_, isSideBySide) = currentMode {
-            appState.setPopoverSize(resizedSize, sideBySide: isSideBySide)
+        if let resizedSize, case let .signedIn(_, isSideBySide, panes) = currentMode {
+            if panes != nil {
+                appState.setPopoverPanesSize(resizedSize)
+            } else {
+                appState.setPopoverSize(resizedSize, sideBySide: isSideBySide)
+            }
         }
         resizeStart = nil
         resizedSize = nil
@@ -160,30 +187,92 @@ final class TaskPopoverViewController: NSViewController {
     /// Before the popover opens, which may be on another screen than last time.
     func fitToScreen() {
         guard isViewLoaded else { return }
-        applyContentSize()
+        if appState.popoverShowsPanes {
+            // The panes may fit this screen and not the last one.
+            renderIfNeeded()
+        } else {
+            applyContentSize()
+        }
+    }
+
+    private func minimumSize(for mode: Mode) -> NSSize {
+        guard case let .signedIn(_, isSideBySide, _) = mode else {
+            return TaskMenuMetrics.minimumPopoverSize(sideBySide: false)
+        }
+        return TaskMenuMetrics.minimumPopoverSize(sideBySide: isSideBySide)
+    }
+
+    /// With panes: the dragged size, no bigger than the screen, whether or
+    /// not every pane fits in it. Until one is dragged, what the panes need,
+    /// starting at the size of the popover they replace.
+    private func popoverPanesSize() -> NSSize {
+        let usual = TaskMenuMetrics.minimumPopoverSize(sideBySide: false)
+        let size: NSSize
+        if let dragged = resizedSize ?? appState.popoverPanesSize {
+            size = dragged
+        } else {
+            let replaced = appState.popoverSize(sideBySide: appState.sideBySideListsEnabled)
+            let needed = TaskMenuMetrics.minimumPopoverSize(panes: appState.windowPaneLayout)
+            size = NSSize(
+                width: max(replaced?.width ?? 0, needed.width),
+                height: max(replaced?.height ?? 0, needed.height)
+            )
+        }
+        return PopoverResizing.clamped(size, minimum: usual, maximum: resizeSurroundings()?.screen.size)
     }
 
     /// The dragged size, no bigger than the screen; the usual one until then.
-    private func signedInSize(sideBySide: Bool) -> NSSize {
-        let minimum = TaskMenuMetrics.minimumPopoverSize(sideBySide: sideBySide)
+    private func signedInSize(for mode: Mode) -> NSSize {
+        if case .signedIn(_, _, .some) = mode { return popoverPanesSize() }
+        let minimum = minimumSize(for: mode)
+        var stored: NSSize?
+        if case let .signedIn(_, isSideBySide, _) = mode {
+            stored = appState.popoverSize(sideBySide: isSideBySide)
+        }
         return PopoverResizing.clamped(
-            resizedSize ?? appState.popoverSize(sideBySide: sideBySide) ?? minimum,
+            resizedSize ?? stored ?? minimum,
             minimum: minimum,
             maximum: resizeSurroundings()?.screen.size
         )
     }
 
+    /// A popover this wide with one list shows the open task beside it.
+    /// Crossing the limit takes the open editor along; one that is sliding
+    /// follows once it has settled.
+    private func applyEditorBeside(popoverWidth: CGFloat) {
+        let lists = listControllers
+        for list in lists where list.canMoveEditor {
+            let slack = list.showsEditorBeside ? TaskMenuMetrics.editorBesideSlack : 0
+            list.showsEditorBeside = lists.count == 1 && !isShowingWindowPanes
+                && popoverWidth >= TaskMenuMetrics.editorBesideMinimumWidth - slack
+        }
+    }
+
+    private var listControllers: [TaskListAppKitViewController] {
+        children.compactMap { $0 as? TaskListAppKitViewController }
+    }
+
+    /// The editor pane, while panes are shown.
+    private var editorPaneController: WindowEditorPaneViewController? {
+        children.lazy.compactMap { $0 as? WindowEditorPaneViewController }.first
+    }
+
+    private var isShowingWindowPanes: Bool {
+        if case .signedIn(_, _, .some) = currentMode { return true }
+        return false
+    }
+
+    /// Pane hosts of the shown layout, by pane id.
+    private var paneLeafViews: [TaskListPaneID: WindowPaneLeafView] = [:]
+
     override func viewDidLoad() {
         super.viewDidLoad()
         renderIfNeeded(force: true)
         observeAppState()
-        appState.alerts.onChange = { [weak self] in
+        alerts.onChange = { [weak self] in
             self?.renderAlert()
             // After the answer, or once another question is out of the way.
-            Task {
-                self?.askAboutOtherAccountEdits()
-                self?.askAboutSettingsSync()
-            }
+            Task { self?.askAboutOtherAccountEdits() }
         }
         renderAlert()
     }
@@ -193,7 +282,6 @@ final class TaskPopoverViewController: NSViewController {
         isOnScreen = true
         appState.updateSupportCard()
         askAboutOtherAccountEdits()
-        askAboutSettingsSync()
     }
 
     override func viewDidAppear() {
@@ -201,6 +289,8 @@ final class TaskPopoverViewController: NSViewController {
         if clearsWindowBackground {
             MenuBarWindowChrome.applyLiquidGlassSupport(to: view.window)
         }
+        installPaneClickMonitor()
+        askAboutSettingsSyncIfNeeded()
     }
 
     /// A question does not outlive the popover it was asked in; dropping it
@@ -208,63 +298,53 @@ final class TaskPopoverViewController: NSViewController {
     override func viewDidDisappear() {
         super.viewDidDisappear()
         isOnScreen = false
-        appState.alerts.dismissCurrent()
+        alerts.dismissCurrent()
+        if let mouseDownMonitor {
+            NSEvent.removeMonitor(mouseDownMonitor)
+            self.mouseDownMonitor = nil
+        }
+    }
+
+    /// A click in a list pane makes it the one the editor pane follows, but
+    /// not a press on the popover's edge beside it, which resizes the popover.
+    private func installPaneClickMonitor() {
+        guard mouseDownMonitor == nil else { return }
+        mouseDownMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
+            guard let self, event.window === self.view.window, alerts.current == nil,
+                  !resizeHandles.contains(where: { $0.bounds.contains($0.convert(event.locationInWindow, from: nil)) })
+            else { return event }
+            for (id, leafView) in self.paneLeafViews {
+                let point = leafView.convert(event.locationInWindow, from: nil)
+                if leafView.bounds.contains(point), self.appState.windowPaneLayout.leaf(id)?.role == .list {
+                    self.appState.activateWindowListPane(id)
+                    break
+                }
+            }
+            return event
+        }
     }
 
     /// Unlike the others this question comes back each time the popover opens
     /// until it is answered: a sign-in waits for it.
     private func askAboutOtherAccountEdits() {
-        if appState.alerts.current == nil { otherAccountQuestion = nil }
+        if alerts.current == nil { otherAccountQuestion = nil }
         let edits = appState.otherAccountEdits
         if let asked = otherAccountQuestion, asked.edits != edits {
             otherAccountQuestion = nil
-            appState.alerts.dismiss(asked.alertID)
+            alerts.dismiss(asked.alertID)
         }
         guard isOnScreen, otherAccountQuestion == nil, let edits else { return }
-        let alertID = appState.alerts.present(PendingEditPresentation.otherAccountAlert(for: edits)) { [appState] button in
+        let alertID = alerts.present(PendingEditPresentation.otherAccountAlert(for: edits)) { [appState] button in
             appState.resolveOtherAccountEdits(deleting: button.role == .destructive)
         }
         otherAccountQuestion = alertID.map { ($0, edits) }
     }
 
-    /// The settings sync's questions: a new device's, and which of two views
-    /// with one name to keep. Closing the popover answers neither.
-    private func askAboutSettingsSync() {
-        let sync = appState.settingsSync
-        let clash = sync.clashToAskAbout
-        let offer = SettingsSyncPresentation.offer(in: appState)
-        let question = clash.map { SettingsSyncPresentation.question(about: $0, in: appState) }
-        let alert = offer?.alert ?? question?.alert
-        if let asked = settingsSyncAlert {
-            if appState.alerts.current != asked.alert {
-                settingsSyncAlert = nil
-            } else if asked.alert != alert {
-                settingsSyncAlert = nil
-                appState.alerts.dismiss(asked.alertID)
-            }
-        }
-        guard isOnScreen, settingsSyncAlert == nil, let alert else { return }
-        let alertID = appState.alerts.present(alert) { button in
-            if offer != nil {
-                sync.answerOffer(syncing: button.role != .cancel)
-            } else if let clash, let question {
-                if let choice = SettingsSyncViewClash.Choice.allCases.first(where: {
-                    question.buttonTitle($0) == button.title
-                }) {
-                    sync.settle(clash, choice)
-                } else {
-                    sync.askLater(about: clash)
-                }
-            }
-        }
-        settingsSyncAlert = alertID.map { ($0, alert) }
-    }
-
     /// Over everything in the popover, so both panes, the task editor and the
     /// demo banner are blocked until the question is answered.
     private func renderAlert() {
-        backgroundView.show(appState.alerts.current) { [appState] button in
-            appState.alerts.answer(button)
+        backgroundView.show(alerts.current) { [alerts] button in
+            alerts.answer(button)
         }
     }
 
@@ -276,7 +356,11 @@ final class TaskPopoverViewController: NSViewController {
         } else if !appState.isSignedIn {
             return .signedOut
         } else {
-            return .signedIn(isDemo: appState.isDemoMode, isSideBySide: appState.sideBySideListsEnabled)
+            guard appState.popoverShowsPanes else {
+                return .signedIn(isDemo: appState.isDemoMode, isSideBySide: appState.sideBySideListsEnabled, panes: nil)
+            }
+            let panes = Self.shape(of: appState.windowPaneLayout.hiding(panesToHide()).root)
+            return .signedIn(isDemo: appState.isDemoMode, isSideBySide: false, panes: panes)
         }
     }
 
@@ -285,7 +369,7 @@ final class TaskPopoverViewController: NSViewController {
         let mode = desiredMode
         if force || currentMode != mode {
             // What it asked about (a list, a task's link) is going away.
-            if currentMode != nil { appState.alerts.dismissCurrent() }
+            if currentMode != nil { alerts.dismissCurrent() }
             render(mode)
         } else {
             updateSignedOutState()
@@ -302,14 +386,21 @@ final class TaskPopoverViewController: NSViewController {
         // follows through `onContentSizeChanged`.
         widthConstraint?.constant = contentSize.width
         preferredContentSize = contentSize
+        applyEditorBeside(popoverWidth: contentSize.width)
         onContentSizeChanged(contentSize)
     }
 
     private func render(_ mode: Mode) {
-        // The dragged size belongs to the mode that goes away.
-        endResizing()
+        let staysInPanes = keepsPanes(for: mode)
+        // The dragged size belongs to the mode that goes away. Panes that
+        // come and go with the size don't end the drag.
+        if !staysInPanes { endResizing() }
+        hiddenPaneIDs = panesToHide()
+        // The panes are rebuilt: keep what was typed in their editors.
+        editorPaneController?.saveIfEdited()
+        let keptEditorPane = staysInPanes ? editorPaneController : nil
         let keptLists = listsToKeep(for: mode)
-        keptLists.forEach { $0.rememberFocus() }
+        listControllers.filter { !keptLists.contains($0) }.forEach { $0.saveOpenEditors() }
         currentMode = mode
         if case .signedIn = mode {
             resizeHandles.forEach { $0.isHidden = false }
@@ -319,7 +410,6 @@ final class TaskPopoverViewController: NSViewController {
         // A list that stays may hold it itself.
         signedInContentHeightConstraint?.isActive = false
         signedInContentHeightConstraint = nil
-        hiddenSecondList = nil
         signInButton = nil
         signInErrorLabel = nil
         // The stack is emptied below; forget its strips so `updateErrorStrip`
@@ -329,6 +419,8 @@ final class TaskPopoverViewController: NSViewController {
         errorSeparator = nil
         syncStrip = nil
         syncSeparator = nil
+        hiddenSecondList = nil
+        hiddenPaneLists = []
         children.forEach { child in
             child.view.removeFromSuperview()
             child.removeFromParent()
@@ -345,44 +437,71 @@ final class TaskPopoverViewController: NSViewController {
             rootStack.addArrangedSubview(loadingView("Disconnecting…"))
         case .signedOut:
             rootStack.addArrangedSubview(signInView())
-        case let .signedIn(isDemo, isSideBySide):
+        case let .signedIn(isDemo, isSideBySide, panes):
             // The banner and the error strip live in the root stack, so they
             // span the full width above and below the pane row.
             if isDemo {
                 rootStack.addArrangedSubview(demoBanner())
                 rootStack.addArrangedSubview(TaskMenuAppKit.separator())
             }
-            let panes = isSideBySide ? [appState.primaryPane, appState.secondaryPane] : [appState.primaryPane]
-            let controllers = panes.map { pane in
-                keptLists.first { $0.paneID == pane.id } ?? makeListController(for: pane)
+            paneLeafViews = [:]
+            let paneRow: NSView
+            if panes != nil {
+                paneRow = makeWindowPanes(keeping: keptLists, editorPane: keptEditorPane)
+            } else {
+                let panes = isSideBySide ? [appState.primaryPane, appState.secondaryPane] : [appState.primaryPane]
+                let controllers = panes.map { pane in
+                    keptLists.first { $0.paneID == pane.id } ?? makeListController(for: pane)
+                }
+                hiddenSecondList = keptLists.first { !controllers.contains($0) }
+                controllers.forEach(addChild)
+                paneRow = makePaneRow(controllers.map(\.view))
             }
-            hiddenSecondList = keptLists.first { !controllers.contains($0) }
-            controllers.forEach(addChild)
-            let paneRow = makePaneRow(controllers.map(\.view))
             rootStack.addArrangedSubview(paneRow)
-            // The stack's `.width` alignment gives way to a pane's own fitting
-            // width, so the row is held to the popover's.
+            // The stack's `.width` alignment only stretches at its low
+            // hugging priority, so a pane would shrink to a filling editor's
+            // narrower fitting width; pin the row to the full width instead.
             paneRow.widthAnchor.constraint(equalTo: rootStack.widthAnchor).isActive = true
             let heightConstraint = paneRow.heightAnchor.constraint(equalToConstant: signedInContentHeight())
             heightConstraint.isActive = true
             signedInContentHeightConstraint = heightConstraint
+            for (index, list) in listControllers.enumerated() { list.hostsSupportCard = index == 0 }
             updateErrorStrip()
         }
     }
 
     /// Between one list and two, the lists stay as they are, with their open
-    /// editor and what is typed in them. Anything else, such as signing out,
-    /// makes new ones.
+    /// editor and what is typed in their add field. Anything else, such as
+    /// signing out, makes new ones.
     private func listsToKeep(for mode: Mode) -> [TaskListAppKitViewController] {
-        guard case let .signedIn(wasDemo, wasSideBySide) = currentMode,
-              case let .signedIn(isDemo, isSideBySide) = mode,
+        if keepsPanes(for: mode) {
+            let shown = shownPaneLayout.listLeaves.map(\.paneID)
+            let all = appState.windowPaneLayout.listLeaves.map(\.paneID)
+            return (listControllers + hiddenPaneLists).filter { list in
+                shown.contains(list.paneID) || (all.contains(list.paneID) && list.putAway())
+            }
+        }
+        guard case let .signedIn(wasDemo, wasSideBySide, nil) = currentMode,
+              case let .signedIn(isDemo, isSideBySide, nil) = mode,
               wasDemo == isDemo, wasSideBySide != isSideBySide
         else { return [] }
-        return children.compactMap { $0 as? TaskListAppKitViewController } + [hiddenSecondList].compactMap { $0 }
+        if isSideBySide {
+            return listControllers + [hiddenSecondList].compactMap { $0 }
+        }
+        return listControllers.filter { $0.paneID == .primary || $0.putAway() }
+    }
+
+    /// From one arrangement of the popover's panes to another: those in both
+    /// stay as they are.
+    private func keepsPanes(for mode: Mode) -> Bool {
+        guard case let .signedIn(wasDemo, _, .some) = currentMode,
+              case let .signedIn(isDemo, _, .some) = mode
+        else { return false }
+        return wasDemo == isDemo
     }
 
     private func makeListController(for pane: TaskListPane) -> TaskListAppKitViewController {
-        TaskListAppKitViewController(
+        let controller = TaskListAppKitViewController(
             appState: appState,
             pane: pane,
             onOpenSettings: { [weak self] in
@@ -395,25 +514,391 @@ final class TaskPopoverViewController: NSViewController {
                 self?.onRequestClose()
             }
         )
+        controller.alerts = alerts
+        controller.textScale = textScale
+        // Panes come from the "…" menu instead.
+        controller.showsLayoutButton = !appState.popoverShowsPanes
+        controller.paneMenuItems = { [weak self] in
+            guard let self else { return [] }
+            return [showPanesItem()]
+        }
+        controller.onListWidthChange = { [weak self, weak controller] width in
+            // Panes report their own widths.
+            guard let self, !isShowingWindowPanes else { return }
+            controller?.notesPreviewLineLimit = Self.notesPreviewLines(forPopoverListWidth: width)
+        }
+        controller.onPageSettled = { [weak self] in
+            guard let self else { return }
+            applyEditorBeside(popoverWidth: preferredContentSize.width)
+        }
+        if pane.id == .primary {
+            controller.initialSelectionCount = TaskMenuApp.initialSelectionCount(arguments: CommandLine.arguments)
+        }
+        return controller
+    }
+
+    // MARK: - Window Panes
+
+    /// The panes that don't fit in the popover's size. They come back once
+    /// there is room.
+    private func panesToHide() -> [TaskListPaneID] {
+        guard appState.popoverShowsPanes else { return [] }
+        let size = popoverPanesSize()
+        return appState.windowPaneLayout.panesToHide(
+            in: WindowPaneSize(
+                width: Double(size.width),
+                height: Double(size.height - TaskMenuMetrics.stripsHeight)
+            ),
+            keeping: appState.activeWindowListPaneID,
+            alreadyHidden: hiddenPaneIDs
+        )
+    }
+
+    /// The layout less the panes the popover has no room for.
+    private var shownPaneLayout: WindowPaneLayout {
+        appState.windowPaneLayout.hiding(hiddenPaneIDs)
+    }
+
+    /// Runs a pane command. A dragged popover grows if the panes it shows,
+    /// a new one included, no longer fit.
+    private func changePanes(_ change: () -> Void) {
+        let before = appState.windowPaneLayout
+        change()
+        let layout = appState.windowPaneLayout
+        guard isShowingWindowPanes, layout != before, appState.popoverPanesSize != nil else { return }
+        var hidden = hiddenPaneIDs
+        while !hidden.isEmpty, layout.hiding(hidden).listLeaves.isEmpty { hidden.removeLast() }
+        let size = popoverPanesSize()
+        let needed = TaskMenuMetrics.minimumPopoverSize(panes: layout.hiding(hidden))
+        guard needed.width > size.width || needed.height > size.height else { return }
+        appState.setPopoverPanesSize(CGSize(
+            width: max(size.width, needed.width),
+            height: max(size.height, needed.height)
+        ))
+    }
+
+    /// The layout without its shares.
+    private static func shape(of node: WindowPaneNode) -> WindowPaneNode {
+        guard case let .split(split) = node else { return node }
+        return .split(WindowPaneSplit(axis: split.axis, children: split.children.map(shape(of:)), fractions: []))
+    }
+
+    /// Builds the layout: a split view per split, a list controller or the
+    /// editor pane per leaf.
+    /// `lists` and `keptEditorPane` are used where they still have a pane.
+    private func makeWindowPanes(
+        keeping lists: [TaskListAppKitViewController],
+        editorPane keptEditorPane: WindowEditorPaneViewController?
+    ) -> NSView {
+        let layout = shownPaneLayout
+        var editorPane: WindowEditorPaneViewController?
+        if let editorLeaf = layout.editorLeaf {
+            let editor = keptEditorPane ?? WindowEditorPaneViewController(appState: appState)
+            editor.textScale = textScale
+            editor.paneMenuItems = { [weak self] in
+                self?.paneMenuItems(for: editorLeaf.paneID) ?? []
+            }
+            editor.onOpenSettings = { [weak self] in
+                self?.openSettings()
+            }
+            addChild(editor)
+            editorPane = editor
+        }
+        let root = makePaneNode(layout.root, path: [], editorPane: editorPane, keeping: lists)
+        hiddenPaneLists = lists.filter { list in !children.contains(list) }
+        handSelectionToEditorPane(isNew: editorPane !== keptEditorPane)
+        root.autoresizingMask = [.width, .height]
+        root.translatesAutoresizingMaskIntoConstraints = true
+        let container = NSView()
+        container.translatesAutoresizingMaskIntoConstraints = false
+        container.identifier = NSUserInterfaceItemIdentifier("windowPanes")
+        container.addSubview(root)
+        root.frame = container.bounds
+        updateActivePaneMarker()
+        return container
+    }
+
+    private func makePaneNode(
+        _ node: WindowPaneNode,
+        path: [Int],
+        editorPane: WindowEditorPaneViewController?,
+        keeping lists: [TaskListAppKitViewController]
+    ) -> NSView {
+        switch node {
+        case let .leaf(leaf):
+            let content: NSView
+            switch leaf.role {
+            case .editor:
+                guard let editorPane else { return NSView() }
+                editorPane.onBeginPaneDrag = { [weak self, weak editorPane] event in
+                    guard let self, let view = editorPane?.view else { return }
+                    self.beginPaneDrag(leaf.paneID, view: view, event: event)
+                }
+                content = editorPane.view
+            case .list:
+                let controller = lists.first { $0.paneID == leaf.paneID }
+                    ?? makeListController(for: appState.listPane(for: leaf.paneID))
+                controller.textScale = textScale
+                controller.editorPane = editorPane
+                controller.paneMenuItems = { [weak self] in
+                    self?.paneMenuItems(for: leaf.paneID) ?? []
+                }
+                controller.onActivate = { [weak self] in
+                    self?.appState.activateWindowListPane(leaf.paneID)
+                }
+                controller.onBeginPaneDrag = { [weak self, weak controller] event in
+                    guard let self, let view = controller?.view else { return }
+                    self.beginPaneDrag(leaf.paneID, view: view, event: event)
+                }
+                addChild(controller)
+                content = controller.view
+            }
+            let leafView = WindowPaneLeafView(paneID: leaf.paneID, content: content)
+            leafView.onDockPane = { [weak self] dragged, edge in
+                self?.changePanes {
+                    self?.appState.dockWindowPane(dragged, beside: leaf.paneID, toward: edge)
+                }
+            }
+            if leaf.role == .list {
+                leafView.onWidthChange = { [weak self] width in
+                    self?.listController(for: leaf.paneID)?.notesPreviewLineLimit = Self.notesPreviewLines(forPaneWidth: width)
+                }
+            }
+            paneLeafViews[leaf.paneID] = leafView
+            return leafView
+        case let .split(split):
+            let minimums = split.children.map { child -> CGFloat in
+                let size = WindowPaneLayout(root: child).minimumSize
+                return CGFloat(split.axis == .horizontal ? size.width : size.height)
+            }
+            let splitView = WindowPaneSplitView(
+                axis: split.axis,
+                fractions: split.fractions.map { CGFloat($0) },
+                minimumLengths: minimums
+            )
+            for (index, child) in split.children.enumerated() {
+                let childView = makePaneNode(child, path: path + [index], editorPane: editorPane, keeping: lists)
+                childView.translatesAutoresizingMaskIntoConstraints = true
+                splitView.addArrangedSubview(childView)
+            }
+            splitView.onFractionsChanged = { [weak self] fractions in
+                guard let self else { return }
+                appState.setWindowPaneFractions(fractions.map { Double($0) }, atSplit: path, hiding: hiddenPaneIDs)
+            }
+            return splitView
+        }
+    }
+
+    /// The editor pane is back, or the list it followed is gone: it shows
+    /// what the list used last has open or selected, or else another one.
+    private func handSelectionToEditorPane(isNew: Bool) {
+        guard let editorPane = editorPaneController,
+              let usedLast = listController(for: appState.activeWindowListPaneID),
+              isNew || !listControllers.contains(where: { $0 === editorPane.source })
+        else { return }
+        // Typing in another list's add field leaves the task selected.
+        let lists = [usedLast] + listControllers
+        (lists.first { $0.openEditor != nil || !$0.selectedTaskIDs.isEmpty } ?? usedLast).handSelectionToEditorPane()
+    }
+
+    /// Notes preview lines for a list pane this wide: one line
+    /// in a narrow pane, up to three in a wide one.
+    static func notesPreviewLines(forPaneWidth width: CGFloat) -> Int {
+        switch width {
+        case ..<320: 1
+        case ..<560: 2
+        default: 3
+        }
+    }
+
+    /// Notes preview lines in a popover without panes: one at its usual size.
+    static func notesPreviewLines(forPopoverListWidth width: CGFloat) -> Int {
+        switch width {
+        case ..<400: 1
+        case ..<560: 2
+        default: 3
+        }
+    }
+
+    private func listController(for paneID: TaskListPaneID) -> TaskListAppKitViewController? {
+        listControllers.first { $0.paneID == paneID }
     }
 
     /// Opens a task from a clicked reminder: where it is already listed,
-    /// otherwise in the first list, switched to the task's list.
+    /// otherwise in the list used last, switched to the task's list.
     func openTask(_ taskID: String, inList listID: String) async {
-        let lists = children.compactMap { $0 as? TaskListAppKitViewController }
-        guard let list = lists.first(where: { $0.shows(taskID, inList: listID) }) ?? lists.first else { return }
+        let shows: (TaskListAppKitViewController) -> Bool = { [appState] list in
+            list.taskListPane.tasks.contains { $0.id == taskID }
+                && appState.listID(ofTaskID: taskID, in: list.taskListPane) == listID
+        }
+        let usedLast = isShowingWindowPanes ? listController(for: appState.activeWindowListPaneID) : nil
+        guard let list = listControllers.first(where: shows) ?? usedLast ?? listControllers.first else { return }
         if list.openEditor?.taskID == taskID { return }
         guard await list.leaveOpenEditor() else { return }
-        if !list.shows(taskID, inList: listID) {
+        if !shows(list) {
+            editorPaneController?.closeEditor()
             list.showList(listID)
-            if list.shows(taskID, inList: listID) {
-                // Known already: opened at once, and refreshed meanwhile.
-                Task { await list.refresh() }
+            let pane = list.taskListPane
+            if shows(list) {
+                Task { [appState] in await appState.refreshTasks(in: pane) }
             } else {
-                await list.refresh()
+                await appState.refreshTasks(in: pane)
             }
         }
         list.openTask(withID: taskID)
+    }
+
+    private func beginPaneDrag(_ paneID: TaskListPaneID, view: NSView, event: NSEvent) {
+        guard shownPaneLayout.leaves.count > 1 else { return }
+        WindowPaneDragSource.beginDrag(of: paneID, paneView: view, event: event)
+    }
+
+    /// The active list pane gets a thin accent line, when there is more than
+    /// one list for the editor to follow.
+    private func updateActivePaneMarker() {
+        let layout = shownPaneLayout
+        let showsMarker = layout.editorLeaf != nil && layout.listLeaves.count > 1
+        for (id, leafView) in paneLeafViews {
+            leafView.isActive = showsMarker && id == appState.activeWindowListPaneID
+        }
+    }
+
+    /// The pane holding keyboard focus, or else the active list pane.
+    private var focusedPaneID: TaskListPaneID? {
+        if let responder = view.window?.firstResponder as? NSView,
+           let leaf = paneLeafViews.first(where: { responder.isDescendant(of: $0.value) }) {
+            return leaf.key
+        }
+        return isShowingWindowPanes ? appState.activeWindowListPaneID : nil
+    }
+
+    /// The "…" pane commands for `paneID`: split, move, role and close.
+    private func paneMenuItems(for paneID: TaskListPaneID) -> [NSMenuItem] {
+        guard isShowingWindowPanes else { return [] }
+        let layout = appState.windowPaneLayout
+        guard let leaf = layout.leaf(paneID) else { return [] }
+        let shown = shownPaneLayout
+        let size = paneRoom()
+        var items: [NSMenuItem] = [showPanesItem()]
+        items.append(.separator())
+
+        for direction in [WindowPaneDirection.right, .down] {
+            let item = ClosureMenuItem(title: direction == .right ? "Split Right" : "Split Down") { [weak self] in
+                self?.changePanes { self?.appState.splitWindowPane(paneID, toward: direction) }
+            }
+            item.keyEquivalent = "d"
+            item.keyEquivalentModifierMask = direction == .right ? .command : [.command, .shift]
+            item.isEnabled = shown.canSplit(paneID, toward: direction, in: size)
+            items.append(item)
+        }
+
+        let moveMenu = NSMenu(title: "Move Pane")
+        moveMenu.autoenablesItems = false
+        for direction in WindowPaneDirection.allCases {
+            let neighbor = shown.neighbor(of: paneID, toward: direction)
+            let item = ClosureMenuItem(title: direction.title) { [weak self] in
+                guard let neighbor else { return }
+                self?.changePanes { self?.appState.swapWindowPanes(paneID, with: neighbor) }
+            }
+            item.isEnabled = neighbor != nil
+            moveMenu.addItem(item)
+        }
+        let move = NSMenuItem(title: "Move Pane", action: nil, keyEquivalent: "")
+        move.submenu = moveMenu
+        move.isEnabled = moveMenu.items.contains(where: \.isEnabled)
+        items.append(move)
+
+        let newRole: WindowPaneRole = leaf.role == .list ? .editor : .list
+        let role = ClosureMenuItem(title: newRole == .editor ? "Show as Editor" : "Show as List") { [weak self] in
+            self?.changePanes { self?.appState.setWindowPaneRole(paneID, to: newRole) }
+        }
+        role.isEnabled = layout.canSetRole(paneID, to: newRole)
+        items.append(role)
+
+        items.append(.separator())
+        let close = ClosureMenuItem(title: "Close Pane") { [weak self] in
+            self?.closePane(paneID)
+        }
+        close.keyEquivalent = "w"
+        close.keyEquivalentModifierMask = [.command, .option]
+        close.isEnabled = layout.canClose(paneID)
+        items.append(close)
+        return items
+    }
+
+    /// Switches the popover between its usual one or two lists and the panes.
+    private func showPanesItem() -> NSMenuItem {
+        let item = ClosureMenuItem(title: "Show Panes") { [weak appState] in
+            appState?.popoverShowsPanes.toggle()
+        }
+        item.state = appState.popoverShowsPanes ? .on : .off
+        return item
+    }
+
+    /// The room a split may use: the popover grows, so whatever its screen has.
+    private func paneRoom() -> WindowPaneSize {
+        guard let screen = resizeSurroundings()?.screen.size ?? view.window?.screen?.visibleFrame.size else {
+            return WindowPaneSize(width: .infinity, height: .infinity)
+        }
+        return WindowPaneSize(width: Double(screen.width), height: Double(screen.height - TaskMenuMetrics.stripsHeight))
+    }
+
+    private func closePane(_ paneID: TaskListPaneID) {
+        if appState.windowPaneLayout.leaf(paneID)?.role == .editor {
+            editorPaneController?.saveIfEdited()
+        }
+        appState.closeWindowPane(paneID)
+    }
+
+    // MARK: - Pane shortcuts (View menu: ⌘D, ⇧⌘D, ⌥⌘W, ⌃⌥ + arrows)
+
+    @objc func splitPaneRight(_ sender: Any?) {
+        guard let id = focusedPaneID else { return }
+        changePanes { appState.splitWindowPane(id, toward: .right) }
+    }
+
+    @objc func splitPaneDown(_ sender: Any?) {
+        guard let id = focusedPaneID else { return }
+        changePanes { appState.splitWindowPane(id, toward: .down) }
+    }
+
+    @objc func closeFocusedPane(_ sender: Any?) {
+        guard let id = focusedPaneID else { return }
+        closePane(id)
+    }
+
+    @objc func focusPaneLeft(_ sender: Any?) { focusPane(toward: .left) }
+    @objc func focusPaneRight(_ sender: Any?) { focusPane(toward: .right) }
+    @objc func focusPaneUp(_ sender: Any?) { focusPane(toward: .up) }
+    @objc func focusPaneDown(_ sender: Any?) { focusPane(toward: .down) }
+
+    private func focusPane(toward direction: WindowPaneDirection) {
+        guard let id = focusedPaneID,
+              let target = shownPaneLayout.neighbor(of: id, toward: direction)
+        else { return }
+        if appState.windowPaneLayout.leaf(target)?.role == .editor {
+            editorPaneController?.focusTitleField()
+        } else {
+            appState.activateWindowListPane(target)
+            listController(for: target)?.focusPane()
+        }
+    }
+
+    /// Whether a pane command can act now, for menu validation.
+    private func canRunPaneCommand(_ action: Selector) -> Bool {
+        guard isShowingWindowPanes, let id = focusedPaneID else { return false }
+        let layout = shownPaneLayout
+        let size = paneRoom()
+        switch action {
+        case #selector(splitPaneRight(_:)): return layout.canSplit(id, toward: .right, in: size)
+        case #selector(splitPaneDown(_:)): return layout.canSplit(id, toward: .down, in: size)
+        case #selector(closeFocusedPane(_:)): return appState.windowPaneLayout.canClose(id)
+        case #selector(focusPaneLeft(_:)): return layout.neighbor(of: id, toward: .left) != nil
+        case #selector(focusPaneRight(_:)): return layout.neighbor(of: id, toward: .right) != nil
+        case #selector(focusPaneUp(_:)): return layout.neighbor(of: id, toward: .up) != nil
+        case #selector(focusPaneDown(_:)): return layout.neighbor(of: id, toward: .down) != nil
+        default: return false
+        }
     }
 
     /// One pane is used as is. Two panes sit side by side, each with half of
@@ -441,11 +926,11 @@ final class TaskPopoverViewController: NSViewController {
             ])
         }
         NSLayoutConstraint.activate([
+            trailing.widthAnchor.constraint(equalTo: leading.widthAnchor),
             leading.leadingAnchor.constraint(equalTo: container.leadingAnchor),
             divider.leadingAnchor.constraint(equalTo: leading.trailingAnchor),
             divider.widthAnchor.constraint(equalToConstant: TaskMenuMetrics.paneDividerWidth),
             trailing.leadingAnchor.constraint(equalTo: divider.trailingAnchor),
-            trailing.widthAnchor.constraint(equalTo: leading.widthAnchor),
             trailing.trailingAnchor.constraint(equalTo: container.trailingAnchor)
         ])
         return container
@@ -454,9 +939,7 @@ final class TaskPopoverViewController: NSViewController {
     private func loadingView(_ message: String) -> NSView {
         let container = NSView()
         container.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            container.heightAnchor.constraint(equalToConstant: TaskMenuMetrics.loadingPopoverHeight)
-        ])
+        NSLayoutConstraint.activate([container.heightAnchor.constraint(equalToConstant: TaskMenuMetrics.loadingPopoverHeight)])
 
         let stack = NSStackView()
         stack.orientation = .vertical
@@ -485,9 +968,7 @@ final class TaskPopoverViewController: NSViewController {
     private func signInView() -> NSView {
         let container = NSView()
         container.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            container.heightAnchor.constraint(equalToConstant: TaskMenuMetrics.signedOutPopoverHeight)
-        ])
+        NSLayoutConstraint.activate([container.heightAnchor.constraint(equalToConstant: TaskMenuMetrics.signedOutPopoverHeight)])
 
         let stack = NSStackView()
         stack.orientation = .vertical
@@ -654,14 +1135,11 @@ final class TaskPopoverViewController: NSViewController {
         let icon = NSImageView(image: TaskMenuAppKit.symbol("exclamationmark.triangle.fill", pointSize: 11) ?? NSImage())
         icon.contentTintColor = .systemRed
         stack.addArrangedSubview(icon)
-        // Room for both ends of an email after "Sign in again in Settings:".
-        let label = TaskMenuAppKit.label(
-            error.withEmailsShortened(to: 17),
+        stack.addArrangedSubview(TaskMenuAppKit.label(
+            error,
             font: .systemFont(ofSize: NSFont.smallSystemFontSize),
             color: .systemRed
-        )
-        label.toolTip = error
-        stack.addArrangedSubview(label)
+        ))
         stack.addArrangedSubview(TaskMenuAppKit.spacer())
 
         let clearButton = TaskMenuActionButton(
@@ -678,22 +1156,15 @@ final class TaskPopoverViewController: NSViewController {
         self.errorStrip = strip
     }
 
-    private var syncStripStyle: PendingEditPresentation.StripStyle? {
-        guard !appState.isDemoMode else { return nil }
-        return PendingEditPresentation.stripStyle(
-            progress: appState.pendingEditSyncProgress,
-            isOffline: appState.isOffline,
-            queuedCount: appState.pendingEditCount,
-            conflictCount: appState.pendingEditConflicts.count,
-            isSignOutWaiting: appState.pendingSignOut != nil
-        )
+    private var statusLine: PendingEditPresentation.StatusLine? {
+        appState.statusLine()
     }
 
-    /// The offline edit queue's strip, under the error strip: changes waiting
-    /// while offline, a determinate bar while they sync, or conflicts to
-    /// review.
+    /// The status line, under the error strip: offline (with the saved
+    /// copy's time and changes waiting), a determinate bar while syncing,
+    /// conflicts to review, or a sync that just finished.
     private func addSyncStripIfNeeded() {
-        guard let style = syncStripStyle, let message = appState.pendingEditStatusMessage else { return }
+        guard let line = statusLine else { return }
 
         let separator = NSBox()
         separator.boxType = .separator
@@ -712,7 +1183,7 @@ final class TaskPopoverViewController: NSViewController {
 
         let symbolName: String
         let tint: NSColor
-        switch style {
+        switch line.kind {
         case .offline:
             symbolName = "icloud.slash"
             tint = .secondaryLabelColor
@@ -725,6 +1196,9 @@ final class TaskPopoverViewController: NSViewController {
         case .conflicts:
             symbolName = "exclamationmark.triangle.fill"
             tint = .systemOrange
+        case .synced:
+            symbolName = "checkmark.circle.fill"
+            tint = .systemGreen
         }
         let icon = NSImageView(image: TaskMenuAppKit.symbol(symbolName, pointSize: 11) ?? NSImage())
         icon.contentTintColor = tint
@@ -732,19 +1206,17 @@ final class TaskPopoverViewController: NSViewController {
         stack.addArrangedSubview(icon)
 
         let label = TaskMenuAppKit.label(
-            message,
+            line.text,
             font: .systemFont(ofSize: NSFont.smallSystemFontSize),
-            color: style == .conflicts ? .labelColor : .secondaryLabelColor,
-            lines: 2
+            color: line.kind == .conflicts ? .labelColor : .secondaryLabelColor,
+            lines: 1
         )
-        label.toolTip = message
+        label.toolTip = line.text
         label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         stack.addArrangedSubview(label)
         stack.addArrangedSubview(TaskMenuAppKit.spacer())
 
-        var isSyncing = false
-        if case let .syncing(fraction) = style {
-            isSyncing = true
+        if case let .syncing(fraction) = line.kind {
             let bar = NSProgressIndicator()
             bar.style = .bar
             bar.isIndeterminate = false
@@ -757,20 +1229,23 @@ final class TaskPopoverViewController: NSViewController {
             bar.setAccessibilityLabel("Sync progress")
             stack.addArrangedSubview(bar)
         }
-        if let pendingSignOut = appState.pendingSignOut {
+        switch line.action {
+        case .cancelSignOut:
             // "Sync and Sign Out" (or "… Disconnect") is waiting on this queue.
-            let title = pendingSignOut == .disconnect ? "Cancel Disconnect" : "Cancel Sign Out"
+            let title = appState.pendingSignOut == .disconnect ? "Cancel Disconnect" : "Cancel Sign Out"
             let cancel = NSButton(title: title, target: self, action: #selector(cancelPendingSignOut))
             cancel.bezelStyle = .rounded
             cancel.controlSize = .small
             cancel.setContentCompressionResistancePriority(.required, for: .horizontal)
             stack.addArrangedSubview(cancel)
-        } else if !isSyncing, !appState.pendingEditConflicts.isEmpty {
+        case .review:
             let review = NSButton(title: "Review", target: self, action: #selector(reviewConflicts))
             review.bezelStyle = .rounded
             review.controlSize = .small
             review.setContentCompressionResistancePriority(.required, for: .horizontal)
             stack.addArrangedSubview(review)
+        case nil:
+            break
         }
 
         rootStack.addArrangedSubview(strip)
@@ -794,7 +1269,10 @@ final class TaskPopoverViewController: NSViewController {
 
     private func reviewNextConflict() async {
         while let conflict = appState.pendingEditConflicts.first {
-            let content = PendingEditPresentation.conflictAlert(for: conflict)
+            let content = PendingEditPresentation.conflictAlert(
+                for: conflict,
+                accountEmail: appState.accountEmail(for: conflict)
+            )
             guard let keepingMine = askAboutConflict(content) else { return }
             await appState.resolveConflict(conflict.id, keepingMine: keepingMine)
             // A failed Keep Mine leaves the conflict in place: stop rather
@@ -826,12 +1304,12 @@ final class TaskPopoverViewController: NSViewController {
     /// The popover's total is the user's, so each strip around the list takes its
     /// space out of the list.
     private func signedInContentHeight() -> CGFloat {
-        guard case let .signedIn(_, isSideBySide) = currentMode else { return TaskMenuMetrics.signedInPopoverHeight }
-        var height = signedInSize(sideBySide: isSideBySide).height
+        guard let mode = currentMode, case .signedIn = mode else { return TaskMenuMetrics.signedInPopoverHeight }
+        var height = signedInSize(for: mode).height
         if appState.errorMessage != nil {
             height -= TaskMenuMetrics.errorStripHeight
         }
-        if syncStripStyle != nil, appState.pendingEditStatusMessage != nil {
+        if statusLine != nil {
             height -= TaskMenuMetrics.syncStripHeight
         }
         if appState.isDemoMode {
@@ -846,8 +1324,8 @@ final class TaskPopoverViewController: NSViewController {
             return NSSize(width: TaskMenuMetrics.popoverWidth, height: TaskMenuMetrics.loadingPopoverHeight)
         case .signedOut:
             return NSSize(width: TaskMenuMetrics.popoverWidth, height: TaskMenuMetrics.signedOutPopoverHeight)
-        case let .signedIn(_, isSideBySide):
-            return signedInSize(sideBySide: isSideBySide)
+        case .signedIn:
+            return signedInSize(for: mode)
         }
     }
 
@@ -858,57 +1336,101 @@ final class TaskPopoverViewController: NSViewController {
     }
 
     private func openSupport() {
+        #if !APP_STORE_BUILD
         NSApp.activate(ignoringOtherApps: true)
         NSApp.sendAction(#selector(TaskMenuAppDelegate.showSupportWindow(_:)), to: NSApp.delegate, from: nil)
         onRequestClose()
+        #endif
+    }
+
+    private var textScale: CGFloat { CGFloat(appState.windowTextScale) }
+
+    // MARK: - Text Size (View menu, ⌘+ ⌘− ⌘0)
+
+    @objc func increaseTextSize(_ sender: Any?) {
+        appState.increaseWindowTextSize()
+    }
+
+    @objc func decreaseTextSize(_ sender: Any?) {
+        appState.decreaseWindowTextSize()
+    }
+
+    @objc func resetTextSize(_ sender: Any?) {
+        appState.resetWindowTextSize()
+    }
+
+    private func observeActivePane() {
+        activePaneObserver.observe { [appState] in
+            _ = appState.activeWindowListPaneID
+        } onChange: { [weak self] in
+            self?.updateActivePaneMarker()
+            self?.renderIfNeeded()
+        }
+    }
+
+    private func observeTextScale() {
+        textScaleObserver.observe { [appState] in
+            _ = appState.windowTextScale
+        } onChange: { [weak self] in
+            guard let self else { return }
+            listControllers.forEach { $0.textScale = self.textScale }
+            editorPaneController?.textScale = textScale
+        }
     }
 
     private func observeAppState() {
+        observeTextScale()
+        observeActivePane()
         appStateObserver.observe { [appState] in
             _ = appState.isShowingInitialTaskLoad
             _ = appState.isSignedIn
             _ = appState.isDisconnecting
             _ = appState.isDemoMode
             _ = appState.sideBySideListsEnabled
+            _ = appState.windowPaneLayout
+            _ = appState.popoverShowsPanes
             _ = appState.reduceTransparency
             _ = appState.hasCustomPopoverSize
             _ = appState.isLoading
             _ = appState.errorMessage
-            _ = appState.pendingEditStatusMessage
+            _ = appState.statusLine()
             _ = appState.pendingEditSyncProgress
             _ = appState.pendingEditConflicts.count
             _ = appState.pendingSignOut
-            _ = appState.otherAccountEdits
             _ = appState.settingsSync.offeredAccountIDs
             _ = appState.settingsSync.clashToAskAbout
+            _ = appState.otherAccountEdits
         } onChange: { [weak self] in
             self?.renderIfNeeded()
             self?.askAboutOtherAccountEdits()
-            self?.askAboutSettingsSync()
+            self?.askAboutSettingsSyncIfNeeded()
         }
     }
 
-    // MARK: - Text Size (⌘+ ⌘− ⌘0)
-
-    @objc func increaseTextSize(_ sender: Any?) {
-        guard canChangeTextSize else { return }
-        appState.increaseTextSize()
-    }
-
-    @objc func decreaseTextSize(_ sender: Any?) {
-        guard canChangeTextSize else { return }
-        appState.decreaseTextSize()
-    }
-
-    @objc func resetTextSize(_ sender: Any?) {
-        guard canChangeTextSize else { return }
-        appState.resetTextSize()
-    }
-
-    /// Only while there are tasks to resize, not on the sign-in screen.
-    private var canChangeTextSize: Bool {
-        if case .signedIn = currentMode { return true }
-        return false
+    /// Once the tasks are on screen; otherwise when they next are.
+    private func askAboutSettingsSyncIfNeeded() {
+        let sync = appState.settingsSync
+        guard !sync.offeredAccountIDs.isEmpty || sync.clashToAskAbout != nil, view.window?.isVisible == true
+        else { return }
+        // Not in a task: the app goes on working behind the alert.
+        RunLoop.main.perform { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, !Self.isAskingAboutSettingsSync, self.view.window?.isVisible == true else { return }
+                Self.isAskingAboutSettingsSync = true
+                defer { Self.isAskingAboutSettingsSync = false }
+                if let offer = SettingsSyncPresentation.offer(in: self.appState) {
+                    sync.answerOffer(syncing: self.askAboutSettingsSync(offer))
+                }
+                while let clash = sync.clashToAskAbout {
+                    let question = SettingsSyncPresentation.question(about: clash, in: self.appState)
+                    if let choice = self.askAboutViewClash(question) {
+                        sync.settle(clash, choice)
+                    } else {
+                        sync.askLater(about: clash)
+                    }
+                }
+            }
+        }
     }
 
     @objc private func signIn() {
@@ -929,16 +1451,21 @@ final class TaskPopoverViewController: NSViewController {
 }
 
 extension TaskPopoverViewController: NSMenuItemValidation {
+    /// Each text size command greys out at its end of the range.
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         switch menuItem.action {
         case #selector(increaseTextSize(_:)):
-            canChangeTextSize && appState.canIncreaseTextSize
+            return appState.canIncreaseWindowTextSize
         case #selector(decreaseTextSize(_:)):
-            canChangeTextSize && appState.canDecreaseTextSize
+            return appState.canDecreaseWindowTextSize
         case #selector(resetTextSize(_:)):
-            canChangeTextSize && !appState.isTextSizeNormal
+            return !appState.isWindowTextSizeDefault
+        case #selector(splitPaneRight(_:)), #selector(splitPaneDown(_:)), #selector(closeFocusedPane(_:)),
+             #selector(focusPaneLeft(_:)), #selector(focusPaneRight(_:)),
+             #selector(focusPaneUp(_:)), #selector(focusPaneDown(_:)):
+            return canRunPaneCommand(menuItem.action ?? #selector(splitPaneRight(_:)))
         default:
-            true
+            return true
         }
     }
 }

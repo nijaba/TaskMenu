@@ -25,37 +25,61 @@ struct CompleteTaskIntent: AppIntent {
     /// read back to decide what to mutate.
     @Parameter(title: "Task Title")
     var taskTitle: String
+    /// The widget's account (stable ID); empty for widgets rendered before
+    /// accounts, which then follow the list's account.
+    @Parameter(title: "Account ID")
+    var accountID: String
 
     init() {
         listID = ""
         taskID = ""
         taskTitle = ""
+        accountID = ""
     }
 
-    init(listID: String, taskID: String, taskTitle: String) {
+    init(listID: String, taskID: String, taskTitle: String, accountID: String? = nil) {
         self.listID = listID
         self.taskID = taskID
         self.taskTitle = taskTitle
+        self.accountID = accountID ?? ""
     }
 
     func perform() async throws -> some IntentResult {
+        #if os(macOS)
+        try await TaskWidgetReplacementGuard.shared.whileTicking { try await complete() }
+        #else
+        try await complete()
+        #endif
+        return .result()
+    }
+
+    private func complete() async throws {
         let store = WidgetServices.store
         let keychain = WidgetServices.keychain
-        // The task's own account, which in a view is not always the same. Nil
-        // when it was removed or has to sign in again.
-        guard let slot = TaskWidgetAccounts(keychain: keychain).slot(ofList: listID, in: store.read()) else {
+        let account: String?
+        switch TaskWidgetAccounts.resolve(
+            configuredAccountID: accountID.isEmpty ? nil : accountID,
+            listID: listID,
+            snapshot: store.read(),
+            keychain: keychain
+        ) {
+        case .removed:
             Self.reloadWidgets()
             throw CompleteTaskIntentError.notCompleted
+        case .account(let resolved):
+            account = resolved
+        case .pending:
+            account = nil
         }
-        let api = WidgetServices.api(slot: slot)
+        let api = WidgetServices.api(accountID: account)
 
         let outcome = await TaskWidgetCompletionCoordinator.complete(
             listID: listID,
             taskID: taskID,
             store: store,
             keychain: keychain,
-            slot: slot,
             api: api,
+            accountID: account,
             isOffline: await TaskWidgetNetworkCheck.isOffline()
         )
 
@@ -68,12 +92,10 @@ struct CompleteTaskIntent: AppIntent {
         switch outcome.result {
         case .success, .queued:
             // Queued: TaskMenu sends it when the Mac is back online.
-            return .result()
+            return
         case .partialFailure, .transientFailure, .authFailure, .taskNotInList:
-            // The circle ticked on the click: a reload shows it open again.
-            if !outcome.sharedStateChanged {
-                Self.reloadWidgets()
-            }
+            // The circle ticked on the tap: a reload shows it open again.
+            Self.reloadWidgets()
             throw CompleteTaskIntentError.notCompleted
         }
     }

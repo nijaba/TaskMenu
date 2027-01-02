@@ -11,14 +11,18 @@ final class SupportCardView: NSView {
         font: .systemFont(ofSize: 15),
         lines: 0
     )
+    private let buttons = NSStackView()
+    /// Below each other, both buttons are as wide as the card's content.
+    private var fullWidthButtons: [NSLayoutConstraint] = []
 
     init() {
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         // Without this the pane would shrink around the card's text. A
-        // minimum, so that the card doesn't hold a bigger popover back.
+        // minimum, so that the card doesn't hold a bigger popover back, and
+        // below the priority of the list's width, for narrower panes.
         let minimumWidth = widthAnchor.constraint(greaterThanOrEqualToConstant: TaskMenuMetrics.popoverWidth)
-        minimumWidth.priority = .defaultHigh
+        minimumWidth.priority = NSLayoutConstraint.Priority(rawValue: NSLayoutConstraint.Priority.windowSizeStayPut.rawValue - 2)
         minimumWidth.isActive = true
 
         // The list scrolls under this line, like under the header's.
@@ -39,7 +43,17 @@ final class SupportCardView: NSView {
         box.fillColor = .quaternarySystemFill
         box.contentViewMargins = .zero
         addSubview(box)
-        TaskMenuAppKit.pin(box, to: self, insets: NSEdgeInsets(top: 10, left: 10, bottom: 10, right: 10))
+        box.translatesAutoresizingMaskIntoConstraints = false
+        // Below the window's stay-put priority, so that the card never keeps a
+        // pane from getting too low for it, which is when it leaves.
+        let bottom = box.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -10)
+        bottom.priority = NSLayoutConstraint.Priority(rawValue: NSLayoutConstraint.Priority.windowSizeStayPut.rawValue - 2)
+        NSLayoutConstraint.activate([
+            box.topAnchor.constraint(equalTo: topAnchor, constant: 10),
+            box.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
+            box.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
+            bottom
+        ])
 
         let heart = NSImageView(image: TaskMenuAppKit.symbol("heart.fill", pointSize: 28) ?? NSImage())
         heart.contentTintColor = .systemPink
@@ -62,9 +76,11 @@ final class SupportCardView: NSView {
             button.controlSize = .large
             button.font = .systemFont(ofSize: 14)
         }
-        let buttons = NSStackView(views: [decline, leaveTip])
+        buttons.addArrangedSubview(decline)
+        buttons.addArrangedSubview(leaveTip)
         buttons.distribution = .fillEqually
         buttons.spacing = 10
+        fullWidthButtons = [decline, leaveTip].map { $0.widthAnchor.constraint(equalTo: buttons.widthAnchor) }
 
         let stack = NSStackView(views: [top, buttons])
         stack.orientation = .vertical
@@ -86,8 +102,16 @@ final class SupportCardView: NSView {
     private static func messageWidth(in width: CGFloat) -> CGFloat { width - 98 }
 
     override func layout() {
-        let width = Self.messageWidth(in: max(bounds.width, TaskMenuMetrics.popoverWidth))
+        let width = Self.messageWidth(in: bounds.width > 0 ? bounds.width : TaskMenuMetrics.popoverWidth)
         if message.preferredMaxLayoutWidth != width { message.preferredMaxLayoutWidth = width }
+        // Below each other in a narrow pane.
+        let orientation: NSUserInterfaceLayoutOrientation = bounds.width > 0 && bounds.width < 300 ? .vertical : .horizontal
+        if buttons.orientation != orientation {
+            if orientation == .horizontal { NSLayoutConstraint.deactivate(fullWidthButtons) }
+            buttons.orientation = orientation
+            buttons.alignment = orientation == .vertical ? .leading : .centerY
+            if orientation == .vertical { NSLayoutConstraint.activate(fullWidthButtons) }
+        }
         super.layout()
     }
 

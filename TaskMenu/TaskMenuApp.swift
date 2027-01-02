@@ -63,6 +63,18 @@ enum TaskMenuApp {
         fflush(stdout)
     }
 
+    /// `--select <n>`: start with the first n open tasks selected.
+    static func initialSelectionCount(arguments: [String]) -> Int? {
+        guard let flagIndex = arguments.firstIndex(of: "--select"),
+              arguments.indices.contains(flagIndex + 1),
+              let count = Int(arguments[flagIndex + 1]),
+              count > 0
+        else {
+            return nil
+        }
+        return count
+    }
+
     static func captureScreen(arguments: [String]) -> CaptureScreen? {
         guard let flagIndex = arguments.firstIndex(of: "--capture"),
               arguments.indices.contains(flagIndex + 1)
@@ -73,6 +85,16 @@ enum TaskMenuApp {
         return CaptureScreen(rawValue: arguments[flagIndex + 1])
     }
 
+    /// `--accounts <n>` in the testing window: how many fake Google
+    /// accounts to seed (1 or 2).
+    static func testingAccountCount(arguments: [String]) -> Int {
+        guard let flagIndex = arguments.firstIndex(of: "--accounts"),
+              arguments.indices.contains(flagIndex + 1),
+              let count = Int(arguments[flagIndex + 1]), count > 0
+        else { return 1 }
+        return min(count, 2)
+    }
+
     /// Whether to print the descriptor of the window to capture. `--capture`
     /// always does. `--announce-window` does it for any other testing-window
     /// state, which is how `AppStorePreviews/screenshot_tour.py` finds it.
@@ -81,28 +103,11 @@ enum TaskMenuApp {
     }
 
     /// `--testing-window --settings <pane>` also opens Settings on that pane
-    /// ("general", "tasks", "account", "sync" or "about").
+    /// ("general", "tasks", "account" or "about"); without one, on General.
     static func settingsPane(arguments: [String]) -> SettingsPane? {
-        guard let flagIndex = arguments.firstIndex(of: "--settings"),
-              arguments.indices.contains(flagIndex + 1)
-        else {
-            return nil
-        }
-
-        return SettingsPane(rawValue: arguments[flagIndex + 1])
-    }
-
-    /// `--testing-window --accounts <n>`: how many fake accounts are signed in
-    /// (1 or 2). Nil without the flag: one account, and no way to add another.
-    static func testingAccountCount(arguments: [String]) -> Int? {
-        guard let flagIndex = arguments.firstIndex(of: "--accounts"),
-              arguments.indices.contains(flagIndex + 1),
-              let count = Int(arguments[flagIndex + 1])
-        else {
-            return nil
-        }
-
-        return min(max(count, 1), 2)
+        guard let flagIndex = arguments.firstIndex(of: "--settings") else { return nil }
+        guard arguments.indices.contains(flagIndex + 1) else { return .general }
+        return SettingsPane(rawValue: arguments[flagIndex + 1]) ?? .general
     }
 
     static func uiMode(arguments: [String]) -> TaskMenuUIMode {
@@ -134,20 +139,31 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
         if TaskMenuApp.currentUIMode == .testingWindow {
             return Self.makeTestingWindowAppState()
         }
+        return Self.makeLiveAppState()
+    }()
 
+    /// The `AppState` of a normal launch, on the real stores and services.
+    static func makeLiveAppState(userDefaults: UserDefaults = .standard) -> AppState {
         let state = AppState(
+            userDefaults: userDefaults,
             taskCacheStore: FileTaskCacheStore(),
             pendingEditStore: FilePendingEditStore(),
             widgetPendingCompletions: TaskWidgetPendingCompletionStore(),
             networkMonitor: SystemNetworkPathMonitor(),
+            accountProvider: KeychainGoogleAccountProvider(),
             globalHotKeys: CarbonGlobalHotKeyService(),
-            systemShortcuts: CarbonSystemShortcuts(),
-            accountProvider: KeychainGoogleAccountProvider()
+            systemShortcuts: CarbonSystemShortcuts()
         )
         // A due task reminds from any list, not only the ones opened.
         state.remindsAboutEveryList = true
+        #if DEBUG
+        // Before the first load, so no request reaches Google.
+        if AppState.forcesOfflineAtLaunch(arguments: CommandLine.arguments) {
+            state.forcesOffline = true
+        }
+        #endif
         return state
-    }()
+    }
 
     /// Builds a fully in-memory `AppState` for `--testing-window` launches:
     /// fake seeded tasks, no Keychain access, no Google credentials, no
@@ -164,23 +180,9 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
     /// pane picks the list after the first pane's once the lists load), and
     /// `--secondary-list <id>` puts that seeded list in the second pane
     /// instead, so both panes on one list needs no clicking either.
-    /// Adding `--text-size <percent>` starts at the closest text size step.
     /// Adding `--capture` renders the App Store preview states: the same
     /// realistic sample data, but signed in, so no demo banner or demo account
     /// row appears in the marketing screenshots.
-    /// Adding `--accounts 2` signs in to two fake accounts, whose Add Account
-    /// adds a third without Google, and `--expired-account` has Google refuse
-    /// the second one's sign-in.
-    /// The saved task cache for a `--testing-window` launch: nothing is
-    /// written (the testing window runs in memory) unless `--offline` asks
-    /// for a saved cache, which then lives in a fresh temporary directory.
-    static func testingWindowTaskCacheStore(arguments: [String]) -> any TaskCacheStoring {
-        guard arguments.contains("--offline") else { return NoOpTaskCacheStore() }
-        return FileTaskCacheStore(directoryURL: FileManager.default.temporaryDirectory
-            .appendingPathComponent("TaskMenu.TestingWindow.TaskCache.\(UUID().uuidString)"))
-    }
-
-    /// The `--testing-window` state for these launch `arguments`.
     static func makeTestingWindowAppState(arguments: [String] = CommandLine.arguments) -> AppState {
         let suiteName = "TaskMenu.TestingWindow"
         let userDefaults = UserDefaults(suiteName: suiteName) ?? .standard
@@ -191,6 +193,15 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
         // minutes ago, with every Google call failing as if there were no
         // connection, so the offline launch can be seen and captured.
         let isOffline = !isCapture && arguments.contains("--offline")
+        // `--settings-sync`: two accounts, joining the settings another
+        // device shares, with one line nobody can read.
+        // `--view-clash` adds a view here with the name of the synced one.
+        let hasViewClash = !isCapture && !isOffline && arguments.contains("--view-clash")
+        let syncsSettings = !isCapture && !isOffline && (hasViewClash || arguments.contains("--settings-sync")
+            || arguments.contains("--settings-list"))
+        // `--sync-question`: two accounts on a new device, neither with a
+        // settings list, so it asks about the settings sync.
+        let asksAboutSync = !isCapture && !isOffline && arguments.contains("--sync-question")
         // `--offline-queue` loads the seeded lists, then cuts the fake network
         // and makes three edits, so the queued-changes strip shows; the
         // window's Go Online button replays them with a visible delay.
@@ -201,9 +212,18 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
         // `--other-account-edits` signs in as a second account while the first
         // one left unsent edits, so the question about them shows.
         let hasOtherAccountEdits = !isCapture && arguments.contains("--other-account-edits")
-        let taskCacheStore = testingWindowTaskCacheStore(
-            arguments: isOffline ? arguments : arguments.filter { $0 != "--offline" }
+        let taskCacheStore = FileTaskCacheStore(
+            directoryURL: FileManager.default.temporaryDirectory
+                .appendingPathComponent("TaskMenu.TestingWindow.TaskCache.\(UUID().uuidString)")
         )
+        if isOffline {
+            taskCacheStore.save(TaskCacheSnapshot(
+                accountEmail: nil,
+                savedAt: Date().addingTimeInterval(-25 * 60),
+                taskLists: TestingWindowTasksAPI.seededLists,
+                tasksByListID: TestingWindowTasksAPI.seededTasksByListID()
+            ))
+        }
         // A fresh temp directory per launch, never the production App Group:
         // `--testing-window` runs fully in memory (seeded fake tasks, no
         // Keychain, no network), and its widget snapshot must stay just as
@@ -214,51 +234,61 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
         let widgetSnapshotDirectory = FileManager.default.temporaryDirectory
             .appendingPathComponent("TaskMenu.TestingWindow.WidgetSnapshot.\(UUID().uuidString)")
         let legacyKeychain = TestingWindowKeychainService()
-        let canHaveAccounts = !isCapture && !isOffline && !isOfflineQueue && !hasOtherAccountEdits
-            && !arguments.contains("--signed-out") && !arguments.contains("--demo")
-        // `--settings-sync`: two accounts, joining the settings another
-        // device shares, with one line nobody can read.
-        // `--view-clash` adds a view here with the name of the synced one.
-        let hasViewClash = canHaveAccounts && arguments.contains("--view-clash")
-        let syncsSettings = canHaveAccounts && (hasViewClash || arguments.contains("--settings-sync"))
-        // `--sync-question`: two accounts on a new device, neither with a
-        // settings list, so it asks about the settings sync.
-        let asksAboutSync = canHaveAccounts && arguments.contains("--sync-question")
-        let accountCount = canHaveAccounts
-            ? TaskMenuApp.testingAccountCount(arguments: arguments) ?? (syncsSettings || asksAboutSync ? 2 : nil)
-            : nil
-        let accountProvider = accountCount.map {
-            TestingWindowAccountProvider(
-                count: $0,
-                isSecondExpired: arguments.contains("--expired-account"),
-                hasSyncedSettings: syncsSettings
-            )
-        }
+        let api: any TasksAPIProtocol = isCapture
+            ? DemoTasksAPI()
+            : (queueAPI ?? (isOffline ? OfflineTestingWindowTasksAPI()
+                as any TasksAPIProtocol : TestingWindowTasksAPI(syncedSettings: syncsSettings)))
+        // `--accounts 2`: two fake signed-in accounts with lists of their own.
+        // `--view` seeds a saved view across both fake accounts, so it
+        // brings the second account with it.
+        let seedsView = arguments.contains("--view")
+        let seedsTwoAccounts = (TaskMenuApp.testingAccountCount(arguments: arguments) == 2 || seedsView || syncsSettings || asksAboutSync)
+            && !isCapture
+            && !arguments.contains("--signed-out")
+            && !arguments.contains("--demo")
+        let accountProvider = seedsTwoAccounts ? TestingWindowAccountProvider() : nil
         let state = AppState(
             authService: GoogleAuthService(
                 keychain: TestingWindowKeychainService(),
                 legacyKeychain: legacyKeychain,
                 migration: KeychainMigration(legacyKeychain: legacyKeychain, sharedKeychain: nil)
             ),
-            api: isCapture
-                ? DemoTasksAPI()
-                : (queueAPI ?? (isOffline ? OfflineTestingWindowTasksAPI() as any TasksAPIProtocol : TestingWindowTasksAPI())),
+            api: api,
             userDefaults: userDefaults,
             dueDateNotificationService: NoOpDueDateNotificationService(),
             widgetSnapshotPublisher: TaskWidgetSnapshotPublisher(
                 store: TaskWidgetSnapshotStore(directoryURL: widgetSnapshotDirectory)
             ),
             taskCacheStore: taskCacheStore,
-            // The queue lives in memory: nothing about the testing window is
-            // written to disk unless `--offline` asks for a saved cache.
             pendingEditStore: hasOtherAccountEdits
                 ? OtherAccountTestingWindowEditStore() as any PendingEditStoring
-                : NoOpPendingEditStore(),
+                : FilePendingEditStore(
+                    directoryURL: FileManager.default.temporaryDirectory
+                        .appendingPathComponent("TaskMenu.TestingWindow.PendingEdits.\(UUID().uuidString)")
+                ),
             networkMonitor: queueNetwork,
-            // Settings refuses the Mac's own shortcuts here too; nothing
-            // recorded in the testing window is ever registered.
-            systemShortcuts: CarbonSystemShortcuts(),
-            accountProvider: accountProvider
+            accountProvider: accountProvider,
+            // `--offline` restores the saved copy at launch, which skips an
+            // account that needs to sign in; the in-memory auth service never
+            // is signed in, so the one fake account is given as signed in.
+            accountSessions: isOffline && accountProvider == nil
+                ? [GoogleAccountSession(accountID: nil, email: "testing-window@example.com", api: api)]
+                : accountProvider.map { _ in
+                [
+                    GoogleAccountSession(
+                        accountID: TestingWindowAccountProvider.firstAccountID,
+                        email: "testing-window@example.com",
+                        api: api
+                    ),
+                    GoogleAccountSession(
+                        accountID: TestingWindowAccountProvider.secondAccountID,
+                        email: "work@example.com",
+                        api: TestingWindowTasksAPI(secondAccount: true)
+                    )
+                ]
+            },
+            globalHotKeys: CarbonGlobalHotKeyService(),
+            systemShortcuts: CarbonSystemShortcuts()
         )
         if asksAboutSync { state.settingsSync.forgetDecision() }
         if let queueAPI, let queueNetwork {
@@ -282,16 +312,44 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
         if arguments.contains("--solid") {
             state.reduceTransparency = true
         }
-        // `--text-size <percent>` picks the closest text size step.
-        if let flagIndex = arguments.firstIndex(of: "--text-size"),
-           arguments.indices.contains(flagIndex + 1),
-           let percent = Double(arguments[flagIndex + 1]) {
-            state.setTextSize(percent / 100)
-        }
         // Not signed in yet, so this only records the preference; the signed-in
         // bootstrap (or demo entry) below picks the second pane's list.
         if arguments.contains("--side-by-side") {
             state.sideBySideListsEnabled = true
+            // The popover's panes too: two lists, then the editor.
+            state.windowPaneLayout = .initial(sideBySide: true)
+        }
+        // `--panes column` starts the panes with two lists stacked beside
+        // the editor, `--panes lists` with two lists and no editor pane.
+        if let flagIndex = arguments.firstIndex(of: "--panes"),
+           arguments.indices.contains(flagIndex + 1) {
+            let first = WindowPaneNode.leaf(WindowPaneLeaf(paneID: .primary, role: .list))
+            let second = WindowPaneNode.leaf(WindowPaneLeaf(paneID: .secondary, role: .list))
+            let editor = WindowPaneNode.leaf(WindowPaneLeaf(paneID: WindowPaneLayout.editorPaneID, role: .editor))
+            switch arguments[flagIndex + 1] {
+            case "column":
+                let column = WindowPaneNode.split(WindowPaneSplit(axis: .vertical, children: [first, second], fractions: [0.5, 0.5]))
+                state.windowPaneLayout = WindowPaneLayout(root: .split(WindowPaneSplit(
+                    axis: .horizontal, children: [column, editor], fractions: [0.45, 0.55]
+                )))
+            case "lists":
+                state.windowPaneLayout = WindowPaneLayout(root: .split(WindowPaneSplit(
+                    axis: .horizontal, children: [first, second], fractions: [0.5, 0.5]
+                )))
+            default:
+                break
+            }
+        }
+        // `--popover-panes` shows that layout in the popover stand-in.
+        if arguments.contains("--popover-panes") {
+            state.popoverShowsPanes = true
+        }
+        // `--text-size <percent>` (e.g. 150) starts at that text
+        // size, snapped to the nearest step, for screenshots.
+        if let flagIndex = arguments.firstIndex(of: "--text-size"),
+           arguments.indices.contains(flagIndex + 1),
+           let percent = Double(arguments[flagIndex + 1]) {
+            state.windowTextScale = WindowTextScale.snapped(percent / 100)
         }
         // `--popover-size 480x640` opens as if it had been dragged to that.
         if let flagIndex = arguments.firstIndex(of: "--popover-size"), arguments.indices.contains(flagIndex + 1) {
@@ -301,20 +359,6 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
                     CGSize(width: sides[0], height: sides[1]),
                     sideBySide: state.sideBySideListsEnabled
                 )
-            }
-        }
-        // `--view <name>` opens on a view: today, scheduled, all or completed.
-        if let flagIndex = arguments.firstIndex(of: "--view"),
-           arguments.indices.contains(flagIndex + 1),
-           let view = FixedView.allCases.first(where: { $0.name.lowercased() == arguments[flagIndex + 1] }) {
-            Task { @MainActor in
-                var remainingPolls = 200
-                while !state.hasCompletedInitialTaskLoad, remainingPolls > 0 {
-                    remainingPolls -= 1
-                    try? await Task.sleep(for: .milliseconds(50))
-                }
-                guard state.hasCompletedInitialTaskLoad else { return }
-                await state.selectView(view.id)
             }
         }
         // `--list <id>` switches to that seeded list (e.g. `seeded-due-dates`)
@@ -343,6 +387,33 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
                 await state.selectList(listID, in: pane)
             }
         }
+        // `--fixed-view <name>` opens on today, scheduled, all or completed.
+        if let flagIndex = arguments.firstIndex(of: "--fixed-view"),
+           arguments.indices.contains(flagIndex + 1),
+           let view = FixedView.allCases.first(where: { $0.name.lowercased() == arguments[flagIndex + 1] }) {
+            Task { @MainActor in
+                var remainingPolls = 200
+                while !state.hasCompletedInitialTaskLoad, remainingPolls > 0 {
+                    remainingPolls -= 1
+                    try? await Task.sleep(for: .milliseconds(50))
+                }
+                guard state.hasCompletedInitialTaskLoad else { return }
+                await state.selectView(view.id)
+            }
+        }
+        if seedsTwoAccounts && seedsView {
+            // Shown in the first pane once loaded.
+            let view = TestingWindowAccountProvider.seededView
+            state.saveView(view)
+            Task { @MainActor in
+                var remainingPolls = 200
+                while !state.hasCompletedInitialTaskLoad, remainingPolls > 0 {
+                    remainingPolls -= 1
+                    try? await Task.sleep(for: .milliseconds(50))
+                }
+                await state.selectView(view.id)
+            }
+        }
         guard !arguments.contains("--signed-out") else { return state }
         if hasOtherAccountEdits {
             Task { await state.completeSignIn(profile: GoogleAccountProfile(email: "second@example.com")) }
@@ -358,19 +429,13 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
         state.googleAccountProfile = GoogleAccountProfile(
             email: isCapture ? "you@example.com" : "testing-window@example.com"
         )
-        if syncsSettings {
+        if syncsSettings, accountProvider != nil {
             if hasViewClash { state.saveView(TestingWindowAccountProvider.clashingView) }
-            state.settingsSync.turnOn(accountID: "1")
+            state.settingsSync.turnOn(accountID: TestingWindowAccountProvider.firstAccountID)
+            state.settingsSync.showsList = arguments.contains("--settings-list")
         }
         if isOffline {
-            // Seeded only now: `init` saw a signed-out session, which clears
-            // the store, and restores only for one already signed in.
-            taskCacheStore.save(TaskCacheSnapshot(
-                accountEmail: nil,
-                savedAt: Date().addingTimeInterval(-25 * 60),
-                taskLists: TestingWindowTasksAPI.seededLists,
-                tasksByListID: TestingWindowTasksAPI.seededTasksByListID()
-            ))
+            // `init` restores only for a session that was already signed in.
             state.restoreSavedTasks()
         }
         if let queueAPI, let queueNetwork {
@@ -405,17 +470,8 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
     private var statusBarController: StatusBarController?
     private var testingWindowController: TestingWindowController?
     private var settingsWindowController: SettingsWindowController?
+    #if !APP_STORE_BUILD
     private var supportWindowController: SupportWindowController?
-    #if !DIRECT_DOWNLOAD_BUILD
-    private lazy var tipJar: TipJar = {
-        let jar = TipJar(
-            seller: TaskMenuApp.currentUIMode == .testingWindow
-                ? TestingWindowTipSeller(arguments: CommandLine.arguments)
-                : StoreKitTipSeller()
-        )
-        jar.onTip = { [appState] in appState.dismissSupportCard() }
-        return jar
-    }()
     #endif
     private let metricKitService = MetricKitService()
 
@@ -555,13 +611,9 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
         switch uiMode {
         case .menuBar:
             metricKitService.start()
-            #if !DIRECT_DOWNLOAD_BUILD
-            // Listens for tips that complete outside the Support window.
-            _ = tipJar
-            #endif
             statusBarController = StatusBarController(appState: appState)
             appState.keepShownTasksFresh { [weak self] in
-                self?.statusBarController?.isShownRefreshDue() == true
+                self?.statusBarController?.popoverWindow != nil
             }
             // Before launching ends, or a click that launched the app is lost.
             UNUserNotificationCenter.current().delegate = reminderClickDelegate
@@ -586,17 +638,23 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
             )
             testingWindowController?.showWindow(nil)
             NSApp.activate(ignoringOtherApps: true)
+            // `--settings` opens Settings beside the window, so its states
+            // can be screenshotted without clicking.
             let settingsPane = TaskMenuApp.settingsPane(arguments: CommandLine.arguments)
             if settingsPane != nil || TaskMenuApp.captureScreen == .settings {
                 showSettingsWindow(nil)
                 settingsWindowController?.select(settingsPane ?? .general)
             }
-            let showsSupport = CommandLine.arguments.contains("--support")
-            if showsSupport { showSupportWindow(nil) }
+            #if !APP_STORE_BUILD
+            if CommandLine.arguments.contains("--support") { showSupportWindow(nil) }
+            #endif
+            // `--open-list-picker` opens the first pane's list picker once
+            // the lists have loaded (the grouped picker of `--accounts 2`).
+            if CommandLine.arguments.contains("--open-list-picker") {
+                openTestingListPickerAfterLoad()
+            }
             if TaskMenuApp.announcesWindow(arguments: CommandLine.arguments) {
-                let captureWindow = showsSupport
-                    ? supportWindowController?.window
-                    : TaskMenuApp.captureScreen == .settings || settingsPane != nil
+                let captureWindow = TaskMenuApp.captureScreen == .settings || settingsPane != nil
                     ? settingsWindowController?.window
                     : testingWindowController?.window
                 if let captureWindow {
@@ -605,6 +663,31 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
                 }
             }
         }
+    }
+
+    private func openTestingListPickerAfterLoad() {
+        Task { @MainActor [weak self] in
+            var remainingPolls = 200
+            while self?.appState.hasCompletedInitialTaskLoad == false, remainingPolls > 0 {
+                remainingPolls -= 1
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+            try? await Task.sleep(for: .milliseconds(300))
+            guard let contentView = self?.testingWindowController?.window?.contentView,
+                  let picker = Self.firstListPicker(in: contentView)
+            else { return }
+            picker.performClick(nil)
+        }
+    }
+
+    private static func firstListPicker(in view: NSView) -> NSPopUpButton? {
+        if let popUp = view as? NSPopUpButton, !popUp.pullsDown, !popUp.isHidden {
+            return popUp
+        }
+        for subview in view.subviews {
+            if let found = firstListPicker(in: subview) { return found }
+        }
+        return nil
     }
 
     @objc func showSettingsWindow(_ sender: Any?) {
@@ -626,58 +709,20 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// The Support window, from the "…" menu, the thank-you card or Settings.
+    #if !APP_STORE_BUILD
+    /// The Support window, from Settings or the thank-you card.
     @objc func showSupportWindow(_ sender: Any?) {
         statusBarController?.forgetAppInFront()
-        if supportWindowController == nil {
-            #if DIRECT_DOWNLOAD_BUILD
-            supportWindowController = SupportWindowController { [appState] in appState.dismissSupportCard() }
-            #else
-            supportWindowController = SupportWindowController(tipJar: tipJar)
-            #endif
-        }
-
-        supportWindowController?.showSupport()
-        if let window = supportWindowController?.window {
+        let controller = supportWindowController
+            ?? SupportWindowController { [appState] in appState.dismissSupportCard() }
+        supportWindowController = controller
+        controller.showSupport()
+        if let window = controller.window {
             statusBarController?.moveOutFromUnderPinnedPopover(window)
         }
     }
+    #endif
 }
-
-#if !DIRECT_DOWNLOAD_BUILD
-/// Tips for testing-window launches, without the App Store. `--tips <outcome>`
-/// picks what happens: `offline` (no prices), or what a tip does (`pending`,
-/// `fails`, `cancelled`); otherwise a tip goes through.
-@MainActor
-private final class TestingWindowTipSeller: TipSelling {
-    var onTipCompleted: (() -> Void)?
-    private let outcome: String?
-
-    init(arguments: [String]) {
-        outcome = arguments.firstIndex(of: "--tips")
-            .flatMap { arguments.indices.contains($0 + 1) ? arguments[$0 + 1] : nil }
-    }
-
-    func offers() async throws -> [TipOffer] {
-        if outcome == "offline" { throw TipError.offline }
-        return [
-            TipOffer(id: "small", name: "Small Tip", price: "$2.99"),
-            TipOffer(id: "nice", name: "Nice Tip", price: "$4.99"),
-            TipOffer(id: "big", name: "Big Tip", price: "$9.99")
-        ]
-    }
-
-    func buy(_ offerID: String, in window: NSWindow?) async throws -> TipPurchaseResult {
-        try await Task.sleep(for: .milliseconds(700))
-        switch outcome {
-        case "pending": return .pending
-        case "cancelled": return .cancelled
-        case "fails": throw TipError.offline
-        default: return .completed
-        }
-    }
-}
-#endif
 
 /// Login-item stand-in for testing-window launches: the Settings switch flips
 /// an in-memory status instead of registering the build with
@@ -695,4 +740,75 @@ private final class TestingWindowLaunchAtLoginService: LaunchAtLoginServicing {
     }
 
     func openSystemSettingsLoginItems() {}
+}
+
+/// `--offline-queue`'s network path, flipped by the testing window's button.
+@MainActor
+final class TestingWindowNetworkMonitor: NetworkPathMonitoring {
+    private var onChange: (@MainActor (Bool) -> Void)?
+    private(set) var isSatisfied = true
+    /// Lets the window's button follow flips it did not make.
+    var onSend: (@MainActor () -> Void)?
+
+    func start(onChange: @escaping @MainActor (Bool) -> Void) {
+        self.onChange = onChange
+        onChange(isSatisfied)
+    }
+
+    func stop() {
+        onChange = nil
+    }
+
+    func send(_ satisfied: Bool) {
+        isSatisfied = satisfied
+        onChange?(satisfied)
+        onSend?()
+    }
+}
+
+/// Connects the testing window's Go Online / Go Offline button to the fake
+/// API and network path of `--offline-queue`.
+@MainActor
+final class TestingWindowNetworkToggle {
+    private let api: QueueTestingWindowTasksAPI
+    private let monitor: TestingWindowNetworkMonitor
+
+    fileprivate init(api: QueueTestingWindowTasksAPI, monitor: TestingWindowNetworkMonitor) {
+        self.api = api
+        self.monitor = monitor
+    }
+
+    var isOnline: Bool { monitor.isSatisfied }
+
+    var onChange: (@MainActor () -> Void)? {
+        get { monitor.onSend }
+        set { monitor.onSend = newValue }
+    }
+
+    func setOnline(_ online: Bool) async {
+        await api.setOffline(!online)
+        monitor.send(online)
+    }
+}
+
+/// `--testing-window --other-account-edits`: three edits left behind by
+/// another account's expired session, in memory only.
+private final class OtherAccountTestingWindowEditStore: PendingEditStoring, @unchecked Sendable {
+    private var snapshot: PendingEditSnapshot?
+
+    init() {
+        var queue = PendingEditQueue()
+        for title in ["Water plants", "Call the bank", "Book flights"] {
+            let task = TaskItem(
+                id: PendingEditQueue.makeTemporaryID(), title: title, notes: nil, status: .needsAction,
+                due: nil, selfLink: nil, parent: nil, position: nil, updated: nil
+            )
+            queue.enqueue(.createTask(listID: "first-list", task: task))
+        }
+        snapshot = PendingEditSnapshot(accountEmail: "first@example.com", queue: queue, conflicts: [])
+    }
+
+    func load() -> PendingEditSnapshot? { snapshot }
+    func save(_ snapshot: PendingEditSnapshot) { self.snapshot = snapshot }
+    func clear() { snapshot = nil }
 }

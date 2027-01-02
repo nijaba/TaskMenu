@@ -99,6 +99,29 @@ final class AppStateOfflineEditTests: OfflineEditTestCase {
         XCTAssertEqual(state.pendingEditCount, 1)
     }
 
+    /// A burst of Move commands offline queues one move, with where the task
+    /// ended up, instead of one per press.
+    func testMoveCommandBurstOfflineQueuesOneMove() async throws {
+        let state = await makeOfflineState()
+        state.moveCommandSyncDelay = .seconds(600)
+
+        await state.moveTask(try XCTUnwrap(liveTask("t1", in: state)), by: .down)
+        await state.moveTask(try XCTUnwrap(liveTask("t1", in: state)), by: .down)
+        XCTAssertEqual(state.pendingEditCount, 0, "nothing queued mid-burst")
+        await state.flushPendingMoves()
+
+        XCTAssertEqual(state.rootTasks.map(\.id), ["t2", "t3", "t1"])
+        XCTAssertEqual(state.pendingEditCount, 1)
+        guard case let .move(_, _, parentID, previousID, destinationListID)? = state.pendingEdits.edits.first?.kind else {
+            return XCTFail("expected a queued move")
+        }
+        XCTAssertNil(parentID)
+        XCTAssertEqual(previousID, "t3")
+        XCTAssertNil(destinationListID)
+        let writes = await api.writes
+        XCTAssertEqual(writes, [])
+    }
+
     func testMovingToAnotherListOfflineIsQueued() async throws {
         let state = await makeOfflineState()
 
@@ -140,6 +163,18 @@ final class AppStateOfflineEditTests: OfflineEditTestCase {
         XCTAssertTrue(state.isOffline)
     }
 
+    func testAnEditAnUnrecognizedAppCannotSendIsQueued() async throws {
+        let state = makeState()
+        await state.loadTaskLists()
+        await api.failWrite(startingWith: "update t2", with: APIError.appNotRecognized)
+
+        await state.toggleTask(try XCTUnwrap(liveTask("t2", in: state)))
+
+        XCTAssertEqual(liveTask("t2", in: state)?.isCompleted, true)
+        XCTAssertEqual(state.pendingEditCount, 1)
+        XCTAssertTrue(state.isSignedIn)
+    }
+
     func testTheQueueIsSavedAndRestoredAtTheNextLaunch() async throws {
         let state = await makeOfflineState()
         await state.toggleTask(try XCTUnwrap(liveTask("t2", in: state)))
@@ -158,14 +193,15 @@ final class AppStateOfflineEditTests: OfflineEditTestCase {
 
     func testTheStripSaysHowManyChangesAreWaiting() async throws {
         let state = await makeOfflineState()
-        XCTAssertNil(state.pendingEditStatusMessage)
+        XCTAssertEqual(state.statusLine()?.kind, .offline)
+        XCTAssertEqual(state.statusLine()?.text.contains("waiting"), false)
 
         await state.toggleTask(try XCTUnwrap(liveTask("t2", in: state)))
-        XCTAssertEqual(state.pendingEditStatusMessage, "Offline. 1 change will sync when you're back online.")
+        XCTAssertEqual(state.statusLine()?.text.hasPrefix("Offline · 1 change waiting"), true)
 
         await state.toggleTask(try XCTUnwrap(liveTask("t3", in: state)))
         _ = await state.addTask(title: "Water plants")
-        XCTAssertEqual(state.pendingEditStatusMessage, "Offline. 3 changes will sync when you're back online.")
+        XCTAssertEqual(state.statusLine()?.text.hasPrefix("Offline · 3 changes waiting"), true)
     }
 
     func testDemoModeNeverQueues() async throws {
@@ -258,6 +294,21 @@ final class AppStateOfflineEditTests: OfflineEditTestCase {
         XCTAssertEqual(writes, ["move t3"])
         XCTAssertEqual(state.pendingEditConflicts, [])
         XCTAssertEqual(state.rootTasks.first?.id, "t3")
+    }
+
+    // A sign-in can expire while the app is not running: its unsent changes
+    // wait for the account to sign in again.
+    func testASignedOutLaunchKeepsTheSavedQueueWithoutShowingIt() {
+        var queue = PendingEditQueue()
+        queue.enqueue(.delete(listID: "list1", task: Self.task("t2", "Call Sam")))
+        editStore.snapshot = PendingEditSnapshot(accountEmail: nil, queue: queue, conflicts: [])
+        try? keychain.deleteAll()
+
+        let state = makeState()
+
+        XCTAssertFalse(state.isSignedIn)
+        XCTAssertEqual(state.pendingEditCount, 0)
+        XCTAssertEqual(editStore.snapshot?.queue, queue)
     }
 
     // MARK: Quitting

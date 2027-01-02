@@ -19,11 +19,10 @@ enum TaskWidgetTimelineLoader {
         sortReversed: Bool = false,
         rowBudget: Int,
         snapshot: TaskWidgetSnapshot,
-        accounts: TaskWidgetAccounts? = nil,
         now: Date = Date(),
         calendar: Calendar = .current
     ) -> TaskWidgetEntryContent {
-        guard snapshot.authentication == .signedIn, accounts?.mayNeedSignIn(forList: listID, in: snapshot) != true else {
+        guard snapshot.authentication == .signedIn else {
             return TaskWidgetEntryContent(status: .signedOut, listID: listID, listTitle: listTitle, sortOrder: sortOrder, projection: nil)
         }
         guard let cachedList = snapshot.lists.first(where: { $0.id == listID }) else {
@@ -38,36 +37,8 @@ enum TaskWidgetTimelineLoader {
             listID: listID,
             listTitle: cachedList.title,
             sortOrder: sortOrder,
-            projection: projection
-        )
-    }
-
-    /// `loadLive` with the list's own account. Without a sign-in for it,
-    /// nobody is asked: Google would answer another account that the list
-    /// doesn't exist.
-    static func loadLiveList(
-        listID: String,
-        listTitle: String?,
-        sortOrder: TaskSortOrder,
-        sortReversed: Bool = false,
-        rowBudget: Int,
-        store: TaskWidgetSnapshotStore,
-        keychain: any KeychainServiceProtocol,
-        makeAPI: (GoogleCredentialSlot) -> any TasksAPIProtocol,
-        isOffline: Bool = false
-    ) async -> TaskWidgetEntryContent {
-        let snapshot = store.read()
-        let accounts = TaskWidgetAccounts(keychain: keychain)
-        guard let slot = accounts.slot(ofList: listID, in: snapshot) else {
-            // Its account has to sign in again, or was removed.
-            return TaskWidgetEntryContent(
-                status: accounts.mayNeedSignIn(forList: listID, in: snapshot) ? .signedOut : .listUnavailable,
-                listID: listID, listTitle: listTitle, sortOrder: sortOrder, projection: nil
-            )
-        }
-        return await loadLive(
-            listID: listID, listTitle: listTitle, sortOrder: sortOrder, sortReversed: sortReversed, rowBudget: rowBudget,
-            store: store, keychain: keychain, slot: slot, api: makeAPI(slot), isOffline: isOffline
+            projection: projection,
+            accountID: cachedList.accountID
         )
     }
 
@@ -81,8 +52,6 @@ enum TaskWidgetTimelineLoader {
     ///   - keychain: the shared-access-group Keychain, used only to clear
     ///     credentials on a definitive auth rejection; never read directly
     ///     here — token handling belongs to `api`'s injected token provider.
-    ///   - slot: the account `api` signs in with, the one whose credentials a
-    ///     rejection clears.
     ///   - api: the Google Tasks client for this one request. Production
     ///     passes `GoogleTasksAPI(tokenProvider: WidgetGoogleAccessTokenProvider())`;
     ///     tests pass a fake conforming to `TasksAPIProtocol`.
@@ -96,8 +65,8 @@ enum TaskWidgetTimelineLoader {
         rowBudget: Int,
         store: TaskWidgetSnapshotStore,
         keychain: any KeychainServiceProtocol,
-        slot: GoogleCredentialSlot = .first,
         api: any TasksAPIProtocol,
+        accountID: String? = nil,
         isOffline: Bool = false,
         now: Date = Date(),
         calendar: Calendar = .current
@@ -123,9 +92,12 @@ enum TaskWidgetTimelineLoader {
             let tasks = try await api.listTasks(listId: listID, showCompleted: false, showHidden: false)
             waiting.formUnion(store.pendingCompletions.pendingTaskIDs(inList: listID))
             let minimized = minimize(tasks).filter { !waiting.contains($0.id) }
-            let resolvedTitle = snapshot.lists.first(where: { $0.id == listID })?.title ?? listTitle ?? listID
+            let cachedList = snapshot.lists.first(where: { $0.id == listID })
+            let resolvedTitle = cachedList?.title ?? listTitle ?? listID
+            let resolvedAccountID = cachedList?.accountID ?? accountID
             let listSnapshot = TaskWidgetListSnapshot(
-                id: listID, title: resolvedTitle, refreshedAt: Date(), refreshStartedAt: requestStartedAt, tasks: minimized
+                id: listID, title: resolvedTitle, refreshedAt: Date(), refreshStartedAt: requestStartedAt, tasks: minimized,
+                accountID: resolvedAccountID
             )
             // Best-effort: a rejected (stale) write still leaves valid cache
             // in place for the next timeline refresh to pick up; this call
@@ -136,12 +108,16 @@ enum TaskWidgetTimelineLoader {
                 tasks: minimized, sortOrder: sortOrder, sortReversed: sortReversed, rowBudget: rowBudget,
                 now: now, calendar: calendar
             )
-            return TaskWidgetEntryContent(status: .live, listID: listID, listTitle: resolvedTitle, sortOrder: sortOrder, projection: projection)
+            return TaskWidgetEntryContent(
+                status: .live, listID: listID, listTitle: resolvedTitle, sortOrder: sortOrder, projection: projection,
+                accountID: resolvedAccountID
+            )
         } catch APIError.unauthorized {
-            // Definitive rejection (or no valid refresh token at all): clear
-            // both this account's credentials and its cached task titles so
-            // nothing private survives in the widget.
-            _ = TaskWidgetAccounts.handleRejection(of: slot, keychain: keychain, store: store)
+            // Definitive rejection (or no valid refresh token at all): expire
+            // this account's shared credentials (other accounts keep theirs)
+            // and drop its cached task titles so nothing private survives in
+            // the widget.
+            TaskWidgetAccounts.handleRejection(accountID: accountID, keychain: keychain, store: store)
             return TaskWidgetEntryContent(status: .signedOut, listID: listID, listTitle: listTitle, sortOrder: sortOrder, projection: nil)
         } catch APIError.serverError(404, _) {
             // The configured list is gone. Never fall back to another list;
@@ -157,6 +133,11 @@ enum TaskWidgetTimelineLoader {
                 snapshot: snapshot, now: now, calendar: calendar
             )
         }
+    }
+
+    /// What a widget set to an account TaskMenu no longer has shows.
+    static func accountRemovedContent(listID: String?, listTitle: String?, sortOrder: TaskSortOrder) -> TaskWidgetEntryContent {
+        TaskWidgetEntryContent(status: .accountRemoved, listID: listID, listTitle: listTitle, sortOrder: sortOrder, projection: nil)
     }
 
     /// Minimizes fetched tasks to the snapshot DTO, defensively re-filtering

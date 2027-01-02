@@ -91,20 +91,16 @@ struct WidgetTestingAPI: TasksAPIProtocol {
     ) async throws -> TaskItem { throw Self.notFound }
 }
 
-/// Holds only the accounts of the sample lists, which need no sign-in.
+/// The accounts the sample lists belong to, read only.
 struct WidgetTestingKeychain: KeychainServiceProtocol {
-    /// Those of `TestingWindowAccountProvider`, which the shared snapshot never has.
-    private static let emails = ["1": "testing-window@example.com", "2": "work@example.com", "3": "home@example.com"]
-
     let store: TaskWidgetSnapshotStore
 
     func read(key: String) throws -> Data? {
-        var list = GoogleAccountList()
-        for accountID in store.read().lists.compactMap(\.accountID) where !list.contains(accountID) {
-            list.accounts.append(GoogleAccount(id: accountID, email: Self.emails[accountID]))
+        let accountIDs = store.read().lists.compactMap(\.accountID).reduce(into: [String]()) { ids, id in
+            if !ids.contains(id) { ids.append(id) }
         }
-        guard key == GoogleAccountStore.accountsKey, !list.accounts.isEmpty else { return nil }
-        return try JSONEncoder().encode(list)
+        guard key == GoogleAccountKeychain.indexKey, !accountIDs.isEmpty else { return nil }
+        return try JSONEncoder().encode(GoogleAccountIndex(accountIDs: accountIDs))
     }
 
     func readString(key: String) throws -> String? { try read(key: key).map { String(decoding: $0, as: UTF8.self) } }

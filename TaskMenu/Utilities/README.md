@@ -6,7 +6,7 @@ Utilities are shared low-level helpers. Keep this folder dependency-light and av
 
 - `Constants.swift` - Google OAuth/API/userinfo URLs and scopes, GitHub release URL, Keychain keys, UserDefaults keys, notification identifier prefix, and plist-backed OAuth config. App-only (not in the `TaskMenuWidget` target); the members it shares with the widget forward to `SharedConstants`.
 - `SharedConstants.swift` - the extension-safe subset of the above: `googleClientId`, `googleTokenURL`, `googleTasksBaseURL`, `googleTasksScope`, the `Keychain` key names, and the resolved `appGroupIdentifier`/`keychainAccessGroup` (read from the `APP_GROUP_IDENTIFIER`/`KEYCHAIN_ACCESS_GROUP` Info.plist build settings, `nil` when unset/unsigned). Compiles into both `TaskMenu` and `TaskMenuWidget`; see `TaskMenu/WidgetSupport/README.md`. `Constants` forwards its matching members here rather than duplicating them, so existing call sites are unaffected.
-- `DateFormatting.swift` - RFC 3339 parsing, Google Tasks due-date formatting, display strings, and relative date labels, also short ones ("Dec 19").
+- `DateFormatting.swift` - RFC 3339 parsing, Google Tasks due-date formatting, display strings, and relative date labels.
 
 ## Constants
 
@@ -17,7 +17,6 @@ Utilities are shared low-level helpers. Keep this folder dependency-light and av
 - Add new UserDefaults keys under `Constants.UserDefaults` and cover default behavior in `AppStateTests` or the nearest behavior suite.
 - Preference defaults also use `dueDateNotificationsEnabledKey` and the per-pane sort keys `taskSortOrderKey` (primary, named without a prefix because it predates panes) and `secondaryTaskSortOrderKey` (raw `TaskSortOrder` string, defaults to `myOrder`; unknown values fall back to it).
 - `menuBarCounterModeKey` stores `MenuBarCounterMode.rawValue` (`off` / `openTasks` / `dueToday`); unknown values fall back to Off.
-- `taskTextScaleKey` stores the text size of the task lists and editor as a scale (1 is normal).
 - `reduceTransparencyKey` stores the solid popover background preference (off by default).
 - `sideBySideListsEnabledKey` backs the two-pane popover preference (`AppState.sideBySideListsEnabled`, off by default); covered in `SideBySidePanesTests`.
 - `popoverSizeKey` and `sideBySidePopoverSizeKey` hold the size the user dragged the popover to, as `[width, height]`, for one and for two panes, with the same height in both; covered in `PopoverResizingTests`.

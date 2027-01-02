@@ -7,27 +7,26 @@ import XCTest
 final class IOSInlineEditTests: XCTestCase {
     private var state: AppState!
 
-    private var pane: TaskListPane { state.primaryPane }
-
-    private func start(_ arguments: String...) async {
+    private func start(_ arguments: String..., showing selection: Selection = .list("seeded-list")) async {
         state = AppStateFactory.testing(LaunchOptions(arguments: ["TaskMenu", "--testing-window"] + arguments))
         await state.refreshEverything()
-        await state.show(.list("seeded-list"), in: pane)
+        await state.show(selection)
     }
 
     /// The open ones: completed subtasks stay below a new one.
     private func subtaskTitles(of id: String) -> [String] {
-        TaskRows(state: state, pane: pane).active.filter { $0.task.parent == id && !$0.task.isCompleted }.map(\.task.title)
+        TaskRows(state: state).active.filter { $0.task.parent == id && !$0.task.isCompleted }.map(\.task.title)
     }
 
     private func newEdit(under parentID: String? = nil) throws -> InlineEdit {
-        try XCTUnwrap(state.newInlineEdit(in: pane, parentID: parentID))
+        try XCTUnwrap(state.newInlineEdit(in: state.primaryPane, parentID: parentID))
     }
 
     // MARK: - New tasks
 
     func testReturnAddsOneAfterTheOtherAtTheEnd() async throws {
         await start()
+        let pane = state.primaryPane
         XCTAssertTrue(state.addsAtEnd(in: pane))
         let edit = try newEdit()
         for title in ["  First ", "Second"] {
@@ -36,7 +35,7 @@ final class IOSInlineEditTests: XCTestCase {
             XCTAssertEqual(edit.editor.title, "", "ready for the next one")
         }
         func lastTitles() -> [String] {
-            TaskRows(state: state, pane: pane).active.filter { $0.task.parent == nil }.suffix(2).map(\.task.title)
+            TaskRows(state: state).active.filter { $0.task.parent == nil }.suffix(2).map(\.task.title)
         }
         XCTAssertEqual(lastTitles(), ["First", "Second"])
         await state.waitForPendingEditSync()
@@ -58,6 +57,16 @@ final class IOSInlineEditTests: XCTestCase {
         XCTAssertEqual(edit.addedCount, 1, "the list scrolls to the row again")
     }
 
+    /// Nothing can ask as the row goes away, so the notes are not dropped.
+    func testNotesWithoutATitleAreKeptUnderTheirFirstLine() async throws {
+        await start()
+        let edit = try newEdit()
+        edit.editor.notes = "\n  Bring the keys\nand the card"
+        XCTAssertTrue(edit.save(in: state, isLast: true))
+        let task = try XCTUnwrap(state.tasks.first { $0.title == "Bring the keys" })
+        XCTAssertEqual(task.notes, "\n  Bring the keys\nand the card")
+    }
+
     func testAnEmptyRowAddsNothing() async throws {
         await start()
         let before = state.tasks
@@ -76,11 +85,13 @@ final class IOSInlineEditTests: XCTestCase {
         edit.editor.notes = "Notes"
         edit.editor.dueDate = today
         edit.editor.deadline = tomorrow
-        XCTAssertTrue(edit.save(in: state, isLast: true))
+        var added: TaskItem?
+        XCTAssertTrue(edit.save(in: state, isLast: true) { added = $0 })
+        XCTAssertEqual(added?.title, "Everything")
         XCTAssertNil(edit.editor.deadline, "the next one starts afresh")
 
         await state.waitForPendingEditSync()
-        await state.refreshShownList(in: pane)
+        await state.refreshShownList(in: state.primaryPane)
         let task = try XCTUnwrap(state.tasks.first { $0.title == "Everything" })
         XCTAssertEqual(task.notes, "Notes")
         XCTAssertEqual(task.dueDate, today)
@@ -98,7 +109,7 @@ final class IOSInlineEditTests: XCTestCase {
         }
         XCTAssertEqual(subtaskTitles(of: "active-parent"), before + ["First", "Second"])
         await state.waitForPendingEditSync()
-        await state.refreshShownList(in: pane)
+        await state.refreshShownList(in: state.primaryPane)
         XCTAssertEqual(subtaskTitles(of: "active-parent"), before + ["First", "Second"])
     }
 
@@ -108,10 +119,10 @@ final class IOSInlineEditTests: XCTestCase {
         await start()
         let edit = try newEdit(under: "active-parent")
         edit.editor.title = "Left in the row"
-        await state.show(.list("seeded-due-dates"), in: pane)
+        await state.show(.list("seeded-due-dates"))
         XCTAssertTrue(edit.save(in: state, isLast: true))
         await state.waitForPendingEditSync()
-        await state.show(.list("seeded-list"), in: pane)
+        await state.show(.list("seeded-list"))
         XCTAssertEqual(subtaskTitles(of: "active-parent").last, "Left in the row")
     }
 
@@ -142,47 +153,25 @@ final class IOSInlineEditTests: XCTestCase {
         XCTAssertTrue(edit.save(in: state, isLast: true))
         let task = try XCTUnwrap(state.tasks.first { $0.title == "On the train" })
         XCTAssertTrue(state.isPending(taskID: task.id))
+        XCTAssertEqual(state.pendingItemCount, 1, "one task, however many steps it takes to send")
     }
 
-    /// Demo mode has no queue and nothing to send.
-    func testAddsAndEditsInTheDemo() async throws {
-        state = AppStateFactory.testing(LaunchOptions(isTesting: true, isDemo: true))
-        for _ in 0..<200 where state.tasks.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+    // MARK: - In the fixed views
+
+    /// Without a date it would vanish from the view it was typed in.
+    func testATaskAddedInTodayIsForToday() async throws {
+        await start(showing: .view(FixedView.today.id))
         let edit = try newEdit()
-        let today = Calendar.current.startOfDay(for: Date())
-        edit.editor.title = "Try it"
-        edit.editor.deadline = today
-        XCTAssertTrue(edit.save(in: state, isLast: true))
-        for _ in 0..<200 where !state.tasks.contains(where: { $0.title == "Try it" }) {
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        let added = try XCTUnwrap(state.tasks.first { $0.title == "Try it" })
-        XCTAssertEqual(added.deadlineDate, today)
-
-        let listID = try XCTUnwrap(pane.selectedListId)
-        let editor = TaskEditor(task: added, listID: listID)
-        editor.deadline = nil
-        editor.save(in: state)
-        XCTAssertNil(state.currentTask(added.id, inList: listID)?.deadline)
-        XCTAssertEqual(state.pendingEditCount, 0)
+        XCTAssertEqual(edit.editor.dueDate, Calendar.current.startOfDay(for: Date()))
+        edit.editor.title = "Typed in Today"
+        edit.save(in: state, isLast: true)
+        XCTAssertEqual(edit.editor.dueDate, Calendar.current.startOfDay(for: Date()), "and so is the next one")
+        XCTAssertTrue(TaskRows(state: state).active.contains { $0.task.title == "Typed in Today" })
     }
 
-    /// "New Task" on the lists screen.
-    func testANewTaskGoesToTheDefaultList() async {
-        await start("--accounts", "2")
-        await state.show(.list("work-team"), in: pane)
-        XCTAssertEqual(state.newTaskList?.id, "seeded-list")
-    }
-
-    func testOnlyAListInItsOwnOrderKeepsANewTaskLast() async {
-        await start()
-        XCTAssertNotNil(state.parentForNewLastRow(in: pane))
-        state.setSortReversed(true, in: pane)
-        XCTAssertFalse(state.addsAtEnd(in: pane))
-        state.setSortReversed(false, in: pane)
-        state.setSortOrder(.dueDate, in: pane)
-        XCTAssertFalse(state.addsAtEnd(in: pane))
-        XCTAssertNil(state.parentForNewLastRow(in: pane))
+    func testCompletedTakesNoNewTask() async {
+        await start(showing: .view(FixedView.completed.id))
+        XCTAssertNil(state.newInlineEdit(in: state.primaryPane))
     }
 
     // MARK: - Existing tasks
@@ -190,7 +179,7 @@ final class IOSInlineEditTests: XCTestCase {
     func testSavesTheTitleTypedInARow() async throws {
         await start()
         let task = try XCTUnwrap(state.tasks.first { $0.id == "active-standalone" })
-        let edit = InlineEdit(task: task, listID: "seeded-list", shownIn: state.selection(in: pane))
+        let edit = InlineEdit(task: task, listID: "seeded-list", shownIn: state.selection)
         XCTAssertTrue(edit.edits(task.id, in: state))
         edit.editor.title = "Renamed"
         XCTAssertEqual(edit.shown(task).title, "Renamed")
@@ -200,22 +189,34 @@ final class IOSInlineEditTests: XCTestCase {
 
     // MARK: - The rows
 
+    private func rowIDs(_ sections: [TaskSection]) -> [[String]] { sections.map { $0.rows.map(\.id) } }
+
     func testTheNewRowIsLastOrUnderItsParent() async throws {
         await start()
-        let entries = TaskRows(state: state, pane: pane).active
-        func ids(_ newRow: TaskSection.NewRow?, of entries: [TaskListTaskEntry]) -> [String] {
-            TaskSection.make(entries, in: nil, listID: { _ in "seeded-list" }, newRow: newRow)
-                .flatMap { $0.rows.map(\.id) }
+        let entries = TaskRows(state: state).active
+        func ids(_ newRow: TaskSection.NewRow?) -> [String] {
+            rowIDs(TaskSection.make(entries, in: nil, listID: { _ in "seeded-list" }, newRow: newRow)).flatMap { $0 }
         }
-        XCTAssertEqual(ids(nil, of: entries), entries.map(\.task.id))
-        XCTAssertEqual(ids(.init(listID: "seeded-list"), of: entries).last, TaskListRow.newTaskID)
-        let under = ids(.init(listID: "seeded-list", parentID: "active-parent"), of: entries)
-        let lastChild = try XCTUnwrap(
-            entries.last { $0.task.parent == "active-parent" && !$0.task.isCompleted }?.task.id
-        )
+        XCTAssertEqual(ids(nil), entries.map(\.task.id))
+        XCTAssertEqual(ids(.init(listID: "seeded-list")).last, TaskListRow.newTaskID)
+        let under = ids(.init(listID: "seeded-list", parentID: "active-parent"))
+        let lastChild = try XCTUnwrap(entries.last { $0.task.parent == "active-parent" && !$0.task.isCompleted }?.task.id)
         let place = try XCTUnwrap(under.firstIndex(of: TaskListRow.newTaskID))
         XCTAssertEqual(under[place - 1], lastChild)
-        XCTAssertEqual(ids(.init(listID: "seeded-list"), of: []), [TaskListRow.newTaskID])
+    }
+
+    func testTodayIsCutIntoOverdueAndToday() async throws {
+        await start(showing: .view(FixedView.today.id))
+        let entries = TaskRows(state: state).active
+        let sections = TaskSection.make(entries, in: .today, listID: { self.state.listID(ofTaskID: $0, in: self.state.primaryPane) })
+        XCTAssertEqual(sections.map(\.heading), [.overdue, .today])
+        XCTAssertEqual(sections.last?.start, sections.first?.rows.count)
+        XCTAssertEqual(rowIDs(sections).flatMap { $0 }, entries.map(\.task.id))
+    }
+
+    func testANewRowInAnEmptyViewHasASection() {
+        let sections = TaskSection.make([], in: .today, listID: { _ in nil }, newRow: .init(listID: "l"))
+        XCTAssertEqual(rowIDs(sections), [[TaskListRow.newTaskID]])
     }
 
     /// Return leaves the keyboard on an empty field, without a moment in
@@ -454,8 +455,8 @@ private struct ListHost: View {
     var body: some View {
         NavigationStack {
             TaskListScreen(
-                state: state, pane: state.primaryPane, openTask: openTask, picks: picks, selectedTaskID: .constant(nil),
-                wantsNewTask: $shown.wantsNewTask, revealedTaskID: .constant(nil)
+                state: state, pane: state.primaryPane, openTask: openTask, picks: picks,
+                selectedTaskID: .constant(nil), wantsNewTask: $shown.wantsNewTask
             )
         }
     }

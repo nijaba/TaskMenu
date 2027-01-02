@@ -123,31 +123,6 @@ struct TaskWidgetSnapshotStore: Sendable {
         }
     }
 
-    /// Notes which account each stored list belongs to. Writes nothing when
-    /// they all have it.
-    func setAccountIDs(_ accountIDsByListID: [String: String]) throws {
-        let needsChange = read().lists.contains { list in
-            accountIDsByListID[list.id].map { $0 != list.accountID } ?? false
-        }
-        guard needsChange else { return }
-        try coordinatedMutate { snapshot in
-            for index in snapshot.lists.indices {
-                if let accountID = accountIDsByListID[snapshot.lists[index].id] {
-                    snapshot.lists[index].accountID = accountID
-                }
-            }
-        }
-    }
-
-    /// Drops the lists of one account. Those that name none belong to
-    /// `defaultAccountID`.
-    func removeLists(ofAccount accountID: String, defaultAccountID: String?) throws {
-        try coordinatedMutate { snapshot in
-            snapshot.lists.removeAll { ($0.accountID ?? defaultAccountID) == accountID }
-            snapshot.generatedAt = Date()
-        }
-    }
-
     func setDefaultListID(_ id: String?) throws {
         try coordinatedMutate { snapshot in
             snapshot.defaultListID = id
@@ -206,10 +181,12 @@ struct TaskWidgetSnapshotStore: Sendable {
                     accepted = false
                     return
                 }
-                // Not every writer knows the account.
-                let accountID = list.accountID ?? snapshot.lists[index].accountID
+                var list = list
+                // A write that does not know the account keeps the stored one.
+                if list.accountID == nil {
+                    list.accountID = snapshot.lists[index].accountID
+                }
                 snapshot.lists[index] = list
-                snapshot.lists[index].accountID = accountID
             } else {
                 snapshot.lists.append(list)
             }
@@ -217,6 +194,40 @@ struct TaskWidgetSnapshotStore: Sendable {
             snapshot.generatedAt = Date()
         }
         return accepted
+    }
+
+    /// Records which account each stored list belongs to.
+    func setAccountIDs(_ accountIDsByListID: [String: String]) throws {
+        try coordinatedMutate { snapshot in
+            for index in snapshot.lists.indices {
+                if let accountID = accountIDsByListID[snapshot.lists[index].id] {
+                    snapshot.lists[index].accountID = accountID
+                }
+            }
+        }
+    }
+
+    /// Replaces the accounts' colors and icons; empty clears them.
+    func setAccountLooks(_ looks: [TaskWidgetAccountLook]) throws {
+        try coordinatedMutate { snapshot in
+            snapshot.accountLooks = looks.isEmpty ? nil : looks
+        }
+    }
+
+    /// Replaces the saved views widgets can show.
+    func setViews(_ views: [TaskWidgetViewSnapshot]) throws {
+        try coordinatedMutate { snapshot in
+            snapshot.views = views.isEmpty ? nil : views
+        }
+    }
+
+    /// Drops one account's lists; a list saved without an account belongs
+    /// to `defaultAccountID`.
+    func removeLists(ofAccount accountID: String, defaultAccountID: String?) throws {
+        try coordinatedMutate { snapshot in
+            snapshot.lists.removeAll { ($0.accountID ?? defaultAccountID) == accountID }
+            snapshot.generatedAt = Date()
+        }
     }
 
     /// Removes tasks from one stored list without touching its refresh

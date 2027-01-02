@@ -15,11 +15,7 @@ struct SelectionBar: View {
             Button(marksDone ? "Mark Done" : "Mark Not Done") { mark(marksDone) }
             Spacer()
             Menu("Move") {
-                Section {
-                    ForEach(destinations) { list in Button(list.title) { move(list) } }
-                } header: {
-                    if let note = Self.moveNote(for: tasks) { Text(note) }
-                }
+                ForEach(destinations) { list in Button(list.title) { move(list) } }
             }
             .disabled(destinations.isEmpty)
             Spacer()
@@ -30,13 +26,5 @@ struct SelectionBar: View {
         .padding(.vertical, 12)
         .background(.bar, in: .capsule)
         .padding(.horizontal, 16)
-    }
-
-    /// A subtask only moves with its parent: says how many of `tasks` stay.
-    static func moveNote(for tasks: [TaskItem]) -> String? {
-        let ids = Set(tasks.map(\.id))
-        let count = tasks.filter { task in task.parent.map { !ids.contains($0) } ?? false }.count
-        guard count > 0 else { return nil }
-        return count == 1 ? "1 subtask stays with its parent" : "\(count) subtasks stay with their parents"
     }
 }

@@ -4,8 +4,8 @@ import Observation
 /// Decides when the task list shows its one thank-you card, which asks for a
 /// tip once and never again.
 ///
-/// It counts completed tasks and remembers the first day of use in this Mac's
-/// preferences only; nothing is sent anywhere. Both start with the first
+/// It counts completed tasks and remembers the first day of use in this
+/// computer's preferences only; nothing is sent anywhere. Both start with the first
 /// version that has the card, so an update doesn't show it to everyone at once.
 @MainActor
 @Observable

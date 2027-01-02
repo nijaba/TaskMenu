@@ -29,11 +29,25 @@ final class AppStateReplayTests: OfflineEditTestCase {
         XCTAssertEqual(writes, ["update t2 Call Sam completed", "delete t3", "update t1 Buy oat milk"])
         XCTAssertEqual(state.pendingEditCount, 0)
         XCTAssertFalse(state.isOffline)
-        XCTAssertNil(state.pendingEditStatusMessage)
+        XCTAssertEqual(state.statusLine()?.kind, .synced, "a finished sync says so for a moment")
         XCTAssertNil(state.pendingEditSyncProgress)
         XCTAssertEqual(editStore.snapshot?.queue.count ?? 0, 0)
         let serverTitles = await api.serverTasks(in: "list1").map(\.title)
         XCTAssertEqual(state.tasks.map(\.title), serverTitles)
+    }
+
+    func testTheSyncedLineGoesAwayOnItsOwn() async throws {
+        let state = await makeOfflineState()
+        state.syncedConfirmationDuration = .milliseconds(50)
+        try await completeOffline("t2", in: state)
+
+        await goOnline(state)
+        XCTAssertEqual(state.statusLine()?.text, "All changes synced")
+
+        for _ in 0..<100 where state.statusLine() != nil {
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertNil(state.statusLine())
     }
 
     func testProgressStepsThroughTheQueue() async throws {
@@ -48,7 +62,7 @@ final class AppStateReplayTests: OfflineEditTestCase {
         await waitUntil { [api] in await api!.isPaused }
 
         XCTAssertEqual(state.pendingEditSyncProgress, PendingEditSyncProgress(completed: 1, total: 3))
-        XCTAssertEqual(state.pendingEditStatusMessage, "Syncing 2 of 3 changes…")
+        XCTAssertEqual(state.statusLine()?.text, "Syncing 2 of 3 changes…")
         XCTAssertEqual(editStore.snapshot?.queue.count, 2, "a confirmed edit leaves the saved queue at once")
 
         await api.resume()
@@ -111,7 +125,7 @@ final class AppStateReplayTests: OfflineEditTestCase {
         XCTAssertEqual(conflict.reason, .changedElsewhere)
         XCTAssertEqual(conflict.serverTask?.title, "Buy soy milk")
         XCTAssertEqual(conflict.title, "Buy oat milk")
-        XCTAssertEqual(state.pendingEditStatusMessage, "1 change conflicts with an edit made elsewhere.")
+        XCTAssertEqual(state.statusLine()?.text, "1 change conflicts with an edit made elsewhere")
         XCTAssertEqual(liveTask("t1", in: state)?.title, "Buy soy milk")
         XCTAssertEqual(editStore.snapshot?.conflicts.count, 1)
         XCTAssertTrue(state.requiresSignOutConfirmation)
@@ -130,7 +144,7 @@ final class AppStateReplayTests: OfflineEditTestCase {
         XCTAssertEqual(writes, ["update t1 Buy oat milk"])
         XCTAssertEqual(state.pendingEditConflicts, [])
         XCTAssertEqual(liveTask("t1", in: state)?.title, "Buy oat milk")
-        XCTAssertNil(state.pendingEditStatusMessage)
+        XCTAssertNil(state.statusLine())
     }
 
     func testKeepingGooglesDiscardsTheEdit() async throws {
@@ -202,7 +216,7 @@ final class AppStateReplayTests: OfflineEditTestCase {
         XCTAssertEqual(writes, ["update t2 Call Sam completed"])
         XCTAssertEqual(state.pendingEditCount, 2)
         XCTAssertTrue(state.isOffline)
-        XCTAssertEqual(state.pendingEditStatusMessage, "Offline. 2 changes will sync when you're back online.")
+        XCTAssertEqual(state.statusLine()?.text.hasPrefix("Offline · 2 changes waiting"), true)
         XCTAssertEqual(liveTask("t3", in: state)?.isCompleted, true)
     }
 
@@ -244,6 +258,27 @@ final class AppStateReplayTests: OfflineEditTestCase {
 
         writes = await api.writes
         XCTAssertEqual(writes, ["update t2 Call Sam completed", "update t3 Book flights completed"])
+        XCTAssertEqual(state.pendingEditCount, 0)
+        XCTAssertEqual(state.pendingEditConflicts.count, 0)
+    }
+
+    /// A copy of the app built with a wrong client ID.
+    func testAnUnrecognizedAppKeepsTheEditsAndTheSignIn() async throws {
+        let state = await makeOfflineState()
+        try await completeOffline("t2", in: state)
+        try await completeOffline("t3", in: state)
+        await api.failWrite(startingWith: "update t2", with: APIError.appNotRecognized)
+
+        await goOnline(state)
+
+        XCTAssertTrue(state.isSignedIn)
+        XCTAssertEqual(state.errorMessage, AppState.appNotRecognizedMessage)
+        XCTAssertEqual(state.pendingEditCount, 2)
+        XCTAssertEqual(state.pendingEditConflicts.count, 0)
+
+        await state.loadTaskLists()
+        await state.waitForPendingEditSync()
+
         XCTAssertEqual(state.pendingEditCount, 0)
         XCTAssertEqual(state.pendingEditConflicts.count, 0)
     }
@@ -694,6 +729,8 @@ final class AppStateReplayTests: OfflineEditTestCase {
         )
     }
 
+    // The Mac's editor.
+    #if os(macOS)
     /// Launch shows the saved copy; the user opens a task in the editor; the
     /// launch fetch lands with the phone's notes; the user renames and saves.
     func testEditorOpenedOnTheSavedCopyDoesNotWipeThePhonesNotes() async throws {
@@ -746,6 +783,7 @@ final class AppStateReplayTests: OfflineEditTestCase {
             "the phone's notes were replaced by \(String(describing: server?.notes)) without a question"
         )
     }
+    #endif
 
     /// App left running offline; back online with nothing queued; a click
     /// before the first fetch.
@@ -1070,5 +1108,32 @@ private final class TestClock: @unchecked Sendable {
 
     func advance(by seconds: TimeInterval) {
         lock.withLock { date += seconds }
+    }
+
+    /// A box in the editor's notes ticked and unticked before Google has
+    /// answered the tick: the untick counts too.
+    func testUntickingANotesBoxRightAwayEndsUnticked() async throws {
+        await api.changeElsewhere("t2", in: "list1") { $0.notes = "- [ ] Ship" }
+        let state = makeState()
+        state.markdownNotesEnabled = true
+        await state.loadTaskLists()
+        let editor = TaskDetailAppKitViewController(
+            appState: state, task: try XCTUnwrap(liveTask("t2", in: state)), onDismiss: {}
+        )
+        _ = editor.view
+        await api.pause(beforeWrite: 1)
+
+        editor.toggleChecklistItem(atBoxLocation: 2)
+        await waitUntil { [api] in await api!.isPaused }
+        editor.toggleChecklistItem(atBoxLocation: 2)
+        XCTAssertEqual(editor.currentNotesText, "- [ ] Ship")
+        try await Task.sleep(for: .milliseconds(50))
+        await api.resume()
+        await waitUntil { [api] in await api!.writes.count == 2 && state.pendingEditCount == 0 }
+
+        let writes = await api.writes
+        XCTAssertEqual(writes.count, 2, "the untick is sent too")
+        XCTAssertEqual(liveTask("t2", in: state)?.notes, "- [ ] Ship")
+        XCTAssertTrue(state.pendingEditConflicts.isEmpty)
     }
 }

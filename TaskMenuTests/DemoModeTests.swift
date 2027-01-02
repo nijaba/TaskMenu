@@ -68,8 +68,7 @@ final class DemoModeTests: XCTestCase {
         let state = makeState()
 
         state.enterDemoMode()
-        // The lists show before their tasks have loaded.
-        await waitUntil { !state.tasks.isEmpty && !state.isLoading }
+        await waitUntil { !state.taskLists.isEmpty }
 
         XCTAssertTrue(state.isDemoMode)
         XCTAssertTrue(state.isSignedIn)
@@ -89,8 +88,7 @@ final class DemoModeTests: XCTestCase {
         XCTAssertTrue(state.isLoading, "sign-in should be in flight")
 
         state.enterDemoMode()
-        // The lists show before their tasks have loaded.
-        await waitUntil { !state.tasks.isEmpty && !state.isLoading }
+        await waitUntil { !state.taskLists.isEmpty }
 
         XCTAssertTrue(state.isDemoMode)
         XCTAssertTrue(state.isSignedIn)
@@ -135,6 +133,7 @@ final class DemoModeTests: XCTestCase {
         // The seeded lists carry due dates, which would normally sync.
         await state.refreshTasks()
 
+        await state.waitForNotificationWork()
         let syncCalls = await dueDateNotificationService.syncCalls
         XCTAssertTrue(syncCalls.isEmpty)
     }
@@ -244,7 +243,8 @@ final class DemoModeTests: XCTestCase {
         XCTAssertNil(state.selectedListId)
     }
 
-    /// `signOut()` in the demo must leave the auth service alone rather than discarding credentials.
+    /// The overflow menu's "Exit demo" item routes through `signOut()`, which
+    /// must leave the auth service alone rather than discarding credentials.
     /// The tokens are written after entering the demo because stored tokens
     /// make `authService.isSignedIn` true, which is exactly what stops the
     /// demo from being entered in the first place.

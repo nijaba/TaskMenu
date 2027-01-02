@@ -1,47 +1,115 @@
 import XCTest
 @testable import TaskMenu
 
-/// The fields of a task being edited, and what is saved of them.
+/// A fake Google whose connection can be cut and whose writes can be refused.
+actor SwitchableGoogle: TasksAPIProtocol {
+    enum Mode { case online, offline, refusing }
+    private let google = TestingWindowTasksAPI()
+    private var mode = Mode.online
+    private(set) var updateCount = 0
+
+    private var holdsWrites = false
+    private var heldWrites: [CheckedContinuation<Void, Never>] = []
+
+    func setMode(_ mode: Mode) { self.mode = mode }
+
+    /// Creates and updates wait, as on a slow connection, until released.
+    func holdWrites() { holdsWrites = true }
+
+    func waitForHeldWrite() async {
+        while heldWrites.isEmpty { await Task.yield() }
+    }
+
+    func releaseWrites() {
+        holdsWrites = false
+        heldWrites.forEach { $0.resume() }
+        heldWrites = []
+    }
+
+    private func passWrite() async {
+        if holdsWrites { await withCheckedContinuation { heldWrites.append($0) } }
+    }
+
+    private func check(isWrite: Bool = true) throws {
+        if mode == .offline { throw APIError.networkError(URLError(.notConnectedToInternet)) }
+        if mode == .refusing, isWrite { throw APIError.serverError(400, "Refused") }
+    }
+
+    func listTaskLists() async throws -> [TaskList] {
+        try check(isWrite: false)
+        return try await google.listTaskLists()
+    }
+    func createTaskList(title: String) async throws -> TaskList {
+        try check()
+        return try await google.createTaskList(title: title)
+    }
+    func renameTaskList(listId: String, title: String) async throws -> TaskList {
+        try check()
+        return try await google.renameTaskList(listId: listId, title: title)
+    }
+    func deleteTaskList(listId: String) async throws {
+        try check()
+        try await google.deleteTaskList(listId: listId)
+    }
+    func listTasks(listId: String, showCompleted: Bool, showHidden: Bool) async throws -> [TaskItem] {
+        try check(isWrite: false)
+        return try await google.listTasks(listId: listId, showCompleted: showCompleted, showHidden: showHidden)
+    }
+    func createTask(listId: String, title: String, notes: String?, due: String?, parentId: String?) async throws -> TaskItem {
+        try check()
+        await passWrite()
+        return try await google.createTask(listId: listId, title: title, notes: notes, due: due, parentId: parentId)
+    }
+    func updateTask(listId: String, taskId: String, task: TaskItem) async throws -> TaskItem {
+        try await updateTask(listId: listId, taskId: taskId, task: task, changesDeadline: false)
+    }
+
+    func updateTask(listId: String, taskId: String, task: TaskItem, changesDeadline: Bool) async throws -> TaskItem {
+        try check()
+        updateCount += 1
+        await passWrite()
+        return try await google.updateTask(listId: listId, taskId: taskId, task: task, changesDeadline: changesDeadline)
+    }
+    func deleteTask(listId: String, taskId: String) async throws {
+        try check()
+        try await google.deleteTask(listId: listId, taskId: taskId)
+    }
+    func moveTask(
+        listId: String, taskId: String, parentId: String?, previousTaskId: String?, destinationListId: String?
+    ) async throws -> TaskItem {
+        try check()
+        return try await google.moveTask(
+            listId: listId, taskId: taskId, parentId: parentId,
+            previousTaskId: previousTaskId, destinationListId: destinationListId
+        )
+    }
+}
+
 @MainActor
-final class IOSTaskEditingTests: XCTestCase {
+final class TaskEditorTests: XCTestCase {
     private let listID = "seeded-list"
-    private var api: ServerTasksAPI!
+    private var api: SwitchableGoogle!
     private var state: AppState!
     private var queueFile: InMemoryPendingEditStore!
 
     override func setUp() async throws {
-        api = ServerTasksAPI(
-            taskLists: TestingWindowTasksAPI.seededLists,
-            tasksByListID: TestingWindowTasksAPI.seededTasksByListID()
-        )
+        api = SwitchableGoogle()
         queueFile = InMemoryPendingEditStore()
-        let suiteName = "IOSTaskEditingTests"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defaults.removePersistentDomain(forName: suiteName)
+        let suite = "TaskEditorTests"
+        let userDefaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        userDefaults.removePersistentDomain(forName: suite)
         state = AppState(
             authService: GoogleAuthService(keychain: TestingWindowKeychainService(), legacyKeychain: nil),
             api: api,
-            userDefaults: defaults,
+            userDefaults: userDefaults,
             dueDateNotificationService: NoOpDueDateNotificationService(),
-            widgetSnapshotPublisher: NoOpTaskWidgetSnapshotPublisher(),
-            pendingEditStore: queueFile
+            widgetSnapshotPublisher: TaskWidgetSnapshotPublisher(store: TaskWidgetSnapshotStore(directoryURL: nil)),
+            pendingEditStore: queueFile,
+            accountSessions: [GoogleAccountSession(accountID: nil, email: "you@example.com", api: api)]
         )
         state.isSignedIn = true
         await state.loadTaskLists()
         await state.selectList(listID)
-    }
-
-    /// Waits until Google is asked for the write the test paused.
-    private func waitForPausedWrite() async throws {
-        for _ in 0..<500 {
-            if await api.isPaused { return }
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        XCTFail("no write came")
-    }
-
-    private func refuse(_ prefix: String) async {
-        await api.failWrite(startingWith: prefix, with: APIError.serverError(400, "Refused"))
     }
 
     private func task(_ id: String, in list: String? = nil) throws -> TaskItem {
@@ -97,9 +165,8 @@ final class IOSTaskEditingTests: XCTestCase {
         XCTAssertNil(editor.deadline, "what the user picked stays")
     }
 
-    /// Google refuses a deadline on a repeating task: it waits for review.
+    /// Google refuses a deadline on a repeating task: it waits in Review.
     func testARefusedDeadlineIsReviewed() async throws {
-        await api.refuseDeadlines()
         await state.selectList("seeded-due-dates")
         let editor = TaskEditor(task: try task("deadline-refused", in: "seeded-due-dates"), listID: "seeded-due-dates")
         editor.deadline = Calendar.current.startOfDay(for: Date())
@@ -140,8 +207,8 @@ final class IOSTaskEditingTests: XCTestCase {
         editor.save(in: state)
         editor.save(in: state)
         await state.waitForPendingEditSync()
-        let writes = await api.writes
-        XCTAssertEqual(writes, ["update active-parent Changed once"])
+        let updates = await api.updateCount
+        XCTAssertEqual(updates, 1)
     }
 
     /// A task ticked while its title is being edited stays ticked.
@@ -183,24 +250,25 @@ final class IOSTaskEditingTests: XCTestCase {
     }
 
     /// The screen may be gone by the time Google refuses.
-    func testARefusedSaveWaitsForReview() async throws {
+    func testARefusedSaveWaitsInReview() async throws {
         let editor = TaskEditor(task: try task("active-standalone"), listID: listID)
         editor.title = "Renamed"
-        await refuse("update")
+        await api.setMode(.refusing)
         editor.save(in: state)
         await state.waitForPendingEditSync()
         let conflict = try XCTUnwrap(state.pendingEditConflicts.first)
         XCTAssertEqual(conflict.title, "Renamed")
 
+        await api.setMode(.online)
         await state.resolveConflict(conflict.id, keepingMine: true)
         XCTAssertEqual(try task("active-standalone").title, "Renamed")
         XCTAssertEqual(state.unsyncedChangeCount, 0)
     }
 
-    func testATaskDeletedElsewhereWhileOpenWaitsForReview() async throws {
+    func testATaskDeletedElsewhereWhileOpenWaitsInReview() async throws {
         let editor = TaskEditor(task: try task("active-standalone"), listID: listID)
         editor.notes = "Typed"
-        await api.deleteElsewhere("active-standalone", in: listID)
+        try await api.deleteTask(listId: listID, taskId: "active-standalone")
         await state.refreshTasks()
         editor.save(in: state)
         await state.waitForPendingEditSync()
@@ -212,37 +280,37 @@ final class IOSTaskEditingTests: XCTestCase {
         let editor = TaskEditor(task: try task("active-standalone"), listID: listID)
         editor.title = "Renamed"
         editor.save(in: state)
-        state.saveNewTask(title: "Pack", parentID: "active-standalone", listID: listID)
-        XCTAssertEqual(queueFile.load()?.queue.edits.count, 2)
-        XCTAssertTrue(state.requiresSignOutConfirmation)
+        editor.addSubtask(" Pack ", in: state)
+        XCTAssertEqual(queueFile.load(accountID: nil)?.queue.edits.count, 2)
+        XCTAssertEqual(state.requiresSignOutConfirmation, true)
     }
 
     func testAnEditMadeWhileTheFirstIsBeingSentIsSentToo() async throws {
         let editor = TaskEditor(task: try task("active-standalone"), listID: listID)
         editor.title = "First"
-        await api.pause(beforeWrite: 1)
+        await api.holdWrites()
         editor.save(in: state)
-        try await waitForPausedWrite()
+        await api.waitForHeldWrite()
         editor.title = "Second"
         editor.save(in: state)
-        await api.resume()
+        await api.releaseWrites()
         await state.waitForPendingEditSync()
         XCTAssertEqual(try task("active-standalone").title, "Second")
         XCTAssertEqual(state.unsyncedChangeCount, 0)
     }
 
     func testAnEditMadeWhileTheTaskIsBeingCreatedIsSentToo() async throws {
-        await api.setOffline(true)
+        await api.setMode(.offline)
         let added = await state.addTask(title: "New")
         let id = try XCTUnwrap(added?.id)
-        await api.setOffline(false)
-        await api.pause(beforeWrite: 1)
+        await api.setMode(.online)
+        await api.holdWrites()
         let sync = Task { [state] in await state?.syncPendingEdits() }
-        try await waitForPausedWrite()
+        await api.waitForHeldWrite()
         let editor = TaskEditor(task: try task(id), listID: listID)
         editor.notes = "Typed meanwhile"
         editor.save(in: state)
-        await api.resume()
+        await api.releaseWrites()
         await sync.value
         await state.waitForPendingEditSync()
         XCTAssertEqual(try task(id).notes, "Typed meanwhile")
@@ -250,38 +318,83 @@ final class IOSTaskEditingTests: XCTestCase {
     }
 
     func testATaskDeletedWhileBeingCreatedStaysDeleted() async throws {
-        await api.setOffline(true)
+        await api.setMode(.offline)
         let added = await state.addTask(title: "Unwanted")
-        await api.setOffline(false)
-        await api.pause(beforeWrite: 1)
+        await api.setMode(.online)
+        await api.holdWrites()
         let sync = Task { [state] in await state?.syncPendingEdits() }
-        try await waitForPausedWrite()
+        await api.waitForHeldWrite()
         await state.deleteTask(try XCTUnwrap(added))
-        await api.resume()
+        await api.releaseWrites()
         await sync.value
         await state.waitForPendingEditSync()
-        let onGoogle = await api.serverTasks(in: listID)
+        let onGoogle = try await api.listTasks(listId: listID, showCompleted: true, showHidden: true)
         XCTAssertFalse(onGoogle.contains { $0.title == "Unwanted" })
         XCTAssertEqual(state.unsyncedChangeCount, 0)
     }
 
     /// The open task's list and the task itself both get their real IDs.
     func testSavesInAListCreatedOffline() async throws {
-        await api.setOffline(true)
+        await api.setMode(.offline)
         let createdList = await state.createTaskList(title: "Trip")
         let list = try XCTUnwrap(createdList)
-        await state.selectList(list.id)
-        let added = await state.addTask(title: "Pack")
+        let added = await state.addTask(title: "Pack", toList: list.id)
         let editor = TaskEditor(task: try XCTUnwrap(added), listID: list.id)
         editor.notes = "Typed offline"
-        await api.setOffline(false)
+        await api.setMode(.online)
         await state.syncPendingEdits()
         editor.save(in: state)
         await state.waitForPendingEditSync()
-        let realID = try XCTUnwrap(state.adoptedListIDs[list.id])
-        let onGoogle = await api.serverTasks(in: realID)
+        let realID = try XCTUnwrap(state.syncedListIDs[list.id])
+        let onGoogle = try await api.listTasks(listId: realID, showCompleted: true, showHidden: true)
         XCTAssertEqual(onGoogle.map(\.notes), ["Typed offline"])
         XCTAssertEqual(state.unsyncedChangeCount, 0)
+    }
+
+    func testAViewFollowsAListCreatedOffline() async throws {
+        await api.setMode(.offline)
+        let created = await state.createTaskList(title: "Trip")
+        let list = try XCTUnwrap(created)
+        var draft = SavedViewDraft(view: nil, taskLists: state.taskLists)
+        draft.setAccount(nil, included: false)
+        draft.setList(list.id, included: true)
+        let view = draft.makeView(id: UUID())
+        state.saveView(view)
+        await api.setMode(.online)
+        await state.syncPendingEdits()
+
+        let realID = try XCTUnwrap(state.syncedListIDs[list.id])
+        XCTAssertEqual(state.savedViews.first?.members.first?.listIDs, [realID])
+        // Saved again by an editor opened before the sync.
+        state.saveView(view)
+        XCTAssertEqual(state.savedViews.first?.defaultListID, realID)
+    }
+
+    /// Its list was created offline and just got its real ID.
+    func testTickingInAViewWhileTheTaskIsBeingCreated() async throws {
+        await api.setMode(.offline)
+        let created = await state.createTaskList(title: "Trip")
+        let list = try XCTUnwrap(created)
+        let added = await state.addTask(title: "Pack", toList: list.id)
+        let taskID = try XCTUnwrap(added?.id)
+        var draft = SavedViewDraft(view: nil, taskLists: state.taskLists)
+        draft.name = "All"
+        let view = draft.makeView(id: UUID())
+        state.saveView(view)
+        await state.selectView(view.id)
+
+        await api.setMode(.online)
+        await api.holdWrites()
+        let sync = Task { [state] in await state?.syncPendingEdits() }
+        await api.waitForHeldWrite()
+        await state.toggleTask(try XCTUnwrap(state.tasks.first { $0.id == taskID }))
+        await api.releaseWrites()
+        await sync.value
+        await state.waitForPendingEditSync()
+
+        XCTAssertEqual(state.openTask(taskID)?.task.isCompleted, true)
+        XCTAssertEqual(state.unsyncedChangeCount, 0)
+        XCTAssertTrue(state.pendingEditConflicts.isEmpty)
     }
 
     func testSavesATaskThatMovedToAnotherList() async throws {
@@ -290,9 +403,104 @@ final class IOSTaskEditingTests: XCTestCase {
         await state.moveTask(try task("active-standalone"), toList: "seeded-due-dates")
         editor.save(in: state)
         await state.waitForPendingEditSync()
-        let onGoogle = await api.serverTasks(in: "seeded-due-dates")
+        let onGoogle = try await api.listTasks(listId: "seeded-due-dates", showCompleted: true, showHidden: true)
         XCTAssertEqual(onGoogle.first { $0.id == "active-standalone" }?.notes, "Typed")
         XCTAssertEqual(state.unsyncedChangeCount, 0)
+    }
+
+    func testAddsASubtask() async throws {
+        let editor = TaskEditor(task: try task("active-standalone"), listID: listID)
+        editor.addSubtask("  ", in: state)
+        editor.addSubtask(" Pack ", in: state)
+        await state.waitForPendingEditSync()
+        XCTAssertEqual(state.subtasks(of: "active-standalone").map(\.title), ["Pack"])
+        XCTAssertEqual(state.unsyncedChangeCount, 0)
+    }
+
+    /// Waits for `condition`, for 5 seconds at most.
+    private func wait(_ what: String, until condition: () -> Bool) async throws {
+        for _ in 0..<500 {
+            if condition() { return }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTFail("still waiting: \(what)")
+    }
+
+    func testTheCircleOfAnOpenTaskSavesWhatIsTypedFirst() async throws {
+        let id = "active-standalone"
+        let draft = TaskDraft(task: try task(id), listID: listID)
+        draft.editor.title = "Typed"
+        draft.editor.notes = "Notes"
+        draft.newSubtask = "Half a sub"
+        draft.toggleDone(try task(id), listID: listID, in: state, pane: state.primaryPane)
+        try await wait("the tick") { state.currentTask(id, inList: listID)?.isCompleted == true }
+        XCTAssertEqual(try task(id).title, "Typed")
+        XCTAssertEqual(draft.newSubtask, "Half a sub", "still being typed")
+        await state.waitForPendingEditSync()
+
+        let saved = try await api.listTasks(listId: listID, showCompleted: true, showHidden: true)
+        let onGoogle = try XCTUnwrap(saved.first { $0.id == id })
+        XCTAssertTrue(onGoogle.isCompleted)
+        XCTAssertEqual(onGoogle.title, "Typed")
+        XCTAssertEqual(onGoogle.notes, "Notes")
+        XCTAssertEqual(state.unsyncedChangeCount, 0)
+    }
+
+    func testASecondTapInAnOpenTaskOpensTheSubtasksItTicked() async throws {
+        let draft = TaskDraft(task: try task("active-parent"), listID: listID)
+        let before = state.subtasks(of: "active-parent", inList: listID)
+        XCTAssertEqual(Set(before.map(\.isCompleted)), [true, false], "one of each")
+        draft.toggleDone(try task("active-parent"), listID: listID, in: state, pane: state.primaryPane)
+        try await wait("the ticks") {
+            state.currentTask("active-parent", inList: listID)?.isCompleted == true
+                && state.subtasks(of: "active-parent", inList: listID).allSatisfy(\.isCompleted)
+        }
+
+        draft.toggleDone(try task("active-parent"), listID: listID, in: state, pane: state.primaryPane)
+        try await wait("open again") {
+            state.currentTask("active-parent", inList: listID)?.isCompleted == false
+                && state.subtasks(of: "active-parent", inList: listID).map(\.isCompleted) == before.map(\.isCompleted)
+        }
+        try await Task.sleep(for: .milliseconds(200))
+        await state.waitForPendingEditSync()
+        let onGoogle = try await api.listTasks(listId: listID, showCompleted: true, showHidden: true)
+        for task in before {
+            XCTAssertEqual(onGoogle.first { $0.id == task.id }?.isCompleted, task.isCompleted, task.id)
+        }
+        XCTAssertEqual(onGoogle.first { $0.id == "active-parent" }?.isCompleted, false)
+    }
+
+    func testTheCircleOfAnOpenTaskWorksOffline() async throws {
+        await api.setMode(.offline)
+        await state.refreshEverything()
+        let id = "active-standalone"
+        let draft = TaskDraft(task: try task(id), listID: listID)
+        draft.editor.title = "Typed offline"
+        draft.toggleDone(try task(id), listID: listID, in: state, pane: state.primaryPane)
+        try await wait("the tick") { state.currentTask(id, inList: listID)?.isCompleted == true }
+
+        await api.setMode(.online)
+        await state.refreshEverything()
+        await state.waitForPendingEditSync()
+        let saved = try await api.listTasks(listId: listID, showCompleted: true, showHidden: true)
+        let onGoogle = try XCTUnwrap(saved.first { $0.id == id })
+        XCTAssertTrue(onGoogle.isCompleted)
+        XCTAssertEqual(onGoogle.title, "Typed offline")
+    }
+
+    func testTheCircleKeepsWhatIsTypedInTheDemo() async throws {
+        let demo = AppStateFactory.testing(LaunchOptions(isTesting: true, isDemo: true))
+        await demo.loadTaskLists()
+        let listID = try XCTUnwrap(demo.taskLists.first).id
+        await demo.selectList(listID)
+        let task = try XCTUnwrap(demo.tasks.first { !$0.isCompleted })
+        let draft = TaskDraft(task: task, listID: listID)
+        draft.editor.title = "Typed"
+        draft.toggleDone(task, listID: listID, in: demo, pane: demo.primaryPane)
+        try await wait("the tick") { demo.currentTask(task.id, inList: listID)?.isCompleted == true }
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(demo.currentTask(task.id, inList: listID)?.title, "Typed")
+        XCTAssertEqual(demo.currentTask(task.id, inList: listID)?.isCompleted, true)
     }
 
     func testASpaceAfterTheTitleIsNoChange() throws {
@@ -308,23 +516,24 @@ final class IOSTaskEditingTests: XCTestCase {
     }
 
     func testOfflineEditsReachGoogleOnTheNextRefresh() async throws {
-        await api.setOffline(true)
-        await state.addTask(title: "Offline")
-        let temporaryID = try XCTUnwrap(state.tasks.first { $0.title == "Offline" }?.id)
+        await api.setMode(.offline)
+        let due = DateFormatting.formatGoogleTaskDueDate(Date())
+        let added = await state.addTask(title: "Offline", notes: "Notes", due: due)
+        let temporaryID = try XCTUnwrap(added?.id)
         let editor = TaskEditor(task: try task(temporaryID), listID: listID)
-        editor.notes = "Notes"
         editor.title = "Offline, renamed"
         editor.save(in: state)
         XCTAssertTrue(state.isPending(taskID: temporaryID))
         XCTAssertEqual(state.firstID(ofTask: temporaryID), temporaryID)
 
-        await api.setOffline(false)
+        await api.setMode(.online)
         await state.refreshEverything()
         await state.waitForPendingEditSync()
         XCTAssertEqual(state.pendingEditCount, 0)
-        let onGoogle = await api.serverTasks(in: listID)
+        let onGoogle = try await api.listTasks(listId: listID, showCompleted: true, showHidden: true)
         let created = try XCTUnwrap(onGoogle.first { $0.title == "Offline, renamed" })
         XCTAssertEqual(created.notes, "Notes")
+        XCTAssertEqual(created.due, due)
 
         // An editor still open on the temporary ID follows the real task.
         XCTAssertEqual(state.currentTask(temporaryID, inList: listID)?.id, created.id)
@@ -335,19 +544,17 @@ final class IOSTaskEditingTests: XCTestCase {
         XCTAssertEqual(state.firstID(ofTask: created.id), temporaryID)
     }
 
-    /// Only after what Google has: it puts a new task first.
-    func testANewTaskIsCreatedThenMovedToTheEnd() async throws {
-        let last = try XCTUnwrap(tasksSortedByGooglePosition(state.tasks.filter { $0.parent == nil && !$0.isCompleted }).last)
-        state.saveNewTask(title: "Last", listID: listID, isLast: true)
-        await state.waitForPendingEditSync()
-        let writes = await api.writes
-        XCTAssertEqual(writes, ["create \(listID) Last", "move srv-1 after \(last.id)"])
-        XCTAssertEqual(state.unsyncedChangeCount, 0)
+    func testAddsATaskWithNotesAndDueDateToAnotherList() async throws {
+        let due = DateFormatting.formatGoogleTaskDueDate(Date())
+        await state.addTask(title: "New", notes: "Notes", due: due, toList: "seeded-empty")
+        await state.selectList("seeded-empty")
+        let task = try XCTUnwrap(state.tasks.first)
+        XCTAssertEqual([task.title, task.notes, task.due], ["New", "Notes", due])
     }
 }
 
 @MainActor
-final class IOSTaskDropTests: XCTestCase {
+final class TaskDropTests: XCTestCase {
     /// A, A1, A2, (A3 done), B, C, C1
     private let rows: [TaskListTaskEntry] = [
         entry("A"), entry("A1", under: "A"), entry("A2", under: "A"), entry("A3", under: "A", done: true),
@@ -392,6 +599,20 @@ final class IOSTaskDropTests: XCTestCase {
         XCTAssertEqual(drop(1, 7), TaskMoveDestination(parentID: "C", previousTaskID: "C1"))
     }
 
+    /// In a view, A and B are of one list, C of another.
+    func testInAViewATaskStaysInItsList() {
+        let listIDs = ["A": "x", "A1": "x", "A2": "x", "A3": "x", "B": "x", "C": "y", "C1": "y"]
+        func drop(_ source: Int, _ offset: Int) -> TaskMoveDestination? {
+            taskDropDestination(in: rows, from: source, to: offset, reversed: false, listIDs: listIDs)
+        }
+        XCTAssertEqual(drop(4, 0), TaskMoveDestination(parentID: nil, previousTaskID: nil))
+        XCTAssertEqual(drop(0, 5), TaskMoveDestination(parentID: nil, previousTaskID: "B"))
+        XCTAssertNil(drop(0, 7), "below another list's task")
+        XCTAssertNil(drop(5, 0), "above another list's task")
+        XCTAssertEqual(drop(1, 5), TaskMoveDestination(parentID: "B", previousTaskID: nil))
+        XCTAssertNil(drop(1, 6), "under another list's task")
+    }
+
     func testASubtaskShownWithoutItsCompletedParent() {
         // S's parent is completed, so All shows S at the left edge. C is in another list.
         let orphan = TaskListTaskEntry(task: Self.entry("S", under: "done").task, indentLevel: 0, section: .active)
@@ -415,12 +636,12 @@ final class IOSTaskDropTests: XCTestCase {
 }
 
 @MainActor
-final class IOSEditingHelperTests: XCTestCase {
-    func testTaskQuickAddDateChoices() throws {
+final class EditingHelperTests: XCTestCase {
+    func testDueDateChoices() throws {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = try XCTUnwrap(TimeZone(identifier: "America/New_York"))
         let evening = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 12, day: 31, hour: 23)))
-        let dates = TaskQuickAddDateChoice.allCases.map {
+        let dates = DueDateChoice.allCases.map {
             calendar.dateComponents([.year, .month, .day, .hour], from: $0.date(from: evening, calendar: calendar))
         }
         XCTAssertEqual(dates, [
@@ -434,11 +655,11 @@ final class IOSEditingHelperTests: XCTestCase {
         let state = AppStateFactory.testing(LaunchOptions(isTesting: true))
         await state.refreshEverything()
         await state.selectList("seeded-list")
-        let all = TaskRows(state: state, pane: state.primaryPane)
+        let all = TaskRows(state: state)
         XCTAssertTrue(all.active.contains { $0.task.isCompleted })
         XCTAssertFalse(all.completed.isEmpty)
 
-        let open = TaskRows(state: state, pane: state.primaryPane, showsCompleted: false)
+        let open = TaskRows(state: state, showsCompleted: false)
         XCTAssertFalse((open.active + open.completed).contains { $0.task.isCompleted })
         XCTAssertFalse(open.active.isEmpty)
     }

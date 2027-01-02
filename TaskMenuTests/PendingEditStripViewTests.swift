@@ -63,20 +63,20 @@ final class PendingEditStripViewTests: OfflineEditTestCase {
     func testTheStripAppearsWithTheFirstQueuedEditAndGoesOnceSynced() async throws {
         let state = await makeOfflineState()
         let popover = host(state)
-        XCTAssertNil(label("Offline. 1 change will sync when you're back online.", in: popover))
+        XCTAssertNil(label("Offline · 1 change waiting", in: popover))
 
         try await rename("t2", to: "Call Sam back", in: state)
         await waitUntil {
-            await MainActor.run { self.label("Offline. 1 change will sync when you're back online.", in: popover) != nil }
+            await MainActor.run { self.label("Offline · 1 change waiting", in: popover) != nil }
         }
-        XCTAssertNotNil(label("Offline. 1 change will sync when you're back online.", in: popover))
+        XCTAssertNotNil(label("Offline · 1 change waiting", in: popover))
         XCTAssertNil(button("Review", in: popover))
 
         await goOnline(state)
         await waitUntil {
-            await MainActor.run { self.label("Offline. 1 change will sync when you're back online.", in: popover) == nil }
+            await MainActor.run { self.label("Offline · 1 change waiting", in: popover) == nil }
         }
-        XCTAssertNil(label("Offline. 1 change will sync when you're back online.", in: popover))
+        XCTAssertNil(label("Offline · 1 change waiting", in: popover))
     }
 
     func testReviewAsksAboutEachConflictAndAppliesTheAnswers() async throws {

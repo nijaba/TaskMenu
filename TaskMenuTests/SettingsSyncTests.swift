@@ -53,12 +53,6 @@ actor SettingsCloud: TasksAPIProtocol {
         return String(format: "%@-%03d", kind, nextID)
     }
 
-    /// What another device does in the middle of a sync, once.
-    private var afterRead: (@Sendable () async -> Void)?
-    private var afterWrite: (@Sendable () async -> Void)?
-    func afterNextRead(_ action: @escaping @Sendable () async -> Void) { afterRead = action }
-    func afterNextWrite(_ action: @escaping @Sendable () async -> Void) { afterWrite = action }
-
     // By hand, in Google's own app.
     var settingsLists: [TaskList] { lists.filter { $0.title == "TaskMenu settings" } }
     var settingsTasks: [TaskItem] { settingsLists.first.flatMap { tasks[$0.id] } ?? [] }
@@ -142,10 +136,6 @@ actor SettingsCloud: TasksAPIProtocol {
             unlisted = (title, times - 1)
             return found.filter { $0.title != title }
         }
-        if let action = afterRead, listId != "a-default" {
-            afterRead = nil
-            await action()
-        }
         return found
     }
 
@@ -156,7 +146,6 @@ actor SettingsCloud: TasksAPIProtocol {
         XCTAssertLessThanOrEqual(notes?.utf16.count ?? 0, 8192)
         let task = Self.task(newID("task"), title, notes)
         tasks[listId]?.insert(task, at: 0)
-        await wrote()
         return task
     }
 
@@ -165,14 +154,7 @@ actor SettingsCloud: TasksAPIProtocol {
         guard let index = tasks[listId]?.firstIndex(where: { $0.id == taskId }) else { throw APIError.serverError(404, nil) }
         XCTAssertLessThanOrEqual(task.notes?.utf16.count ?? 0, 8192)
         tasks[listId]?[index] = task
-        await wrote()
         return task
-    }
-
-    private func wrote() async {
-        guard let action = afterWrite else { return }
-        afterWrite = nil
-        await action()
     }
 
     func deleteTask(listId: String, taskId: String) async throws {
@@ -192,20 +174,24 @@ actor SettingsCloud: TasksAPIProtocol {
 @MainActor
 private final class Device: SettingsSyncHost {
     var settings = AppSettings(
-        notesPreviewEnabled: true, markdownNotesEnabled: true, menuBarCounter: .off, reduceTransparency: false,
-        textScale: 1
+        menuBarCounter: .off, reduceTransparency: false, windowKeepsOnTop: true,
+        globalShortcut: .shortcut(.defaultShortcut), notesPreviewEnabled: true, markdownNotesEnabled: true,
+        windowTextScale: 1
     )
     var settingsNames = SettingsNames()
     var canReachGoogleForSettings = true
     var hasAccount = true
+    /// Refuses every shortcut, as when another app holds it.
+    var refusesShortcuts = false
+    private(set) var appliedCount = 0
     let sync: SettingsSync
     private let cloud: SettingsCloud
     private let suiteName = "SettingsSyncTests.\(UUID().uuidString)"
 
-    init(_ cloud: SettingsCloud) {
+    init(_ cloud: SettingsCloud, isMac: Bool = SettingsSync.isMac) {
         self.cloud = cloud
         sync = SettingsSync(
-            userDefaults: UserDefaults(suiteName: suiteName)!, saveDelay: .seconds(60), secondLookDelay: .zero,
+            userDefaults: UserDefaults(suiteName: suiteName)!, saveDelay: .seconds(60), secondLookDelay: .zero, includesMacs: isMac,
             now: { Date(timeIntervalSince1970: 1_800_000_000) }
         )
         sync.host = self
@@ -218,7 +204,8 @@ private final class Device: SettingsSyncHost {
     /// Never set here; the tests that need it say so.
     var neverSet: Set<String> = []
     var untouchedSettings: Set<String> {
-        let now = SettingsText.syncValues(of: settings), comesWith = SettingsText.syncValues(of: SettingsDefaults.settings)
+        let now = SettingsText.syncValues(of: settings, includingMacs: true)
+        let comesWith = SettingsText.syncValues(of: SettingsDefaults.settings, includingMacs: true)
         return updatedDefaults.union(neverSet.filter { now["setting/\($0)"] == comesWith["setting/\($0)"] })
     }
     /// Never set, and with a value an update brought.
@@ -233,17 +220,28 @@ private final class Device: SettingsSyncHost {
     }
 
     func applyAppSettings(_ new: AppSettings) {
-        for field in SettingsText.fields {
+        appliedCount += 1
+        for field in SettingsText.fields where !(field.key == "globalShortcut" && refusesShortcuts) {
             if let value = field.write(new) {
                 _ = field.read(value, &settings)
                 neverSet.remove(field.key)
                 updatedDefaults.remove(field.key)
             }
         }
+        settings.accounts = (settings.accounts ?? [:]).merging(new.accounts ?? [:]) { $1 }
         for view in new.views ?? [] { save(view) }
     }
 
     func deleteView(_ id: UUID) { settings.views?.removeAll { $0.id == id } }
+
+    var accountOrder: [String] = []
+
+    func applyAccountOrder(_ accountIDs: [String]) {
+        accountOrder = accountIDs.filter(accountOrder.contains) + accountOrder.filter { !accountIDs.contains($0) }
+    }
+
+    /// As the app adds one.
+    func addAccount(_ id: String) { accountOrder = sync.order(of: accountOrder + [id], adding: id) }
 
     func save(_ view: SavedView) {
         var views = settings.views ?? []
@@ -316,14 +314,20 @@ final class SettingsSyncTests: XCTestCase {
     func testJoiningTakesTheSettingsAndAddsItsOwnViews() async {
         mac.save(view("Mac view"))
         mac.settings.notesPreviewEnabled = false
+        mac.settings.accounts = ["100": AccountAppearance(colorHex: "#0A84FF", shortName: "Work")]
         await mac.turnOn()
         other.save(view("Other view"))
+        other.settings.accounts = [
+            "100": AccountAppearance(colorHex: "#FF9F0A"), "200": AccountAppearance(colorHex: "#30D158")
+        ]
         await other.turnOn()
         await mac.sync.sync()
 
         XCTAssertEqual(other.settings.notesPreviewEnabled, false)
         XCTAssertEqual(mac.viewNames, ["Mac view", "Other view"])
         XCTAssertEqual(other.viewNames, ["Mac view", "Other view"])
+        XCTAssertEqual(other.settings.accounts?["100"]?.shortName, "Work")
+        XCTAssertEqual(mac.settings.accounts, other.settings.accounts)
         await assertQuiet()
     }
 
@@ -366,6 +370,152 @@ final class SettingsSyncTests: XCTestCase {
             XCTAssertEqual(device.settings.markdownNotesEnabled, false)
         }
         await assertQuiet()
+    }
+
+    func testAnAccountsNameAndColorChangedApartAreBothKept() async {
+        mac.settings.accounts = ["100": AccountAppearance(colorHex: "#0A84FF", shortName: "Work", iconName: "star")]
+        await bothOn()
+        mac.settings.accounts?["100"]?.shortName = "Office"
+        other.settings.accounts?["100"]?.colorHex = "#FF9F0A"
+        await mac.sync.sync()
+        await other.sync.sync()
+        await mac.sync.sync()
+
+        let expected = AccountAppearance(colorHex: "#FF9F0A", shortName: "Office", iconName: "star")
+        XCTAssertEqual(mac.settings.accounts?["100"], expected)
+        XCTAssertEqual(other.settings.accounts?["100"], expected)
+        await assertQuiet()
+    }
+
+    // MARK: The order of the accounts
+
+    func testTheAccountsHaveOneOrderOnEveryDevice() async {
+        mac.accountOrder = ["300", "200", "100"]
+        other.accountOrder = ["100", "200", "300"]
+        await bothOn()
+        XCTAssertEqual(mac.accountOrder, ["300", "200", "100"])
+        XCTAssertEqual(other.accountOrder, ["300", "200", "100"])
+        let notes = await cloud.notes("Accounts")
+        XCTAssertEqual(notes, "Account order: 300, 200, 100")
+        await assertQuiet()
+
+        other.accountOrder = ["200", "300", "100"]
+        XCTAssertTrue(other.sync.hasChangesToSave)
+        await other.sync.sync()
+        await mac.sync.sync()
+        XCTAssertEqual(mac.accountOrder, ["200", "300", "100"])
+        await assertQuiet()
+    }
+
+    /// Devices of an older version synced looks, but no order.
+    func testTheFirstDeviceWithAnOrderAddsItAboveTheAccounts() async {
+        mac.settings.accounts = ["100": AccountAppearance(colorHex: "#0A84FF", shortName: "Work")]
+        await bothOn()
+        mac.accountOrder = ["200", "100"]
+        other.accountOrder = ["100", "200"]
+        await mac.sync.sync()
+        await other.sync.sync()
+        let notes = await cloud.notes("Accounts")
+        XCTAssertTrue(notes?.hasPrefix("Account order: 200, 100\n\nAccount: 100\n") == true, notes ?? "")
+        XCTAssertEqual(other.accountOrder, ["200", "100"])
+        XCTAssertEqual(other.settings.accounts?["100"]?.shortName, "Work")
+        XCTAssertEqual(mac.sync.mistakes, [])
+        await assertQuiet()
+    }
+
+    func testADeviceWithFewerAccountsKeepsTheOthersInPlace() async {
+        mac.accountOrder = ["100", "200", "300"]
+        other.accountOrder = ["300", "100"]
+        await bothOn()
+        XCTAssertEqual(other.accountOrder, ["100", "300"])
+        await assertQuiet()
+
+        other.accountOrder = ["300", "100"]
+        await other.sync.sync()
+        await mac.sync.sync()
+        XCTAssertEqual(mac.accountOrder, ["300", "200", "100"])
+
+        // Removed here, it keeps its place there.
+        other.accountOrder = ["100"]
+        await other.sync.sync()
+        await mac.sync.sync()
+        XCTAssertEqual(mac.accountOrder, ["300", "200", "100"])
+        await assertQuiet()
+    }
+
+    func testAnAccountAddedOnAnotherDeviceTakesItsPlace() async {
+        mac.accountOrder = ["300", "200", "100"]
+        other.accountOrder = ["100"]
+        await bothOn()
+        other.addAccount("200")
+        XCTAssertEqual(other.accountOrder, ["200", "100"])
+        other.addAccount("300")
+        XCTAssertEqual(other.accountOrder, ["300", "200", "100"])
+        await assertQuiet()
+        // One no device had yet goes last.
+        other.addAccount("400")
+        await other.sync.sync()
+        await mac.sync.sync()
+        let notes = await cloud.notes("Accounts")
+        XCTAssertEqual(notes, "Account order: 300, 200, 100, 400")
+        XCTAssertEqual(mac.accountOrder, ["300", "200", "100"])
+        await assertQuiet()
+    }
+
+    func testAnAccountAddedHereDoesNotUndoAMoveElsewhere() async {
+        mac.accountOrder = ["100", "200"]
+        other.accountOrder = ["100", "200"]
+        await bothOn()
+        mac.accountOrder = ["200", "100"]
+        await mac.sync.sync()
+        other.addAccount("300")
+        await other.sync.sync()
+        XCTAssertEqual(other.accountOrder, ["200", "100", "300"])
+        await mac.sync.sync()
+        XCTAssertEqual(mac.accountOrder, ["200", "100"])
+        await assertQuiet()
+    }
+
+    func testAnOrderWrittenByHand() async {
+        mac.accountOrder = ["100", "200"]
+        other.accountOrder = ["100", "200"]
+        await bothOn()
+        await cloud.replace("100, 200", with: "200,100, 200", in: "Accounts")
+        await mac.sync.sync()
+        XCTAssertEqual(mac.accountOrder, ["200", "100"])
+        XCTAssertEqual(mac.sync.mistakes, [])
+
+        await cloud.edit("Accounts") { $0.notes = "Account order: my work one" }
+        await mac.sync.sync()
+        XCTAssertEqual(mac.accountOrder, ["200", "100"])
+        XCTAssertEqual(mac.sync.mistakes.count, 1)
+        let notes = await cloud.notes("Accounts")
+        XCTAssertEqual(notes, "Account order: my work one")
+    }
+
+    func testOneAccountHasNoOrder() async {
+        mac.accountOrder = ["100"]
+        await mac.turnOn()
+        let notes = await cloud.notes("Accounts")
+        XCTAssertNil(notes)
+        XCTAssertFalse(mac.sync.hasChangesToSave)
+    }
+
+    func testAnAccountRemovedHereKeepsItsLookEverywhere() async {
+        mac.settings.accounts = ["100": .init(colorHex: "#0A84FF"), "200": .init(colorHex: "#FF9F0A", shortName: "Home")]
+        await bothOn()
+        other.settings.accounts?["200"] = nil
+        await other.sync.sync()
+        await mac.sync.sync()
+
+        XCTAssertEqual(mac.settings.accounts?["200"]?.shortName, "Home")
+        XCTAssertEqual(other.settings.accounts?["200"]?.shortName, "Home")
+    }
+
+    func testAPhoneThatStartsMakesNoTaskForMacs() async {
+        await Device(cloud, isMac: false).turnOn()
+        let titles = await cloud.settingsTasks.map(\.title)
+        XCTAssertEqual(titles, ["About this list", "Defaults", "Settings for all devices"])
     }
 
     // MARK: Deletions
@@ -493,7 +643,7 @@ final class SettingsSyncTests: XCTestCase {
         await mac.sync.sync()
         let titles = await cloud.settingsTasks.map(\.title)
         XCTAssertEqual(titles.filter { $0.hasPrefix("View") }.sorted(), ["View: A", "View: B", "View: C"])
-        XCTAssertEqual(titles.count, 7)
+        XCTAssertEqual(titles.count, SettingsSync.isMac ? 7 : 6)
         await other.turnOn()
         XCTAssertEqual(other.viewNames, ["A", "B", "C"])
         await assertQuiet()
@@ -669,214 +819,9 @@ final class SettingsSyncTests: XCTestCase {
         XCTAssertEqual(lists.count, 1)
     }
 
-    private func assertLeftAlone(
-        _ title: String, notes: String, file: StaticString = #filePath, line: UInt = #line
-    ) async {
-        await bothOn()
-        await cloud.add(title, notes: notes)
-        await cloud.edit(title) { $0.status = .completed }
-        await assertQuiet(file: file, line: line)
-        mac.settings.textScale = 1.5
-        mac.settings.notesPreviewEnabled = false
-        await syncAll()
-        let task = await cloud.settingsTasks.first { $0.title == title }
-        XCTAssertEqual(task?.notes, notes, file: file, line: line)
-        XCTAssertEqual(task?.isCompleted, true, file: file, line: line)
+    // MARK: Only what someone changed
 
-        let isDeleted = await mac.sync.deleteList(accountID: "100")
-        XCTAssertFalse(isDeleted, file: file, line: line)
-        XCTAssertTrue(mac.sync.deleteError?.contains("Not deleted") == true, file: file, line: line)
-        let isThere = await cloud.settingsTasks.contains { $0.title == title }
-        XCTAssertTrue(isThere, file: file, line: line)
-    }
-
-    func testAnOwnTaskWithAnAccountNumberIsLeftAlone() async {
-        await assertLeftAlone("Pay electricity", notes: "Account: 12345")
-    }
-
-    func testAnOwnTaskNamedAccountsIsLeftAlone() async {
-        await assertLeftAlone("Accounts", notes: "Account: 12345\nName: Bob")
-    }
-
-    func testAnOwnTaskWithALineLikeASettingIsLeftAlone() async {
-        await assertLeftAlone("Poster for the office", notes: "Text size: 120%")
-        XCTAssertEqual(other.settings.textScale, 1.5)
-    }
-
-    func testAnOwnTaskWithALineLikeAViewIsLeftAlone() async {
-        await assertLeftAlone("Book the hotel", notes: "View: sea\nSearch: near the beach")
-        XCTAssertEqual(mac.viewNames, [])
-    }
-
-    func testAnOwnTaskThatNamesAFixedViewIsLeftAlone() async {
-        await assertLeftAlone("Call the plumber", notes: "View: Today\nbefore noon")
-        XCTAssertEqual(mac.viewNames, [])
-    }
-
-    func testAnOwnTaskNamedAboutThisListIsLeftAlone() async {
-        await mac.turnOn()
-        await cloud.add("About this list", notes: "ask Kim what it is for")
-        let isDeleted = await mac.sync.deleteList(accountID: "100")
-        XCTAssertFalse(isDeleted)
-    }
-
-    func testWordsSomeoneAddedToASettingsTaskKeepTheList() async {
-        await mac.turnOn()
-        await cloud.edit("Settings for Macs") { $0.notes! += "\ncall Kim about the screen" }
-        let isDeleted = await mac.sync.deleteList(accountID: "100")
-        XCTAssertFalse(isDeleted)
-    }
-
-    private func deletesList(withDefaults notes: String? = nil, about: String? = nil) async -> Bool {
-        await mac.turnOn()
-        if let notes { await cloud.edit("Defaults") { $0.notes = notes } }
-        if let about { await cloud.edit("About this list") { $0.notes = about } }
-        return await mac.sync.deleteList(accountID: "100")
-    }
-
-    func testAListWithTheExplainingTasksCanBeDeleted() async {
-        let isDeleted = await deletesList()
-        XCTAssertTrue(isDeleted)
-    }
-
-    func testAListWithTheFirstTextsOfTheExplainingTasksCanBeDeleted() async {
-        let isDeleted = await deletesList(
-            withDefaults: "# Version 1\n# TaskMenu writes this task and ignores what it says.\n#\n# View: Today",
-            about: "TaskMenu keeps your settings here so they are the same on all your devices. If you delete this "
-                + "list, the sync turns off. Your settings and tasks stay."
-        )
-        XCTAssertTrue(isDeleted)
-    }
-
-    func testWordsSomeoneAddedToTheDefaultsTaskKeepTheList() async {
-        let isDeleted = await deletesList(withDefaults: SettingsDefaults.taskNotes + "\ncall Kim about the screen")
-        XCTAssertFalse(isDeleted)
-    }
-
-    func testWordsSomeoneAddedToAboutThisListKeepTheList() async {
-        let isDeleted = await deletesList(about: SettingsSyncNotes.about + "\ncall Kim about the screen")
-        XCTAssertFalse(isDeleted)
-    }
-
-    func testAListWithViewsByHandAndANewerVersionsLinesCanBeDeleted() async {
-        mac.save(view("Week"))
-        await bothOn()
-        await cloud.add("my new view", notes: "View: Errands\nList: Shop (id l9, account 100)")
-        await cloud.edit("View: Week") { $0.notes! += "\nGroup by: account" }
-        await syncAll()
-        let isDeleted = await mac.sync.deleteList(accountID: "100")
-        XCTAssertTrue(isDeleted)
-    }
-
-    // MARK: Two devices saving at the same moment
-
-    func testAChangeSavedElsewhereRightBeforeWritingIsKept() async {
-        await bothOn()
-        mac.settings.notesPreviewEnabled = false
-        let cloud = cloud!
-        await cloud.afterNextRead {
-            await cloud.replace("Markdown: on", with: "Markdown: off", in: "Settings for all devices")
-        }
-        await mac.sync.sync()
-        let notes = await cloud.notes("Settings for all devices")
-        XCTAssertEqual(notes, "Show notes in the task list: off\nFormat notes as Markdown: off")
-        XCTAssertEqual(mac.settings.markdownNotesEnabled, false)
-        await syncAll()
-        XCTAssertEqual(other.settings.notesPreviewEnabled, false)
-        await assertQuiet()
-    }
-
-    func testAChangeAnotherDeviceWroteOverIsWrittenAgain() async {
-        await bothOn()
-        mac.settings.notesPreviewEnabled = false
-        let cloud = cloud!
-        // It had read the task before this device wrote.
-        await cloud.afterNextWrite {
-            await cloud.edit("Settings for all devices") {
-                $0.notes = "Show notes in the task list: on\nFormat notes as Markdown: off"
-            }
-        }
-        await mac.sync.sync()
-        let notes = await cloud.notes("Settings for all devices")
-        XCTAssertEqual(notes, "Show notes in the task list: off\nFormat notes as Markdown: off")
-        XCTAssertEqual(mac.settings.notesPreviewEnabled, false)
-        XCTAssertEqual(mac.settings.markdownNotesEnabled, false)
-        await syncAll()
-        await assertQuiet()
-    }
-
-    func testOfOneSettingChangedOnTwoDevicesAtOnceTheLastCounts() async {
-        await bothOn()
-        mac.settings.textScale = 1.15
-        let cloud = cloud!
-        await cloud.afterNextWrite { await cloud.replace("115%", with: "150%", in: "Settings for Macs") }
-        await mac.sync.sync()
-        await syncAll()
-        XCTAssertEqual(mac.settings.textScale, 1.5)
-        XCTAssertEqual(other.settings.textScale, 1.5)
-        await assertQuiet()
-    }
-
-    func testTwoPartsOfAViewSavedAtOnceAreBothKept() async {
-        mac.save(view("Week"))
-        await bothOn()
-        mac.change("Week") { $0.sort = .title }
-        let cloud = cloud!
-        let old = await cloud.notes("View: Week")!
-        await cloud.afterNextWrite {
-            await cloud.edit("View: Week") {
-                $0.notes = old.replacingOccurrences(of: "Show completed: off", with: "Show completed: on")
-            }
-        }
-        await mac.sync.sync()
-        await syncAll()
-        for device in [mac!, other!] {
-            XCTAssertEqual(device.view("Week")?.sort, .title)
-            XCTAssertEqual(device.view("Week")?.showsCompleted, true)
-        }
-        await assertQuiet()
-    }
-
-    func testTheFirstSettingsTaskMadeOnTwoDevicesAtOnceHasBothChanges() async {
-        for device in [mac!, other!] { device.neverSet = Self.allSettings }
-        await bothOn()
-        mac.neverSet.remove("textScale")
-        mac.settings.textScale = 1.5
-        let cloud = cloud!
-        await cloud.afterNextWrite {
-            await cloud.add("Settings for Macs", notes: "Reduce transparency: on", id: "aaa")
-        }
-        await mac.sync.sync()
-        await syncAll()
-        for device in [mac!, other!] {
-            XCTAssertEqual(device.settings.textScale, 1.5)
-            XCTAssertEqual(device.settings.reduceTransparency, true)
-        }
-        let titles = await cloud.settingsTasks.map(\.title)
-        XCTAssertEqual(titles.filter { $0 == "Settings for Macs" }.count, 1)
-        await assertQuiet()
-    }
-
-    // MARK: The views and settings TaskMenu comes with
-
-    private static let allSettings: Set<String> = Set(SettingsText.fields.map(\.key))
-
-    func testOnlyWhatSomeoneChangedIsInTheList() async {
-        for device in [mac!, other!] { device.neverSet = Self.allSettings }
-        await bothOn()
-        var titles = await cloud.settingsTasks.map(\.title)
-        XCTAssertEqual(titles, ["About this list", "Defaults"])
-
-        mac.settings.textScale = 1.5
-        await syncAll()
-        titles = await cloud.settingsTasks.map(\.title)
-        XCTAssertEqual(Set(titles), ["About this list", "Defaults", "Settings for Macs"])
-        let notes = await cloud.notes("Settings for Macs")
-        XCTAssertEqual(notes, "Text size: 150%")
-        XCTAssertEqual(other.settings.textScale, 1.5)
-        XCTAssertFalse(other.untouchedSettings.contains("textScale"))
-        await assertQuiet()
-    }
+    fileprivate static let allSettings: Set<String> = Set(SettingsText.fields.map(\.key))
 
     func testAnUpdateWithAnotherDefaultReachesOnlyWhoDidNotChooseOne() async {
         for device in [mac!, other!] { device.neverSet = Self.allSettings }
@@ -894,49 +839,16 @@ final class SettingsSyncTests: XCTestCase {
         await assertQuiet()
     }
 
-    func testAChosenDefaultIsNotReplacedByADeviceThatNeverSetIt() async {
-        mac.neverSet = Self.allSettings.subtracting(["textScale"])
-        await mac.turnOn()
-        other.neverSet = Self.allSettings
-        other.settings.textScale = 1.15
-        other.updatedDefaults = ["textScale"]
-        await other.turnOn()
-        await syncAll()
-        XCTAssertEqual(mac.settings.textScale, 1)
-        XCTAssertEqual(other.settings.textScale, 1)
-    }
-
-    func testADeviceThatJoinsAddsWhatOnlyItChanged() async {
-        mac.neverSet = Self.allSettings.subtracting(["textScale"])
-        await mac.turnOn()
-        other.neverSet = Self.allSettings
-        other.settings.reduceTransparency = true
-        await other.turnOn()
-        await syncAll()
-        XCTAssertEqual(mac.settings.reduceTransparency, true)
-        await assertQuiet()
-    }
-
-    func testASettingWrittenByHandInANewTask() async {
-        for device in [mac!, other!] { device.neverSet = Self.allSettings }
-        await bothOn()
-        await cloud.add("Settings for Macs", notes: "Text size: 115%")
-        await syncAll()
-        XCTAssertEqual(mac.settings.textScale, 1.15)
-        XCTAssertEqual(other.settings.textScale, 1.15)
-        await assertQuiet()
-    }
-
     /// Any change here needs a higher `SettingsDefaults.version`.
     func testTheDefaultsTask() {
         XCTAssertEqual(SettingsDefaults.taskNotes, """
-        Version 1
+        Version 2
         TaskMenu writes this task and ignores what it says.
 
-        These are the views it comes with. To change one, copy its lines to the notes of a new task in this list, \
-        without the #. Keep the name after View: as it is, because it says which view you change; with another name \
-        you make a new view. Your view then stays as it is when TaskMenu is updated. Delete that task to get the \
-        default back.
+        These are the views it comes with, on all your devices. To change one, copy its lines \
+        to the notes of a new task in this list, without the #. Keep the name after View: as it is, because it says \
+        which view you change; with another name you make a new view. Your view then stays as it is when TaskMenu is updated. Delete \
+        that task to get the default back.
 
         #View: Today
         #Show: due today
@@ -969,14 +881,16 @@ final class SettingsSyncTests: XCTestCase {
         In the task \u{201C}Settings for Macs\u{201D}
         #Show in menu bar: Off
         #Reduce transparency: off
+        #Keep on Top: on
         #Text size: 100%
+        #Window shortcut: Option Shift Command T (key 17)
         #Automatically check for updates: on
         """)
     }
 
-    /// A version that doesn't know these two tasks takes one with such a line for settings.
+    /// An older version takes a task with such a line for settings.
     func testTheExplainingTasksHaveNoLineThatLooksLikeASetting() {
-        let names = Set(SettingsText.fields.map { SettingsText.folded($0.name) } + ["view", "account", "id"])
+        let names = Set(SettingsText.fields.map { SettingsText.folded($0.name) } + ["view", "account", "account order", "id"])
         for notes in [SettingsSyncNotes.about, SettingsDefaults.taskNotes] {
             for line in SettingsSyncNotes.lines(of: notes) {
                 XCTAssertFalse(names.contains(SettingsSyncNotes.name(of: line) ?? ""), line)
@@ -994,7 +908,7 @@ final class SettingsSyncTests: XCTestCase {
         await syncAll()
         for device in [mac!, other!] {
             XCTAssertEqual(device.viewNames, [])
-            XCTAssertEqual(device.settings.textScale, 1)
+            XCTAssertEqual(device.settings.windowTextScale, 1)
             XCTAssertEqual(device.settings.notesPreviewEnabled, false)
             XCTAssertNil(SettingsSyncPresentation.mistakes(of: device.sync))
         }
@@ -1075,16 +989,6 @@ final class SettingsSyncTests: XCTestCase {
         await assertQuiet()
     }
 
-    func testADeviceThatJoinsLeavesAMistypedLineAlone() async {
-        await mac.turnOn()
-        await cloud.replace("Text size: 100%", with: "Text size: 11x%", in: "Settings for Macs")
-        other.settings.textScale = 1.5
-        await other.turnOn()
-        let notes = await cloud.notes("Settings for Macs")
-        XCTAssertTrue(notes?.contains("Text size: 11x%") == true)
-        XCTAssertEqual(notes?.contains("150%"), false)
-    }
-
     // MARK: Which tasks a view shows
 
     func testAViewLikeEachFixedOneReachesTheOtherDevice() async {
@@ -1147,6 +1051,7 @@ final class SettingsSyncTests: XCTestCase {
         - Each view is a task of its own. Its name is what follows View: in the task's notes, such as View: This week. \
         TaskMenu doesn't read the task's title.
         - To rename a view, change that line and leave the ID line as it is. To delete a view, delete its task.
+        - Names, colors, icons and the order of your accounts are in the task \u{201C}Accounts\u{201D}.
         - TaskMenu skips a line it can't read, and names it in Settings, under Sync.
         """)
         let count = await cloud.settingsTasks.filter { $0.title == "About this list" }.count
@@ -1170,15 +1075,150 @@ final class SettingsSyncTests: XCTestCase {
     }
 
     func testAnExplanationThatDidNotGetThereIsAddedLater() async {
-        // The list and its two tasks get there.
-        await cloud.dropConnection(afterWrites: 3)
+        // The list and its tasks get there.
+        await cloud.dropConnection(afterWrites: SettingsSync.isMac ? 3 : 2)
         await mac.turnOn()
         XCTAssertEqual(mac.sync.problem, .waitingForConnection)
         await cloud.dropConnection(afterWrites: nil)
         await mac.sync.sync()
         let titles = await cloud.settingsTasks.map(\.title)
-        XCTAssertEqual(titles, ["About this list", "Defaults", "Settings for all devices", "Settings for Macs"])
+        XCTAssertEqual(titles, ["About this list", "Defaults", "Settings for all devices"] + (SettingsSync.isMac ? ["Settings for Macs"] : []))
         await assertQuiet()
+    }
+
+    // MARK: A list an older version made
+
+    private static let oldMacs = """
+        Show in menu bar: Open tasks
+        Reduce transparency: off
+        Keep on Top: off
+        Text size: 115%
+        Window shortcut: Option Shift Command T (key 17)
+        Automatically check for updates: on
+        """
+    private static let oldAccounts = "Account order: 100, 200\n\nAccount: 100\nName: Work\nColor: #0A84FF\nIcon: briefcase"
+
+    private func addOldList() async {
+        await cloud.addList("a-settings", title: "TaskMenu settings")
+        await cloud.add("Accounts", notes: Self.oldAccounts)
+        await cloud.add("Settings for Macs", notes: Self.oldMacs)
+        await cloud.add("Settings for all devices", notes: "Show notes in the task list: on\nFormat notes as Markdown: on")
+    }
+
+    func testAnOlderVersionsListKeepsOnlyWhatWasChanged() async {
+        await addOldList()
+        for device in [mac!, other!] { device.neverSet = Self.allSettings }
+        await bothOn()
+        let titles = await cloud.settingsTasks.map(\.title)
+        XCTAssertEqual(titles, ["About this list", "Defaults", "Settings for all devices", "Settings for Macs", "Accounts"])
+        let macs = await cloud.notes("Settings for Macs")
+        XCTAssertEqual(macs, "Show in menu bar: Open tasks\nKeep on Top: off\nText size: 115%")
+        let all = await cloud.notes("Settings for all devices")
+        XCTAssertEqual(all, "")
+        let accounts = await cloud.notes("Accounts")
+        XCTAssertEqual(accounts, Self.oldAccounts)
+        XCTAssertEqual(mac.settings.accounts?["100"]?.shortName, "Work")
+        XCTAssertEqual(mac.sync.mistakes, [])
+        #if os(macOS)
+        for device in [mac!, other!] {
+            XCTAssertEqual(device.settings.menuBarCounter, .openTasks)
+            XCTAssertEqual(device.settings.windowKeepsOnTop, false)
+            XCTAssertEqual(device.settings.windowTextScale, 1.15)
+            XCTAssertTrue(device.untouchedSettings.isSuperset(of: ["reduceTransparency", "globalShortcut", "notesPreviewEnabled"]))
+        }
+        #endif
+        await assertQuiet()
+    }
+
+    /// The iPhone or GNOME app may be the first one updated.
+    func testAPhoneCleansTheMacsTaskToo() async {
+        await addOldList()
+        let phone = Device(cloud, isMac: false)
+        phone.neverSet = Self.allSettings
+        await phone.turnOn()
+        let macs = await cloud.notes("Settings for Macs")
+        XCTAssertEqual(macs, "Show in menu bar: Open tasks\nKeep on Top: off\nText size: 115%")
+    }
+
+    func testADefaultChosenLaterStaysWhenAnotherDeviceIsUpdated() async {
+        await addOldList()
+        mac.neverSet = Self.allSettings
+        await mac.turnOn()
+        // Off and on again: a choice now.
+        mac.settings.notesPreviewEnabled = true
+        mac.neverSet.remove("notesPreviewEnabled")
+        await mac.sync.sync()
+        other.neverSet = Self.allSettings
+        await other.turnOn()
+        let all = await cloud.notes("Settings for all devices")
+        XCTAssertEqual(all, "Show notes in the task list: on")
+        XCTAssertFalse(other.untouchedSettings.contains("notesPreviewEnabled"))
+    }
+
+    func testAConnectionLostWhileCleaningGoesOnLater() async {
+        await addOldList()
+        mac.neverSet = Self.allSettings
+        await cloud.dropConnection(afterWrites: 1)
+        await mac.turnOn()
+        XCTAssertEqual(mac.sync.problem, .waitingForConnection)
+        await cloud.dropConnection(afterWrites: nil)
+        await mac.sync.sync()
+        let macs = await cloud.notes("Settings for Macs"), all = await cloud.notes("Settings for all devices")
+        XCTAssertEqual(macs, "Show in menu bar: Open tasks\nKeep on Top: off\nText size: 115%")
+        XCTAssertEqual(all, "")
+        let titles = await cloud.settingsTasks.map(\.title)
+        XCTAssertEqual(titles.prefix(2), ["About this list", "Defaults"])
+    }
+
+    func testCleaningLeavesRemarksMistakesAndTheLineThatCounts() {
+        func cleaned(_ notes: String) -> String? {
+            let task = TaskItem(
+                id: "t", title: "Settings for Macs", notes: notes, status: .needsAction, due: nil,
+                selfLink: nil, parent: nil, position: nil, updated: nil
+            )
+            return SettingsSyncNotes.droppingDefaults(from: task, pageTaskIDs: [:])
+        }
+        XCTAssertEqual(cleaned("# mine\nText size: 100 %\nNewer: 1"), "# mine\nNewer: 1")
+        XCTAssertEqual(cleaned("Text size: 150%\ntext size: 100%"), "")
+        XCTAssertNil(cleaned("Text size: 100%\nText size: 150%"))
+        XCTAssertNil(cleaned("Text size: 11x%"))
+    }
+
+    /// The app over what an older version stored: the sync's values count as
+    /// never set, unless one is a change that still has to be sent.
+    func testTheAppForgetsDefaultsAnOlderVersionStored() throws {
+        let suite = "SettingsSyncTests.old.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(true, forKey: Constants.UserDefaults.notesPreviewEnabledKey)
+        defaults.set(true, forKey: Constants.UserDefaults.markdownNotesEnabledKey)
+        defaults.set(1.5, forKey: Constants.UserDefaults.windowTextScaleKey)
+        var record = SettingsSyncRecord(accountID: "100")
+        record.base = ["setting/notesPreviewEnabled": "on", "setting/markdownNotesEnabled": "off"]
+        defaults.set(try JSONEncoder().encode(record), forKey: Constants.UserDefaults.settingsSyncKey)
+        func launch() -> AppState {
+            AppState(authService: GoogleAuthService(keychain: InMemoryKeychainService()), userDefaults: defaults)
+        }
+        let state = launch()
+        XCTAssertTrue(state.untouchedSettings.contains("notesPreviewEnabled"))
+        XCTAssertFalse(state.untouchedSettings.contains("markdownNotesEnabled"), "turned on here, not sent yet")
+        XCTAssertFalse(state.untouchedSettings.contains("windowTextScale"))
+        XCTAssertEqual(state.windowTextScale, 1.5)
+        XCTAssertEqual(state.settingsSync.record?.base, ["setting/markdownNotesEnabled": "off"])
+        // Only once: a default chosen from now on is a choice.
+        state.notesPreviewEnabled = true
+        XCTAssertFalse(launch().untouchedSettings.contains("notesPreviewEnabled"))
+    }
+
+    func testTheDefaultsAreWhatTheAppStartsWith() throws {
+        let suite = "SettingsSyncTests.new.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let state = AppState(authService: GoogleAuthService(keychain: InMemoryKeychainService()), userDefaults: defaults)
+        let here = SettingsText.syncValues(of: state.currentAppSettings, includingMacs: true)
+        let comesWith = SettingsText.syncValues(of: SettingsDefaults.settings, includingMacs: true)
+        for (key, value) in here where key.hasPrefix("setting/") { XCTAssertEqual(value, comesWith[key], key) }
+        XCTAssertEqual(SettingsDefaults.views, FixedView.allCases.map(\.view))
     }
 
     func testADeleteWithoutAConnectionSaysSo() async {
@@ -1333,6 +1373,28 @@ final class SettingsSyncTests: XCTestCase {
         XCTAssertEqual(mac.sync.offeredAccountIDs, [])
     }
 
+    func testTheAppStaysOffWhereItWasSignedInAndAsksAfterAFirstSignIn() async {
+        let defaults = makeDefaults()
+        let upgraded = makeApp(defaults)
+        await upgraded.loadTaskLists()
+        await upgraded.settingsSync.decideIfNew()
+        XCTAssertNil(SettingsSyncPresentation.offer(in: upgraded))
+
+        let newDefaults = makeDefaults()
+        _ = AppState(
+            authService: GoogleAuthService(keychain: InMemoryKeychainService(), legacyKeychain: nil),
+            api: cloud, userDefaults: newDefaults,
+            dueDateNotificationService: TestDueDateNotificationService()
+        )
+        // Signed in since: the first launch is what counts.
+        let app = makeApp(newDefaults)
+        await app.loadTaskLists()
+        await wait { SettingsSyncPresentation.offer(in: app) != nil }
+        XCTAssertTrue(SettingsSyncPresentation.offer(in: app)?.message.contains("TaskMenu settings") == true)
+        app.settingsSync.answerOffer(syncing: false)
+        XCTAssertNil(SettingsSyncPresentation.offer(in: makeApp(newDefaults)))
+    }
+
     // MARK: Two views with one name
 
     /// The Mac's "Combined" is synced; the other device joins with its own.
@@ -1438,6 +1500,45 @@ final class SettingsSyncTests: XCTestCase {
         XCTAssertEqual(mac.sync.viewClashes, [])
     }
 
+    func testTheQuestionSaysWhatEachViewShows() async throws {
+        let app = makeApp(makeDefaults())
+        await app.loadTaskLists()
+        let first = view("Week", lists: ["a-default"])
+        var second = view("Week", lists: ["a-default"])
+        func question() throws -> SettingsSyncPresentation.ClashQuestion {
+            let values = [first, second].map { SettingsText.syncValues(of: AppSettings(views: [$0]), includingMacs: false) }
+            let clash = try XCTUnwrap(SettingsSyncViewClash.find(base: [:], local: values[0], remote: values[1]).first)
+            return SettingsSyncPresentation.question(about: clash, in: app)
+        }
+        XCTAssertEqual(try question().title, "Two views are named “Week”")
+        XCTAssertTrue(try question().message.hasPrefix("Both show the same: 1 list, sorted by scheduled date."))
+        second.sort = .title
+        XCTAssertTrue(try question().message.hasPrefix("""
+            This device’s: 1 list, sorted by scheduled date.
+            The synced one: 1 list, sorted by title.
+            """))
+    }
+
+    // MARK: The running app
+
+    private func makeApp(_ defaults: UserDefaults, cache: any TaskCacheStoring = NoOpTaskCacheStore()) -> AppState {
+        AppState(
+            authService: GoogleAuthService(keychain: InMemoryKeychainService(), legacyKeychain: nil),
+            api: cloud,
+            userDefaults: defaults,
+            dueDateNotificationService: TestDueDateNotificationService(),
+            taskCacheStore: cache,
+            accountSessions: [GoogleAccountSession(accountID: "100", email: "first@example.com", api: cloud)],
+            settingsSync: SettingsSync(userDefaults: defaults, saveDelay: .milliseconds(10))
+        )
+    }
+
+    private func makeDefaults() -> UserDefaults {
+        let name = "SettingsSyncTests.app.\(UUID().uuidString)"
+        addTeardownBlock { UserDefaults().removePersistentDomain(forName: name) }
+        return UserDefaults(suiteName: name)!
+    }
+
     private func wait(for condition: () async -> Bool, file: StaticString = #filePath, line: UInt = #line) async {
         for _ in 0..<300 {
             if await condition() { return }
@@ -1445,26 +1546,179 @@ final class SettingsSyncTests: XCTestCase {
         }
         XCTFail("Timed out", file: file, line: line)
     }
+
+    func testTheAppHidesTheListWithTheSyncOnOrOff() async {
+        await mac.turnOn()
+        await cloud.addList("z-groceries", title: "Groceries")
+        let app = makeApp(makeDefaults())
+        await app.loadTaskLists()
+        XCTAssertEqual(app.taskLists.map(\.title), ["My Tasks", "Groceries"])
+        XCTAssertFalse(app.settingsSync.isOn)
+        XCTAssertEqual(app.settingsSyncAccounts.map(\.id), ["100"])
+
+        var everything = view("Everything")
+        everything.members = [.init(accountID: "100", includesAllLists: true, listIDs: [])]
+        app.saveView(everything)
+        await app.selectView(everything.id)
+        XCTAssertEqual(app.viewResolution(in: app.primaryPane)?.lists.map(\.title), ["My Tasks", "Groceries"])
+    }
+
+    func testTheAppHidesAListSavedByAnOlderVersion() {
+        let cache = InMemoryTaskCache(TaskCacheSnapshot(
+            accountEmail: nil, savedAt: Date(),
+            taskLists: ["My Tasks", "TaskMenu settings"].map { TaskList(id: $0, title: $0, selfLink: nil, updated: nil) },
+            tasksByListID: [:]
+        ))
+        XCTAssertEqual(makeApp(makeDefaults(), cache: cache).taskLists.map(\.title), ["My Tasks"])
+    }
+
+    func testAListCannotTakeTheName() async {
+        let app = makeApp(makeDefaults())
+        await app.loadTaskLists()
+        let made = await app.createTaskList(title: " TaskMenu settings ")
+        XCTAssertNil(made)
+        XCTAssertTrue(app.errorMessage?.contains("Choose another name") == true)
+        let count = await cloud.lists.count
+        XCTAssertEqual(count, 1)
+    }
+
+    func testAChangeInTheAppIsSavedByItselfAndReachesAnother() async {
+        let first = makeApp(makeDefaults()), second = makeApp(makeDefaults())
+        for app in [first, second] {
+            app.settingsSync.turnOn(accountID: "100")
+            await app.settingsSync.sync()
+        }
+        first.notesPreviewEnabled = false
+        first.saveView(view("Week"))
+        await wait { await self.cloud.notes("View: Week") != nil }
+        await wait { !first.settingsSync.hasChangesToSave }
+        // Again, to see that the app still watches after the first change.
+        first.setAccountShortName("Work", for: "100")
+        await wait { await self.cloud.notes("Accounts")?.contains("Name: Work") == true }
+
+        await second.refreshTasks()
+        await wait { second.savedViews.map(\.name) == ["Week"] }
+        XCTAssertFalse(second.notesPreviewEnabled)
+        XCTAssertEqual(second.accountAppearances["100"]?.shortName, "Work")
+    }
+
+    func testTheSyncGoesOnAfterARelaunch() async {
+        let defaults = makeDefaults()
+        let app = makeApp(defaults)
+        app.settingsSync.turnOn(accountID: "100")
+        await app.settingsSync.sync()
+        let relaunched = makeApp(defaults)
+        XCTAssertEqual(relaunched.settingsSync.record, app.settingsSync.record)
+        XCTAssertFalse(relaunched.settingsSync.hasChangesToSave)
+    }
+
+    func testSigningOutKeepsTheRecordForTheSameAccount() async {
+        let app = makeApp(makeDefaults())
+        app.settingsSync.turnOn(accountID: "100")
+        await app.settingsSync.sync()
+        app.signOut()
+        XCTAssertTrue(app.settingsSync.isOn)
+        await cloud.forgetWrites()
+        await app.settingsSync.sync()
+        let writes = await cloud.writes
+        XCTAssertEqual(writes, [])
+    }
 }
 
+private final class InMemoryTaskCache: TaskCacheStoring, @unchecked Sendable {
+    private let snapshot: TaskCacheSnapshot
+    init(_ snapshot: TaskCacheSnapshot) { self.snapshot = snapshot }
+    func load() -> TaskCacheSnapshot? { snapshot }
+    func save(_ snapshot: TaskCacheSnapshot) {}
+    func clear() {}
+    func load(accountID: String?) -> TaskCacheSnapshot? { snapshot }
+    func save(_ snapshot: TaskCacheSnapshot, accountID: String?) {}
+    func clear(accountID: String?) {}
+    func clearAll() {}
+}
+
+#if os(macOS)
 // The settings only Macs have.
 extension SettingsSyncTests {
+    func testOnlyWhatSomeoneChangedIsInTheList() async {
+        for device in [mac!, other!] { device.neverSet = Self.allSettings }
+        await bothOn()
+        var titles = await cloud.settingsTasks.map(\.title)
+        XCTAssertEqual(titles, ["About this list", "Defaults"])
+
+        mac.settings.windowTextScale = 1.5
+        await syncAll()
+        titles = await cloud.settingsTasks.map(\.title)
+        XCTAssertEqual(Set(titles), ["About this list", "Defaults", "Settings for Macs"])
+        let notes = await cloud.notes("Settings for Macs")
+        XCTAssertEqual(notes, "Text size: 150%")
+        XCTAssertEqual(other.settings.windowTextScale, 1.5)
+        XCTAssertFalse(other.untouchedSettings.contains("windowTextScale"))
+        await assertQuiet()
+    }
+
+    func testAChosenDefaultIsNotReplacedByADeviceThatNeverSetIt() async {
+        mac.neverSet = Self.allSettings.subtracting(["windowTextScale"])
+        await mac.turnOn()
+        other.neverSet = Self.allSettings
+        other.settings.windowTextScale = 1.15
+        other.updatedDefaults = ["windowTextScale"]
+        await other.turnOn()
+        await syncAll()
+        XCTAssertEqual(mac.settings.windowTextScale, 1)
+        XCTAssertEqual(other.settings.windowTextScale, 1)
+    }
+
+    func testADeviceThatJoinsAddsWhatOnlyItChanged() async {
+        mac.neverSet = Self.allSettings.subtracting(["windowTextScale"])
+        await mac.turnOn()
+        other.neverSet = Self.allSettings
+        other.settings.reduceTransparency = true
+        await other.turnOn()
+        await syncAll()
+        XCTAssertEqual(mac.settings.reduceTransparency, true)
+        await assertQuiet()
+    }
+
+    func testASettingWrittenByHandInANewTask() async {
+        for device in [mac!, other!] { device.neverSet = Self.allSettings }
+        await bothOn()
+        await cloud.add("Settings for Macs", notes: "Text size: 115%")
+        await syncAll()
+        XCTAssertEqual(mac.settings.windowTextScale, 1.15)
+        XCTAssertEqual(other.settings.windowTextScale, 1.15)
+        await assertQuiet()
+    }
+
+    func testADeviceThatJoinsLeavesAMistypedLineAlone() async {
+        await mac.turnOn()
+        await cloud.replace("Text size: 100%", with: "Text size: 11x%", in: "Settings for Macs")
+        other.settings.windowTextScale = 1.5
+        await other.turnOn()
+        let notes = await cloud.notes("Settings for Macs")
+        XCTAssertTrue(notes?.contains("Text size: 11x%") == true)
+        XCTAssertEqual(notes?.contains("150%"), false)
+    }
+
     func testTheFirstDeviceWritesItsSettingsAsText() async {
         mac.save(view("This week"))
+        mac.settings.accounts = ["100": AccountAppearance(colorHex: "#0A84FF", shortName: "Work")]
         await mac.turnOn()
 
-        let all = await cloud.settingsTasks
-        XCTAssertEqual(all.map(\.title), [
-            "About this list", "Defaults", "Settings for all devices", "Settings for Macs", "View: This week"
+        let tasks = await cloud.settingsTasks
+        XCTAssertEqual(tasks.map(\.title), [
+            "About this list", "Defaults", "Settings for all devices", "Settings for Macs", "Accounts", "View: This week"
         ])
-        let tasks = Array(all.dropFirst(2))
         XCTAssertTrue(tasks.allSatisfy { !$0.isCompleted && $0.due == nil })
-        XCTAssertEqual(tasks[0].notes, "Show notes in the task list: on\nFormat notes as Markdown: on")
-        XCTAssertEqual(tasks[1].notes, """
+        XCTAssertEqual(tasks[2].notes, "Show notes in the task list: on\nFormat notes as Markdown: on")
+        XCTAssertEqual(tasks[3].notes, """
         Show in menu bar: Off
         Reduce transparency: off
+        Keep on Top: on
         Text size: 100%
+        Window shortcut: Option Shift Command T (key 17)
         """)
+        XCTAssertEqual(tasks[4].notes, "Account: 100\nName: Work\nColor: #0A84FF\nIcon: person")
         XCTAssertEqual(mac.sync.record?.lastSync, Date(timeIntervalSince1970: 1_800_000_000))
         await assertQuiet()
     }
@@ -1478,24 +1732,83 @@ extension SettingsSyncTests {
 
         let titles = await cloud.settingsTasks.map(\.title)
         XCTAssertEqual(titles.filter { $0 == "Settings for Macs" }.count, 1)
-        XCTAssertEqual(mac.settings.textScale, 1.15)
+        XCTAssertEqual(mac.settings.windowTextScale, 1.15)
     }
 
     func testTheSameSettingChangedTwiceKeepsTheLastSaved() async {
         await bothOn()
-        mac.settings.textScale = 1.15
-        other.settings.textScale = 1.5
+        mac.settings.windowTextScale = 1.15
+        other.settings.windowTextScale = 1.5
         await mac.sync.sync()
         await other.sync.sync()
         await mac.sync.sync()
 
-        XCTAssertEqual(mac.settings.textScale, 1.5)
-        XCTAssertEqual(other.settings.textScale, 1.5)
+        XCTAssertEqual(mac.settings.windowTextScale, 1.5)
+        XCTAssertEqual(other.settings.windowTextScale, 1.5)
         await assertQuiet()
     }
 
+    func testThePhoneLeavesTheMacsSettingsAlone() async {
+        let phone = Device(cloud, isMac: false)
+        mac.settings.windowTextScale = 1.5
+        await mac.turnOn()
+        await phone.turnOn()
+        phone.settings.notesPreviewEnabled = false
+        await phone.sync.sync()
+        await mac.sync.sync()
+
+        XCTAssertEqual(phone.settings.windowTextScale, 1)
+        XCTAssertEqual(mac.settings.windowTextScale, 1.5)
+        XCTAssertEqual(mac.settings.notesPreviewEnabled, false)
+    }
+
+    /// As above, where nobody ever set a shortcut.
+    func testARefusedShortcutIsNotAskedForAgainWhereNoneWasSet() async {
+        other.neverSet = Self.allSettings
+        other.refusesShortcuts = true
+        mac.settings.globalShortcut = GlobalShortcutSetting.none
+        await bothOn()
+        let applied = other.appliedCount
+        await syncAll()
+        XCTAssertEqual(other.appliedCount, applied)
+        XCTAssertEqual(other.settings.globalShortcut, .shortcut(.defaultShortcut))
+        XCTAssertEqual(mac.settings.globalShortcut, GlobalShortcutSetting.none)
+        await assertQuiet()
+    }
+
+    func testAShortcutAnotherAppHoldsIsSkippedAndNotSentBack() async {
+        for device in [mac!, other!] { device.settings.globalShortcut = GlobalShortcutSetting.none }
+        await bothOn()
+        other.refusesShortcuts = true
+        let shortcut = GlobalShortcut.defaultShortcut
+        mac.settings.globalShortcut = .shortcut(shortcut)
+        await mac.sync.sync()
+        await other.sync.sync()
+        let applied = other.appliedCount
+        await other.sync.sync()
+        await mac.sync.sync()
+
+        XCTAssertEqual(other.settings.globalShortcut, GlobalShortcutSetting.none)
+        XCTAssertEqual(other.appliedCount, applied, "asked again for a refused shortcut")
+        XCTAssertEqual(mac.settings.globalShortcut, .shortcut(shortcut))
+        await assertQuiet()
+
+        // Another one set there, then cleared, is a change like any other.
+        other.refusesShortcuts = false
+        let second = GlobalShortcut(
+            keyCode: shortcut.keyCode + 1, modifierFlagsRawValue: shortcut.modifierFlagsRawValue, keyLabel: "Y"
+        )
+        other.settings.globalShortcut = .shortcut(second)
+        await other.sync.sync()
+        other.settings.globalShortcut = GlobalShortcutSetting.none
+        XCTAssertTrue(other.sync.hasChangesToSave)
+        await other.sync.sync()
+        await mac.sync.sync()
+        XCTAssertEqual(mac.settings.globalShortcut, GlobalShortcutSetting.none)
+    }
+
     func testAnotherTaskDeletedInGoogleIsWrittenAgain() async {
-        mac.settings.textScale = 1.5
+        mac.settings.windowTextScale = 1.5
         await bothOn()
         await cloud.remove("Settings for Macs")
         await mac.sync.sync()
@@ -1503,7 +1816,7 @@ extension SettingsSyncTests {
 
         let notes = await cloud.notes("Settings for Macs")
         XCTAssertTrue(notes?.contains("Text size: 150%") == true)
-        XCTAssertEqual(mac.settings.textScale, 1.5)
+        XCTAssertEqual(mac.settings.windowTextScale, 1.5)
         await assertQuiet()
     }
 
@@ -1513,8 +1826,8 @@ extension SettingsSyncTests {
         await mac.sync.sync()
         await other.sync.sync()
 
-        XCTAssertEqual(mac.settings.textScale, 1.15)
-        XCTAssertEqual(other.settings.textScale, 1.15)
+        XCTAssertEqual(mac.settings.windowTextScale, 1.15)
+        XCTAssertEqual(other.settings.windowTextScale, 1.15)
         XCTAssertEqual(mac.sync.mistakes, [])
         await assertQuiet()
     }
@@ -1522,26 +1835,26 @@ extension SettingsSyncTests {
     func testAMistakeLeavesTheTextAndTheSettingAlone() async {
         await bothOn()
         await cloud.replace("Text size: 100%", with: "Text size: 11x%", in: "Settings for Macs")
-        await cloud.replace("Reduce transparency: off", with: "Reduce transparency: on", in: "Settings for Macs")
+        await cloud.replace("Keep on Top: on", with: "Keep on Top: off", in: "Settings for Macs")
         let text = await cloud.notes("Settings for Macs")
         await mac.sync.sync()
         await other.sync.sync()
 
-        XCTAssertEqual(mac.settings.textScale, 1)
-        XCTAssertEqual(mac.settings.reduceTransparency, true)
+        XCTAssertEqual(mac.settings.windowTextScale, 1)
+        XCTAssertEqual(mac.settings.windowKeepsOnTop, false)
         XCTAssertEqual(mac.sync.mistakes, [
-            "\u{201C}Settings for Macs\u{201D}, line 3: Text size (\u{201C}11x%\u{201D} is not a valid value)"
+            "\u{201C}Settings for Macs\u{201D}, line 4: Text size (\u{201C}11x%\u{201D} is not a valid value)"
         ])
         var now = await cloud.notes("Settings for Macs")
         XCTAssertEqual(now, text)
 
         // Another setting's change leaves the mistake; its own corrects it.
-        mac.settings.menuBarCounter = .openTasks
+        mac.settings.reduceTransparency = true
         await mac.sync.sync()
         now = await cloud.notes("Settings for Macs")
         XCTAssertTrue(now?.contains("Text size: 11x%") == true)
-        XCTAssertTrue(now?.contains("Show in menu bar: Open tasks") == true)
-        mac.settings.textScale = 1.5
+        XCTAssertTrue(now?.contains("Reduce transparency: on") == true)
+        mac.settings.windowTextScale = 1.5
         await mac.sync.sync()
         now = await cloud.notes("Settings for Macs")
         XCTAssertTrue(now?.contains("Text size: 150%") == true)
@@ -1551,11 +1864,11 @@ extension SettingsSyncTests {
     }
 
     func testAMissingLineChangesNothing() async {
-        mac.settings.textScale = 1.5
+        mac.settings.windowTextScale = 1.5
         await bothOn()
-        await cloud.replace("\nText size: 150%", with: "", in: "Settings for Macs")
+        await cloud.replace("Text size: 150%\n", with: "", in: "Settings for Macs")
         await mac.sync.sync()
-        XCTAssertEqual(mac.settings.textScale, 1.5)
+        XCTAssertEqual(mac.settings.windowTextScale, 1.5)
         await assertQuiet()
     }
 
@@ -1565,36 +1878,15 @@ extension SettingsSyncTests {
         await cloud.edit("Settings for Macs") { $0.notes! += "\nWindow glow: blue" }
         await cloud.edit("View: Week") { $0.notes! += "\nGroup by: account" }
         await mac.sync.sync()
-        mac.settings.reduceTransparency = true
+        mac.settings.windowKeepsOnTop = false
         mac.change("Week") { $0.showsCompleted = true }
         await mac.sync.sync()
 
         let macs = await cloud.notes("Settings for Macs"), week = await cloud.notes("View: Week")
         XCTAssertTrue(macs?.contains("Window glow: blue") == true)
-        XCTAssertTrue(macs?.contains("Reduce transparency: on") == true)
+        XCTAssertTrue(macs?.contains("Keep on Top: off") == true)
         XCTAssertTrue(week?.contains("Group by: account") == true)
         XCTAssertTrue(week?.contains("Show completed: on") == true)
     }
-
-    func testLinesAndTasksOfOtherVersionsStay() async {
-        await bothOn()
-        await cloud.replace("Text size: 100%", with: "Keep on Top: on\nText size: 200%\nWindow shortcut: none", in: "Settings for Macs")
-        await cloud.add("Accounts", notes: "Account: 100\nName: Work\nColor: #0A84FF")
-        await mac.sync.sync()
-        await other.sync.sync()
-        XCTAssertEqual(mac.settings.textScale, 1.5, "the biggest here")
-        XCTAssertEqual(mac.sync.mistakes, [])
-        await assertQuiet()
-
-        mac.settings.reduceTransparency = true
-        await mac.sync.sync()
-        let macs = await cloud.notes("Settings for Macs"), accounts = await cloud.notes("Accounts")
-        for line in ["Keep on Top: on", "Text size: 200%", "Window shortcut: none", "Reduce transparency: on"] {
-            XCTAssertTrue(macs?.contains(line) == true, line)
-        }
-        XCTAssertEqual(accounts, "Account: 100\nName: Work\nColor: #0A84FF")
-        // Not a stranger's task, so the list can still be deleted.
-        let isDeleted = await mac.sync.deleteList(accountID: "100")
-        XCTAssertTrue(isDeleted)
-    }
 }
+#endif

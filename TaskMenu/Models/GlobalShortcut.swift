@@ -1,17 +1,18 @@
 import Foundation
 
-/// A key combination that opens and closes the popover from any app: the
-/// virtual key code macOS matches on, the modifiers, and the key's label for
-/// Settings, taken from the keyboard when it was recorded.
+/// A key combination for the global shortcut for the popover. Stores the
+/// virtual key code the system matches on, the modifiers, and the label
+/// shown in Settings (taken from the key the user pressed when recording).
 ///
-/// Foundation only, because the models are also built for iOS. The AppKit side
-/// is in `GlobalShortcut+AppKit.swift`.
+/// Foundation only, so settings files carrying a shortcut can be read on
+/// platforms without one. The AppKit side (`NSEvent.ModifierFlags`, the
+/// recorder) is in `GlobalShortcut+AppKit.swift`.
 struct GlobalShortcut: Codable, Sendable, Equatable {
     let keyCode: UInt16
-    /// `NSEvent.ModifierFlags` raw values, without Caps Lock, Fn and the like.
     let modifierFlagsRawValue: UInt
     let keyLabel: String
 
+    /// `NSEvent.ModifierFlags` raw values, which is how shortcuts are stored.
     private enum Modifier {
         static let shift: UInt = 1 << 17
         static let control: UInt = 1 << 18
@@ -19,7 +20,14 @@ struct GlobalShortcut: Codable, Sendable, Equatable {
         static let command: UInt = 1 << 20
     }
 
+    /// The modifiers a shortcut can carry; Caps Lock, Fn and the like are dropped.
     static let relevantModifiersRawValue = Modifier.command | Modifier.option | Modifier.control | Modifier.shift
+
+    /// In the order macOS menus use.
+    static let modifierNames: [(name: String, flag: UInt)] = [
+        ("Control", Modifier.control), ("Option", Modifier.option),
+        ("Shift", Modifier.shift), ("Command", Modifier.command)
+    ]
 
     init(keyCode: UInt16, modifierFlagsRawValue: UInt, keyLabel: String) {
         self.keyCode = keyCode
@@ -27,16 +35,18 @@ struct GlobalShortcut: Codable, Sendable, Equatable {
         self.keyLabel = keyLabel
     }
 
-    /// Option or Shift alone would take ordinary typing, and macOS 15.0 and
-    /// 15.1 never deliver those to a sandboxed app.
-    var hasRequiredModifier: Bool {
-        modifierFlagsRawValue & (Modifier.command | Modifier.control) != 0
-    }
+    /// ⌥⇧⌘T. Not ⌘⇧T: browsers use that to reopen a closed tab, and a
+    /// global hot key would take it from them.
+    static let defaultShortcut = GlobalShortcut(
+        keyCode: 0x11, // kVK_ANSI_T
+        modifierFlagsRawValue: Modifier.command | Modifier.option | Modifier.shift,
+        keyLabel: "T"
+    )
 
-    /// ⌘C, ⌘V, ⌘Q and the like would stop working in every app. macOS lets
-    /// TaskMenu take them, and doesn't tell.
-    var isLeftToApps: Bool {
-        modifierFlagsRawValue == Modifier.command
+    /// Shift alone would take ordinary typing; a global shortcut needs
+    /// Command, Option or Control.
+    var hasRequiredModifier: Bool {
+        modifierFlagsRawValue & (Modifier.command | Modifier.option | Modifier.control) != 0
     }
 
     /// In the order macOS menus use: ⌃⌥⇧⌘.
@@ -48,25 +58,43 @@ struct GlobalShortcut: Codable, Sendable, Equatable {
         if modifierFlagsRawValue & Modifier.command != 0 { result += "⌘" }
         return result + keyLabel
     }
-
-    /// Whether both are the same keys, whatever their labels.
-    func hasSameKeys(as other: GlobalShortcut) -> Bool {
-        keyCode == other.keyCode && modifierFlagsRawValue == other.modifierFlagsRawValue
-    }
 }
 
-/// Why a shortcut was refused, as Settings says it.
+/// Why Settings refused a shortcut.
 enum GlobalShortcutRefusal: Equatable, Sendable {
-    case usedByAnotherApp
-    /// macOS takes its own shortcuts before any app sees them.
+    /// Another app holds it (`RegisterEventHotKey` failed).
+    case unavailable
+    /// A macOS keyboard shortcut, which takes the keys before any app.
     case usedByMacOS
-    case leftToApps
 
     var message: String {
         switch self {
-        case .usedByAnotherApp: "Used by another app. Choose another shortcut."
-        case .usedByMacOS: "Used by macOS. Choose another shortcut."
-        case .leftToApps: "Apps use ⌘ with one key themselves. Add ⌃, ⌥ or ⇧."
+        case .unavailable:
+            "Shortcut unavailable"
+        case .usedByMacOS:
+            "Used by macOS"
         }
+    }
+}
+
+extension GlobalShortcut {
+    /// Stored wrapped, so "no shortcut" is told apart from "never set".
+    private struct Stored: Codable {
+        let shortcut: GlobalShortcut?
+    }
+
+    /// The UserDefaults value for `shortcut` (nil: cleared).
+    static func storedData(_ shortcut: GlobalShortcut?) -> Data? {
+        try? JSONEncoder().encode(Stored(shortcut: shortcut))
+    }
+
+    /// The saved shortcut; ⌥⇧⌘T when none was ever saved.
+    static func load(from userDefaults: UserDefaults) -> GlobalShortcut? {
+        guard let data = userDefaults.data(forKey: Constants.UserDefaults.globalShortcutKey),
+              let stored = try? JSONDecoder().decode(Stored.self, from: data)
+        else {
+            return .defaultShortcut
+        }
+        return stored.shortcut
     }
 }

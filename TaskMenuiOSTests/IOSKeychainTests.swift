@@ -18,7 +18,7 @@ final class IOSKeychainTests: XCTestCase {
         try keychain.save(key: key, string: "token")
         defer { try? keychain.delete(key: key) }
         for _ in 0..<3 {
-            // As a launch does: with a legacy store, this would also migrate it.
+            KeychainMigration(legacyKeychain: KeychainService.legacyLoginKeychain, sharedKeychain: keychain).migrateIfNeeded()
             XCTAssertTrue(GoogleAuthService(keychain: keychain).isSignedIn)
         }
         XCTAssertEqual(try keychain.readString(key: key), "token")

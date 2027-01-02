@@ -15,10 +15,21 @@ protocol SettingsSyncHost: AnyObject {
     func settingsSyncAPI(forAccountID accountID: String) -> (any TasksAPIProtocol)?
     /// Every account that can hold the settings list, the default one first.
     var settingsSyncAccountIDs: [String] { get }
-    /// Writes every setting that isn't nil; views are added or changed, never
-    /// removed.
     func applyAppSettings(_ settings: AppSettings)
     func deleteView(_ id: UUID)
+    /// The IDs of this device's accounts, in the user's order.
+    var accountOrder: [String] { get }
+    /// `accountIDs` may name accounts this device doesn't have.
+    func applyAccountOrder(_ accountIDs: [String])
+    /// The settings lists, or whether they show, changed.
+    func settingsListsChanged()
+    /// A sync changed tasks of this settings list.
+    func settingsListSaved(_ listID: String)
+}
+
+extension SettingsSyncHost {
+    func settingsListsChanged() {}
+    func settingsListSaved(_ listID: String) {}
 }
 
 /// What this device remembers between syncs.
@@ -28,8 +39,11 @@ struct SettingsSyncRecord: Codable, Equatable {
     /// Lists this device made; of two made at the same time it may only
     /// delete its own.
     var createdListIDs: Set<String> = []
-    /// This device made the list and hasn't added `SettingsSyncNotes.about` yet.
+    /// This device made or cleaned the list and hasn't added
+    /// `SettingsSyncNotes.about` yet.
     var owesAboutTask: Bool?
+    /// The list holds only what was changed: see `dropDefaults`.
+    var holdsOnlyChanges: Bool?
     /// Of the "Defaults" task, as last seen or written here. Someone who
     /// deletes the task gets it back only with other defaults.
     var defaultsVersion: Int?
@@ -47,11 +61,12 @@ struct SettingsSyncRecord: Codable, Equatable {
 /// user's own Google Tasks. The user turns it on or off, per device; only a
 /// device new to TaskMenu joins a list that is already there by itself, or
 /// asks once when there is none. The list itself is hidden wherever TaskMenu
-/// shows lists, on or off.
+/// shows lists, on or off, unless the user has this device show it
+/// (`showsList`).
 @MainActor
 @Observable
 final class SettingsSync {
-    static let listTitle = "TaskMenu settings"
+    static let listTitle = SettingsText.listTitle
 
     enum Problem: Equatable {
         case waitingForConnection
@@ -73,7 +88,19 @@ final class SettingsSync {
         didSet { userDefaults.set(note, forKey: Constants.UserDefaults.settingsSyncNoteKey) }
     }
     /// The settings lists of each account, as last fetched.
-    private(set) var foundLists: [String: [TaskList]] = [:]
+    private(set) var foundLists: [String: [TaskList]] = [:] {
+        // Empty after a sign-out, which clears the lists itself.
+        didSet { if showsList, !foundLists.isEmpty { host?.settingsListsChanged() } }
+    }
+    /// Whether the list pickers show the settings lists, on this device only:
+    /// a hidden switch, see `VersionClicks`.
+    var showsList: Bool {
+        didSet {
+            guard showsList != oldValue else { return }
+            userDefaults.set(showsList, forKey: Constants.UserDefaults.showsSettingsListKey)
+            host?.settingsListsChanged()
+        }
+    }
     /// The accounts of a new device, none with a settings list: the apps ask
     /// whether to start one in the first. Empty when there is nothing to ask.
     private(set) var offeredAccountIDs: [String] = []
@@ -91,6 +118,7 @@ final class SettingsSync {
     @ObservationIgnored private let saveDelay: Duration
     @ObservationIgnored private let secondLookDelay: Duration
     @ObservationIgnored private let now: @Sendable () -> Date
+    @ObservationIgnored private let includesMacs: Bool
     /// Raised when the sync is turned on or off or the session ends: a run
     /// started before that stops at its next step.
     @ObservationIgnored private var generation = 0
@@ -98,13 +126,6 @@ final class SettingsSync {
     @ObservationIgnored private var watchID = 0
     @ObservationIgnored private var run: Task<Void, Never>?
     @ObservationIgnored private var needsAnotherRun = false
-    /// Runs that started over in a row because the list had changed meanwhile.
-    @ObservationIgnored private var restarts = 0
-    /// What was just written, until another look shows it is still there.
-    @ObservationIgnored private var written: [SettingsSyncPage: Written] = [:]
-    /// That look was taken: what it wrote again is not looked at once more, or
-    /// two devices could go on correcting each other.
-    @ObservationIgnored private var isWritingAgain = false
     @ObservationIgnored private var delayedRun: Task<Void, Never>?
     /// False only on a device new to TaskMenu, until the sync was turned on
     /// or declined there.
@@ -112,17 +133,30 @@ final class SettingsSync {
         didSet { userDefaults.set(hasDecided, forKey: Constants.UserDefaults.settingsSyncDecidedKey) }
     }
     @ObservationIgnored private var isDeciding = false
+    /// Whether the run in progress changed tasks of the list.
+    @ObservationIgnored private var hasWritten = false
+
+    nonisolated static var isMac: Bool {
+        #if os(macOS)
+        true
+        #else
+        false
+        #endif
+    }
 
     init(
         userDefaults: UserDefaults,
         saveDelay: Duration = .seconds(3),
         secondLookDelay: Duration = .seconds(2),
+        includesMacs: Bool = SettingsSync.isMac,
         now: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.userDefaults = userDefaults
         self.saveDelay = saveDelay
         self.secondLookDelay = secondLookDelay
+        self.includesMacs = includesMacs
         self.now = now
+        showsList = userDefaults.bool(forKey: Constants.UserDefaults.showsSettingsListKey)
         hasDecided = userDefaults.object(forKey: Constants.UserDefaults.settingsSyncDecidedKey) as? Bool ?? true
         record = userDefaults.data(forKey: Constants.UserDefaults.settingsSyncKey)
             .flatMap { try? JSONDecoder().decode(SettingsSyncRecord.self, from: $0) }
@@ -137,8 +171,8 @@ final class SettingsSync {
     // MARK: Hiding the list
 
     /// `lists`, one account's as Google returned them, without the settings
-    /// list, which is remembered. The first is the account's default list:
-    /// never this one, whatever its name.
+    /// list, which is remembered; with it at the end while `showsList`. The
+    /// first is the account's default list: never this one, whatever its name.
     func hidingSettingsLists(_ lists: [TaskList], accountID: String?) -> [TaskList] {
         let isSettings = { (index: Int, list: TaskList) in
             index > 0 && (Self.isReserved(title: list.title) || list.id == self.record?.listID)
@@ -146,7 +180,17 @@ final class SettingsSync {
         let found = lists.enumerated().filter { isSettings($0.offset, $0.element) }.map(\.element)
         if let accountID, foundLists[accountID] != found { foundLists[accountID] = found }
         guard !found.isEmpty else { return lists }
-        return lists.enumerated().filter { !isSettings($0.offset, $0.element) }.map(\.element)
+        let ordinary = lists.enumerated().filter { !isSettings($0.offset, $0.element) }.map(\.element)
+        // Without its account it couldn't be told from the other lists.
+        return showsList && accountID != nil ? ordinary + found : ordinary
+    }
+
+    /// Whether `listID` is a settings list, shown or not.
+    func isSettingsList(_ listID: String) -> Bool { accountID(ofSettingsList: listID) != nil }
+
+    func accountID(ofSettingsList listID: String) -> String? {
+        if let record, record.listID == listID { return record.accountID }
+        return foundLists.first { $0.value.contains { $0.id == listID } }?.key
     }
 
     /// Lists people make can't have the name: they would disappear.
@@ -208,7 +252,7 @@ final class SettingsSync {
     func settle(_ clash: SettingsSyncViewClash, _ choice: SettingsSyncViewClash.Choice) {
         guard let host, viewClashes.contains(clash) else { return }
         let views = host.currentAppSettings.views ?? []
-        let local = SettingsText.syncValues(of: AppSettings(views: views))
+        let local = SettingsText.syncValues(of: AppSettings(views: views), includingMacs: false)
         viewClashes.removeAll { $0 == clash }
         defer { syncSoon() }
         guard local[clash.mineKey] == clash.mine else { return }
@@ -295,7 +339,11 @@ final class SettingsSync {
 
     /// Whether a list may be deleted: people can add tasks to it in Google.
     private func holdsOnlySettings(_ tasks: [TaskItem]) -> Bool {
-        tasks.allSatisfy(SettingsSyncNotes.isSurelyTaskMenus)
+        let tasks = tasks.filter { !SettingsSyncNotes.isAbout($0) && SettingsDefaults.version(of: $0) == nil }
+        let read = SettingsSyncRemote(
+            tasks: tasks, pageTaskIDs: record?.pageTaskIDs ?? [:], lastGood: [:], names: SettingsNames(), includingMacs: true
+        )
+        return read.pages.count + read.repeated.count == tasks.count
     }
 
     /// The account left this device.
@@ -305,6 +353,17 @@ final class SettingsSync {
         if record?.accountID == accountID {
             turnOff(note: "Settings sync is off because its account was removed.")
         }
+    }
+
+    /// `accountIDs`, this device's accounts, with the one just added where
+    /// the synced order has it: signing in on a new device is no wish for
+    /// another order.
+    func order(of accountIDs: [String], adding accountID: String) -> [String] {
+        guard let order = record?.base[SettingsSyncAccountOrder.key].flatMap(SettingsSyncAccountOrder.accountIDs(in:)),
+              order.contains(accountID)
+        else { return accountIDs }
+        return SettingsSyncAccountOrder.placing(accountIDs.filter { $0 != accountID }, in: order)
+            .filter(accountIDs.contains)
     }
 
     /// Signed out. The record stays: signing back in to the same account
@@ -324,12 +383,19 @@ final class SettingsSync {
         delayedRun?.cancel()
         delayedRun = nil
         needsAnotherRun = false
-        restarts = 0
-        written = [:]
-        isWritingAgain = false
         isSyncing = false
         viewClashes = []
         postponedClashes = []
+    }
+
+    /// Before version 1 of the "Defaults" task, a setting that was written
+    /// anywhere counted as set. `keys` are as TaskMenu comes with them here.
+    /// Returns those with no change waiting for the list, now forgotten: they
+    /// were never anyone's choice, as far as anyone can tell.
+    func forgettingDefaults(_ values: SettingsSyncValues) -> [String] {
+        let forgotten = values.filter { key, value in record?.base[key].map { $0 == value } ?? true }.map(\.key)
+        if record != nil { for key in forgotten { record?.base[key] = nil } }
+        return forgotten
     }
 
     // MARK: When to sync
@@ -342,6 +408,7 @@ final class SettingsSync {
         let watch = watchID
         withObservationTracking {
             _ = host.currentAppSettings
+            _ = host.accountOrder
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self, self.watchID == watch else { return }
@@ -352,7 +419,16 @@ final class SettingsSync {
     }
 
     private func settingsChanged() {
-        guard hasChangesToSave else { return }
+        if hasChangesToSave { syncLater() }
+    }
+
+    /// The user changed a task of `listID` in TaskMenu: what it says takes
+    /// effect here without waiting for the next refresh.
+    func listEdited(_ listID: String) {
+        if let record, record.listID == listID { syncLater() }
+    }
+
+    private func syncLater() {
         delayedRun?.cancel()
         delayedRun = Task { [weak self, saveDelay] in
             try? await Task.sleep(for: saveDelay)
@@ -362,18 +438,29 @@ final class SettingsSync {
         }
     }
 
-    /// What was set here, by hand or from the list.
-    private static func localValues(of host: any SettingsSyncHost) -> SettingsSyncValues {
-        let untouched = host.untouchedSettings
-        return SettingsText.syncValues(of: host.currentAppSettings).filter { key, _ in
-            !(key.hasPrefix("setting/") && untouched.contains(String(key.dropFirst("setting/".count))))
+    /// This device's shared settings as values. `base` has the accounts it
+    /// lacks, which keep their place in the order.
+    private func values(of host: any SettingsSyncHost, base: SettingsSyncValues) -> SettingsSyncValues {
+        var values = SettingsText.syncValues(of: host.currentAppSettings, includingMacs: includesMacs)
+        let key = SettingsSyncAccountOrder.key
+        values[key] = SettingsSyncAccountOrder.local(host.accountOrder, base: base[key])
+        return values
+    }
+
+    /// Without the settings nobody set here, except one that stands in for a
+    /// refused value.
+    private func localValues(of host: any SettingsSyncHost, base: SettingsSyncValues) -> SettingsSyncValues {
+        var values = values(of: host, base: base)
+        for key in host.untouchedSettings.map({ "setting/\($0)" }) where record?.refused[key] != values[key] {
+            values[key] = nil
         }
+        return values
     }
 
     /// Whether this device has values the list lacks.
     var hasChangesToSave: Bool {
         guard let record, let host else { return false }
-        let local = Self.localValues(of: host)
+        let local = localValues(of: host, base: record.base)
         let isChanged = local.contains { key, value in
             record.base[key] != value && record.refused[key] != value
                 && !viewClashes.contains { $0.mineKey == key && $0.mine == value }
@@ -417,14 +504,6 @@ final class SettingsSync {
         /// Turned off, or signed out, during a request.
         case superseded
         case listDeleted
-        /// Another device saved between reading the list and writing to it.
-        case changedMeanwhile
-    }
-
-    private struct Written {
-        var notes: String
-        /// Each value written, with what the list had before.
-        var before: [String: String?]
     }
 
     private func syncOnce(generation started: Int) async {
@@ -438,7 +517,11 @@ final class SettingsSync {
             return
         }
         isSyncing = true
-        defer { if generation == started { isSyncing = false } }
+        hasWritten = false
+        defer {
+            if generation == started { isSyncing = false }
+            if hasWritten, let listID = record?.listID { host.settingsListSaved(listID) }
+        }
         do {
             var (listID, tasks) = try await findList(api: api, accountID: accountID, generation: started)
             if lacksKnownViews(tasks) {
@@ -449,11 +532,13 @@ final class SettingsSync {
                 tasks = try await api.listTasks(listId: listID, showCompleted: true, showHidden: true)
                 try check(started)
             }
+            try await dropDefaults(from: &tasks, listID: listID, api: api, generation: started)
             try await merge(tasks, listID: listID, api: api, host: host, generation: started)
             try await updateDefaultsTask(tasks, listID: listID, api: api, generation: started)
             if record?.owesAboutTask == true {
                 // Last, so that Google shows it on top. Only once: whoever
                 // deletes it doesn't want it.
+                hasWritten = true
                 _ = try await api.createTask(
                     listId: listID, title: SettingsSyncNotes.aboutTitle, notes: SettingsSyncNotes.about, due: nil, parentId: nil
                 )
@@ -464,12 +549,7 @@ final class SettingsSync {
             guard generation == started else { return }
             record?.lastSync = now()
             problem = nil
-            restarts = 0
-            try await lookAgain(listID: listID, api: api, host: host, generation: started)
         } catch Stop.superseded {
-        } catch Stop.changedMeanwhile {
-            restarts += 1
-            needsAnotherRun = true
         } catch Stop.listDeleted {
             turnOff(note: """
                 Settings sync turned itself off because the \u{201C}\(Self.listTitle)\u{201D} list was deleted \
@@ -478,40 +558,6 @@ final class SettingsSync {
         } catch {
             guard generation == started else { return }
             problem = Self.problem(for: error)
-        }
-    }
-
-    /// Google takes a whole task, so a device that read it before this one
-    /// wrote and writes after it takes this one's change out again. A little
-    /// later, puts back what is as it was before.
-    private func lookAgain(
-        listID: String, api: any TasksAPIProtocol, host: any SettingsSyncHost, generation started: Int
-    ) async throws {
-        let written = written
-        self.written = [:]
-        guard !written.isEmpty, !isWritingAgain else {
-            isWritingAgain = false
-            return
-        }
-        try await Task.sleep(for: secondLookDelay)
-        try check(started)
-        let tasks = try await api.listTasks(listId: listID, showCompleted: true, showHidden: true)
-        try check(started)
-        guard let known = record else { return }
-        let remote = SettingsSyncRemote(
-            tasks: tasks, pageTaskIDs: known.pageTaskIDs,
-            lastGood: Self.localValues(of: host).merging(known.base) { $1 }, names: host.settingsNames
-        )
-        for (page, sent) in written {
-            guard let task = remote.pages[page], task.notes != sent.notes else { continue }
-            for (key, before) in sent.before where remote.values[key] != known.base[key] {
-                // The same setting changed elsewhere: the last one counts. In
-                // a view the next run merges what each device changed.
-                guard remote.values[key] == before || key.hasPrefix("view/") else { continue }
-                record?.base[key] = before
-                isWritingAgain = true
-                needsAnotherRun = true
-            }
         }
     }
 
@@ -540,6 +586,7 @@ final class SettingsSync {
                 record?.listID = list.id
                 record?.createdListIDs.insert(list.id)
                 record?.owesAboutTask = true
+                record?.holdsOnlyChanges = true
                 return (list.id, [])
             }
             // Asked for by ID too: a list just made may not be listed yet.
@@ -556,6 +603,7 @@ final class SettingsSync {
             // Joining: nothing is known about this list yet.
             record?.listID = list.id
             record?.owesAboutTask = nil
+            record?.holdsOnlyChanges = nil
             record?.defaultsVersion = nil
             record?.base = [:]
             record?.pageTaskIDs = [:]
@@ -578,13 +626,13 @@ final class SettingsSync {
     ) async throws {
         guard var known = record else { return }
         let names = host.settingsNames
-        var local = Self.localValues(of: host)
-        let available = Set(SettingsText.syncValues(of: host.currentAppSettings).keys)
+        var local = localValues(of: host, base: known.base)
+        let available = Set(values(of: host, base: known.base).keys)
         // A value kept in place of a refused one is a change once it changes.
         known.refused = known.refused.filter { local[$0.key] == $0.value }
         var remote = SettingsSyncRemote(
             tasks: tasks, pageTaskIDs: known.pageTaskIDs, lastGood: local.merging(known.base) { $1 },
-            names: names
+            names: names, includingMacs: includesMacs
         )
         // Held back on both sides, as if neither view was there.
         let clashes = SettingsSyncViewClash.find(base: known.base, local: local, remote: remote.values)
@@ -604,7 +652,7 @@ final class SettingsSync {
         updated.base.merge(plan.settled) { $1 }
         for key in plan.forgotten { updated.base[key] = nil }
         updated.pageTaskIDs = Dictionary(uniqueKeysWithValues: remote.pages.map { ($0.key.id, $0.value.id) })
-        let settledHere = Self.localValues(of: host)
+        let settledHere = values(of: host, base: known.base.merging(plan.toApply) { $1 })
         for (key, value) in plan.toApply where !key.hasPrefix("view/") {
             updated.refused[key] = settledHere[key] == value ? nil : settledHere[key]
         }
@@ -614,18 +662,6 @@ final class SettingsSync {
         // a lost connection only leaves the rest for the next sync.
         let changes = Dictionary(grouping: plan.toWrite) { SettingsSyncPage(key: $0.key) }
         let pages = changes.keys.compactMap { $0 }.sorted { ($0.order, $0.id) < ($1.order, $1.id) }
-        let toReopen = remote.pages.filter { page, task in
-            // Ticked by hand: open again. A view written by hand gets its ID.
-            page != .accounts && !pages.contains(page) && !plan.pagesToDelete.contains(page)
-                && (task.isCompleted || remote.pagesWithoutID.contains(page))
-        }
-        if !(pages.isEmpty && plan.pagesToDelete.isEmpty && toReopen.isEmpty), restarts < 3 {
-            // Right before writing: what another device saved since is read
-            // first, not written over.
-            let latest = try await api.listTasks(listId: listID, showCompleted: true, showHidden: true)
-            try check(started)
-            guard Self.isSame(latest, tasks) else { throw Stop.changedMeanwhile }
-        }
         for page in pages {
             let values = Dictionary(uniqueKeysWithValues: (changes[page] ?? []).map { ($0.key, $0.value) })
             let existing = remote.pages[page]
@@ -636,9 +672,6 @@ final class SettingsSync {
             }
             try await save(text, page: page, existing: existing, listID: listID, api: api, generation: started)
             record?.base.merge(values) { $1 }
-            written[page] = Written(
-                notes: text.notes, before: Dictionary(uniqueKeysWithValues: values.keys.map { ($0, remote.values[$0]) })
-            )
         }
         for page in plan.pagesToDelete {
             guard let task = remote.pages[page] else { continue }
@@ -646,7 +679,10 @@ final class SettingsSync {
             record?.base[page.id] = nil
             record?.pageTaskIDs[page.id] = nil
         }
-        for (page, task) in toReopen {
+        let written = Set(pages), deleted = Set(plan.pagesToDelete)
+        for (page, task) in remote.pages where !written.contains(page) && !deleted.contains(page) {
+            guard task.isCompleted || remote.pagesWithoutID.contains(page) else { continue }
+            // Ticked by hand: open again. A view written by hand gets its ID.
             var notes = task.notes ?? ""
             if case .view(let id) = page, remote.pagesWithoutID.contains(page) {
                 notes = SettingsSyncNotes.addingID(id, to: notes)
@@ -659,11 +695,29 @@ final class SettingsSync {
         }
     }
 
-    private static func isSame(_ tasks: [TaskItem], _ others: [TaskItem]) -> Bool {
-        func text(_ tasks: [TaskItem]) -> [String: [String]] {
-            Dictionary(tasks.map { ($0.id, [$0.title, $0.notes ?? "", $0.status.rawValue]) }, uniquingKeysWith: { $1 })
+    /// Once for a list an older version made, which wrote every setting: the
+    /// ones that are as TaskMenu comes with them go, whoever wrote them, so
+    /// that an update can change them. Their task stays even when it is
+    /// empty: older versions would write a missing one again.
+    private func dropDefaults(
+        from tasks: inout [TaskItem], listID: String, api: any TasksAPIProtocol, generation started: Int
+    ) async throws {
+        guard record?.holdsOnlyChanges != true else { return }
+        // Another device did it: what the list says since then is a choice.
+        if !tasks.contains(where: { SettingsDefaults.version(of: $0) != nil }) {
+            for index in tasks.indices {
+                guard let notes = SettingsSyncNotes.droppingDefaults(from: tasks[index], pageTaskIDs: record?.pageTaskIDs ?? [:])
+                else { continue }
+                var task = tasks[index]
+                task.notes = notes
+                hasWritten = true
+                _ = try await api.updateTask(listId: listID, taskId: task.id, task: task)
+                try check(started)
+                tasks[index] = task
+            }
+            if !tasks.contains(where: SettingsSyncNotes.isAbout) { record?.owesAboutTask = true }
         }
-        return text(tasks) == text(others)
+        record?.holdsOnlyChanges = true
     }
 
     /// Shows people what TaskMenu comes with. A device with an older version
@@ -680,10 +734,12 @@ final class SettingsSync {
         if var task = found.first {
             if let written = SettingsDefaults.version(of: task), written < version {
                 task.notes = SettingsDefaults.taskNotes
+                hasWritten = true
                 _ = try await api.updateTask(listId: listID, taskId: task.id, task: task)
                 try check(started)
             }
         } else if (record?.defaultsVersion ?? 0) < version {
+            hasWritten = true
             let task = try await api.createTask(
                 listId: listID, title: SettingsDefaults.taskTitle, notes: SettingsDefaults.taskNotes, due: nil, parentId: nil
             )
@@ -694,10 +750,32 @@ final class SettingsSync {
     }
 
     private func apply(_ plan: SettingsSyncMerge, to host: any SettingsSyncHost) {
-        if !plan.toApply.isEmpty {
-            host.applyAppSettings(SettingsText.settings(from: plan.toApply))
+        if plan.toApply.keys.contains(where: { $0 != SettingsSyncAccountOrder.key }) {
+            var settings = SettingsText.settings(from: plan.toApply)
+            let views = host.currentAppSettings.views ?? []
+            settings.views = settings.views?.map { view in
+                views.first { $0.id == view.id }.map(view.keepingListsWithoutID(of:)) ?? view
+            }
+            // An account's look is applied whole, so fill in what it keeps.
+            for (id, look) in Self.looks(changedBy: plan.toApply, current: host.currentAppSettings.accounts ?? [:]) {
+                settings.accounts = (settings.accounts ?? [:]).merging([id: look]) { $1 }
+            }
+            host.applyAppSettings(settings)
+        }
+        if let order = plan.toApply[SettingsSyncAccountOrder.key].flatMap(SettingsSyncAccountOrder.accountIDs(in:)) {
+            host.applyAccountOrder(order)
         }
         for id in plan.viewsToDelete { host.deleteView(id) }
+    }
+
+    private static func looks(
+        changedBy values: SettingsSyncValues, current: [String: AccountAppearance]
+    ) -> [String: AccountAppearance] {
+        let before = SettingsText.syncValues(of: AppSettings(accounts: current), includingMacs: false)
+        let changed = values.filter { $0.key.hasPrefix("account/") }
+        guard !changed.isEmpty else { return [:] }
+        return (SettingsText.settings(from: before.merging(changed) { $1 }).accounts ?? [:])
+            .filter { current[$0.key] != $0.value }
     }
 
     private func save(
@@ -708,9 +786,11 @@ final class SettingsSync {
             task.title = text.title
             task.notes = text.notes
             task.status = .needsAction
+            hasWritten = true
             _ = try await api.updateTask(listId: listID, taskId: task.id, task: task)
             try check(started)
         } else {
+            hasWritten = true
             let task = try await api.createTask(
                 listId: listID, title: text.title, notes: text.notes, due: nil, parentId: nil
             )
@@ -723,6 +803,7 @@ final class SettingsSync {
     private func delete(
         _ task: TaskItem, listID: String, api: any TasksAPIProtocol, generation started: Int
     ) async throws {
+        hasWritten = true
         do { try await api.deleteTask(listId: listID, taskId: task.id) } catch let error where Self.isGone(error) {}
         try check(started)
         record?.createdTaskIDs.remove(task.id)
@@ -759,6 +840,7 @@ final class SettingsSync {
         switch error as? APIError {
         case .networkError: return .waitingForConnection
         case .unauthorized, .insufficientScope: return .accountUnavailable
+        case .appNotRecognized: return .failed("Google doesn’t recognize this copy of TaskMenu.")
         case .serverError(let code, _): return .failed("Google answered with error \(code).")
         case .decodingError, nil:
             return error is URLError ? .waitingForConnection : .failed(error.localizedDescription)

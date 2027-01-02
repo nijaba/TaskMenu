@@ -9,20 +9,20 @@ struct TaskListWidgetEntry: TimelineEntry {
     let date: Date
     let family: WidgetFamily
     let content: TaskWidgetEntryContent
-    #if os(iOS)
-    var textSize = WidgetTextSize.device
-    #endif
+    /// The list beside it, in a wide Extra Large widget set to show two.
+    var secondContent: TaskWidgetEntryContent? = nil
+    /// "Text Size", for both lists.
+    var textSize = WidgetTextSize.standard
 
     /// `TaskListWidgetProvider.placeholder(in:)`: fictional sample content,
     /// faithful to `family`, with no I/O.
-    static func placeholder(family: WidgetFamily) -> TaskListWidgetEntry {
-        let rowBudget = TaskListWidgetProvider.rowBudget(for: family)
+    static func placeholder(family: WidgetFamily, textSize: WidgetTextSize = .standard) -> TaskListWidgetEntry {
+        let rowBudget = TaskListWidgetProvider.rowBudget(for: family, textSize: textSize)
         #if os(iOS)
-        // What a new widget shows there.
         let content = TaskWidgetEntryContent.todaySample(rowBudget: rowBudget)
         #else
         let content = TaskWidgetEntryContent.placeholderSample(rowBudget: rowBudget)
         #endif
-        return TaskListWidgetEntry(date: Date(), family: family, content: content)
+        return TaskListWidgetEntry(date: Date(), family: family, content: content, textSize: textSize)
     }
 }

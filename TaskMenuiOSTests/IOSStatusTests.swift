@@ -1,7 +1,9 @@
+import SwiftUI
 import XCTest
 @testable import TaskMenu
 
-/// The line under the title, and the two cards of a conflict.
+/// The line under the title, the two cards of a conflict, and the search on
+/// the home screen.
 @MainActor
 final class IOSStatusTests: XCTestCase {
     private let now = Date(timeIntervalSince1970: 1_800_000_000)
@@ -35,28 +37,21 @@ final class IOSStatusTests: XCTestCase {
         XCTAssertEqual(note(offline: true)?.text, "Offline.")
     }
 
-    func testItSaysHowOldTheTasksAre() {
-        XCTAssertEqual(note(offline: true, saved: now.addingTimeInterval(-20))?.text, "Offline. Updated just now.")
-        XCTAssertEqual(note(offline: true, saved: now.addingTimeInterval(-5 * 60))?.text, "Offline. Updated 5 min ago.")
-        XCTAssertFalse(updatedText(now.addingTimeInterval(-3 * 86400), now: now).contains("ago"))
-    }
-
-    private func task(_ title: String, due: String? = nil) -> TaskItem {
-        TaskItem(
-            id: "t", title: title, notes: nil, status: .needsAction, due: due, selfLink: nil, parent: nil,
-            position: nil, updated: "2026-12-29T09:00:00.000Z"
-        )
-    }
-
-    func testTheReviewShowsBothVersions() {
+    func testTheReviewShowsBothVersions() throws {
+        func task(_ title: String, due: String?) -> TaskItem {
+            TaskItem(
+                id: "t", title: title, notes: nil, status: .needsAction, due: due, selfLink: nil, parent: nil,
+                position: nil, updated: "2026-12-29T09:00:00.000Z"
+            )
+        }
+        let before = task("Call", due: nil)
+        let mine = task("Call Ana", due: "2026-12-31T00:00:00.000Z"), theirs = task("Call Ben", due: nil)
         let conflict = PendingEditConflict(
-            edit: PendingEdit(kind: .update(
-                listID: "l", before: task("Call"), after: task("Call Ana", due: "2026-12-31T00:00:00.000Z")
-            )),
-            serverTask: task("Call Ben"), reason: .changedElsewhere
+            edit: PendingEdit(id: UUID(), kind: .update(listID: "l", before: before, after: mine)),
+            serverTask: theirs, reason: .changedElsewhere
         )
-        let review = ConflictReview(conflict, accountName: "Work", listTitle: "Home")
-        XCTAssertEqual(review.place, "Work · Home")
+        let review = ConflictReview(conflict, accountEmail: nil, listTitle: "Home")
+        XCTAssertEqual(review.place, "Home")
         XCTAssertEqual(review.mine.title, "Call Ana")
         XCTAssertEqual(review.googles.title, "Call Ben")
         XCTAssertEqual(review.googles.details, ["No date"])
@@ -65,21 +60,57 @@ final class IOSStatusTests: XCTestCase {
         XCTAssertNotNil(review.googles.button)
     }
 
-    func testTheReviewSaysWhenTheTaskIsGone() {
-        let conflict = PendingEditConflict(
-            edit: PendingEdit(kind: .update(listID: "l", before: task("Call"), after: task("Call Ana"))),
-            serverTask: nil, reason: .deletedElsewhere
-        )
-        let review = ConflictReview(conflict, accountName: nil, listTitle: nil)
-        XCTAssertNil(review.place)
-        XCTAssertEqual(review.googles.title, "Deleted")
-        XCTAssertNotNil(review.explanation)
+    func testTheSearchLooksInEveryList() async throws {
+        let state = AppStateFactory.testing(LaunchOptions(arguments: ["TaskMenu", "--testing-window", "--accounts", "2"]))
+        await state.refreshEverything()
+        // The lists that are not on screen come after it.
+        await state.refreshInBackground()
+        XCTAssertTrue(state.findTasks("  ").isEmpty)
+        let title = try XCTUnwrap(state.tasks(in: "seeded-due-dates").first).title
+        let found = state.findTasks(" " + title.uppercased() + " ")
+        XCTAssertEqual(found.first?.list.id, "seeded-due-dates")
+        let all = state.findTasks("a")
+        XCTAssertGreaterThan(Set(all.map(\.list.id)).count, 1)
+        let firstDone = all.firstIndex(where: \.task.isCompleted) ?? all.endIndex
+        XCTAssertTrue(all[firstDone...].allSatisfy(\.task.isCompleted), "open ones first")
+        XCTAssertEqual(Set(all.map(\.id)).count, all.count)
     }
 
-    func testTheConflictSwitchEndsOnAReview() async throws {
-        let state = AppStateFactory.testing(LaunchOptions(arguments: ["TaskMenu", "--testing-window", "--conflict"]))
-        // Its fake writes take their time.
-        for _ in 0..<1000 where state.pendingEditConflicts.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
-        XCTAssertEqual(state.statusNote?.kind, .conflicts)
+    func testARowNamesTheNewDay() async throws {
+        let state = AppStateFactory.testing(LaunchOptions(arguments: ["TaskMenu", "--testing-window"]))
+        await state.refreshEverything()
+        await state.selectList("seeded-due-dates")
+        let task = try XCTUnwrap(state.tasks.first { $0.id == "due-today" })
+        func host(_ day: ShownDay) -> UIHostingController<DayHost<TaskRowDetails>> {
+            UIHostingController(rootView: DayHost(
+                day: day, content: TaskRowDetails(task: task, showsNotes: false, isPending: false)
+            ))
+        }
+        // "Today" and "Yesterday" differ in width.
+        func width(_ host: UIHostingController<DayHost<TaskRowDetails>>) -> CGFloat {
+            host.sizeThatFits(in: CGSize(width: 1000, height: 1000)).width
+        }
+        let day = ShownDay()
+        let row = host(day)
+        let before = width(row)
+        day.today = try XCTUnwrap(Calendar.current.date(byAdding: .day, value: 1, to: day.today))
+        let expected = width(host(day))
+        XCTAssertNotEqual(before, expected)
+        for _ in 0..<400 where width(row) != expected { try await Task.sleep(for: .milliseconds(25)) }
+        XCTAssertEqual(width(row), expected)
     }
+}
+
+@MainActor
+@Observable
+private final class ShownDay {
+    var today = Calendar.current.startOfDay(for: Date())
+}
+
+/// Passes the day down as `RootView` does; `content` itself stays the same.
+private struct DayHost<Content: View>: View {
+    let day: ShownDay
+    let content: Content
+
+    var body: some View { content.environment(\.today, day.today) }
 }

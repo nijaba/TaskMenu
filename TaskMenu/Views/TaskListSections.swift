@@ -1,7 +1,5 @@
 import Foundation
 
-// Which rows a task list has and in what order, for the Mac and the iOS app.
-
 enum TaskRowSection {
     case active
     case completed
@@ -51,10 +49,6 @@ func searchResultCountText(_ count: Int) -> String {
 /// same to preview as short ones.
 let taskNotesPreviewCharacterLimit = 300
 
-/// The same for lists wide enough for several lines: fills three of them
-/// across a very wide popover.
-let taskNotesWrappedPreviewCharacterLimit = 2000
-
 /// The task's notes as one run of text for the list row's preview: line
 /// breaks and runs of whitespace collapse into single spaces, so a short
 /// first line does not leave the rest of the preview empty. The walk stops
@@ -97,8 +91,12 @@ struct TaskListTaskEntry {
     let section: TaskRowSection
     /// A queued edit of this task has not reached Google yet.
     var isPending = false
-    /// The task's list, named under its title where a view mixes lists.
-    var listTag: String?
+    /// In a saved view: the row's list, and its account's initial when the
+    /// view spans accounts.
+    var listTag: String? = nil
+    /// In a view that mixes accounts: the row's account, whose icon goes
+    /// before the checkbox.
+    var account: AccountSummary? = nil
 }
 
 /// Pure read helpers over one pane's tasks and filter (the primary pane when
@@ -124,7 +122,7 @@ enum TaskListPresentation {
     /// (complete and incomplete) appear inline for context.
     static func displaySubtasks(of taskID: String, from appState: AppState, pane: TaskListPane? = nil) -> [TaskItem] {
         let pane = pane ?? appState.primaryPane
-        // Where subtasks are rows of their own, they are not repeated.
+        // There a subtask is a row of its own.
         if appState.savedView(in: pane)?.show.isFlat == true { return [] }
         return pane.isSearching
             ? appState.searchFilteredSubtasks(of: taskID, in: pane)

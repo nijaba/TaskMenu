@@ -33,6 +33,9 @@ struct PendingEdit: Codable, Sendable, Equatable, Identifiable {
 
     let id: UUID
     var kind: Kind
+    /// The Google account the edit goes to; nil for edits queued before
+    /// accounts, which go to the list's account.
+    var accountID: String?
     /// Set, and saved, just before the edit is sent, and on an edit queued
     /// because its direct request failed. Google may have it even though no
     /// reply came back (a timeout, Wi-Fi dropping, the app quitting
@@ -57,14 +60,16 @@ struct PendingEdit: Codable, Sendable, Equatable, Identifiable {
     /// there is asked about. Nil when that was not known.
     var knownSubtasks: [TaskItem]?
 
-    /// The Google account the edit belongs to, once known: its list may be
-    /// gone from the screen by the time it is sent. Optional so a queue saved
-    /// before this existed still loads.
-    var accountID: String?
-
-    init(id: UUID = UUID(), kind: Kind, sendAttempted: Bool = false, knownIDs: [String]? = nil) {
+    init(
+        id: UUID = UUID(),
+        kind: Kind,
+        accountID: String? = nil,
+        sendAttempted: Bool = false,
+        knownIDs: [String]? = nil
+    ) {
         self.id = id
         self.kind = kind
+        self.accountID = accountID
         self.sendAttempted = sendAttempted ? true : nil
         self.knownIDs = knownIDs
     }
@@ -74,6 +79,10 @@ struct PendingEdit: Codable, Sendable, Equatable, Identifiable {
 /// temporary-id rules the replay relies on. Pure value type: no I/O.
 struct PendingEditQueue: Codable, Sendable, Equatable {
     private(set) var edits: [PendingEdit] = []
+
+    init(edits: [PendingEdit] = []) {
+        self.edits = edits
+    }
 
     var isEmpty: Bool { edits.isEmpty }
     var count: Int { edits.count }
@@ -120,6 +129,7 @@ struct PendingEditQueue: Codable, Sendable, Equatable {
     mutating func enqueue(
         _ kind: PendingEdit.Kind,
         id: UUID = UUID(),
+        accountID: String? = nil,
         sending sentID: UUID? = nil,
         attempted: Bool = false,
         knownSubtasks: [TaskItem]? = nil
@@ -153,7 +163,7 @@ struct PendingEditQueue: Codable, Sendable, Equatable {
                 return nil
             }
             if Self.hasSameFields(before, after) { return before }
-            edits.append(PendingEdit(id: id, kind: kind, sendAttempted: attempted))
+            edits.append(PendingEdit(id: id, kind: kind, accountID: accountID, sendAttempted: attempted))
         case let .delete(listID, task):
             let offlineIDs = offlineCreatedSubtree(of: task.id)
             let unsentIDs = offlineIDs.filter { id in
@@ -184,7 +194,12 @@ struct PendingEditQueue: Codable, Sendable, Equatable {
                     || (!keepsMoves && edit.movesTask(task.id)))
             }
             dropTasks(unsentIDs)
-            var delete = PendingEdit(id: id, kind: .delete(listID: deleteListID, task: base), sendAttempted: attempted)
+            var delete = PendingEdit(
+                id: id,
+                kind: .delete(listID: deleteListID, task: base),
+                accountID: accountID,
+                sendAttempted: attempted
+            )
             delete.knownSubtasks = knownSubtasks
             edits.append(delete)
         case let .complete(_, task):
@@ -194,9 +209,9 @@ struct PendingEditQueue: Codable, Sendable, Equatable {
                last.completesTask(task.id) {
                 return nil
             }
-            edits.append(PendingEdit(id: id, kind: kind, sendAttempted: attempted))
+            edits.append(PendingEdit(id: id, kind: kind, accountID: accountID, sendAttempted: attempted))
         case .createList, .createTask, .move:
-            edits.append(PendingEdit(id: id, kind: kind, sendAttempted: attempted))
+            edits.append(PendingEdit(id: id, kind: kind, accountID: accountID, sendAttempted: attempted))
         }
         return nil
     }
@@ -230,21 +245,6 @@ struct PendingEditQueue: Codable, Sendable, Equatable {
             edits[index].move(toList: newListID)
             if edits[index].movesToAnotherList { return }
         }
-    }
-
-    /// Notes each edit's account where it is not known yet.
-    mutating func fillAccountIDs(_ accountIDOfList: (String) -> String?) {
-        for index in edits.indices where edits[index].accountID == nil {
-            edits[index].accountID = accountIDOfList(edits[index].listID)
-        }
-    }
-
-    /// Takes the edits that match out of the queue, in order.
-    mutating func extract(where matches: (PendingEdit) -> Bool) -> PendingEditQueue {
-        var extracted = PendingEditQueue()
-        extracted.edits = edits.filter(matches)
-        edits.removeAll(where: matches)
-        return extracted
     }
 
     /// Whether an edit is sent to `listID`, or moves a task into it.
@@ -610,6 +610,14 @@ extension PendingEdit {
         return ids.contains { $0.map(PendingEditQueue.isTemporaryID) == true }
     }
 
+    /// Whether an update sets, moves or clears the deadline. Only then is it
+    /// sent: Google refuses one on repeating tasks. Edits queued before
+    /// TaskMenu knew about deadlines have none on either side.
+    var changesDeadline: Bool {
+        guard case let .update(_, before, after) = kind else { return false }
+        return before.deadline?.date != after.deadline?.date
+    }
+
     /// The task the edit acts on; nil for a list creation.
     var taskID: String? {
         switch kind {
@@ -623,7 +631,16 @@ extension PendingEdit {
     }
 
     /// The list the edit is sent to.
-    var listID: String { kind.listID }
+    var listID: String {
+        switch kind {
+        case let .createList(listID, _): listID
+        case let .createTask(listID, _): listID
+        case let .update(listID, _, _): listID
+        case let .delete(listID, _): listID
+        case let .move(listID, _, _, _, _): listID
+        case let .complete(listID, _): listID
+        }
+    }
 
     /// Google's copy of the task when the edit was made, for the conflict
     /// check; nil for creates and for tasks created offline.
@@ -662,20 +679,6 @@ extension PendingEdit {
     var movesToAnotherList: Bool {
         if case .move(_, _, _, _, .some) = kind { return true }
         return false
-    }
-}
-
-extension PendingEdit.Kind {
-    /// The list the edit is sent to.
-    var listID: String {
-        switch self {
-        case let .createList(listID, _): listID
-        case let .createTask(listID, _): listID
-        case let .update(listID, _, _): listID
-        case let .delete(listID, _): listID
-        case let .move(listID, _, _, _, _): listID
-        case let .complete(listID, _): listID
-        }
     }
 }
 

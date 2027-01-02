@@ -40,28 +40,6 @@ final class FixedViewTests: XCTestCase {
         XCTAssertEqual(shown(.completed, tasks, now: now), ["done"])
     }
 
-    /// `Resources/DefaultViews.txt` is in the app, and all of it can be read.
-    func testTheFileOfDefaultViews() {
-        XCTAssertEqual(SettingsDefaults.views.map(\.id), FixedView.allCases.map(\.id))
-        XCTAssertEqual(SettingsDefaults.views.map(\.name), ["Today", "Scheduled", "All", "Completed"])
-        XCTAssertEqual(SettingsDefaults.views.map(\.show), [.dueToday, .scheduled, .open, .completed])
-        XCTAssertEqual(SettingsDefaults.views.map(\.sort), [.dueDate, .dueDate, .byList, .lastModified])
-        XCTAssertEqual(SettingsDefaults.views.map(\.showsCompleted), [false, false, false, true])
-        XCTAssertTrue(SettingsDefaults.views.allSatisfy { $0.includesEveryAccount && $0.members.isEmpty })
-        let read = SettingsText.parsePage(
-            SettingsDefaults.viewsText, keys: [], current: AppSettings(), names: SettingsNames(), viewID: nil
-        )
-        XCTAssertEqual(read.skipped, [])
-    }
-
-    /// The widget has its own copy of them.
-    func testTheWidgetsViewsAreTheAppsViews() throws {
-        for view in TaskWidgetSource.views {
-            let own = try XCTUnwrap(SettingsDefaults.view(withID: view.id))
-            XCTAssertEqual(TaskWidgetBuiltInViews.view(withID: view.id), own)
-        }
-    }
-
     func testTodayCountsLikeTheMenuBar() throws {
         let now = try day(30, hour: 12)
         for task in [
@@ -109,7 +87,9 @@ final class FixedViewTests: XCTestCase {
         var projects = TaskList(id: "c", title: "Projects", selfLink: nil, updated: nil)
         projects.accountID = "two"
         let lists = [home, work, projects]
-        XCTAssertEqual(FixedView.today.view.lists(in: lists).map(\.id), ["a", "b", "c"])
+        let resolution = FixedView.today.view.resolve(taskLists: lists, knownAccountIDs: [])
+        XCTAssertEqual(resolution.lists.map(\.id), ["a", "b", "c"])
+        XCTAssertNil(resolution.note)
         // Only a title that two accounts share needs the account.
         XCTAssertEqual(SavedViewPresentation.rowTag(for: work, among: lists, accountName: "Work"), "My Tasks · Work")
         XCTAssertEqual(SavedViewPresentation.rowTag(for: projects, among: lists, accountName: "Work"), "Projects")
@@ -164,23 +144,5 @@ final class FixedViewTests: XCTestCase {
         )
         let today = FixedView.today.view
         XCTAssertEqual(try JSONDecoder().decode(SavedView.self, from: JSONEncoder().encode(today)), today)
-    }
-
-    func testAViewCanNameItsLists() {
-        var chosen = TaskList(id: "a", title: "A", selfLink: nil, updated: nil)
-        chosen.accountID = "one"
-        var other = TaskList(id: "b", title: "B", selfLink: nil, updated: nil)
-        other.accountID = "one"
-        var whole = TaskList(id: "c", title: "C", selfLink: nil, updated: nil)
-        whole.accountID = "two"
-        let view = SavedView(
-            id: UUID(), name: "Mine",
-            members: [
-                SavedViewAccountMember(accountID: "one", includesAllLists: false, listIDs: ["a", "gone"]),
-                SavedViewAccountMember(accountID: "two", includesAllLists: true, listIDs: [])
-            ],
-            searchText: "", showsCompleted: true, sort: .byList, defaultListID: nil
-        )
-        XCTAssertEqual(view.lists(in: [chosen, other, whole]).map(\.id), ["a", "c"])
     }
 }

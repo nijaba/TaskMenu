@@ -17,17 +17,11 @@ struct TaskWidgetListCatalogEntry: Sendable, Equatable, Identifiable {
 enum TaskWidgetListCatalog {
     /// `TaskListEntityQuery.entities(for:)`: returns only entries that still
     /// exist in `snapshot`, in the order `identifiers` was given, and drops
-    /// unmatched ids rather than fabricating a placeholder list. Only a list
-    /// whose account may have to sign in again stays, so that the widget can
-    /// say so instead of showing something else.
-    static func entries(
-        for identifiers: [String], in snapshot: TaskWidgetSnapshot, accounts: TaskWidgetAccounts? = nil
-    ) -> [TaskWidgetListCatalogEntry] {
+    /// unmatched ids rather than fabricating a placeholder list.
+    static func entries(for identifiers: [String], in snapshot: TaskWidgetSnapshot) -> [TaskWidgetListCatalogEntry] {
         let byID = Dictionary(uniqueKeysWithValues: snapshot.lists.map { ($0.id, $0) })
         return identifiers.compactMap { id in
-            if let list = byID[id] { return TaskWidgetListCatalogEntry(id: list.id, title: list.title) }
-            guard accounts?.mayNeedSignIn(forList: id, in: snapshot) == true else { return nil }
-            return TaskWidgetListCatalogEntry(id: id, title: TaskWidgetAccounts.signedOutListTitle)
+            byID[id].map { TaskWidgetListCatalogEntry(id: $0.id, title: $0.title) }
         }
     }
 
@@ -47,5 +41,27 @@ enum TaskWidgetListCatalog {
             return TaskWidgetListCatalogEntry(id: match.id, title: match.title)
         }
         return snapshot.lists.first.map { TaskWidgetListCatalogEntry(id: $0.id, title: $0.title) }
+    }
+
+    /// The lists of the widget's chosen account, in stored order; every
+    /// list when no account is chosen. A list saved without an account
+    /// belongs to `defaultAccountID`.
+    static func suggestedEntries(in snapshot: TaskWidgetSnapshot, accountID: String?, defaultAccountID: String?) -> [TaskWidgetListCatalogEntry] {
+        lists(in: snapshot, accountID: accountID, defaultAccountID: defaultAccountID)
+            .map { TaskWidgetListCatalogEntry(id: $0.id, title: $0.title) }
+    }
+
+    /// The chosen account's default list: the app's selected list when it
+    /// is one of that account's, else its first list.
+    static func defaultEntry(in snapshot: TaskWidgetSnapshot, accountID: String?, defaultAccountID: String?) -> TaskWidgetListCatalogEntry? {
+        guard accountID != nil else { return defaultEntry(in: snapshot) }
+        let lists = lists(in: snapshot, accountID: accountID, defaultAccountID: defaultAccountID)
+        let match = lists.first { $0.id == snapshot.defaultListID } ?? lists.first
+        return match.map { TaskWidgetListCatalogEntry(id: $0.id, title: $0.title) }
+    }
+
+    private static func lists(in snapshot: TaskWidgetSnapshot, accountID: String?, defaultAccountID: String?) -> [TaskWidgetListSnapshot] {
+        guard let accountID else { return snapshot.lists }
+        return snapshot.lists.filter { ($0.accountID ?? defaultAccountID) == accountID }
     }
 }

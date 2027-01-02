@@ -1,13 +1,16 @@
 import Foundation
 
-/// Strict `taskmenu://widget/list?id=<percent-encoded google list id>` or
-/// `taskmenu://widget/view?id=<FixedView.id>` deep link. This type only builds
-/// and parses the URL; routing it into the popover (activating TaskMenu,
-/// bootstrapping lists, selecting, presenting `StatusBarController`) is
-/// app-only behavior owned elsewhere, not this file.
+/// Strict `taskmenu://widget/list?id=<percent-encoded google list id>` (or
+/// `taskmenu://widget/view?id=<saved view id>`) deep link, and on iOS
+/// `taskmenu://widget/task?id=<task id>&in=<TaskWidgetSource identifier>`. This type only builds and parses the URL; routing it into the
+/// popover (activating TaskMenu, bootstrapping lists, calling
+/// `AppState.selectList`, presenting `StatusBarController`) is app-only
+/// behavior owned elsewhere, not this file.
 enum TaskWidgetDeepLink: Sendable, Equatable {
     case list(id: String)
-    case view(FixedView)
+    case view(id: String)
+    /// A task, and the list or view it was tapped in.
+    case task(id: String, in: TaskWidgetSource)
 
     /// Conservative bound on the `id` query value, matching the contract.
     /// Google list ids are short; this only guards against a pathological
@@ -17,6 +20,7 @@ enum TaskWidgetDeepLink: Sendable, Equatable {
     private static let host = "widget"
     private static let listPath = "/list"
     private static let viewPath = "/view"
+    private static let taskPath = "/task"
 
     /// Builds a `taskmenu://widget/list?id=...` URL for `listID`. Returns
     /// `nil` for an id that could never round-trip through `parse(_:)`
@@ -24,28 +28,46 @@ enum TaskWidgetDeepLink: Sendable, Equatable {
     /// type would itself reject.
     static func url(forListID listID: String) -> URL? {
         guard !listID.isEmpty, listID.count <= maxListIDLength else { return nil }
-        return url(path: listPath, id: listID)
-    }
 
-    static func url(for view: FixedView) -> URL? {
-        url(path: viewPath, id: view.id.uuidString)
-    }
-
-    private static func url(path: String, id: String) -> URL? {
         var components = URLComponents()
         components.scheme = TaskWidgetConstants.deepLinkScheme
         components.host = host
-        components.path = path
-        components.queryItems = [URLQueryItem(name: "id", value: id)]
+        components.path = listPath
+        components.queryItems = [URLQueryItem(name: "id", value: listID)]
+        return components.url
+    }
+
+    /// `taskmenu://widget/view?id=<saved view id>`.
+    static func url(forViewID viewID: String) -> URL? {
+        guard !viewID.isEmpty, viewID.count <= maxListIDLength else { return nil }
+
+        var components = URLComponents()
+        components.scheme = TaskWidgetConstants.deepLinkScheme
+        components.host = host
+        components.path = viewPath
+        components.queryItems = [URLQueryItem(name: "id", value: viewID)]
+        return components.url
+    }
+
+    static func url(forTaskID taskID: String, in source: TaskWidgetSource) -> URL? {
+        guard !taskID.isEmpty, taskID.count <= maxListIDLength, source.identifier.count <= maxListIDLength else { return nil }
+
+        var components = URLComponents()
+        components.scheme = TaskWidgetConstants.deepLinkScheme
+        components.host = host
+        components.path = taskPath
+        components.queryItems = [URLQueryItem(name: "id", value: taskID), URLQueryItem(name: "in", value: source.identifier)]
         return components.url
     }
 
     /// Parses `url` into a `TaskWidgetDeepLink`. Accepts only:
     /// - scheme `taskmenu`;
     /// - host `widget`;
-    /// - path `/list` or `/view`;
+    /// - path `/list` (a list) or `/view` (a saved view, by its UUID string);
     /// - exactly one query item named `id` with a nonempty value no longer
-    ///   than `maxListIDLength`, for `/view` the ID of a `FixedView`.
+    ///   than `maxListIDLength`;
+    /// - or path `/task`, with one such `id` and one `in` that names a list
+    ///   or a view.
     ///
     /// Anything else — wrong scheme/host/path, a missing, duplicate, or
     /// empty `id`, or an oversized `id` — parses to `nil`. This function has
@@ -57,18 +79,19 @@ enum TaskWidgetDeepLink: Sendable, Equatable {
         guard components.scheme == TaskWidgetConstants.deepLinkScheme else { return nil }
         guard components.host == host else { return nil }
 
-        let idQueryItems = (components.queryItems ?? []).filter { $0.name == "id" }
-        guard idQueryItems.count == 1,
-              let id = idQueryItems[0].value,
-              !id.isEmpty,
-              id.count <= maxListIDLength
-        else {
-            return nil
+        func value(_ name: String) -> String? {
+            let items = (components.queryItems ?? []).filter { $0.name == name }
+            guard items.count == 1, let value = items[0].value, !value.isEmpty, value.count <= maxListIDLength else {
+                return nil
+            }
+            return value
         }
 
+        guard let id = value("id") else { return nil }
         switch components.path {
         case listPath: return .list(id: id)
-        case viewPath: return UUID(uuidString: id).flatMap(FixedView.init(id:)).map(TaskWidgetDeepLink.view)
+        case viewPath: return .view(id: id)
+        case taskPath: return value("in").flatMap(TaskWidgetSource.init(identifier:)).map { .task(id: id, in: $0) }
         default: return nil
         }
     }

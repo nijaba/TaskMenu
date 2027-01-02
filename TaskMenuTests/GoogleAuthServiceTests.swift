@@ -166,6 +166,85 @@ final class GoogleAuthServiceTests: XCTestCase {
         XCTAssertNil(try keychain.read(key: Constants.Keychain.accountProfileKey))
     }
 
+    // MARK: - Signing out while Google is still answering
+
+    /// Signs out after Google got `work`'s request and before its answer.
+    private func signOutBeforeTheAnswer(
+        _ json: String,
+        status: Int = 200,
+        to work: @escaping @MainActor (GoogleAuthService) async -> Void
+    ) async -> GoogleAuthService {
+        let started = expectation(description: "request sent")
+        let answer = DispatchSemaphore(value: 0)
+        MockURLProtocol.requestHandler = { request in
+            started.fulfill()
+            _ = answer.wait(timeout: .now() + 10)
+            let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!
+            return (response, Data(json.utf8))
+        }
+        let auth = GoogleAuthService(keychain: keychain, session: MockURLProtocol.mockSession())
+        XCTAssertTrue(auth.isSignedIn)
+        let request = Task { await work(auth) }
+        await fulfillment(of: [started], timeout: 10)
+
+        auth.signOut()
+        answer.signal()
+        await request.value
+        return auth
+    }
+
+    private func seedTokens(for location: GoogleCredentialLocation = .pending, expiresIn seconds: TimeInterval) throws {
+        for (key, value) in [
+            (Constants.Keychain.refreshTokenKey, "refresh"),
+            (Constants.Keychain.accessTokenKey, "access"),
+            (Constants.Keychain.expirationKey, String(Date().addingTimeInterval(seconds).timeIntervalSince1970))
+        ] {
+            try keychain.save(key: GoogleAccountKeychain.key(key, for: location), string: value)
+        }
+    }
+
+    private func assertNoCredentialsLeft(file: StaticString = #filePath, line: UInt = #line) {
+        let left = keychain.snapshot().keys.filter { key in
+            GoogleAccountKeychain.credentialKeys.contains { key == $0 || key.hasPrefix("\($0).") }
+        }
+        XCTAssertEqual(left.sorted(), [], file: file, line: line)
+    }
+
+    func testSigningOutDuringTheProfileRequestLeavesNothingBehind() async throws {
+        try seedTokens(expiresIn: 3600)
+        let auth = await signOutBeforeTheAnswer(#"{"email":"tan@example.com","sub":"111"}"#) {
+            await $0.refreshAccountProfile()
+        }
+        XCTAssertNil(auth.accountProfile)
+        assertNoCredentialsLeft()
+        XCTAssertNil(try keychain.read(key: "accounts"))
+    }
+
+    func testSigningOutAnAccountDuringTheProfileRequestLeavesNothingBehind() async throws {
+        try GoogleAccountKeychain(keychain: keychain)
+            .writeIndex(GoogleAccountIndex(accountIDs: ["111"], defaultAccountID: "111"))
+        try seedTokens(for: .account("111"), expiresIn: 3600)
+        let auth = await signOutBeforeTheAnswer(#"{"email":"tan@example.com","sub":"111"}"#) {
+            await $0.refreshAccountProfile()
+        }
+        XCTAssertNil(auth.accountProfile)
+        assertNoCredentialsLeft()
+    }
+
+    func testSigningOutDuringATokenRefreshLeavesNothingBehind() async throws {
+        try seedTokens(expiresIn: -60)
+        let auth = await signOutBeforeTheAnswer(#"{"access_token":"new","expires_in":3600,"token_type":"Bearer"}"#) {
+            do {
+                _ = try await $0.validAccessToken()
+                XCTFail("Expected APIError.unauthorized")
+            } catch {
+                guard case APIError.unauthorized = error else { return XCTFail("\(error)") }
+            }
+        }
+        XCTAssertFalse(auth.isSignedIn)
+        assertNoCredentialsLeft()
+    }
+
     // MARK: - Legacy Keychain / Migration Integration
 
     func testSignOutAlsoClearsInjectedLegacyKeychain() throws {
@@ -293,6 +372,25 @@ final class GoogleAuthServiceTests: XCTestCase {
 
         XCTAssertTrue(auth.isSignedIn)
         XCTAssertEqual(try keychain.readString(key: Constants.Keychain.refreshTokenKey), "stored-refresh-token")
+    }
+
+    func testAWrongClientIDKeepsTheSignIn() async throws {
+        for code in ["invalid_client", "unauthorized_client"] {
+            try seedExpiredTokens()
+            MockURLProtocol.requestHandler = { request in
+                let response = HTTPURLResponse(url: request.url!, statusCode: 401, httpVersion: nil, headerFields: nil)!
+                return (response, Data(#"{"error":"\#(code)","error_description":"The OAuth client was not found."}"#.utf8))
+            }
+            let auth = GoogleAuthService(keychain: keychain, session: MockURLProtocol.mockSession())
+
+            do {
+                _ = try await auth.validAccessToken()
+                XCTFail("Expected APIError.appNotRecognized")
+            } catch APIError.appNotRecognized {}
+
+            XCTAssertTrue(auth.isSignedIn)
+            XCTAssertEqual(try keychain.readString(key: Constants.Keychain.refreshTokenKey), "stored-refresh-token")
+        }
     }
 
     func testRefreshInvalidGrantSignsOutAndClearsKeychain() async throws {
@@ -687,252 +785,6 @@ final class GoogleAuthServiceTests: XCTestCase {
 
         XCTAssertTrue(revoked)
         XCTAssertTrue(MockURLProtocol.requestLog.isEmpty)
-    }
-
-    // MARK: - Several Accounts
-
-    private func respond(status: Int = 200, profile: String = "{}") {
-        MockURLProtocol.requestHandler = { request in
-            let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!
-            switch request.url?.absoluteString {
-            case Constants.googleUserInfoURL:
-                return (response, Data(profile.utf8))
-            case Constants.googleTokenURL where status == 200:
-                return (response, Data(#"{"access_token":"new-access","expires_in":3600}"#.utf8))
-            default:
-                return (response, Data(#"{"error":"invalid_grant"}"#.utf8))
-            }
-        }
-    }
-
-    func testProfileOfAnUpgradedSignInListsItsAccount() async throws {
-        try keychain.save(key: "refresh_token", string: "refresh")
-        try keychain.save(key: "account_profile", data: Data(#"{"email":"tan@example.com"}"#.utf8))
-        respond(profile: #"{"email":"tan@example.com","sub":"111"}"#)
-        let auth = GoogleAuthService(keychain: keychain, session: MockURLProtocol.mockSession())
-        XCTAssertTrue(auth.needsAccountIdentification)
-
-        await auth.refreshAccountProfile()
-
-        XCTAssertFalse(auth.needsAccountIdentification)
-        XCTAssertEqual(auth.accountProfile, GoogleAccountProfile(email: "tan@example.com", sub: "111"))
-        XCTAssertEqual(try keychain.readString(key: "refresh_token"), "refresh")
-        let list = try GoogleAccountStore(keychain: keychain).accountList()
-        XCTAssertEqual(list.accounts, [GoogleAccount(id: "111", email: "tan@example.com")])
-        XCTAssertEqual(list.slot(of: "111"), .first)
-    }
-
-    func testSigningOutDuringTheProfileRequestLeavesNothingBehind() async throws {
-        try keychain.save(key: "refresh_token", string: "refresh")
-        try keychain.save(key: "access_token", string: "access")
-        try keychain.save(key: "token_expiration", string: String(Date().addingTimeInterval(3600).timeIntervalSince1970))
-        let started = expectation(description: "profile requested")
-        let answer = DispatchSemaphore(value: 0)
-        MockURLProtocol.requestHandler = { request in
-            started.fulfill()
-            _ = answer.wait(timeout: .now() + 10)
-            let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
-            return (response, Data(#"{"email":"tan@example.com","sub":"111"}"#.utf8))
-        }
-        let auth = GoogleAuthService(keychain: keychain, session: MockURLProtocol.mockSession())
-        let request = Task { await auth.refreshAccountProfile() }
-        await fulfillment(of: [started], timeout: 10)
-
-        auth.signOut()
-        answer.signal()
-        await request.value
-
-        XCTAssertNil(auth.accountProfile)
-        for key in ["refresh_token", "access_token", "account_profile", "accounts"] {
-            XCTAssertNil(try keychain.read(key: key), key)
-        }
-    }
-
-    func testSigningOutDuringATokenRefreshLeavesNothingBehind() async throws {
-        try keychain.save(key: "refresh_token", string: "refresh")
-        let started = expectation(description: "refresh requested")
-        let answer = DispatchSemaphore(value: 0)
-        MockURLProtocol.requestHandler = { request in
-            started.fulfill()
-            _ = answer.wait(timeout: .now() + 10)
-            let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
-            return (response, Data(#"{"access_token":"late","expires_in":3600,"refresh_token":"late"}"#.utf8))
-        }
-        let auth = GoogleAuthService(keychain: keychain, session: MockURLProtocol.mockSession())
-        let refresh = Task { try await auth.validAccessToken() }
-        await fulfillment(of: [started], timeout: 10)
-
-        auth.signOut()
-        answer.signal()
-        _ = await refresh.result
-
-        XCTAssertFalse(auth.isSignedIn)
-        for key in ["refresh_token", "access_token", "token_expiration"] {
-            XCTAssertNil(try keychain.read(key: key), key)
-        }
-    }
-
-    func testAddedAccountSignsInFromItsOwnItems() async throws {
-        let shared = try twoAccountKeychain()
-        respond()
-        let auth = GoogleAuthService(keychain: shared, slot: .added("222"), session: MockURLProtocol.mockSession())
-
-        XCTAssertEqual(auth.accountProfile?.email, "second@example.com")
-        let token = try await auth.validAccessToken()
-
-        XCTAssertEqual(token, "new-access")
-        XCTAssertEqual(try shared.readString(key: "access_token.222"), "new-access")
-        XCTAssertEqual(try shared.readString(key: "access_token"), "first-access")
-    }
-
-    func testRejectedRefreshRemovesOnlyThatAccountsTokens() async throws {
-        for (slot, gone, kept) in [
-            (GoogleCredentialSlot.first, "refresh_token", "refresh_token.222"),
-            (.added("222"), "refresh_token.222", "refresh_token"),
-        ] {
-            let shared = try twoAccountKeychain()
-            // Unsigned builds keep both locations in the login keychain.
-            let auth = GoogleAuthService(
-                keychain: shared, legacyKeychain: shared, slot: slot,
-                migration: KeychainMigration(legacyKeychain: shared, sharedKeychain: nil),
-                session: MockURLProtocol.mockSession()
-            )
-            XCTAssertTrue(auth.isSignedIn)
-            XCTAssertNotNil(try shared.readString(key: gone))
-            respond(status: 400)
-
-            _ = try? await auth.validAccessToken()
-
-            XCTAssertFalse(auth.isSignedIn)
-            XCTAssertNil(try shared.readString(key: gone))
-            XCTAssertNotNil(try shared.readString(key: kept))
-            XCTAssertEqual(try GoogleAccountStore(keychain: shared).accountList().accounts.map(\.id), ["111", "222"])
-        }
-    }
-
-    func testSignOutDeletesEveryAccountAndLeftovers() throws {
-        let shared = try twoAccountKeychain()
-        try shared.save(key: "refresh_token.333", string: "leftover")
-
-        GoogleAuthService(keychain: shared).signOut()
-
-        for key in ["refresh_token", "refresh_token.222", "refresh_token.333", "accounts", "account_profile"] {
-            XCTAssertNil(try shared.read(key: key), key)
-        }
-    }
-
-    func testDisconnectRevokesEveryAccount() async throws {
-        let shared = try twoAccountKeychain()
-        nonisolated(unsafe) var revoked: Set<String> = []
-        MockURLProtocol.requestHandler = { request in
-            if let token = formParameters(from: requestBodyData(from: request) ?? Data())["token"] { revoked.insert(token) }
-            return (HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!, Data())
-        }
-
-        let succeeded = await GoogleAuthService(keychain: shared, session: MockURLProtocol.mockSession()).disconnect()
-
-        XCTAssertTrue(succeeded)
-        XCTAssertEqual(revoked, ["first-refresh", "second-refresh"])
-        XCTAssertNil(try shared.read(key: "refresh_token.222"))
-        XCTAssertNil(try shared.read(key: "accounts"))
-    }
-
-    func testDisconnectWithAnUnreadableListReportsItAndStillDeletesEverything() async throws {
-        let shared = try twoAccountKeychain()
-        try shared.save(key: "accounts", string: "damaged")
-        respond()
-
-        let succeeded = await GoogleAuthService(keychain: shared, session: MockURLProtocol.mockSession()).disconnect()
-
-        XCTAssertFalse(succeeded, "the second account's access may still be active")
-        XCTAssertNil(try shared.read(key: "refresh_token"))
-        XCTAssertNil(try shared.read(key: "refresh_token.222"))
-        XCTAssertNil(try shared.read(key: "accounts"))
-    }
-
-    // MARK: - Signing in to another account
-
-    /// Google's answers to a sign-in: the token response, then the profile.
-    private func respondToSignIn(
-        tokens: String = #"{"access_token":"third-access","refresh_token":"third-refresh","expires_in":3600}"#,
-        profile: String = #"{"email":"third@example.com","sub":"333"}"#
-    ) {
-        MockURLProtocol.requestHandler = { request in
-            let url = try XCTUnwrap(request.url)
-            let response = try XCTUnwrap(
-                HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)
-            )
-            let isTokenRequest = url.absoluteString == Constants.googleTokenURL
-            return (response, Data((isTokenRequest ? tokens : profile).utf8))
-        }
-    }
-
-    private func makeAuthenticator() -> MockWebAuthenticator {
-        MockWebAuthenticator { authURL, callbackScheme in
-            let state = try XCTUnwrap(queryItem("state", in: authURL))
-            return try XCTUnwrap(
-                URL(string: "\(callbackScheme):\(Constants.googleRedirectPath)?code=auth-code-value&state=\(state)")
-            )
-        }
-    }
-
-    func testSigningInToAnotherAccountStoresNothing() async throws {
-        let shared = try twoAccountKeychain()
-        respondToSignIn()
-        let authenticator = makeAuthenticator()
-        let auth = GoogleAuthService(
-            keychain: shared, session: MockURLProtocol.mockSession(), webAuthenticator: authenticator
-        )
-
-        let signIn = try await auth.signInAnotherAccount(email: "third@example.com")
-
-        XCTAssertEqual(signIn.account, GoogleAccount(id: "333", email: "third@example.com"))
-        XCTAssertEqual(signIn.tokens.refreshToken, "third-refresh")
-        let url = try XCTUnwrap(authenticator.requestedURL)
-        XCTAssertEqual(queryItem("prompt", in: url), "select_account consent")
-        XCTAssertEqual(queryItem("login_hint", in: url), "third@example.com")
-        XCTAssertEqual(auth.refreshToken, "first-refresh")
-        XCTAssertEqual(auth.accountProfile?.email, "first@example.com")
-        XCTAssertEqual(try shared.readString(key: "refresh_token"), "first-refresh")
-        XCTAssertNil(try shared.read(key: "refresh_token.333"))
-    }
-
-    func testAnIncompleteAnswerIsRefusedAndTheFirstAccountStaysSignedIn() async throws {
-        let withoutTasks = #"{"access_token":"a","refresh_token":"r","expires_in":3600,"scope":"openid email"}"#
-        let withoutRefresh = #"{"access_token":"a","expires_in":3600}"#
-        let complete = #"{"access_token":"a","refresh_token":"r","expires_in":3600}"#
-        let cases = [
-            (withoutTasks, #"{"email":"third@example.com","sub":"333"}"#),
-            (withoutRefresh, #"{"email":"third@example.com","sub":"333"}"#),
-            (complete, #"{"email":"third@example.com"}"#),
-        ]
-        for (tokens, profile) in cases {
-            let shared = try twoAccountKeychain()
-            respondToSignIn(tokens: tokens, profile: profile)
-            let auth = GoogleAuthService(
-                keychain: shared, session: MockURLProtocol.mockSession(), webAuthenticator: makeAuthenticator()
-            )
-
-            do {
-                _ = try await auth.signInAnotherAccount()
-                XCTFail("Expected a refusal of \(tokens) \(profile)")
-            } catch is GoogleAuthError {
-                // expected
-            }
-
-            XCTAssertTrue(auth.isSignedIn)
-            XCTAssertEqual(try shared.readString(key: "refresh_token"), "first-refresh")
-        }
-    }
-
-    func testReloadingPicksUpANewSignIn() throws {
-        let shared = try twoAccountKeychain()
-        let auth = GoogleAuthService(keychain: shared, slot: .added("222"))
-        try shared.save(key: "refresh_token.222", string: "renewed")
-
-        auth.reloadCredentials()
-
-        XCTAssertEqual(auth.refreshToken, "renewed")
     }
 }
 

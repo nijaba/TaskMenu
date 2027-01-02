@@ -50,13 +50,6 @@ final class AppStateTaskCacheTests: XCTestCase {
 
     // MARK: - Helpers
 
-    /// The temporary folders `--testing-window` launches create.
-    private nonisolated static func testingWindowFolders() -> Set<URL> {
-        let directory = FileManager.default.temporaryDirectory
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
-        return Set(names.filter { $0.hasPrefix("TaskMenu.TestingWindow.") }.map { directory.appendingPathComponent($0) })
-    }
-
     private func makeList(_ id: String, _ title: String) -> TaskList {
         TaskList(id: id, title: title, selfLink: nil, updated: nil)
     }
@@ -82,12 +75,7 @@ final class AppStateTaskCacheTests: XCTestCase {
         try? keychain.save(key: Constants.Keychain.expirationKey, string: futureExpiration)
     }
 
-    private func makeState(
-        cacheStore: (any TaskCacheStoring)? = nil,
-        saveDelay: Duration = .zero,
-        notifications: TestDueDateNotificationService = TestDueDateNotificationService(),
-        currentDate: (@Sendable () -> Date)? = nil
-    ) -> AppState {
+    private func makeState(cacheStore: (any TaskCacheStoring)? = nil, saveDelay: Duration = .zero, notifications: TestDueDateNotificationService = TestDueDateNotificationService()) -> AppState {
         AppState(
             authService: GoogleAuthService(keychain: keychain, session: MockURLProtocol.mockSession()),
             api: api,
@@ -96,7 +84,7 @@ final class AppStateTaskCacheTests: XCTestCase {
             widgetSnapshotPublisher: NoOpTaskWidgetSnapshotPublisher(),
             taskCacheStore: cacheStore ?? self.cacheStore,
             taskCacheSaveDelay: saveDelay,
-            currentDate: currentDate ?? { [now] in now }
+            currentDate: { [now] in now }
         )
     }
 
@@ -180,6 +168,7 @@ final class AppStateTaskCacheTests: XCTestCase {
             await waitUntil { !state.isMenuBarCountSweepInFlight }
             // The syncs still queued run before this one.
             await state.addTask(title: "New")
+            await state.waitForNotificationWork()
 
             let work = await service.syncCalls.filter { $0.list.id == "list2" }.map { $0.tasks.map(\.id) }
             if isFetchFailing {
@@ -189,67 +178,6 @@ final class AppStateTaskCacheTests: XCTestCase {
                 XCTAssertTrue(work.allSatisfy { $0 == ["w1"] }, "\(work)")
             }
         }
-    }
-
-    /// Coming back to the iOS app. The lists screen counts every list's tasks.
-    func testComingBackFetchesOtherListsOnlyAfterFiveMinutes() async {
-        func refresh(_ state: AppState, skippingRecent: Bool) async {
-            #if os(iOS)
-            await state.refreshEverything(skippingRecent: skippingRecent)
-            #else
-            await state.loadTaskLists(skippingRecent: skippingRecent)
-            #endif
-            await waitUntil { !state.isMenuBarCountSweepInFlight }
-        }
-        signIn()
-        nonisolated(unsafe) var date = now
-        let state = makeState(currentDate: { date })
-        state.menuBarCounterMode = .openTasks
-        defer { state.menuBarCounterMode = .off }
-
-        await refresh(state, skippingRecent: true)
-        var calls = await api.listTasksCallsByListID
-        XCTAssertEqual(calls, ["list1": 1, "list2": 1], "nothing was fetched yet")
-
-        date += 60
-        await refresh(state, skippingRecent: true)
-        calls = await api.listTasksCallsByListID
-        XCTAssertEqual(calls, ["list1": 2, "list2": 1], "only the list on screen")
-        XCTAssertEqual(state.openTaskCount(ofListID: "list2"), 1)
-
-        await refresh(state, skippingRecent: false)
-        calls = await api.listTasksCallsByListID
-        XCTAssertEqual(calls, ["list1": 3, "list2": 2], "pull to refresh")
-
-        date += 5 * 60 + 1
-        await refresh(state, skippingRecent: true)
-        calls = await api.listTasksCallsByListID
-        XCTAssertEqual(calls, ["list1": 4, "list2": 3], "over 5 minutes later")
-        let listCalls = await api.listTaskListsCallCount
-        XCTAssertEqual(listCalls, 4, "the lists themselves, each time")
-    }
-
-    /// Coming back to the iOS app after ticking a task in the widget: its list
-    /// was fetched less than five minutes ago, but shows the task open.
-    func testComingBackFetchesEveryListAfterAChangeInAWidget() async {
-        signIn()
-        let now = now
-        let state = makeState(currentDate: { now })
-        state.menuBarCounterMode = .openTasks
-        defer { state.menuBarCounterMode = .off }
-        await state.loadTaskLists(skippingRecent: true)
-        await waitUntil { !state.isMenuBarCountSweepInFlight }
-
-        state.widgetDidChangeTasks()
-        await state.loadTaskLists(skippingRecent: true)
-        await waitUntil { !state.isMenuBarCountSweepInFlight }
-        var calls = await api.listTasksCallsByListID
-        XCTAssertEqual(calls, ["list1": 2, "list2": 2], "the list off screen too")
-
-        await state.loadTaskLists(skippingRecent: true)
-        await waitUntil { !state.isMenuBarCountSweepInFlight }
-        calls = await api.listTasksCallsByListID
-        XCTAssertEqual(calls, ["list1": 3, "list2": 2], "once")
     }
 
     // MARK: - Review notes (#17)
@@ -284,7 +212,7 @@ final class AppStateTaskCacheTests: XCTestCase {
         XCTAssertNil(state.savedTasksDate, "the lists themselves were fetched")
         XCTAssertEqual(state.tasks.map(\.id), ["c1"], "still the saved copy")
         XCTAssertTrue(state.canReorderTasks, "changes queue, so the saved copy is not read-only")
-        XCTAssertEqual(state.errorMessage?.hasPrefix("Offline. Showing tasks saved at"), true)
+        XCTAssertEqual(state.statusLine()?.text.hasPrefix("Offline · showing tasks saved at"), true)
         let saved = try XCTUnwrap(state.tasks.first)
         await state.toggleTask(saved)
         await state.waitForPendingEditSync()
@@ -426,7 +354,7 @@ final class AppStateTaskCacheTests: XCTestCase {
         await api.setOffline(true)
         let state = makeState()
         await state.bootstrapSignedInState()
-        XCTAssertEqual(state.errorMessage?.hasPrefix("Offline. Showing tasks saved at"), true)
+        XCTAssertEqual(state.statusLine()?.text.hasPrefix("Offline · showing tasks saved at"), true)
 
         await api.setOffline(false)
         await state.refreshForMenuPresentation()
@@ -439,10 +367,11 @@ final class AppStateTaskCacheTests: XCTestCase {
         await api.setOffline(true)
         let state = makeState()
         await state.bootstrapSignedInState()
-        XCTAssertNotNil(state.errorMessage)
+        XCTAssertEqual(state.statusLine()?.kind, .offline)
 
         await api.setOffline(false)
         await state.refreshTasks(in: state.primaryPane)
+        XCTAssertNil(state.statusLine())
         XCTAssertNil(state.errorMessage)
     }
 
@@ -612,7 +541,7 @@ final class AppStateTaskCacheTests: XCTestCase {
         XCTAssertFalse(state.primaryPane.isLoading)
         XCTAssertFalse(state.secondaryPane.isLoading)
         XCTAssertFalse(state.isLoading)
-        XCTAssertEqual(state.errorMessage?.hasPrefix("Offline. Showing tasks saved at"), true)
+        XCTAssertEqual(state.statusLine()?.text.hasPrefix("Offline · showing tasks saved at"), true)
 
         await state.refreshForMenuPresentation()
         XCTAssertFalse(state.isLoading)
@@ -685,7 +614,14 @@ final class AppStateTaskCacheTests: XCTestCase {
         await api.setOffline(true)
         let relaunched = makeState()
         await relaunched.bootstrapSignedInState()
-        XCTAssertEqual(relaunched.errorMessage, AppState.offlineMessage(savedAt: listTwoTime, now: now))
+        XCTAssertEqual(relaunched.statusLine()?.kind, .offline)
+        XCTAssertEqual(
+            relaunched.statusLine()?.text,
+            PendingEditPresentation.statusLine(
+                isOffline: true, savedAt: listTwoTime, now: now, queuedCount: 0, progress: nil,
+                conflictCount: 0, isSigningOut: false, justSynced: false
+            )?.text
+        )
     }
 
     /// (7) Signing out inside the save debounce cancels the save, so no file
@@ -704,37 +640,6 @@ final class AppStateTaskCacheTests: XCTestCase {
 
         XCTAssertFalse(FileManager.default.fileExists(atPath: fileStore.fileURL.path))
     }
-
-    #if os(macOS) // The iOS app's testing mode has its own tests.
-    /// (6) The testing window keeps tasks in memory unless `--offline` asks
-    /// for a saved task cache.
-    func testTheTestingWindowSavesNothingUnlessOffline() {
-        XCTAssertTrue(TaskMenuAppDelegate.testingWindowTaskCacheStore(arguments: ["TaskMenu", "--testing-window"]) is NoOpTaskCacheStore)
-        XCTAssertTrue(TaskMenuAppDelegate.testingWindowTaskCacheStore(arguments: ["TaskMenu", "--testing-window", "--offline"]) is FileTaskCacheStore)
-    }
-
-    /// `--testing-window --offline` seeds a saved copy, then signs its
-    /// session in after `init`; the saved copy must survive the signed-out
-    /// `init` clearing the store, so the launch opens on it.
-    func testTheOfflineTestingWindowOpensOnItsSavedTasks() {
-        // The launch makes its own temporary cache and widget folders; remove
-        // them afterwards rather than leave two behind on every run.
-        let foldersBefore = Self.testingWindowFolders()
-        addTeardownBlock {
-            for folder in Self.testingWindowFolders().subtracting(foldersBefore) {
-                try? FileManager.default.removeItem(at: folder)
-            }
-        }
-        let state = TaskMenuAppDelegate.makeTestingWindowAppState(
-            arguments: ["TaskMenu", "--testing-window", "--offline"]
-        )
-
-        XCTAssertTrue(state.isSignedIn)
-        XCTAssertNotNil(state.savedTasksDate)
-        XCTAssertFalse(state.taskLists.isEmpty)
-        XCTAssertFalse(state.tasks.isEmpty)
-    }
-    #endif
 
     func testSignedOutLaunchIgnoresTheSavedTasks() {
         cacheStore.snapshot = savedSnapshot()
@@ -785,7 +690,7 @@ final class AppStateTaskCacheTests: XCTestCase {
         XCTAssertTrue(state.isSignedIn)
         XCTAssertEqual(state.tasks.map(\.id), ["c1"])
         XCTAssertNotNil(state.savedTasksDate)
-        XCTAssertEqual(state.errorMessage?.hasPrefix("Offline. Showing tasks saved at"), true)
+        XCTAssertEqual(state.statusLine()?.text.hasPrefix("Offline · showing tasks saved at"), true)
     }
 
     func testPopoverPresentationReloadsListsWhileShowingSavedTasks() async {
@@ -875,17 +780,7 @@ final class AppStateTaskCacheTests: XCTestCase {
         XCTAssertGreaterThan(cacheStore.clearCount, 0)
     }
 
-    // MARK: - Offline message
 
-    func testOfflineMessageSaysTimeTodayAndDateOtherwise() {
-        let calendar = Calendar.current
-        let today = AppState.offlineMessage(savedAt: now.addingTimeInterval(-60), now: now, calendar: calendar)
-        let earlier = AppState.offlineMessage(savedAt: now.addingTimeInterval(-3 * 86_400), now: now, calendar: calendar)
-
-        XCTAssertTrue(today.hasPrefix("Offline. Showing tasks saved at "))
-        XCTAssertTrue(earlier.hasPrefix("Offline. Showing tasks saved "))
-        XCTAssertFalse(earlier.hasPrefix("Offline. Showing tasks saved at "))
-    }
 }
 
 /// Records saves and clears without touching disk.
@@ -923,7 +818,6 @@ private actor SwitchableTasksAPI: TasksAPIProtocol {
     private(set) var mutationCallCount = 0
     private(set) var createTaskListCallCount = 0
     private(set) var listTasksCallCount = 0
-    private(set) var listTasksCallsByListID: [String: Int] = [:]
 
     init(taskLists: [TaskList], tasksByListID: [String: [TaskItem]]) {
         self.taskLists = taskLists
@@ -983,7 +877,6 @@ private actor SwitchableTasksAPI: TasksAPIProtocol {
 
     func listTasks(listId: String, showCompleted: Bool, showHidden: Bool) async throws -> [TaskItem] {
         listTasksCallCount += 1
-        listTasksCallsByListID[listId, default: 0] += 1
         if let taskFetchDelay { try? await Task.sleep(for: taskFetchDelay) }
         try await failIfOffline()
         if failsTaskFetches {

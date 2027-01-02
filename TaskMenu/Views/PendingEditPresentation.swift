@@ -15,27 +15,107 @@ enum PendingEditPresentation {
     static let pendingMarkerSymbol = "icloud.and.arrow.up"
     static let pendingMarkerLabel = "Waiting to sync"
 
-    /// What the strip is showing, which picks its symbol and tint.
-    enum StripStyle: Equatable {
-        case offline
-        /// Queued while online, for the next try, or a sign-out waiting for
-        /// requests in flight.
-        case waiting
-        case syncing(fractionCompleted: Double)
-        case conflicts
+    /// The one status line under the list: offline, changes waiting, a
+    /// sync in progress, conflicts to review, or a sync that just finished.
+    /// Errors keep their own red strip.
+    struct StatusLine: Equatable {
+        enum Kind: Equatable {
+            case offline
+            case waiting
+            case syncing(fractionCompleted: Double)
+            case conflicts
+            case synced
+        }
+
+        enum Action: Equatable {
+            case review
+            case cancelSignOut
+        }
+
+        var kind: Kind
+        var text: String
+        var action: Action?
     }
 
-    static func stripStyle(
-        progress: PendingEditSyncProgress?,
+    /// Picks the line from the app's state; nil when there is nothing to say.
+    static func statusLine(
         isOffline: Bool,
+        savedAt: Date?,
+        now: Date,
+        calendar: Calendar = .current,
         queuedCount: Int,
+        progress: PendingEditSyncProgress?,
         conflictCount: Int,
-        isSignOutWaiting: Bool = false
-    ) -> StripStyle? {
-        if let progress { return .syncing(fractionCompleted: progress.fractionCompleted) }
-        if queuedCount > 0 { return isOffline ? .offline : .waiting }
-        if isSignOutWaiting { return .waiting }
-        if conflictCount > 0 { return .conflicts }
+        isSigningOut: Bool,
+        justSynced: Bool
+    ) -> StatusLine? {
+        let review: StatusLine.Action? = conflictCount > 0 ? .review : nil
+        let changes = { (count: Int) in count == 1 ? "1 change" : "\(count) changes" }
+
+        if let progress {
+            let current = min(progress.completed + 1, progress.total)
+            let text = "Syncing \(current) of \(progress.total) \(progress.total == 1 ? "change" : "changes")…"
+            return StatusLine(
+                kind: .syncing(fractionCompleted: progress.fractionCompleted),
+                text: text,
+                action: isSigningOut ? .cancelSignOut : nil
+            )
+        }
+
+        if isOffline {
+            var parts = ["Offline"]
+            if isSigningOut, queuedCount > 0 {
+                parts.append("signing out after \(changes(queuedCount)) sync")
+            } else if queuedCount > 0 {
+                parts.append("\(changes(queuedCount)) waiting")
+            }
+            if let savedAt, !isSigningOut {
+                // "07:15" today, "Dec 16, 07:15" on another day.
+                let isToday = calendar.isDate(savedAt, inSameDayAs: now)
+                let time = savedAt.formatted(date: .omitted, time: .shortened)
+                let when = isToday ? time : "\(savedAt.formatted(date: .abbreviated, time: .omitted)), \(time)"
+                parts.append(queuedCount > 0
+                    ? "saved \(when)"
+                    : "showing tasks saved \(isToday ? "at " : "")\(when)")
+            }
+            return StatusLine(
+                kind: .offline,
+                text: parts.joined(separator: " · "),
+                action: isSigningOut ? .cancelSignOut : review
+            )
+        }
+
+        if isSigningOut, queuedCount > 0 {
+            return StatusLine(
+                kind: .waiting,
+                text: "Signing out after \(changes(queuedCount)) sync",
+                action: .cancelSignOut
+            )
+        }
+
+        if isSigningOut {
+            // Nothing queued, but a request is still on its way to Google.
+            return StatusLine(kind: .waiting, text: "Signing out after the last change", action: .cancelSignOut)
+        }
+
+        if queuedCount > 0 {
+            return StatusLine(
+                kind: .waiting,
+                text: "\(changes(queuedCount)) waiting to sync",
+                action: review
+            )
+        }
+
+        if conflictCount > 0 {
+            let text = conflictCount == 1
+                ? "1 change conflicts with an edit made elsewhere"
+                : "\(conflictCount) changes conflict with edits made elsewhere"
+            return StatusLine(kind: .conflicts, text: text, action: .review)
+        }
+
+        if justSynced {
+            return StatusLine(kind: .synced, text: "All changes synced", action: nil)
+        }
         return nil
     }
 
@@ -47,6 +127,25 @@ enum PendingEditPresentation {
         var keepMineTitle: String?
         var keepGooglesTitle: String
         var laterTitle: String
+    }
+
+    /// The alert, naming the account first when TaskMenu has several.
+    static func conflictAlert(for conflict: PendingEditConflict, accountEmail: String?) -> ConflictAlert {
+        var alert = conflictAlert(for: conflict)
+        if let accountEmail {
+            alert.informativeText = "Account: \(accountEmail)\n" + alert.informativeText
+        }
+        return alert
+    }
+
+    /// Added to Remove Account's confirmation when that account has changes
+    /// that have not reached Google; removing it deletes them.
+    static func removeAccountWarning(unsyncedCount: Int) -> String? {
+        switch unsyncedCount {
+        case ..<1: nil
+        case 1: "1 change in this account hasn't reached Google Tasks yet and will be deleted from \(deviceName)."
+        default: "\(unsyncedCount) changes in this account haven't reached Google Tasks yet and will be deleted from \(deviceName)."
+        }
     }
 
     static func conflictAlert(for conflict: PendingEditConflict) -> ConflictAlert {
@@ -164,18 +263,5 @@ enum PendingEditPresentation {
             discardTitle: anyway,
             cancelTitle: "Cancel"
         )
-    }
-}
-
-/// What removing one account asks first.
-enum AccountRemovalPresentation {
-    static func message(unsyncedChangeCount count: Int) -> String {
-        let base = "TaskMenu signs out of this account and revokes its access. "
-            + "Its tasks stay in Google Tasks, and your other accounts are not affected."
-        guard count > 0 else { return base }
-        let changes = count == 1
-            ? "1 change to it hasn’t reached Google Tasks yet and will be lost."
-            : "\(count) changes to it haven’t reached Google Tasks yet and will be lost."
-        return "\(changes) \(base)"
     }
 }

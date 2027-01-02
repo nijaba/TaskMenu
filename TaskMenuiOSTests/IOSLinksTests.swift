@@ -17,11 +17,7 @@ final class IOSLinksTests: XCTestCase {
     func testTheOpenTaskListsEachAddressOnce() {
         let addresses = TaskLinks.addresses(in: "www.example.com, www.example.com and sam@example.com")
         XCTAssertEqual(addresses.map(\.text), ["www.example.com", "sam@example.com"])
-        // For "www." iOS adds http or https, depending on its version.
-        XCTAssertEqual(
-            addresses.map { $0.url.scheme?.replacingOccurrences(of: "https", with: "http") },
-            ["http", "mailto"]
-        )
+        XCTAssertEqual(addresses.map(\.url.scheme), ["https", "mailto"])
         XCTAssertTrue(TaskLinks.addresses(in: "Update README.md").isEmpty)
     }
 

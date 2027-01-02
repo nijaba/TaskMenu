@@ -8,28 +8,44 @@ struct LaunchOptions: Equatable {
     var isSignedOut = false
     /// `--demo`: straight into demo mode.
     var isDemo = false
-    /// `--offline`: every Google call fails like a lost connection, and the
-    /// app opens on tasks saved 25 minutes ago.
+    /// `--offline`: every Google call fails like a lost connection. With one
+    /// account the app opens on tasks saved 25 minutes ago, with two on none.
     var isOffline = false
-    /// `--conflict`: a change that clashes with one made on another device.
-    var hasConflict = false
-    /// `--reminders`: real notifications for the made-up tasks.
-    var hasReminders = false
     /// `--widget-offline`: only the widget cannot reach Google, so a task
     /// ticked there waits for the app.
     var isWidgetOffline = false
+    /// `--conflict`: ends on a change to review, made offline to a task that
+    /// also changed "on another device".
+    var hasConflict = false
+    /// `--reminders`: real reminders for the seeded tasks, in the Simulator's
+    /// Notification Center.
+    var hasReminders = false
     /// `--accounts 2`: a second fake account, `work@example.com`.
     var hasTwoAccounts = false
-    /// `--expired-account`: Google refuses the second account's sign-in.
-    var isSecondAccountExpired = false
+    /// `--view`: two accounts, on a saved view across them.
+    var showsView = false
+    /// `--settings-sync`: two accounts, joining the settings another device
+    /// shares, with one line nobody can read.
+    var syncsSettings = false
+    /// `--settings-list`: the same, with the settings list shown.
+    var showsSettingsList = false
+    /// `--view-clash`: the same, with a view here that has the name of the
+    /// synced one.
+    var hasViewClash = false
+    /// `--sync-question`: two accounts on a new device, neither with a
+    /// settings list, so it asks about the settings sync.
+    var asksAboutSync = false
     /// `--settings`: opens Settings.
     var opensSettings = false
     /// `--list <id>`: opens that seeded list once the lists have loaded.
     var listID: String?
-    /// `--task <id>`: opens the details of that task of the list.
+    /// `--task <id>`: opens that task of the list.
     var taskID: String?
-    /// `--view <name>`: opens a view: today, scheduled, all or completed.
-    var view: FixedView?
+
+    /// `--side-by-side`: two lists on iPad.
+    var showsTwoLists = false
+    /// `--secondary-list <id>`: the list on the right.
+    var secondListID: String?
 
     static let unitTestHost = LaunchOptions(isTesting: true, isSignedOut: true)
 }
@@ -45,14 +61,19 @@ extension LaunchOptions {
         isSignedOut = arguments.contains("--signed-out")
         isDemo = arguments.contains("--demo")
         isOffline = arguments.contains("--offline")
+        isWidgetOffline = arguments.contains("--widget-offline")
         hasConflict = arguments.contains("--conflict")
         hasReminders = arguments.contains("--reminders")
-        isWidgetOffline = arguments.contains("--widget-offline")
-        isSecondAccountExpired = arguments.contains("--expired-account")
-        hasTwoAccounts = isSecondAccountExpired || value(of: "--accounts") == "2"
+        showsView = arguments.contains("--view")
+        hasViewClash = arguments.contains("--view-clash")
+        showsSettingsList = arguments.contains("--settings-list")
+        syncsSettings = hasViewClash || showsSettingsList || arguments.contains("--settings-sync")
+        asksAboutSync = arguments.contains("--sync-question")
+        hasTwoAccounts = showsView || syncsSettings || asksAboutSync || value(of: "--accounts") == "2"
         opensSettings = arguments.contains("--settings")
         listID = value(of: "--list")
         taskID = value(of: "--task")
-        view = value(of: "--view").flatMap { name in FixedView.allCases.first { $0.name.lowercased() == name } }
+        showsTwoLists = arguments.contains("--side-by-side")
+        secondListID = value(of: "--secondary-list")
     }
 }

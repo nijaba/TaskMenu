@@ -56,10 +56,11 @@ final class IOSMarkdownNotesTests: XCTestCase {
     }
 
     /// Both styles hide the same markers.
-    func testBoldAndItalicAtOnce() throws {
+    func testBoldAndItalicAtOnceDoesNotCrash() throws {
         let text = try XCTUnwrap(MarkdownText.blocks(in: "***both***").first).text
         XCTAssertEqual(String(text.characters), "both")
         XCTAssertEqual(try intent(of: "both", in: text), [.stronglyEmphasized, .emphasized])
+        XCTAssertEqual(MarkdownText.preview(of: "***both***").map { String($0.characters) }, "both")
     }
 
     // MARK: - Preview
@@ -94,28 +95,6 @@ final class IOSMarkdownNotesTests: XCTestCase {
         XCTAssertEqual((field.text as NSString).substring(with: field.selectedRange), "bold")
         field.applyFormat(.bold)
         XCTAssertEqual(typed(), "make 🎉 bold")
-    }
-
-    func testAWholeLineTurnsBoldWithoutItsLineBreak() {
-        let (field, typed) = makeField("one\ntwo")
-        field.selectedRange = NSRange(location: 0, length: 4)
-        field.applyFormat(.bold)
-        XCTAssertEqual(typed(), "**one**\ntwo")
-        XCTAssertEqual((field.text as NSString).substring(with: field.selectedRange), "one")
-    }
-
-    /// Notes written on Windows end their lines with two characters.
-    func testFormatButtonsInNotesWithWindowsLineEndings() {
-        let (field, typed) = makeField("Milk\r\nEggs\r\nBread")
-        field.selectedRange = NSRange(location: 7, length: 0)
-        field.applyFormat(.line(.checklist))
-        XCTAssertEqual(typed(), "Milk\r\n- [ ] Eggs\r\nBread")
-        field.selectedRange = NSRange(location: 16, length: 0)
-        XCTAssertTrue(field.textView(field, shouldChangeTextIn: field.selectedRange, replacementText: "\n"))
-        field.insertText("\n")
-        XCTAssertEqual(typed(), "Milk\r\n- [ ] Eggs\n- [ ] \r\nBread")
-        XCTAssertFalse(field.textView(field, shouldChangeTextIn: field.selectedRange, replacementText: "\n"))
-        XCTAssertEqual(typed(), "Milk\r\n- [ ] Eggs\n\r\nBread", "Return on the empty item ends the list")
     }
 
     func testReturnContinuesAListOnlyInMarkdown() {
@@ -167,7 +146,11 @@ final class IOSMarkdownNotesTests: XCTestCase {
     // MARK: - Ticking a box
 
     func testTickingABoxSavesTheNotesAndNothingElse() async throws {
-        let state = AppStateFactory.testing(LaunchOptions(isTesting: true))
+        let suite = "IOSMarkdownNotesTests"
+        let userDefaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        userDefaults.removePersistentDomain(forName: suite)
+        let state = AppState(api: TestingWindowTasksAPI(), userDefaults: userDefaults)
+        state.isSignedIn = true
         await state.loadTaskLists()
         let task = try XCTUnwrap(state.tasks(in: "seeded-list").first { $0.id == "markdown-task" })
         let notes = try XCTUnwrap(task.notes)

@@ -1,14 +1,31 @@
 import Foundation
 import Observation
 
-enum TaskListPaneID: String, Sendable {
-    case primary
-    case secondary
+/// Names a task-list pane. The popover's two panes are `primary` and
+/// `secondary`; Show Panes adds more as the user splits it
+/// (`WindowPaneLayout`), each with an id of its own.
+struct TaskListPaneID: RawRepresentable, Hashable, Codable, Sendable, CustomStringConvertible {
+    let rawValue: String
+
+    init(rawValue: String) {
+        self.rawValue = rawValue
+    }
+
+    static let primary = TaskListPaneID(rawValue: "primary")
+    static let secondary = TaskListPaneID(rawValue: "secondary")
+
+    /// A new window pane's id.
+    static func makeWindowPaneID() -> TaskListPaneID {
+        TaskListPaneID(rawValue: "pane-\(UUID().uuidString.prefix(8).lowercased())")
+    }
+
+    var description: String { rawValue }
 }
 
 /// Per-pane task-list state: the list a pane shows, that list's tasks as the
 /// pane sees them, its filter text, and its disclosure state. `AppState` owns
-/// exactly two (`primaryPane`, `secondaryPane`) and is the only mutation path
+/// `primaryPane` and `secondaryPane`, plus one per extra list pane
+/// (`AppState.listPane(for:)`), and is the only mutation path
 /// for `selectedListId`/`tasks`; views may write `searchText` and the
 /// disclosure state directly, as they did on `AppState` before.
 @MainActor
@@ -16,15 +33,13 @@ enum TaskListPaneID: String, Sendable {
 final class TaskListPane: Identifiable {
     let id: TaskListPaneID
     var selectedListId: String?
-    /// The view the pane shows instead of a list; `selectedListId` is nil
-    /// then, and `tasks` are the view's.
+    /// The saved view this pane shows instead of a list; `selectedListId`
+    /// is nil then. `AppState` is the only mutation path.
     var selectedViewID: UUID?
-    /// The list each of a view's `tasks` is in.
+    /// While showing a view: the list each shown task belongs to.
     var viewListIDByTaskID: [String: String] = [:]
     /// The day the view's headings go by.
     var viewDay: Date?
-    /// The list or view shown.
-    var selectionID: String? { selectedListId ?? selectedViewID?.uuidString }
     var tasks: [TaskItem] = []
     var searchText: String = ""
     var collapsedTaskIDs: Set<String> = []

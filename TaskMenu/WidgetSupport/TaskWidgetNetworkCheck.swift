@@ -1,7 +1,7 @@
 import Foundation
 import Network
 
-/// Asks the system, before a request, whether there is a network at all.
+/// Asks macOS or iOS, before a request, whether there is a network at all.
 /// The extension lives on between taps, so its session may still hold a
 /// connection opened before Wi-Fi went off. A request sent over that one
 /// fails only after about 7 seconds instead of at once.

@@ -18,55 +18,123 @@ final class PendingEditPresentationTests: XCTestCase {
         return task
     }
 
-    // MARK: Strip
+    // MARK: Status line
 
-    func testNoStripWithNothingQueuedOrInConflict() {
-        XCTAssertNil(PendingEditPresentation.stripStyle(progress: nil, isOffline: false, queuedCount: 0, conflictCount: 0))
-    }
+    /// One status line replaces the offline error strip and the sync strip.
+    private let now = Date(timeIntervalSince1970: 1_797_500_000)
 
-    func testQueuedEditsShowTheOfflineStrip() {
-        XCTAssertEqual(
-            PendingEditPresentation.stripStyle(progress: nil, isOffline: true, queuedCount: 2, conflictCount: 1),
-            .offline
+    private func line(
+        offline: Bool = false,
+        savedAt: Date? = nil,
+        queued: Int = 0,
+        progress: PendingEditSyncProgress? = nil,
+        conflicts: Int = 0,
+        signingOut: Bool = false,
+        justSynced: Bool = false
+    ) -> PendingEditPresentation.StatusLine? {
+        PendingEditPresentation.statusLine(
+            isOffline: offline,
+            savedAt: savedAt,
+            now: now,
+            calendar: Calendar.current,
+            queuedCount: queued,
+            progress: progress,
+            conflictCount: conflicts,
+            isSigningOut: signingOut,
+            justSynced: justSynced
         )
     }
 
-    func testQueuedEditsShowAPlainWaitingStripWhileOnline() {
+    private func time(_ date: Date) -> String {
+        date.formatted(date: .omitted, time: .shortened)
+    }
+
+    func testNoLineWhenOnlineWithNothingToSay() {
+        XCTAssertNil(line())
+    }
+
+    func testOfflineWithNothingWaitingSaysWhenTheTasksWereSaved() {
+        let savedAt = now.addingTimeInterval(-25 * 60)
         XCTAssertEqual(
-            PendingEditPresentation.stripStyle(progress: nil, isOffline: false, queuedCount: 1, conflictCount: 0),
-            .waiting
+            line(offline: true, savedAt: savedAt),
+            .init(kind: .offline, text: "Offline · showing tasks saved at \(time(savedAt))", action: nil)
         )
+    }
+
+    func testASaveFromAnotherDayNamesTheDay() {
+        let savedAt = now.addingTimeInterval(-3 * 86_400)
+        let day = savedAt.formatted(date: .abbreviated, time: .omitted)
+        XCTAssertEqual(
+            line(offline: true, savedAt: savedAt)?.text,
+            "Offline · showing tasks saved \(day), \(time(savedAt))"
+        )
+    }
+
+    func testOfflineWithoutASavedCopySaysOffline() {
+        XCTAssertEqual(line(offline: true), .init(kind: .offline, text: "Offline", action: nil))
+    }
+
+    func testOfflineWithChangesWaitingCountsThemAndKeepsTheSavedTime() {
+        let savedAt = now.addingTimeInterval(-60)
+        XCTAssertEqual(
+            line(offline: true, savedAt: savedAt, queued: 3)?.text,
+            "Offline · 3 changes waiting · saved \(time(savedAt))"
+        )
+        XCTAssertEqual(line(offline: true, queued: 1)?.text, "Offline · 1 change waiting")
+        XCTAssertEqual(line(offline: true, queued: 1)?.kind, .offline)
+    }
+
+    func testOfflineWithConflictsStillOffersReview() {
+        XCTAssertEqual(line(offline: true, queued: 2, conflicts: 1)?.action, .review)
     }
 
     func testAReplayShowsProgressAheadOfEverythingElse() {
         XCTAssertEqual(
-            PendingEditPresentation.stripStyle(
-                progress: PendingEditSyncProgress(completed: 1, total: 4),
-                isOffline: false,
-                queuedCount: 3,
-                conflictCount: 2
-            ),
-            .syncing(fractionCompleted: 0.25)
+            line(queued: 3, progress: PendingEditSyncProgress(completed: 1, total: 4), conflicts: 2),
+            .init(kind: .syncing(fractionCompleted: 0.25), text: "Syncing 2 of 4 changes…", action: nil)
+        )
+        XCTAssertEqual(
+            line(progress: PendingEditSyncProgress(completed: 0, total: 1))?.text,
+            "Syncing 1 of 1 change…"
         )
     }
 
-    func testConflictsAloneShowTheReviewStrip() {
+    func testSyncAndSignOutOffersToCancel() {
         XCTAssertEqual(
-            PendingEditPresentation.stripStyle(progress: nil, isOffline: false, queuedCount: 0, conflictCount: 1),
-            .conflicts
+            line(offline: true, queued: 3, signingOut: true),
+            .init(kind: .offline, text: "Offline · signing out after 3 changes sync", action: .cancelSignOut)
+        )
+        XCTAssertEqual(
+            line(queued: 2, progress: PendingEditSyncProgress(completed: 0, total: 2), signingOut: true)?.action,
+            .cancelSignOut
         )
     }
 
-    func testAWaitingSignOutAlwaysShowsAStrip() {
+    func testOnlineWithChangesWaiting() {
         XCTAssertEqual(
-            PendingEditPresentation.stripStyle(
-                progress: nil,
-                isOffline: false,
-                queuedCount: 0,
-                conflictCount: 0,
-                isSignOutWaiting: true
-            ),
-            .waiting
+            line(queued: 2),
+            .init(kind: .waiting, text: "2 changes waiting to sync", action: nil)
+        )
+    }
+
+    func testConflictsAloneOfferReview() {
+        XCTAssertEqual(
+            line(conflicts: 1),
+            .init(kind: .conflicts, text: "1 change conflicts with an edit made elsewhere", action: .review)
+        )
+        XCTAssertEqual(line(conflicts: 2)?.text, "2 changes conflict with edits made elsewhere")
+    }
+
+    func testAFinishedSyncSaysSoUntilSomethingElseHappens() {
+        XCTAssertEqual(line(justSynced: true), .init(kind: .synced, text: "All changes synced", action: nil))
+        XCTAssertEqual(line(offline: true, justSynced: true)?.kind, .offline)
+        XCTAssertEqual(line(queued: 1, justSynced: true)?.kind, .waiting)
+    }
+
+    func testAWaitingSignOutAlwaysShowsALine() {
+        XCTAssertEqual(
+            line(signingOut: true),
+            .init(kind: .waiting, text: "Signing out after the last change", action: .cancelSignOut)
         )
     }
 
@@ -182,7 +250,7 @@ final class PendingEditPresentationTests: XCTestCase {
         XCTAssertEqual(one.messageText, "Sign out and discard 1 unsynced change?")
         XCTAssertEqual(
             one.informativeText,
-            "It hasn't reached Google Tasks yet. Sync and Sign Out sends it first; Sign Out Anyway deletes it from this Mac."
+            "It hasn't reached Google Tasks yet. Sync and Sign Out sends it first; Sign Out Anyway deletes it from \(PendingEditPresentation.deviceName)."
         )
         XCTAssertEqual(one.syncFirstTitle, "Sync and Sign Out")
         XCTAssertEqual(one.discardTitle, "Sign Out Anyway")
@@ -192,7 +260,7 @@ final class PendingEditPresentationTests: XCTestCase {
         XCTAssertEqual(three.messageText, "Disconnect and discard 3 unsynced changes?")
         XCTAssertEqual(
             three.informativeText,
-            "They haven't reached Google Tasks yet. Sync and Disconnect sends them first; Disconnect Anyway deletes them from this Mac."
+            "They haven't reached Google Tasks yet. Sync and Disconnect sends them first; Disconnect Anyway deletes them from \(PendingEditPresentation.deviceName)."
         )
         XCTAssertEqual(three.syncFirstTitle, "Sync and Disconnect")
         XCTAssertEqual(three.discardTitle, "Disconnect Anyway")
@@ -203,7 +271,7 @@ final class PendingEditPresentationTests: XCTestCase {
         XCTAssertEqual(conflictsOnly.messageText, "Sign out and discard 2 unsynced changes?")
         XCTAssertEqual(
             conflictsOnly.informativeText,
-            "They conflict with edits made elsewhere. Review them first, or Sign Out Anyway to delete them from this Mac."
+            "They conflict with edits made elsewhere. Review them first, or Sign Out Anyway to delete them from \(PendingEditPresentation.deviceName)."
         )
         XCTAssertNil(conflictsOnly.syncFirstTitle)
         XCTAssertEqual(conflictsOnly.discardTitle, "Sign Out Anyway")
@@ -217,7 +285,7 @@ final class PendingEditPresentationTests: XCTestCase {
         XCTAssertEqual(
             alert.message,
             "They were made by me@example.com and haven't reached Google Tasks yet. "
-                + "Signing in as work@example.com deletes them from this Mac. "
+                + "Signing in as work@example.com deletes them from \(PendingEditPresentation.deviceName). "
                 + "Cancel signs out and keeps them for me@example.com."
         )
         XCTAssertEqual(alert.buttons.map(\.title), ["Cancel", "Sign In Anyway"])

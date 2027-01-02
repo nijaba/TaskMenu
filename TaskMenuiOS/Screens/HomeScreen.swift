@@ -8,11 +8,10 @@ struct HomeScreen: View {
     @Binding var showsSettings: Bool
     /// Beside the tasks, which have the banner and New Task themselves.
     let isSidebar: Bool
-    /// Where a list opens a screen of its own.
+    /// Whether a row leads to another screen.
     let showsChevrons: Bool
     let addTask: () -> Void
     let open: (FoundTask) -> Void
-    @Environment(\.today) private var today
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var addsList = false
     @State private var newListTitle = ""
@@ -29,13 +28,8 @@ struct HomeScreen: View {
         .modifier(HomeListStyle(isSidebar: isSidebar))
         .contentMargins(.top, 8, for: .scrollContent)
         .listSectionSpacing(.compact)
-        .holdsLayout(while: addsList)
-        .alert("New List", isPresented: $addsList) {
-            TextField("Name", text: $newListTitle)
-            Button("Cancel", role: .cancel) {}
-            Button("Create") {
-                Task { await state.createTaskList(title: newListTitle, accountID: newListAccountID) }
-            }
+        .nameAlert("New List", isPresented: $addsList, name: $newListTitle, action: "Create") {
+            Task { await state.createTaskList(title: newListTitle, accountID: newListAccountID) }
         }
         .overlay {
             if state.taskLists.isEmpty {
@@ -67,7 +61,9 @@ struct HomeScreen: View {
 
     @ViewBuilder
     private var content: some View {
-        if !isSidebar || state.taskLists.isEmpty { StatusBanner(state: state).homeBlock() }
+        if !isSidebar || state.taskLists.isEmpty, state.statusNote != nil {
+            Section { StatusBanner(state: state).homeBlock() }
+        }
         if state.isDemoMode {
             Section {
                 Button("Exit the Demo") { state.exitDemoMode() }
@@ -78,15 +74,32 @@ struct HomeScreen: View {
         if !state.taskLists.isEmpty {
             Section { tiles.homeBlock() }
         }
-        ForEach(ListSections.make(taskLists: state.taskLists, accounts: state.accounts)) { section in
+        // Demo mode saves nothing, so it has no saved views either.
+        if !state.isDemoMode, !state.savedViews.isEmpty {
             Section {
-                ForEach(section.lists) { row($0) }
-                if section.needsSignIn {
-                    Button("Sign In Again…") { Task { await state.addAccount(signingInAgainTo: section.id) } }
-                        .disabled(state.isAddingAccount)
+                ForEach(state.savedViews) { view in
+                    row(view.name, icon: "square.stack", count: state.openTaskCount(of: view), tag: .view(view.id))
                 }
             } header: {
-                if let title = section.title { Text(title).textCase(nil) }
+                Text(SavedViewPresentation.pickerHeader).textCase(nil)
+            }
+        }
+        ForEach(ListSections.make(taskLists: state.taskLists, accounts: state.accounts)) { section in
+            Section {
+                ForEach(section.lists) { list in
+                    row(
+                        list.title, icon: state.settingsSync.isSettingsList(list.id) ? "gearshape" : "list.bullet",
+                        count: state.openTaskCount(ofListID: list.id), tag: .list(list.id)
+                    )
+                }
+                if section.needsSignIn {
+                    Button("Sign In Again…") {
+                        Task { await state.reauthenticateAccount(section.id) }
+                    }
+                    .disabled(state.isAddingAccount)
+                }
+            } header: {
+                header(section)
             }
         }
     }
@@ -94,7 +107,7 @@ struct HomeScreen: View {
     @ViewBuilder
     private var tiles: some View {
         // Their numbers change with the day.
-        let _ = today
+        let _ = state.shownDay
         if typeSize.isAccessibilitySize {
             // Two side by side would cut their names off.
             VStack(spacing: 12) {
@@ -122,8 +135,9 @@ struct HomeScreen: View {
         return Button { selection = .view(view.id) } label: {
             FixedViewTile(
                 view: view,
+                name: state.view(view).name,
                 // How many were ever completed says nothing.
-                count: view == .completed ? nil : state.openTaskCount(of: view.view),
+                count: view == .completed ? nil : state.openTaskCount(of: state.view(view)),
                 isSelected: isSelected
             )
         }
@@ -132,14 +146,12 @@ struct HomeScreen: View {
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
-    private func row(_ list: TaskList) -> some View {
-        let tag = Selection.list(list.id)
-        let count = state.openTaskCount(ofListID: list.id)
-        return HStack(spacing: 8) {
+    private func row(_ title: String, icon: String, count: Int?, tag: Selection) -> some View {
+        HStack(spacing: 8) {
             Label {
-                Text(list.title)
+                Text(title)
             } icon: {
-                Image(systemName: "list.bullet").foregroundStyle(iconStyle(isSelected: selection == tag))
+                Image(systemName: icon).foregroundStyle(iconStyle(isSelected: selection == tag))
             }
             Spacer(minLength: 0)
             if let count, count > 0 { Text(count, format: .number).foregroundStyle(.secondary) }
@@ -149,7 +161,7 @@ struct HomeScreen: View {
         }
         .tag(tag)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(list.title)
+        .accessibilityLabel(title)
         .accessibilityValue(count.map { "\($0) open" } ?? "")
         .accessibilityAddTraits(.isButton)
     }
@@ -159,6 +171,21 @@ struct HomeScreen: View {
     private func iconStyle(isSelected: Bool) -> AnyShapeStyle {
         if #unavailable(iOS 26), isSelected { return AnyShapeStyle(.foreground) }
         return AnyShapeStyle(.tint)
+    }
+
+    @ViewBuilder
+    private func header(_ section: ListSection) -> some View {
+        if let title = section.title {
+            HStack(spacing: 6) {
+                if let iconName = section.iconName {
+                    Image(systemName: iconName)
+                        .foregroundStyle(section.colorHex.flatMap(Color.init(hex:)) ?? .secondary)
+                        .accessibilityHidden(true)
+                }
+                Text(title)
+            }
+            .textCase(nil)
+        }
     }
 
     // MARK: - Search
@@ -177,7 +204,8 @@ struct HomeScreen: View {
                 Button { open(found) } label: {
                     TaskRowText(
                         task: found.task, showsNotes: state.notesPreviewEnabled,
-                        formatsNotes: state.markdownNotesEnabled, isPending: false, listTag: found.listTag
+                        formatsNotes: state.markdownNotesEnabled, isPending: false, listTag: found.listTag,
+                        tagAccount: found.tagAccount
                     )
                     .contentShape(.rect)
                 }
@@ -209,10 +237,8 @@ struct HomeScreen: View {
 
     private var strip: some View {
         HStack {
-            if !isSidebar {
-                NewTaskButton(action: addTask)
-                Spacer()
-            }
+            if !isSidebar { NewTaskButton(action: addTask) }
+            if !isSidebar { Spacer() }
             addListButton
             if isSidebar { Spacer() }
         }
@@ -224,10 +250,10 @@ struct HomeScreen: View {
     /// With several accounts it first asks which one gets the list.
     @ViewBuilder
     private var addListButton: some View {
-        if state.hasSeveralAccounts {
+        if state.hasMultipleAccounts {
             Menu("Add List") {
                 ForEach(state.accounts.filter { !$0.needsSignIn }) { account in
-                    Button(account.displayName) { askForNewList(accountID: account.id) }
+                    Button { askForNewList(accountID: account.id) } label: { AccountLabel(account: account) }
                 }
             }
         } else {
@@ -257,24 +283,9 @@ struct NewTaskButton: View {
     }
 }
 
-/// Nothing to show because Google could not be reached.
-struct CantLoadView: View {
-    let title: LocalizedStringKey
-    let retry: @MainActor () async -> Void
-
-    var body: some View {
-        ContentUnavailableView {
-            Label(title, systemImage: "exclamationmark.icloud")
-        } description: {
-            Text("Check your connection, then try again.")
-        } actions: {
-            Button("Try Again") { Task { await retry() } }
-        }
-    }
-}
-
 private struct FixedViewTile: View {
     let view: FixedView
+    let name: String
     let count: Int?
     let isSelected: Bool
     @ScaledMetric(relativeTo: .title2) private var circle: CGFloat = 32
@@ -295,7 +306,7 @@ private struct FixedViewTile: View {
                         .contentTransition(.numericText())
                 }
             }
-            Text(view.name)
+            Text(name)
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(isSelected ? .white : .secondary)
                 .lineLimit(1)
@@ -305,7 +316,7 @@ private struct FixedViewTile: View {
         .background(isSelected ? view.color : Color(.secondarySystemGroupedBackground), in: .rect(cornerRadius: 16))
         .contentShape(.rect(cornerRadius: 16))
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(view.name)
+        .accessibilityLabel(name)
         .accessibilityValue(count.map { "\($0) open" } ?? "")
     }
 }

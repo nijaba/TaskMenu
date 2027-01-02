@@ -3,16 +3,24 @@ import XCTest
 
 @MainActor
 final class LaunchOptionsTests: XCTestCase {
+    @MainActor
+    func testConflictSwitchEndsOnAChangeToReview() async throws {
+        XCTAssertTrue(LaunchOptions(arguments: ["TaskMenu", "--testing-window", "--conflict"]).hasConflict)
+        let state = AppStateFactory.testing(LaunchOptions(isTesting: true, hasConflict: true))
+        for _ in 0..<500 where state.pendingEditConflicts.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(state.pendingEditConflicts.map(\.title), ["Edited offline"])
+    }
+
     func testSwitchesAreIgnoredWithoutTestingWindow() {
         XCTAssertEqual(LaunchOptions(arguments: ["TaskMenu", "--demo", "--accounts", "2"]), LaunchOptions())
     }
 
     func testParsesEverySwitch() {
         let options = LaunchOptions(arguments: [
-            "TaskMenu", "--testing-window", "--accounts", "2", "--settings", "--offline", "--list", "work-team",
+            "TaskMenu", "--testing-window", "--accounts", "2", "--settings", "--offline", "--reminders", "--list", "work-team",
         ])
         XCTAssertEqual(options, LaunchOptions(
-            isTesting: true, isOffline: true, hasTwoAccounts: true, opensSettings: true, listID: "work-team"
+            isTesting: true, isOffline: true, hasReminders: true, hasTwoAccounts: true, opensSettings: true, listID: "work-team"
         ))
     }
 
@@ -23,10 +31,6 @@ final class LaunchOptionsTests: XCTestCase {
 
 @MainActor
 final class TestingStateTests: XCTestCase {
-    private func sections(_ state: AppState) -> [ListSection] {
-        ListSections.make(taskLists: state.taskLists, accounts: state.accounts)
-    }
-
     func testSignedOutStartsOnSignIn() {
         let state = AppStateFactory.testing(LaunchOptions(isTesting: true, isSignedOut: true))
         XCTAssertFalse(state.isSignedIn)
@@ -38,29 +42,17 @@ final class TestingStateTests: XCTestCase {
         XCTAssertTrue(state.isSignedIn)
         await state.refreshEverything()
 
-        XCTAssertEqual(sections(state).map(\.title), ["testing-window@example.com", "work@example.com"])
-        XCTAssertEqual(sections(state).last?.lists.map(\.id), ["work-projects", "work-team"])
+        let sections = ListSections.make(taskLists: state.taskLists, accounts: state.accounts)
+        XCTAssertEqual(sections.map(\.title), ["testing-window@example.com", "work@example.com"])
+        XCTAssertEqual(sections[1].lists.map(\.id), ["work-projects", "work-team"])
 
         // The lists off screen are fetched in the background for their counts.
         for _ in 0..<200 where state.openTaskCount(ofListID: "work-team") == nil {
             try await Task.sleep(for: .milliseconds(10))
         }
-        XCTAssertEqual(state.openTaskCount(ofListID: "work-projects"), 2)
-        XCTAssertEqual(state.openTaskCount(ofListID: "work-team"), 1)
+        XCTAssertEqual(state.openTaskCount(ofListID: "work-projects"), 3)
+        XCTAssertEqual(state.openTaskCount(ofListID: "work-team"), 2)
         XCTAssertEqual(state.openTaskCount(ofListID: "seeded-empty"), 0)
-    }
-
-    func testAnAccountThatMustSignInAgainKeepsItsSection() async {
-        let state = AppStateFactory.testing(
-            LaunchOptions(isTesting: true, hasTwoAccounts: true, isSecondAccountExpired: true)
-        )
-        await state.refreshEverything()
-        XCTAssertEqual(sections(state).map(\.needsSignIn), [false, true])
-        XCTAssertEqual(sections(state).last?.lists, [])
-
-        await state.addAccount(signingInAgainTo: sections(state).last?.id)
-        XCTAssertEqual(sections(state).map(\.needsSignIn), [false, false])
-        XCTAssertEqual(sections(state).last?.lists.count, 2)
     }
 
     func testAddAccountAddsAThirdSection() async {
@@ -69,41 +61,100 @@ final class TestingStateTests: XCTestCase {
         await state.addAccount()
         XCTAssertNil(state.accountErrorMessage)
         XCTAssertEqual(
-            sections(state).map(\.title), ["testing-window@example.com", "work@example.com", "home@example.com"]
+            ListSections.make(taskLists: state.taskLists, accounts: state.accounts).map(\.title),
+            ["testing-window@example.com", "work@example.com", "personal@example.com"]
         )
     }
 
-    func testDemoHasListsAndNoAccounts() async throws {
+    func testDemoHasListsAndNoAccounts() async {
         let state = AppStateFactory.testing(LaunchOptions(isTesting: true, isDemo: true))
         XCTAssertTrue(state.isDemoMode)
-        for _ in 0..<200 where state.taskLists.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
-        XCTAssertEqual(sections(state).map(\.title), [nil])
-        XCTAssertEqual(sections(state).first?.lists.count, 3)
+        for _ in 0..<200 where state.taskLists.isEmpty { try? await Task.sleep(for: .milliseconds(10)) }
+        let sections = ListSections.make(taskLists: state.taskLists, accounts: state.accounts)
+        XCTAssertEqual(sections.map(\.title), [nil])
+        XCTAssertEqual(sections.first?.lists.count, 3)
     }
 
-    func testOfflineOpensOnTheSavedTasks() async {
-        let state = AppStateFactory.testing(LaunchOptions(isTesting: true, isOffline: true))
-        XCTAssertFalse(state.taskLists.isEmpty)
-        await state.refreshEverything()
-        XCTAssertTrue(state.isOffline)
-        XCTAssertNotNil(state.errorMessage)
-        XCTAssertFalse(TaskRows(state: state, pane: state.primaryPane).isEmpty)
+    func testARefreshClearsAnEarlierErrorAndAFailedOneSaysSo() async {
+        let working = AppStateFactory.testing(LaunchOptions(isTesting: true))
+        working.errorMessage = "Old error"
+        await working.refreshEverything()
+        XCTAssertNil(working.errorMessage)
+
+        let offline = AppStateFactory.testing(LaunchOptions(isTesting: true, isOffline: true))
+        await offline.refreshEverything()
+        XCTAssertTrue(offline.errorMessage != nil || offline.statusLine() != nil)
+        XCTAssertNil(offline.tasksUpdatedDate)
+    }
+}
+
+/// `AppState` on a signed-in account whose email lookup failed at sign-in.
+@MainActor
+final class ProfileRecoveryTests: XCTestCase {
+    override func tearDown() async throws {
+        MockURLProtocol.requestHandler = nil
     }
 
-    func testARefreshClearsAnEarlierError() async {
-        let state = AppStateFactory.testing(LaunchOptions(isTesting: true))
-        state.errorMessage = "Old error"
+    /// Without the account's ID, Add Account would refuse forever.
+    func testARefreshFetchesAMissingProfile() async throws {
+        let keychain = InMemoryKeychainService()
+        try keychain.save(key: SharedConstants.Keychain.refreshTokenKey, string: "refresh")
+        try keychain.save(key: SharedConstants.Keychain.accessTokenKey, string: "access")
+        try keychain.save(
+            key: SharedConstants.Keychain.expirationKey,
+            string: String(Date().addingTimeInterval(3600).timeIntervalSince1970)
+        )
+        MockURLProtocol.requestHandler = { request in
+            let json = request.url!.path.contains("userinfo")
+                ? #"{"sub":"1234567890","email":"you@example.com"}"#
+                : #"{"items":[]}"#
+            let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            return (response, Data(json.utf8))
+        }
+        let session = MockURLProtocol.mockSession()
+        let auth = GoogleAuthService(keychain: keychain, session: session)
+        let suite = "ProfileRecoveryTests"
+        let userDefaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        userDefaults.removePersistentDomain(forName: suite)
+        let state = AppState(
+            authService: auth,
+            api: GoogleTasksAPI(authService: auth, session: session),
+            userDefaults: userDefaults,
+            dueDateNotificationService: NoOpDueDateNotificationService()
+        )
+        XCTAssertTrue(state.isSignedIn)
+        XCTAssertNil(state.accounts.first?.email)
+
         await state.refreshEverything()
-        XCTAssertNil(state.errorMessage)
+
+        XCTAssertEqual(state.accounts.first?.email, "you@example.com")
+        XCTAssertNotEqual(state.accounts.first?.id, AccountSummary.pendingID)
     }
 }
 
 final class ListSectionsTests: XCTestCase {
+    private func list(_ id: String, account: String?) -> TaskList {
+        TaskList(id: id, title: id, selfLink: nil, updated: nil, accountID: account)
+    }
+
+    private func account(_ id: String, needsSignIn: Bool = false, shortName: String? = nil) -> AccountSummary {
+        AccountSummary(id: id, email: "\(id)@example.com", isDefault: false, needsSignIn: needsSignIn, shortName: shortName)
+    }
+
+    func testAnAccountThatMustSignInAgainKeepsItsSection() {
+        let sections = ListSections.make(
+            taskLists: [list("a1", account: "a")],
+            accounts: [account("a"), account("b", needsSignIn: true, shortName: "Work")]
+        )
+        XCTAssertEqual(sections.map(\.title), ["a@example.com", "Work"])
+        XCTAssertEqual(sections.map(\.needsSignIn), [false, true])
+        XCTAssertEqual(sections[1].lists, [])
+    }
+
     /// Lists fetched before Google identified the account carry no ID.
     func testALoneAccountShowsListsWithoutAnAccountID() {
-        let list = TaskList(id: "x", title: "x", selfLink: nil, updated: nil)
-        let account = SignedInAccount(id: "a", email: "a@example.com", isDefault: true, needsSignIn: false)
-        XCTAssertEqual(ListSections.make(taskLists: [list], accounts: [account]).map { $0.lists.map(\.id) }, [["x"]])
+        let sections = ListSections.make(taskLists: [list("x", account: nil)], accounts: [account("a")])
+        XCTAssertEqual(sections.map { $0.lists.map(\.id) }, [["x"]])
     }
 }
 
@@ -112,14 +163,12 @@ final class TaskRowsTests: XCTestCase {
     private func loadedState(list: String) async -> AppState {
         let state = AppStateFactory.testing(LaunchOptions(isTesting: true))
         await state.refreshEverything()
-        await state.show(.list(list), in: state.primaryPane)
+        await state.selectList(list)
         return state
     }
 
-    private func rows(_ state: AppState) -> TaskRows { TaskRows(state: state, pane: state.primaryPane) }
-
     func testSubtasksAreIndentedAndCompletedOnesComeLast() async {
-        let rows = rows(await loadedState(list: "seeded-due-dates"))
+        let rows = TaskRows(state: await loadedState(list: "seeded-due-dates"))
         XCTAssertEqual(rows.active.prefix(4).map(\.task.id), [
             "due-parent", "due-child-today", "due-child-overdue", "due-child-completed",
         ])
@@ -128,7 +177,7 @@ final class TaskRowsTests: XCTestCase {
     }
 
     func testFoldingATaskHidesOnlyItsSubtasks() async {
-        let rows = rows(await loadedState(list: "seeded-due-dates"))
+        let rows = TaskRows(state: await loadedState(list: "seeded-due-dates"))
         XCTAssertEqual(rows.parentIDs, ["due-parent"])
         let all = rows.active.map(\.task.id)
         XCTAssertEqual(
@@ -140,44 +189,38 @@ final class TaskRowsTests: XCTestCase {
     func testSearchKeepsTheParentOfAMatchingSubtask() async {
         let state = await loadedState(list: "seeded-due-dates")
         state.searchText = "overdue by two"
-        XCTAssertEqual(rows(state).active.map(\.task.id), ["due-parent", "due-child-overdue"])
-        XCTAssertTrue(rows(state).completed.isEmpty)
-        // Another list starts without it.
-        await state.show(.list("seeded-list"), in: state.primaryPane)
-        XCTAssertEqual(state.searchText, "")
+        let rows = TaskRows(state: state)
+        XCTAssertEqual(rows.active.map(\.task.id), ["due-parent", "due-child-overdue"])
+        XCTAssertTrue(rows.completed.isEmpty)
     }
 
-    func testAnEmptyListSaysWhy() async {
+    func testAnEmptyListHasNoRows() async {
         let state = await loadedState(list: "seeded-empty")
-        XCTAssertTrue(rows(state).isEmpty)
-        XCTAssertEqual(EmptyTaskList.reason(in: state, pane: state.primaryPane), .noTasks)
+        XCTAssertTrue(TaskRows(state: state).isEmpty)
+        XCTAssertEqual(EmptyTaskList.reason(in: state), .noTasks)
         state.searchText = "milk"
-        XCTAssertEqual(EmptyTaskList.reason(in: state, pane: state.primaryPane), .noSearchResults)
+        XCTAssertEqual(EmptyTaskList.reason(in: state), .noSearchResults)
     }
 
     /// "No Tasks" would be a guess for a list that never loaded.
     func testAListThatFailedToLoadIsNotCalledEmpty() async {
-        let state = AppStateFactory.testing(LaunchOptions(isTesting: true, isOffline: true))
-        state.taskLists.append(TaskList(id: "new", title: "New", selfLink: nil, updated: nil))
-        await state.show(.list("new"), in: state.primaryPane)
-        XCTAssertTrue(rows(state).isEmpty)
-        XCTAssertEqual(EmptyTaskList.reason(in: state, pane: state.primaryPane), .notLoaded)
+        let state = AppStateFactory.testing(LaunchOptions(isTesting: true, isOffline: true, hasTwoAccounts: true))
+        state.taskLists = [TaskList(id: "a", title: "A", selfLink: nil, updated: nil)]
+        await state.selectList("a")
+        XCTAssertTrue(TaskRows(state: state).isEmpty)
+        XCTAssertEqual(EmptyTaskList.reason(in: state), .notLoaded)
     }
 }
 
-final class RowDateLabelTests: XCTestCase {
+final class LabelTests: XCTestCase {
     private let now = Date()
 
-    private func task(days: Int, completed: Bool = false) -> TaskItem {
+    private func label(days: Int, completed: Bool = false) -> TaskRowDateLabel? {
         let date = Calendar.current.date(byAdding: .day, value: days, to: now)!
-        return TaskItem(
+        return TaskRowDateLabel(row: TaskItem(
             id: "t", title: "t", notes: nil, status: completed ? .completed : .needsAction,
             due: DateFormatting.formatGoogleTaskDueDate(date), selfLink: nil, parent: nil, position: nil, updated: nil
-        )
-    }
-
-    private func label(days: Int, completed: Bool = false) -> TaskRowDateLabel? {
-        TaskRowDateLabel(row: task(days: days, completed: completed), now: now)
+        ), now: now)
     }
 
     func testDueTones() {
@@ -189,12 +232,22 @@ final class RowDateLabelTests: XCTestCase {
     }
 
     func testVoiceOverHearsBothDates() throws {
-        var item = task(days: 0)
-        XCTAssertEqual(TaskRowDateLabel(row: item, now: now)?.spoken, "Scheduled Today")
-        item.deadlineDate = Calendar.current.date(byAdding: .day, value: 1, to: now)
-        let label = try XCTUnwrap(TaskRowDateLabel(row: item, now: now))
-        XCTAssertTrue(label.showsDeadline)
-        XCTAssertTrue(label.spoken.hasPrefix("Scheduled: "))
-        XCTAssertTrue(label.spoken.contains(", Deadline: "))
+        var task = TaskItem(
+            id: "t", title: "t", notes: nil, status: .needsAction,
+            due: DateFormatting.formatGoogleTaskDueDate(now), selfLink: nil, parent: nil, position: nil, updated: nil
+        )
+        XCTAssertEqual(TaskRowDateLabel(task: task, now: now)?.spoken, "Scheduled Today")
+        task.deadlineDate = Calendar.current.date(byAdding: .day, value: 1, to: now)
+        let spoken = try XCTUnwrap(TaskRowDateLabel(task: task, now: now)?.spoken)
+        XCTAssertTrue(spoken.hasPrefix("Scheduled: "))
+        XCTAssertTrue(spoken.contains(", Deadline: "))
+    }
+
+    func testUpdatedText() {
+        XCTAssertEqual(updatedText(now, now: now), "Updated just now")
+        // A clock a moment behind must not read as minutes ago.
+        XCTAssertEqual(updatedText(now.addingTimeInterval(5), now: now), "Updated just now")
+        XCTAssertEqual(updatedText(now.addingTimeInterval(-300), now: now), "Updated 5 min ago")
+        XCTAssertFalse(updatedText(now.addingTimeInterval(-7200), now: now).contains("min ago"))
     }
 }

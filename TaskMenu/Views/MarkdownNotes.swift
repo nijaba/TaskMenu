@@ -1,11 +1,11 @@
 import AppKit
 
-// The parser is in `Models/MarkdownParsing.swift`.
+// The parser and editing transforms are in `Models/MarkdownParsing.swift`.
 
 // MARK: - Rendering
 
-/// Builds the styled, marker-free text that the editor's formatted notes
-/// and the list preview show.
+/// Builds the styled, marker-free text that the notes View mode and the
+/// list preview show.
 @MainActor
 enum MarkdownNotesRenderer {
     /// Checklist boxes in the formatted notes are links with this scheme; the
@@ -52,15 +52,10 @@ enum MarkdownNotesRenderer {
         return min(next ?? sourceLength, sourceLength)
     }
 
-    /// The notes' font size at the normal text size, which the list columns
-    /// are measured for.
-    private static let normalPointSize: CGFloat = 13
-
     /// One font for both checklist boxes. The system font has a ticked box but
     /// no empty one, so left to font fallback the two differ in size.
     private static func checkboxFont(for font: NSFont) -> NSFont {
-        let scale = font.pointSize / normalPointSize
-        return NSFont(name: "AppleSymbols", size: 18 * scale) ?? .systemFont(ofSize: 15 * scale)
+        NSFont(name: "AppleSymbols", size: font.pointSize + 5) ?? .systemFont(ofSize: font.pointSize + 2)
     }
 
     /// The grey behind code. Resolved each time it is drawn:
@@ -83,11 +78,8 @@ enum MarkdownNotesRenderer {
         let text = source as NSString
         let output = NSMutableAttributedString()
         var previousWasBlank = true
-        // The marker column grows with the text: a marker wider than its
-        // column would push the item's text onto the next line.
-        let scale = font.pointSize / normalPointSize
-        let listIndentStep = 16 * scale
-        let markerWidth = 18 * scale
+        let listIndentStep: CGFloat = 16
+        let markerWidth: CGFloat = 18
 
         for line in MarkdownNotesParser.lines(in: source) {
             let paragraph = NSMutableParagraphStyle()
@@ -135,11 +127,11 @@ enum MarkdownNotesRenderer {
                 lineOutput.append(NSAttributedString(string: "\u{2022}\t", attributes: attributes))
                 lineOutput.append(inline(text, line.contentRange, attributes, appResolver: appResolver, marksSource: true))
             case .ordered(let marker):
-                listStyle(line.indentLevel, markerWidth: markerWidth + 6 * scale)
+                listStyle(line.indentLevel, markerWidth: markerWidth + 6)
                 lineOutput.append(NSAttributedString(string: "\(marker)\t", attributes: attributes))
                 lineOutput.append(inline(text, line.contentRange, attributes, appResolver: appResolver, marksSource: true))
             case .task(let isChecked, let box):
-                listStyle(line.indentLevel, markerWidth: markerWidth + 2 * scale)
+                listStyle(line.indentLevel, markerWidth: markerWidth + 2)
                 var boxAttributes: [NSAttributedString.Key: Any] = [
                     .font: checkboxFont(for: font),
                     .foregroundColor: isChecked ? NSColor.controlAccentColor : NSColor.secondaryLabelColor,
@@ -157,7 +149,7 @@ enum MarkdownNotesRenderer {
                 }
                 lineOutput.append(inline(text, line.contentRange, attributes, appResolver: appResolver, marksSource: true))
             case .quote:
-                paragraph.headIndent = 12 * scale
+                paragraph.headIndent = 12
                 attributes[.foregroundColor] = NSColor.secondaryLabelColor
                 lineOutput.append(NSAttributedString(
                     string: "\u{258E} ",
@@ -266,7 +258,7 @@ enum MarkdownNotesRenderer {
         }
     }
 
-    /// The list row's preview, see `markdownNotesPreview`: bold and
+    /// The list row's one-line preview, see `markdownNotesPreview`: bold and
     /// italic kept, no links, since the row label does not open them. Reads
     /// only as much of the notes as fills `limit`, except for counting the
     /// checklist.

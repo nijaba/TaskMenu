@@ -18,9 +18,12 @@ struct TaskWidgetSnapshot: Codable, Sendable, Equatable {
     var authentication: TaskWidgetAuthenticationState
     var defaultListID: String?
     var lists: [TaskWidgetListSnapshot]
-    /// The default account (`TaskWidgetAccountKey`), for completions that have
-    /// to wait and whose list names no account. Nil in older snapshots, or with
-    /// no email known.
+    var accountLooks: [TaskWidgetAccountLook]? = nil
+    /// Saved views a widget can show; nil in snapshots written before them.
+    var views: [TaskWidgetViewSnapshot]? = nil
+    /// Names a sign-in whose account ID is not known yet (`TaskWidgetAccountKey`),
+    /// copied to completions that have to wait. Nil once the lists carry an
+    /// `accountID`, or with no email known.
     var accountKey: String?
 
     init(
@@ -73,9 +76,9 @@ struct TaskWidgetListSnapshot: Codable, Sendable, Equatable, Identifiable {
     /// that started earlier can be rejected even if it completes later.
     var refreshStartedAt: Date?
     var tasks: [TaskWidgetTaskSnapshot]
-    /// The list's Google account: its ID, never the email. Nil until the only
-    /// account is identified, and in snapshots of older versions, which had
-    /// the default account's lists only.
+    /// The Google account (stable ID, never the email) the list belongs to.
+    /// `nil` in snapshots written before several accounts, read as the
+    /// default account's.
     var accountID: String?
 
     init(
@@ -128,6 +131,36 @@ struct TaskWidgetTaskSnapshot: Codable, Sendable, Equatable, Identifiable {
         self.parent = parent
         self.position = position
         self.updated = updated
+    }
+}
+
+/// One account's color and icon for the widget header, published only when
+/// TaskMenu has two or more accounts. Never the account's email or short
+/// name.
+struct TaskWidgetAccountLook: Codable, Sendable, Equatable {
+    var accountID: String
+    /// "#RRGGBB".
+    var colorHex: String
+    /// An SF Symbol name from `AccountIcon.presets`.
+    var iconName: String
+
+    /// 0...1 components of `colorHex`; nil when it is not "#RRGGBB".
+    var rgb: (red: Double, green: Double, blue: Double)? {
+        let digits = colorHex.hasPrefix("#") ? colorHex.dropFirst() : Substring(colorHex)
+        guard digits.count == 6, let value = UInt32(digits, radix: 16) else { return nil }
+        return (
+            red: Double((value >> 16) & 0xFF) / 255,
+            green: Double((value >> 8) & 0xFF) / 255,
+            blue: Double(value & 0xFF) / 255
+        )
+    }
+}
+
+extension TaskWidgetSnapshot {
+    /// The look of `accountID`, when TaskMenu published one.
+    func accountLook(for accountID: String?) -> TaskWidgetAccountLook? {
+        guard let accountID else { return nil }
+        return accountLooks?.first { $0.accountID == accountID }
     }
 }
 

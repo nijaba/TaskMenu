@@ -1,75 +1,94 @@
 import Foundation
 
-/// TaskMenu's accounts as the widget needs them: their order, their emails
-/// and where each one's sign-in is. Read from the shared Keychain when it is
-/// needed; the shared snapshot has only the account IDs.
-struct TaskWidgetAccounts: Sendable {
-    /// Names a picked list that is gone from the snapshot while
-    /// `mayNeedSignIn(forList:in:)`, which also takes its title.
-    static let signedOutListTitle = "Signed-out list"
+/// One account the widget can be set to: its stable Google account ID and
+/// the email shown in the widget's settings. The email is read from the
+/// shared Keychain when the settings are shown and never written to the
+/// shared snapshot.
+struct TaskWidgetAccountEntry: Sendable, Equatable, Identifiable {
+    let id: String
+    let email: String?
+}
 
-    private let store: GoogleAccountStore
-    private let list: GoogleAccountList
+/// Which credentials a widget uses.
+enum TaskWidgetAccountResolution: Sendable, Equatable {
+    case account(String)
+    /// The unqualified sign-in, or nothing (signed out).
+    case pending
+    /// The widget was set to an account TaskMenu no longer has.
+    case removed
+}
 
-    init(keychain: any KeychainServiceProtocol) {
-        store = GoogleAccountStore(keychain: keychain)
-        list = (try? store.accountList()) ?? GoogleAccountList()
+/// The widget's account choices and credentials, read from the shared
+/// Keychain's account index. Foundation only, so the logic behind
+/// `TaskAccountEntityQuery` and `TaskListWidgetProvider` is testable from
+/// the app target.
+enum TaskWidgetAccounts {
+    /// Every account TaskMenu has, in its order.
+    static func entries(keychain: any KeychainServiceProtocol) -> [TaskWidgetAccountEntry] {
+        let accounts = GoogleAccountKeychain(keychain: keychain)
+        guard let index = accounts.readIndex() else { return [] }
+        return index.accountIDs.map { TaskWidgetAccountEntry(id: $0, email: accounts.email(of: $0)) }
     }
 
-    /// In the user's order. Empty until the only account is identified.
-    var ids: [String] { list.accounts.map(\.id) }
-
-    /// The account of a list saved without one: the only one there was, or
-    /// the one an older version shared.
-    func id(of listSnapshot: TaskWidgetListSnapshot) -> String? {
-        listSnapshot.accountID ?? list.resolvedDefaultAccountID
+    /// The default account: what a new widget shows.
+    static func defaultEntry(keychain: any KeychainServiceProtocol) -> TaskWidgetAccountEntry? {
+        let accounts = GoogleAccountKeychain(keychain: keychain)
+        guard let accountID = accounts.readIndex()?.resolvedDefaultAccountID else { return nil }
+        return TaskWidgetAccountEntry(id: accountID, email: accounts.email(of: accountID))
     }
 
-    func email(of accountID: String?) -> String? {
-        list.accounts.first { $0.id == accountID }?.email
-    }
-
-    /// Whether a list may be gone from the snapshot because Google refused its
-    /// account's sign-in, which takes that account's lists out. Nothing says
-    /// whose list it was, so any account without a sign-in counts. One that
-    /// can't be read now, as on a locked device, doesn't.
-    func mayNeedSignIn(forList listID: String, in snapshot: TaskWidgetSnapshot) -> Bool {
-        guard !snapshot.lists.contains(where: { $0.id == listID }) else { return false }
-        return list.accounts.contains { account in
-            guard let slot = list.slot(of: account.id) else { return false }
-            do { return try store.refreshToken(in: slot) == nil } catch { return false }
+    /// The account a widget reads and completes with. A widget saved before
+    /// accounts could be chosen has none: it follows its list's account, so
+    /// a list of another account keeps loading, else the default account.
+    static func resolve(
+        configuredAccountID: String?,
+        listID: String?,
+        snapshot: TaskWidgetSnapshot,
+        keychain: any KeychainServiceProtocol
+    ) -> TaskWidgetAccountResolution {
+        let accounts = GoogleAccountKeychain(keychain: keychain)
+        let index = accounts.readIndex()
+        if let configuredAccountID {
+            return index?.accountIDs.contains(configuredAccountID) == true ? .account(configuredAccountID) : .removed
         }
+        if accounts.hasRefreshToken(at: .pending) {
+            return .pending
+        }
+        if let listAccountID = snapshot.lists.first(where: { $0.id == listID })?.accountID,
+           index?.accountIDs.contains(listAccountID) == true {
+            return .account(listAccountID)
+        }
+        if let defaultAccountID = index?.resolvedDefaultAccountID {
+            return .account(defaultAccountID)
+        }
+        return .pending
     }
 
-    /// Where the sign-in for a list is. Nil when its account was removed, or
-    /// may have to sign in again. Any other list the snapshot doesn't have is
-    /// taken for one of the default account.
-    func slot(ofList listID: String, in snapshot: TaskWidgetSnapshot) -> GoogleCredentialSlot? {
-        guard !mayNeedSignIn(forList: listID, in: snapshot) else { return nil }
-        return slot(ofAccount: snapshot.lists.first { $0.id == listID }?.accountID ?? list.resolvedDefaultAccountID)
-    }
-
-    func slot(ofAccount accountID: String?) -> GoogleCredentialSlot? {
-        guard let accountID, !list.accounts.isEmpty else { return .first }
-        return list.slot(of: accountID)
-    }
-
-    /// Google refused the sign-in in `slot`: deletes it, so that TaskMenu asks
-    /// for a new one, and its account's tasks. The other accounts stay; when
-    /// none is signed in, everything goes. Returns whether the snapshot changed.
+    /// After Google definitively rejects an account: expire its tokens
+    /// (the app then asks it to sign in again) and drop its cached lists.
+    /// When no account is left signed in, or the rejected sign-in was not
+    /// an account yet, clear the whole widget as before. Returns whether
+    /// the shared snapshot changed.
+    @discardableResult
     static func handleRejection(
-        of slot: GoogleCredentialSlot, keychain: any KeychainServiceProtocol, store: TaskWidgetSnapshotStore
+        accountID: String?,
+        keychain: any KeychainServiceProtocol,
+        store: TaskWidgetSnapshotStore
     ) -> Bool {
-        let accountStore = GoogleAccountStore(keychain: keychain)
-        try? accountStore.clearCredentials(in: slot)
-        let list = TaskWidgetAccounts(keychain: keychain).list
-        let signedIn = list.accounts.filter { account in
-            guard let other = list.slot(of: account.id), other != slot else { return false }
-            return ((try? accountStore.refreshToken(in: other)) ?? nil) != nil
-        }
-        guard !signedIn.isEmpty, let rejected = list.accounts.first(where: { list.slot(of: $0.id) == slot }) else {
+        let accounts = GoogleAccountKeychain(keychain: keychain)
+        let location = accountID.map(GoogleCredentialLocation.account) ?? accounts.activeLocation()
+        guard case .account(let rejectedID) = location else {
+            try? accounts.clear(.pending)
             return (try? store.clear()) != nil
         }
-        return (try? store.removeLists(ofAccount: rejected.id, defaultAccountID: list.resolvedDefaultAccountID)) != nil
+        try? accounts.expireTokens(of: rejectedID)
+        let index = accounts.readIndex()
+        let othersSignedIn = (index?.accountIDs ?? []).contains { other in
+            other != rejectedID && accounts.hasRefreshToken(at: .account(other))
+        }
+        guard othersSignedIn else {
+            return (try? store.clear()) != nil
+        }
+        return (try? store.removeLists(ofAccount: rejectedID, defaultAccountID: index?.resolvedDefaultAccountID)) != nil
     }
 }
