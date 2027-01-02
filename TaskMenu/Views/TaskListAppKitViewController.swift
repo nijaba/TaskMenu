@@ -611,7 +611,6 @@ final class TaskListAppKitViewController: NSViewController {
         editorColumn.isHidden = !isEditorColumnShown
         editorDivider.isHidden = !isEditorColumnShown
         applyEditorColumnWidth()
-        if isEditorColumnShown { fitEditors(toColumnWidth: editorColumnWidth) }
         reportListWidth()
     }
 
