@@ -92,8 +92,7 @@ final class SettingsSync {
         // Empty after a sign-out, which clears the lists itself.
         didSet { if showsList, !foundLists.isEmpty { host?.settingsListsChanged() } }
     }
-    /// Whether the list pickers show the settings lists, on this device only:
-    /// a hidden switch, see `VersionClicks`.
+    /// Whether the list pickers show the settings lists, on this device only.
     var showsList: Bool {
         didSet {
             guard showsList != oldValue else { return }

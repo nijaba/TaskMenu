@@ -168,7 +168,7 @@ final class SettingsSyncRowTests: XCTestCase {
         XCTAssertEqual(appState.savedViews, other.savedViews)
     }
 
-    func testFiveClicksOnTheVersionShowTheSettingsListAndItsSwitch() async throws {
+    func testASwitchShowsTheSettingsList() async throws {
         let cloud = SettingsCloud()
         let appState = AppState(
             authService: GoogleAuthService(keychain: InMemoryKeychainService(), legacyKeychain: nil),
@@ -177,27 +177,23 @@ final class SettingsSyncRowTests: XCTestCase {
             dueDateNotificationService: TestDueDateNotificationService(),
             accountSessions: [GoogleAccountSession(accountID: "100", email: "first@example.com", api: cloud)]
         )
-        let pane = SettingsPane.about.makeViewController(context: SettingsPaneContext(
+        let pane = SettingsPane.sync.makeViewController(context: SettingsPaneContext(
             appState: appState, launchAtLoginService: SystemLaunchAtLoginService()
         ))
         let window = NSWindow(contentViewController: pane)
         window.isReleasedWhenClosed = false
         defer { window.close() }
-        func toggle() throws -> NSSwitch {
-            try XCTUnwrap(all(NSSwitch.self, in: pane.view).first { $0.accessibilityLabel() == "Show settings list" })
+        let toggle = try XCTUnwrap(
+            all(NSSwitch.self, in: pane.view).first { $0.accessibilityLabel() == "Show settings list" }
+        )
+        for isOn in [true, false] {
+            XCTAssertEqual(toggle.state, isOn ? .off : .on)
+            toggle.state = isOn ? .on : .off
+            XCTAssertTrue(toggle.sendAction(toggle.action, to: toggle.target))
+            XCTAssertEqual(appState.settingsSync.showsList, isOn)
+            for _ in 0..<50 { await Task.yield() }
+            XCTAssertFalse(toggle.isHiddenOrHasHiddenAncestor)
         }
-        XCTAssertTrue(try toggle().isHiddenOrHasHiddenAncestor)
-        for _ in 0..<5 { pane.versionClicked() }
-        XCTAssertTrue(appState.settingsSync.showsList)
-        for _ in 0..<50 { await Task.yield() }
-        XCTAssertFalse(try toggle().isHiddenOrHasHiddenAncestor)
-        XCTAssertEqual(try toggle().state, .on)
-
-        try toggle().state = .off
-        XCTAssertTrue(try toggle().sendAction(try toggle().action, to: try toggle().target))
-        XCTAssertFalse(appState.settingsSync.showsList)
-        for _ in 0..<50 { await Task.yield() }
-        XCTAssertTrue(try toggle().isHiddenOrHasHiddenAncestor)
     }
 
     private func flip(_ state: NSControl.StateValue, in view: NSView) throws {

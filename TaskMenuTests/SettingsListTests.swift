@@ -2,7 +2,7 @@ import Foundation
 import XCTest
 @testable import TaskMenu
 
-/// The hidden switch that shows the settings list, on every platform. All
+/// The switch that shows the settings list, on every platform. All
 /// async, which XCTest on Linux needs for main actor classes.
 @MainActor
 final class SettingsListTests: XCTestCase {
@@ -253,15 +253,6 @@ final class SettingsListTests: XCTestCase {
         state.signOut()
         XCTAssertEqual(state.taskLists, [])
         XCTAssertTrue(state.settingsSync.showsList)
-    }
-
-    func testOnlyFiveClicksInARowCount() async {
-        var clicks = VersionClicks()
-        let start = Date(timeIntervalSince1970: 0)
-        func click(_ second: TimeInterval) -> Bool { clicks.click(at: start + second) }
-        XCTAssertEqual([0, 0.3, 0.6, 0.9].map(click), [false, false, false, false])
-        // Too late: it is the first of the next five.
-        XCTAssertEqual([3, 3.5, 4, 4.5, 5, 5.5].map(click), [false, false, false, false, true, false])
     }
 }
 

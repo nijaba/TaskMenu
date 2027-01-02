@@ -159,8 +159,6 @@ final class SettingsRowView: NSView, SettingsSectionRow {
         set { titleLabel.stringValue = newValue }
     }
 
-    var titleView: NSView { titleLabel }
-
     /// Empty hides the detail line.
     var detailText: String {
         get { detail.stringValue }

@@ -37,6 +37,8 @@ final class SettingsWindow {
     private let choose = Button(label: "Choose…").halign(.start)
     private let deletions = Box(orientation: .vertical, spacing: 6)
     private var deletionButtons: [Widget] = []
+    private let settingsList = Switch()
+    private let settingsListNote = SettingsWindow.text().cssClass(.dimLabel)
     private let accounts: AccountsSection
     private let updates: UpdatesSection
     private let openShortcuts: @MainActor (Widget) -> Void
@@ -59,7 +61,7 @@ final class SettingsWindow {
         add(.tasks, makeTasks(), icon: "view-list-symbolic")
         add(.account, [accounts.widget], icon: "avatar-default-symbolic")
         add(.sync, [makeSyncSection()], icon: "emblem-synchronizing-symbolic")
-        add(.about, [updates.makeAbout(), makeKeys(), UpdatesSection.makeSupport { [desktop] in desktop.openSupport(nil) }], icon: "help-about-symbolic")
+        add(.about, [UpdatesSection.makeAbout(state: state), makeKeys(), UpdatesSection.makeSupport { [desktop] in desktop.openSupport(nil) }], icon: "help-about-symbolic")
         let tabs = ViewSwitcher()
         tabs.stack = pages
         let header = HeaderBar()
@@ -277,6 +279,7 @@ final class SettingsWindow {
                 state.settingsSync.turnOff()
             }
         }
+        follow(settingsList) { $0.state.settingsSync.showsList = $1 }
         let syncAccountContent = Box(orientation: .horizontal, spacing: 6)
         syncAccountContent.appendAll([syncAccountBadge.widget, syncAccountName])
         syncAccountButton.child = syncAccountContent
@@ -292,6 +295,7 @@ final class SettingsWindow {
         status.appendAll([syncStatus, syncMistakes, clashes, choose, deletions])
         return Self.section("Settings Sync", [
             Self.group([Self.row("Sync settings between devices", sync), syncAccount, status]),
+            Self.group([Self.row(SettingsSyncPresentation.showListTitle, settingsList, note: settingsListNote)]),
         ])
     }
 
@@ -302,6 +306,8 @@ final class SettingsWindow {
         sync.sensitive = settingsSync.isOn || !accounts.isEmpty
         // Its row in the list goes with it.
         syncAccount.parent?.visible = settingsSync.isOn && accounts.count > 1
+        settingsList.active = settingsSync.showsList
+        settingsListNote.text = SettingsSyncPresentation.showListNote(of: settingsSync)
         let syncedAccount = accounts.first { $0.id == settingsSync.accountID }
         syncAccountName.text = syncedAccount?.displayName ?? "Choose…"
         syncAccountBadge.show(syncedAccount)
