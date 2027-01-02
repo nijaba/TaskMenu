@@ -14,9 +14,6 @@ final class UpdatesSection {
     private var isShowing = false
     private let download = Button(label: "Download").cssClass(.suggestedAction)
 
-    private lazy var settingsList = SettingsListSwitch(state: state)
-    private lazy var aboutSettingsList = SettingsListSwitch(state: state)
-
     init(state: AppState) { self.state = state }
 
     private func makeWidget() -> Widget {
@@ -32,11 +29,11 @@ final class UpdatesSection {
         }
         let buttons = Box(orientation: .horizontal, spacing: 8)
         buttons.appendAll([download, check])
-        let version = SettingsWindow.row(Self.version(state), buttons, note: status)
-        settingsList.followClicks(on: version)
         return SettingsWindow.section("Updates", [
-            SettingsWindow.group([SettingsWindow.row("Automatically check for updates", isAutomatic), version]),
-            settingsList.widget,
+            SettingsWindow.group([
+                SettingsWindow.row("Automatically check for updates", isAutomatic),
+                SettingsWindow.row(Self.version(state), buttons, note: status),
+            ]),
         ])
     }
 
@@ -46,8 +43,6 @@ final class UpdatesSection {
 
     /// Reads what it shows from `state`, inside the window's observation.
     func show() {
-        settingsList.show()
-        aboutSettingsList.show()
         isShowing = true
         isAutomatic.active = updates.automaticallyChecksForUpdates
         isShowing = false
@@ -88,20 +83,15 @@ final class UpdatesSection {
     }
 
     /// The app's icon, name and version, which can be copied, over the links.
-    func makeAbout() -> Widget {
+    static func makeAbout(state: AppState) -> Widget {
         let icon = Image(icon: .custom(TaskMenuApp.id))
         icon.pixelSize = 72
-        let version = Label(Self.version(state)).cssClass(.dimLabel)
+        let version = Label(version(state)).cssClass(.dimLabel)
         version.selectable = true
         // Else it is all selected as the page opens.
         gtk_widget_set_focusable(version.widgetPointer, 0)
-        aboutSettingsList.followClicks(on: version)
-        aboutSettingsList.widget.marginTop = 10
-        aboutSettingsList.widget.marginBottom = 10
         let about = Box(orientation: .vertical, spacing: 6)
-        about.appendAll([
-            icon, Label("TaskMenu").cssClass(.title2), version, aboutSettingsList.widget, Self.makeLinks().halign(.center),
-        ])
+        about.appendAll([icon, Label("TaskMenu").cssClass(.title2), version, makeLinks().halign(.center)])
         return about
     }
 
@@ -114,50 +104,6 @@ final class UpdatesSection {
         let label = SettingsWindow.text()
         label.markup = links.map { "<a href=\"\(PangoMarkup.escape($1))\">\($0)</a>" }.joined(separator: "   ")
         return label
-    }
-}
-
-/// The hidden switch under the version number, which five clicks on the version
-/// bring up, already on. Off, it goes again.
-@MainActor
-final class SettingsListSwitch {
-    let widget: Widget
-    private let state: AppState
-    private let toggle = Switch()
-    private let note = SettingsWindow.text().cssClass(.dimLabel)
-    private var clicks = VersionClicks()
-    private var isShowing = false
-
-    init(state: AppState) {
-        self.state = state
-        widget = SettingsWindow.group([SettingsWindow.row(SettingsSyncPresentation.showListTitle, toggle, note: note)])
-        widget.visible = false
-        toggle.onActiveChanged { [weak self] (isOn: Bool) in
-            guard let self, !isShowing else { return }
-            // Not from inside the switch's own signal: it hides the switch.
-            Task { self.state.settingsSync.showsList = isOn }
-        }
-    }
-
-    func followClicks(on version: Widget) {
-        let click = GestureClick()
-        click.button = 1
-        // Before a selectable label takes them.
-        click.propagationPhase = .capture
-        click.onPressed { [weak self] _, _, _ in
-            guard let self, clicks.click() else { return }
-            state.settingsSync.showsList = true
-        }
-        version.addController(click)
-    }
-
-    func show() {
-        isShowing = true
-        defer { isShowing = false }
-        let sync = state.settingsSync
-        toggle.active = sync.showsList
-        note.text = SettingsSyncPresentation.showListNote(of: sync)
-        widget.visible = sync.showsList
     }
 }
 

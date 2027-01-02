@@ -8,20 +8,10 @@ struct SettingsScreen: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var confirmsSignOut = false
     @State private var notificationsAreOff = false
-    @State private var versionClicks = VersionClicks()
     @AppStorage(BackgroundRefresh.isOnKey) private var refreshesInBackground = true
     @State private var accountOfListToDelete: String?
 
     var body: some View {
-        ScrollViewReader { scroll in
-            settings.onChange(of: state.settingsSync.showsList) { _, isShown in
-                // It appears below the version number, mostly out of sight.
-                if isShown { withAnimation { scroll.scrollTo(Self.settingsListRow, anchor: .center) } }
-            }
-        }
-    }
-
-    private var settings: some View {
         NavigationStack {
             Form {
                 if state.isDemoMode {
@@ -38,7 +28,10 @@ struct SettingsScreen: View {
                 tasksSection
                 if !state.isDemoMode {
                     refreshSection
-                    if !state.settingsSyncAccounts.isEmpty || state.settingsSync.isOn { syncSection }
+                    if !state.settingsSyncAccounts.isEmpty || state.settingsSync.isOn {
+                        syncSection
+                        settingsListSection
+                    }
                 }
                 Section {
                     if !state.isDemoMode {
@@ -73,10 +66,7 @@ struct SettingsScreen: View {
                     Link("Privacy", destination: Constants.privacyURL)
                 } footer: {
                     Text("TaskMenu \(state.currentAppVersionDisplay)")
-                        .contentShape(.rect)
-                        .onTapGesture { if versionClicks.click() { withAnimation { state.settingsSync.showsList = true } } }
                 }
-                if state.settingsSync.showsList { settingsListSection }
             }
             .compactTop()
             .navigationTitle("Settings")
@@ -174,15 +164,10 @@ struct SettingsScreen: View {
         }
     }
 
-    private static let settingsListRow = "settingsList"
-
-    /// Hidden until five taps on the version number above it.
+    /// Puts the settings list with the others, on this device only.
     private var settingsListSection: some View {
         Section {
-            Toggle(SettingsSyncPresentation.showListTitle, isOn: Binding { state.settingsSync.showsList } set: { isOn in
-                withAnimation { state.settingsSync.showsList = isOn }
-            })
-            .id(Self.settingsListRow)
+            Toggle(SettingsSyncPresentation.showListTitle, isOn: Bindable(state.settingsSync).showsList)
         } footer: {
             Text(SettingsSyncPresentation.showListNote(of: state.settingsSync))
         }
