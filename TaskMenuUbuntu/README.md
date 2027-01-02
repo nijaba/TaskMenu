@@ -73,8 +73,8 @@ and no password store. It also takes `--demo`, `--signed-out`, `--offline`,
   `ShortcutsDialog`, `AccountBadge`, `SignInPage`, `Questions`,
   `SignOutQuestion` and `MenuPopover` (with submenus) do what they say.
   `SettingsWindow` has the tabs, names and order of the Mac's Settings, with
-  `AccountsSection` and `UpdatesSection` (version, updates, links, and the
-  hidden switch for the settings list). `SupportWindow` opens from there and from
+  `AccountsSection` and `UpdatesSection` (version, updates, links).
+  `SupportWindow` opens from there and from
   `SupportCardView`, the one-time card over the field for new tasks. The "…" menus have
   the Mac's items in the Mac's order; keep them so.
   `StatusMarks` has the status line's icon and sync progress.

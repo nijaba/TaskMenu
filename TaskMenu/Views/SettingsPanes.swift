@@ -69,9 +69,6 @@ class SettingsPaneViewController: NSViewController {
     private let observer = TaskMenuAppStateObserver()
     private var refreshers: [() -> Void] = []
     private var formView: SettingsFormView?
-    private weak var versionView: NSView?
-    private var versionClicks = VersionClicks()
-    private var versionMonitor: Any?
     /// The tallest a pane gets before it scrolls, which only several accounts
     /// can reach. Tests replace it.
     static var maximumContentHeight: () -> CGFloat = {
@@ -157,44 +154,6 @@ class SettingsPaneViewController: NSViewController {
         let popUp = SettingsPopUpButton(title: title, help: detail, options: options, onChange: onChange)
         onRefresh { popUp.selectItem(at: selectedIndex() ?? 0) }
         return SettingsRowView(title: title, detail: detail, control: popUp)
-    }
-
-    /// The hidden switch under the version number, which five clicks on
-    /// `version` bring up, already on. Off, it goes again.
-    func settingsListRow(clicksOn version: NSView) -> SettingsRowView {
-        let sync = appState.settingsSync
-        versionView = version
-        let row = switchRow(
-            SettingsSyncPresentation.showListTitle, isOn: { sync.showsList }, onChange: { sync.showsList = $0 }
-        )
-        onRefresh {
-            row.isHidden = !sync.showsList
-            row.detailText = SettingsSyncPresentation.showListNote(of: sync)
-        }
-        return row
-    }
-
-    override func viewDidAppear() {
-        super.viewDidAppear()
-        guard versionView != nil, versionMonitor == nil else { return }
-        // A selectable label takes its clicks before any gesture on it.
-        versionMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
-            guard let self, let versionView, event.window === versionView.window,
-                  versionView.bounds.contains(versionView.convert(event.locationInWindow, from: nil))
-            else { return event }
-            versionClicked()
-            return event
-        }
-    }
-
-    override func viewDidDisappear() {
-        super.viewDidDisappear()
-        versionMonitor.map(NSEvent.removeMonitor)
-        versionMonitor = nil
-    }
-
-    func versionClicked(at now: Date = Date()) {
-        if versionClicks.click(at: now) { appState.settingsSync.showsList = true }
     }
 
     /// Shows `alert` as a sheet on the Settings window.
@@ -330,15 +289,13 @@ private final class GeneralSettingsViewController: SettingsPaneViewController {
         let updates = SoftwareUpdateService.shared
         let checkButton = SettingsButton(title: "Check Now") { updates.checkForUpdates() }
         onRefresh { checkButton.isEnabled = updates.canCheckForUpdates }
-        let version = SettingsRowView(title: "Version \(appState.currentAppVersionDisplay)", control: checkButton)
         return SettingsSectionView(title: "Updates", rows: [
             switchRow(
                 "Automatically check for updates",
                 isOn: { updates.automaticallyChecksForUpdates },
                 onChange: { updates.automaticallyChecksForUpdates = $0 }
             ),
-            version,
-            settingsListRow(clicksOn: version.titleView)
+            SettingsRowView(title: "Version \(appState.currentAppVersionDisplay)", control: checkButton)
         ])
     }
     #endif
@@ -689,7 +646,7 @@ private final class SyncSettingsViewController: SettingsPaneViewController {
     private var shownSyncStatus: [String]?
 
     /// A switch, the account that holds the list when there are several, how
-    /// the sync is going, and deleting the list.
+    /// the sync is going, and deleting the list. Then a switch that shows it.
     override func makeSections() -> [NSView] {
         let sync = appState.settingsSync
         let toggle = SettingsSwitch(title: "Sync settings between devices", help: "") { [appState] isOn in
@@ -732,7 +689,17 @@ private final class SyncSettingsViewController: SettingsPaneViewController {
             SettingsRowView(title: "Sync settings between devices", control: toggle),
             accountRow,
             SettingsCustomRowView(syncStatus)
-        ])]
+        ]), SettingsSectionView(rows: [settingsListRow()])]
+    }
+
+    /// Puts the settings list in the list picker, on this Mac only.
+    private func settingsListRow() -> SettingsRowView {
+        let sync = appState.settingsSync
+        let row = switchRow(
+            SettingsSyncPresentation.showListTitle, isOn: { sync.showsList }, onChange: { sync.showsList = $0 }
+        )
+        onRefresh { row.detailText = SettingsSyncPresentation.showListNote(of: sync) }
+        return row
     }
 
     private func showSyncStatus() {
@@ -812,10 +779,7 @@ private final class AboutSettingsViewController: SettingsPaneViewController {
     private let githubURL = URL(string: "https://github.com/crazytan/TaskMenu")!
 
     override func makeSections() -> [NSView] {
-        let version = versionLabel()
-        let settingsList = SettingsSectionView(rows: [settingsListRow(clicksOn: version)])
-        onRefresh { [appState] in settingsList.isHidden = !appState.settingsSync.showsList }
-        var sections: [NSView] = [identityView(version: version), settingsList]
+        var sections: [NSView] = [identityView()]
         // Guideline 3.1.1: donations must use In-App Purchase, so Mac App
         // Store builds drop this section.
         #if !APP_STORE_BUILD
@@ -832,17 +796,7 @@ private final class AboutSettingsViewController: SettingsPaneViewController {
         return sections
     }
 
-    private func versionLabel() -> NSTextField {
-        // Selectable, so the version can be pasted into a bug report.
-        let version = TaskMenuAppKit.label(
-            "Version \(appState.currentAppVersionDisplay)",
-            color: .secondaryLabelColor
-        )
-        version.isSelectable = true
-        return version
-    }
-
-    private func identityView(version: NSTextField) -> NSView {
+    private func identityView() -> NSView {
         let icon = NSImageView(image: NSApplication.shared.applicationIconImage)
         icon.setAccessibilityElement(false)
         icon.translatesAutoresizingMaskIntoConstraints = false
@@ -851,6 +805,12 @@ private final class AboutSettingsViewController: SettingsPaneViewController {
             icon.heightAnchor.constraint(equalToConstant: 72)
         ])
         let name = TaskMenuAppKit.label("TaskMenu", font: .systemFont(ofSize: 20, weight: .semibold))
+        // Selectable, so the version can be pasted into a bug report.
+        let version = TaskMenuAppKit.label(
+            "Version \(appState.currentAppVersionDisplay)",
+            color: .secondaryLabelColor
+        )
+        version.isSelectable = true
 
         let stack = NSStackView(views: [icon, name, version])
         stack.orientation = .vertical
