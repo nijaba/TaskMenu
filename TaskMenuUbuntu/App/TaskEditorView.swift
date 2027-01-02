@@ -148,6 +148,11 @@ final class TaskEditorView {
         let box = Box(orientation: .vertical, spacing: 10).margins(12)
         box.appendAll([line, notes.widget, details.widget])
         if let subtasks { box.append(subtasks.widget) }
+        notes.onOpened = { [weak self] in
+            guard let self else { return }
+            subtasks?.leavesRoom = true
+            notes.widget.vexpand()
+        }
         return box
     }
 
@@ -213,6 +218,7 @@ final class TaskEditorView {
         showDone(task)
         details.showList(of: task, listID: listID, in: state)
         subtasks?.show(of: task, listID: listID)
+        notes.makesRoom = subtasks?.needsRoom ?? false
         guard task != editor.original else { return }
         take()
         opened.follow(from: editor.original, to: task)

@@ -5,7 +5,9 @@ import Foundation
 /// boxes to tick and links to open.
 @MainActor
 final class FormattedNotes {
-    let widget: Widget
+    let widget: ScrolledWindow
+    /// The height before it scrolls.
+    static let most: CInt = 240
     private let box = Box(orientation: .vertical, spacing: 4).margins(10)
     /// Flips the box in the notes, and gives back the new notes.
     private let onToggle: @MainActor (_ boxLocation: Int) -> String?
@@ -14,10 +16,10 @@ final class FormattedNotes {
 
     init(onToggle: @escaping @MainActor (_ boxLocation: Int) -> String?) {
         self.onToggle = onToggle
-        let scroll = ScrolledWindow(child: box).vexpand().cssClass(.card)
+        let scroll = ScrolledWindow(child: box).vexpand()
         scroll.setPolicy(horizontal: .never, vertical: .automatic)
         scroll.propagateNaturalHeight = true
-        scroll.setContentHeight(60...240)
+        scroll.setContentHeight(60...Self.most)
         widget = scroll
     }
 
@@ -27,6 +29,20 @@ final class FormattedNotes {
         for row in rows { box.remove(row) }
         rows = NotesMarkup.blocks(in: notes).map(row)
         box.appendAll(rows)
+    }
+
+    /// Not a link, a checklist box or the end of a selection.
+    func isText(atX x: Double, y: Double) -> Bool {
+        var target = gtk_widget_pick(widget.widgetPointer, x, y, GTK_PICK_DEFAULT)
+        while let current = target, current != widget.widgetPointer {
+            if g_type_check_instance_is_a(current.withMemoryRebound(to: GTypeInstance.self, capacity: 1) { $0 }, gtk_check_button_get_type()) != 0 { return false }
+            if g_type_check_instance_is_a(current.withMemoryRebound(to: GTypeInstance.self, capacity: 1) { $0 }, gtk_label_get_type()) != 0 {
+                let label = OpaquePointer(current)
+                if gtk_label_get_current_uri(label) != nil || gtk_label_get_selection_bounds(label, nil, nil) != 0 { return false }
+            }
+            target = gtk_widget_get_parent(current)
+        }
+        return true
     }
 
     private func row(_ block: NotesMarkup.Block) -> Widget {

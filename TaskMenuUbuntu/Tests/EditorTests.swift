@@ -7,6 +7,11 @@ final class EditorTests: XCTestCase {
         XCTAssertEqual(TaskTitleField.singleParagraph("Café 🎉"), "Café 🎉")
     }
 
+    func testOnlyMuchLongerNotesAreCut() async {
+        let isCut = await MainActor.run { [130, 180, 260].map { NotesEditor.cuts($0, to: 152) } }
+        XCTAssertEqual(isCut, [false, false, true])
+    }
+
     /// The open task's list need not be the one on screen: in the second of
     /// two lists, or once the first shows another one.
     @MainActor
