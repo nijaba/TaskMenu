@@ -440,6 +440,8 @@ final class MarkdownNotesTests: XCTestCase {
         let state = AppState(api: FakeTasksAPI(), userDefaults: userDefaults)
         state.markdownNotesEnabled = markdown
         state.isSignedIn = true
+        // A save is refused once the task's list is gone.
+        state.taskLists = [TaskList(id: "list", title: "List", selfLink: nil, updated: nil)]
         state.selectedListId = "list"
         let task = TaskItem(
             id: "t1", title: "Launch", notes: notes, status: .needsAction,
