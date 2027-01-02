@@ -7,7 +7,7 @@ a Google Tasks list on the desktop or in Notification Center. Embedded and codes
 for the full design; this file tracks what actually exists in this folder.
 
 The iPhone and iPad widget, `TaskMenuiOSWidget`, compiles the same folder, except
-for `TaskListWidgetSettings.swift` and `TaskListWidgetView.swift`: it has its own, see `TaskMenuiOSWidget/README.md`.
+for `TaskListWidgetSettings.swift`, `TaskListWidgetView.swift` and `WidgetTextSize.swift`: it has its own, see `TaskMenuiOSWidget/README.md`.
 
 ## Files
 
@@ -31,6 +31,11 @@ for `TaskListWidgetSettings.swift` and `TaskListWidgetView.swift`: it has its ow
 - `TaskListWidgetSettings.swift` - which settings Edit Widget shows, on the Mac
   only, and the "Second List (Extra Large)" menu: `TaskWidgetSecondSourceEntity`,
   which is None or what Show offers.
+- `WidgetTextSize.swift` - "Text Size" in Edit Widget on the Mac: Small, Medium
+  (the default, and what older widgets get), Large and Extra Large, in the
+  proportions iOS has. Also `scaledFont(_:weight:)`, the only font the view may
+  use. `TaskWidgetArrangement` takes the same scale to estimate how many tasks
+  fit, and Small has a bigger row budget (`TaskListWidgetProvider.rowBudget`).
 - `SettingsDefaults.swift` - Today, Scheduled and All as TaskMenu comes with
   them, for `FixedView`. The app reads them from `DefaultViews.txt`; a view
   changed in the settings list stays as it came in the widget.
