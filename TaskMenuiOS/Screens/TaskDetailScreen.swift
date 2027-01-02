@@ -101,8 +101,8 @@ struct TaskDetailScreen: View {
     @ScaledMetric(relativeTo: .body) private var markWidth: CGFloat = 28
     /// The height of all of the notes, also while they are cut.
     @State private var notesHeight: CGFloat = 0
-    /// About eight lines.
-    @ScaledMetric(relativeTo: .body) private var shortNotesHeight: CGFloat = 190
+    /// About eight lines, the last one in the fade.
+    @ScaledMetric(relativeTo: .body) private var shortNotesHeight: CGFloat = 236
     @FocusState private var isAddingSubtask: Bool
 
     private static let maxWidth: CGFloat = 700
@@ -145,11 +145,7 @@ struct TaskDetailScreen: View {
                 notesRow($editor.notes)
                 if cutsNotes {
                     Button { withAnimation { draft.showsAllNotes = true } } label: {
-                        // Not a label: its second line would start under the arrow.
-                        HStack(alignment: .firstTextBaseline) {
-                            Image(systemName: "chevron.down").accessibilityHidden(true)
-                            Text("Show More").multilineTextAlignment(.leading)
-                        }
+                        Label("Show More", systemImage: "chevron.down")
                     }
                     .accessibilityHint("Shows all of the notes")
                     .listRowSeparator(.hidden, edges: .top)
@@ -374,7 +370,7 @@ struct NotesCut: Layout {
     let limit: CGFloat?
 
     /// Notes only a little longer are not worth a button.
-    static func cuts(_ height: CGFloat, to limit: CGFloat) -> Bool { height > limit * 1.35 }
+    static func cuts(_ height: CGFloat, to limit: CGFloat) -> Bool { height > limit * 1.25 }
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         guard let notes = subviews.first else { return .zero }
