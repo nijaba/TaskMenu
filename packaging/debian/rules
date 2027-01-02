@@ -1,0 +1,25 @@
+#!/usr/bin/make -f
+# CONFIG is a file with the Google sign-in values; without it only the demo works.
+export DEB_BUILD_MAINT_OPTIONS = hardening=+all
+export HOME = $(CURDIR)/debian/home
+SWIFT = swift build -c release --static-swift-stdlib --product taskmenu --disable-sandbox
+
+%:
+	dh $@
+
+override_dh_auto_configure:
+override_dh_auto_build:
+	mkdir -p $(HOME)
+	$(SWIFT)
+
+override_dh_auto_test:
+
+override_dh_auto_install:
+	DESTDIR=$(CURDIR)/debian/tmp packaging/install-files.sh \
+	    "$$($(SWIFT) --show-bin-path)/taskmenu" version $(CONFIG)
+	desktop-file-validate debian/tmp/usr/share/applications/*.desktop
+
+override_dh_auto_clean:
+
+# dwz cannot read what Swift writes.
+override_dh_dwz:

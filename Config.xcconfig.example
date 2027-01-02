@@ -1,18 +1,7 @@
-// TaskMenu OAuth Configuration
-// Copy this file to Config.xcconfig and fill in your values.
-// Get credentials from Google Cloud Console: https://console.cloud.google.com/apis/credentials
-// Create an iOS OAuth client using bundle ID dev.crazytan.TaskMenu.
-// Do not use a Web OAuth client or client secret; that will fail with
-// "client_secret is missing" after the browser returns to TaskMenu.
-// The redirect scheme is the client ID prefix in reverse-DNS form:
-// 1234567890-abc.apps.googleusercontent.com -> com.googleusercontent.apps.1234567890-abc
+// Google sign-in. Copy this file to Config.xcconfig, which git ignores, and
+// fill in the values of an OAuth client of the type "Desktop app":
+// https://console.cloud.google.com/apis/credentials
+// Without it the app builds and its demo works.
 
 GOOGLE_CLIENT_ID = your-client-id.apps.googleusercontent.com
-GOOGLE_REDIRECT_SCHEME = com.googleusercontent.apps.your-client-id
-
-// Developer-specific signing. CODE_SIGN_STYLE and CODE_SIGN_IDENTITY are set
-// in project.yml (Automatic / Apple Development). Override here if needed.
-DEVELOPMENT_TEAM = YOUR_TEAM_ID
-
-// Optional: your own bundle ID for the iPhone and iPad app.
-// TASKMENU_IOS_BUNDLE_ID = com.example.TaskMenu
+GOOGLE_CLIENT_SECRET = your-client-secret

@@ -1,205 +1,184 @@
-<p align="center">
-  <img src="docs/assets/app-icon.png" alt="TaskMenu app icon" width="128" />
-</p>
+# TaskMenu for Linux
 
-<h1 align="center">TaskMenu</h1>
+Google Tasks in a small window, for GNOME and other Linux desktops. It uses the
+same models and services as [TaskMenu for Mac, iPhone and iPad](https://github.com/crazytan/TaskMenu).
+It needs libadwaita 1.5 (Ubuntu 24.04 or later) to run and Swift 6.3 to build.
+The window uses [swift-adwaita](https://github.com/makoni/swift-adwaita).
 
-<p align="center">
-  A free, open-source Google Tasks app for the Mac menu bar.
-  <br />
-  TaskMenu lets you quickly add tasks, manage subtasks, get reminders for scheduled tasks, and view two lists side by side.
-</p>
+Much of the code is written with AI and checked by people.
 
-<p align="center">
-  <a href="https://apps.apple.com/app/taskmenu/id6763780237">
-    <img alt="Get TaskMenu on the Mac App Store" src="https://img.shields.io/badge/Mac-App%20Store-0D96F6?style=for-the-badge&amp;logo=appstore&amp;logoColor=white" />
-  </a>
-  <a href="https://github.com/crazytan/TaskMenu/releases/latest">
-    <img alt="Download TaskMenu directly for Mac" src="https://img.shields.io/badge/Mac-Direct%20Download-24292F?style=for-the-badge&amp;logo=apple&amp;logoColor=white" />
-  </a>
-  <a href="#installation">
-    <img alt="Install TaskMenu with Homebrew" src="https://img.shields.io/badge/Homebrew-Install-FBB040?style=for-the-badge&amp;logo=homebrew&amp;logoColor=white" />
-  </a>
-  <img alt="Requires macOS 14.4 or later" src="https://img.shields.io/badge/macOS-14.4%2B-000000?style=for-the-badge&amp;logo=apple&amp;logoColor=white" />
-  <img alt="Swift LoC" src="https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Ftokei.kojix2.net%2Fapi%2Fgithub%2Fcrazytan%2FTaskMenu%2Flanguages&amp;query=%24.data.languages.Swift.code&amp;label=swift%20loc&amp;color=orange&amp;style=for-the-badge" />
-  <a href="LICENSE">
-    <img alt="License: GPLv3" src="https://img.shields.io/badge/license-GPLv3-blue?style=for-the-badge" />
-  </a>
-</p>
-
-## Why TaskMenu?
-
-TaskMenu keeps your Google Tasks a click away while you work. Open a compact popover from the menu bar, add a task, check off a subtask, or compare two lists side by side. It stays out of the Dock and syncs changes directly with your Google account.
-
-<p align="center">
-  <img src="screenshots/task-list.png" alt="TaskMenu task list popover with quick add and filtering" width="320" />
-  <img src="screenshots/task-detail.png" alt="TaskMenu edit task view with scheduled date and subtasks" width="320" />
-</p>
-
-## Features
-
-- Menu bar-first design with no Dock icon or main window in normal launches
-- Google sign-in with OAuth 2.0 and PKCE
-- Quick add with notes and a scheduled date, inline filtering, list switching, and refresh from the popover
-- Create, edit, complete, and delete Google Tasks
-- Scheduled dates, deadlines, subtasks, and local reminders for scheduled tasks
-- Secure token storage in the macOS Keychain
-- Optional launch at login
-- Native Settings window with update checks, support links, and account controls
-- Two lists side by side, each with its own picker, filter, quick add, sort order, and editor
-- A panel you can drag bigger, pin open, split into panes, and open and pin from any app with a global shortcut (⌥⇧⌘T by default)
-- The task editor beside the list when wide, two lists side by side, and multi-select with bulk Mark Done, Move and Delete
-- Create task lists and move tasks with their subtasks between lists
-- Drag-and-drop task reordering and nesting, or Move commands from the right-click menu and keyboard (⌥⌘↑/↓, ⌘]/⌘[), plus sorting by scheduled date or last modified, in either direction
-- Optional menu bar count of open tasks or tasks scheduled today, including overdue tasks
-- Keyboard shortcuts: ⌘N to add a task, ⌘F to filter, and ⌘, to open Settings
-- Demo mode with sample lists, available before signing in
-- Opens with your saved lists and tasks when offline, and refreshes from Google when the connection returns
-- Keeps working offline: edits wait in a queue, each marked as waiting to sync, and reach Google in order when the connection returns, with conflicting changes from other devices held for you to review
-- Configurable desktop widget for viewing and completing tasks, with live refresh and offline cached content
-
-## Installation
-
-Requires **macOS 14.4 (Sonoma) or later**.
-
-Install with Homebrew by trusting the cask first:
+## Build and install
 
 ```bash
-brew trust --cask crazytan/tap/taskmenu
-brew install --cask crazytan/tap/taskmenu
+git submodule update --init          # Apple/, the shared files at a fixed commit
+sudo apt install libadwaita-1-dev libgtksourceview-5-dev libsecret-1-dev
+swift build --product taskmenu
+TASKMENU_CONFIG=test-config.txt swift test
+
+scripts/install.sh                   # builds a release into ~/.local
+scripts/package.sh                   # build/taskmenu-ubuntu-<arch>.tar.gz for a computer without Swift
+packaging/build-deb.sh build         # .deb files, from a complete source archive
 ```
 
-Or download the signed and notarized DMG from the [latest GitHub release](https://github.com/crazytan/TaskMenu/releases/latest).
+`Package.swift` lists the shared files one by one. `scripts/move-apple.sh <commit>`
+moves `Apple/` to a newer commit; a file the app newly needs has to be added to
+the list. The version is in `VERSION`.
 
-TaskMenu is also on the [Mac App Store](https://apps.apple.com/app/taskmenu/id6763780237). New versions reach GitHub and Homebrew first, so the App Store version can be older and miss some of the features above.
+Google sign-in needs `Config.xcconfig`, passed to `install.sh` as its argument
+or found in the repository root. The app reads the first of `$TASKMENU_CONFIG`,
+`~/.config/taskmenu/Config.xcconfig` and `<prefix>/share/taskmenu/Config.xcconfig`.
+It holds the values of one of two kinds of OAuth client:
 
-After opening TaskMenu, sign in with Google or choose **Explore the Demo** to try it without an account.
+- **Desktop app** (recommended, and the one for packages): `GOOGLE_CLIENT_ID` and
+  `GOOGLE_CLIENT_SECRET`. The browser brings Google's answer to the running app on
+  `http://127.0.0.1:<port>`, a port open only while a sign-in waits
+  (`LoopbackWebAuthenticator`). Google gives these clients a secret that it does
+  not count as one; still, never commit either value.
+- **iOS**: `GOOGLE_CLIENT_ID` and `GOOGLE_REDIRECT_SCHEME`, without a secret. Google
+  answers through the client's own link scheme, which `dev.nijaba.TaskMenu.desktop`
+  opens with `taskmenu <link>`; that second process hands the link to the running
+  app. A build run without `install.sh` can never get that answer.
 
-## Privacy
+Going from one client to another signs every account out.
 
-TaskMenu connects directly to Google for OAuth 2.0 sign-in with PKCE and task sync. Sign-in tokens are stored in the macOS Keychain. There is no TaskMenu account or TaskMenu-operated server storing your tasks, and no third-party analytics SDK.
+## Without Google
 
-Reminders for scheduled tasks are local macOS notifications. Apple's MetricKit diagnostics are saved locally and are not uploaded. Direct-download builds also contact GitHub for release update checks; App Store builds leave out that update path. The optional settings sync keeps your saved views, account names and order, and settings in a list named "TaskMenu settings" in your own Google Tasks. That list is only made when you say so; a new device uses one that is already there. TaskMenu keeps a copy of your task lists and tasks in its Caches folder so it can open offline; signing out deletes it. Edits made offline are kept in TaskMenu's Application Support folder until they reach Google; signing out deletes them, while an expired session keeps them for the same account's next sign-in. For the desktop widget, TaskMenu also keeps a smaller copy of your tasks in a folder it shares with the widget on your Mac. A task completed in the widget with no connection also waits there, with its title, until Google has it; signing out deletes it.
+`taskmenu --testing-window` opens the seeded lists in memory, with no network
+and no password store. It also takes `--demo`, `--signed-out`, `--offline`,
+`--conflict`, `--accounts 2`, `--list <id>`, `--size WxH`, `--two-lists`,
+`--panes column|lists` (other ways to split the window),
+`--view` (opens a saved view), `--fixed-view today` (or scheduled, all, completed), `--settings-sync`, `--settings-list`, `--view-clash` (with it),
+`--sync-question`, `--panel` (the panel under the icon, also without the add-on),
+`--popover-panes` (the same with its panes on), `--settings [tab]` (opens Settings), `--update` (a newer version to offer) and `--reminders` (real notifications for the seeded tasks).
+`--support-card` shows the thank-you card and `--support` the window it opens.
+`--background`, which Start at login uses, starts without a window.
 
-Read the [privacy policy](https://taskmenu.crazytan.dev/privacy).
+## Files
 
-## Build From Source
+- `App/PanelGrips.swift` - where the panel is dragged to another size: its sides
+  and bottom from the inside, and a visible grip in both bottom corners.
+- `App/` - the window. `TaskMenuApp` starts it and receives links,
+  `LaunchOptions` and `AppStateFactory` set it up. `MainWindow` holds the
+  panes, the status line and the keys. `TaskPanes` shows the layout of the
+  shared `WindowPaneLayout`, lists and the open task, in `PaneSplit` (panes with
+  lines to drag) and `PaneFrame` (one pane, which docks beside another);
+  `PaneRoom` says what a list has room for in its pane. Panes without room hide
+  one at a time (`panesToHide`), and a tiny window shows only the list used
+  last. The panel shows the same panes with Show Panes on, else one list or two;
+  with one list and from 560 wide, an open task shows beside it.
+  `ListPaneView` is one list with its header (`ListHeaderButtons`,
+  `ListNameField`, `CompletedHeader`), menu, selection, dragging and
+  search, over `TaskListView`, `TaskRowWidget` (with `TaskTitleLine`), `HeadingRow` and `NewTaskField`.
+  `ListRow` says which rows there are, with a `CompletedSubtasksRow` over a
+  task's completed subtasks and a `SubtaskField` for new ones, `TaskHold` keeps
+  them still for half a second after a click on a circle, `SlidingRow` moves
+  them, and `TaskRowDrop` says where a dragged task goes.
+  `TaskEditorView` edits a task beside the list or over it, both in `EditorPages`,
+  with `TaskTitleField`, `NotesEditor` (over `NotesFormatBar` and
+  `FormattedNotes`), `EditorDetails` (the dates, each a `DateButton`, and the
+  list) and `EditorSubtasks`. Its circle is the iPhone's `TaskDraft.toggleDone`.
+  With more than five subtasks, `NotesEditor` cuts long notes with Show More.
+  Every way out of it saves but Escape, which puts back `OpenedFields` after a
+  question. Nothing typed is dropped without asking (`Questions.discard`); keep
+  that for new fields too. `TextBox` is a field whose text wraps, and
+  `NotesMarkup` turns links and Markdown
+  into Pango markup. `ViewEditorDialog`, `SettingsSyncQuestions`,
+  `ShortcutsDialog`, `AccountBadge`, `SignInPage`, `Questions`,
+  `SignOutQuestion` and `MenuPopover` (with submenus) do what they say.
+  `SettingsWindow` has the tabs, names and order of the Mac's Settings, with
+  `AccountsSection` and `UpdatesSection` (version, updates, links).
+  `SupportWindow` opens from there and from
+  `SupportCardView`, the one-time card over the field for new tasks. The "…" menus have
+  the Mac's items in the Mac's order; keep them so.
+  `StatusMarks` has the status line's icon and sync progress.
+  `AppLinks` asks the desktop which app opens `claude://` and the like.
+  `GnomeAddOn` talks to the add-on below for `TaskPanel`, `WindowOnTop` (Keep on
+  Top), `WindowFrost` (the see-through background) and `DesktopShortcut`.
+  `DesktopPresence` has the top bar icon (`TopBarIcon`, over D-Bus) and Start at
+  login, `DesktopReminders` the notifications. `Observing` reruns code when
+  `AppState` changes.
+- `Core/` - `PanelSizes` (the panel's size with one list, two and panes, in the
+  shared `popoverSize` settings), `TaskLayoutTier` (what fits in a window),
+  `AppUpdates` (the check for a newer version), `InstalledConfig` (the values Info.plist holds on the Mac),
+  `LoopbackWebAuthenticator` (sign-in with a desktop client),
+  `FileCoordinator` (a lock per file, in the runtime folder), `FoundationGaps`,
+  `TaskWidgetChangeSignal`, `ReminderSchedule` (says when a reminder is due,
+  which on Apple's systems the system does), `InstalledVersion`, `UbuntuUpdateChecker`, `LoginItem` and
+  `SavingUserDefaults` (writes the settings, `~/.config/taskmenu.plist`).
+- `GnomeExtension/` - the add-on for GNOME, see below.
+- `Resources/` - the top bar's icon.
+- `Shims/` - modules named like the Apple frameworks the shared files import,
+  over the desktop's own libraries (`CLinuxServices`: GLib, GIO, libsecret).
+  `Security` keeps sign-ins in the Secret Service (GNOME Keyring, KWallet) and
+  never in a file; when saving fails the window says so. `UserNotifications`
+  (see `ReminderSchedule` instead) and `WidgetKit` do nothing.
+- `Tests/` - tests of these stand-ins. `swift test` also runs the shared tests
+  listed in `Package.swift`. The password store test needs an unlocked store
+  and `TASKMENU_TEST_SECRETS=1`.
+- `scripts/` - `install.sh`, `install-panel.sh`, `package.sh`, `version.sh` and `move-apple.sh`.
+- `packaging/` - `source-archive.sh` (all sources in one file, for builders without
+  a network), `install-files.sh` (puts files in place for any package),
+  `build-deb.sh` and `debian/`, the app's store entry and its man page.
 
-Requires **Xcode 26.4 or later**, **XcodeGen**, and a Google Cloud project with the Google Tasks API enabled.
+## Desktop
 
-1. Clone the repository:
+The top bar icon needs a place for such icons: Ubuntu's own AppIndicators
+extension, or KDE. With the icon shown, closing the window leaves the app
+running; without it, closing ends the app. The number beside it counts open
+tasks, or those scheduled for today, in every account (Settings); KDE shows the
+icon alone.
 
-   ```bash
-   git clone https://github.com/crazytan/TaskMenu.git
-   cd TaskMenu
-   ```
+While the app runs it shows the reminders itself. For when it does not,
+`ReminderTimer` keeps a systemd timer of the user's own
+(`dev.nijaba.TaskMenu.reminders`) with the times to come. It starts
+`taskmenu --remind`, which shows what is due, unless the app runs, and ends. A
+click on one starts the app through the D-Bus service that `install.sh` adds.
+A task scheduled on another device while TaskMenu is closed has no reminder
+until TaskMenu runs again.
 
-2. Create or configure a Google Cloud project:
+## Updates
 
-   - Enable the Google Tasks API
-   - Create an iOS OAuth client in Google Cloud Console for bundle ID `dev.crazytan.TaskMenu`
+`install.sh` and `package.sh` write the version from `VERSION` and the
+commit to `share/taskmenu/version`. Once a day, unless turned off in Settings,
+the app looks at the releases of github.com/nijaba/TaskMenu and offers the
+newest with a `taskmenu-ubuntu-*` file and a tag such as `v1.8.0`. Without one
+there is nothing to offer.
 
-3. Copy the example config and add your Google OAuth credentials:
+## The add-on for GNOME (experimental)
 
-   ```bash
-   cp Config.xcconfig.example Config.xcconfig
-   ```
+`scripts/install-panel.sh` installs an add-on for GNOME, which starts at the
+next login. It does what an app may not do itself on Wayland:
 
-   Fill in `GOOGLE_CLIENT_ID`, `GOOGLE_REDIRECT_SCHEME`, and your signing `DEVELOPMENT_TEAM` in `Config.xcconfig`. Keep this file private; it is excluded from Git. See [the release guide](docs/RELEASING.md#one-time-apple-developer-portal-setup-required-before-any-signed-build) for the App Group and Keychain Sharing capabilities needed by the app and widget.
+- the task panel: it draws the icon in the top bar and places the panel, a
+  second `MainWindow` of the app, under it. A right click gives Settings and
+  Quit. A click on the dock, the top bar or the empty desktop closes the panel.
+  Pinned (`isPopoverPinned`) it stays, over other windows, but under an app in
+  full screen and under TaskMenu's own windows while they are in use; a click on
+  the icon brings it over from another workspace. The add-on also resizes the
+  open panel, as GNOME keeps the size a window was dragged to.
+- Keep on Top: the window stays over the others and on every workspace, but
+  behind another app in full screen. The Mac's also gives way to a maximized
+  window; here most windows are maximized, and it would hardly ever be on top.
+- the frosted background: the app draws its window see-through and the add-on
+  blurs what is behind. Off by default and marked experimental in Settings, as
+  it glitches on some screens; Ubuntu keeps this switch to itself, apart from
+  the Mac's Reduce transparency, which is synced.
+- the shortcut, from any app: it opens and pins the panel, or unpins and closes
+  it. With the icon turned off it shows and hides the window. It is the Mac's
+  setting (Command is Super, Option is Alt), stored by the key's place on the
+  keyboard.
 
-4. Generate the Xcode project:
+They talk over D-Bus (`dev.nijaba.TaskMenu.Panel`, described in
+`extension.js`). An add-on of an earlier version does what it can.
 
-   ```bash
-   xcodegen generate
-   ```
+- Without the add-on, or when it is off or fails to show its icon, the app
+  shows its usual icon with a menu. When only the placing fails, the panel
+  opens where GNOME puts it. While an earlier add-on runs, until the next login,
+  the panel closes and opens again for a new size.
+- GNOME turns off an add-on whose `metadata.json` does not name its version.
+  So each new GNOME, every six months, needs a test and a new number there.
+  Tested on 46, 49, 50 and 51.
 
-5. Open `TaskMenu.xcodeproj` in Xcode and build the app.
+## Not there yet
 
-## Development
-
-- Swift 6
-- AppKit
-- XcodeGen-generated Xcode project
-- Apple frameworks only, except [Sparkle](https://sparkle-project.org) for updates in the direct download (`project-direct.yml`)
-- Strict concurrency enabled
-- Builds are stamped with the current git commit by `scripts/stamp_build_metadata.sh` (a scheme build pre-action), and Settings shows it next to the version
-
-Build from the command line with:
-
-```bash
-xcodebuild build -project TaskMenu.xcodeproj -scheme TaskMenu \
-  -configuration Debug \
-  -destination "platform=macOS"
-```
-
-Run a focused test slice with:
-
-```bash
-xcodebuild test -project TaskMenu.xcodeproj -scheme TaskMenu \
-  -configuration Debug \
-  -destination "platform=macOS" \
-  -only-testing:TaskMenuTests/AppStateTests
-```
-
-## FAQ: Google Tasks API Limitations
-
-### Why does TaskMenu not match every feature in the Google Tasks web app?
-
-TaskMenu uses the public Google Tasks API, which is smaller than the Google Tasks and Google Calendar web interfaces. The API can manage task lists and core task fields such as title, notes, completion status, ordering, subtasks, scheduled dates, and deadlines, but not every first-party UI feature is exposed as a public read/write field.
-
-For reference, Google documents the public task resource in the [Tasks API reference](https://developers.google.com/workspace/tasks/reference/rest/v1/tasks), while the web app can also create tasks with features like date/time, repeating schedules, and notifications in [Google Tasks Help](https://support.google.com/tasks/answer/7675838?co=GENIE.Platform%3DDesktop&hl=en).
-
-### Why can I set a date, but not an exact task time?
-
-The date TaskMenu shows as Scheduled is the API's `due` field, which is date-only. Google accepts it as an RFC 3339 timestamp, but discards the time portion when that field is set, and the API cannot read or write the time a task is due. TaskMenu therefore syncs calendar days, not task times. Deadlines are calendar days too, and Google doesn't allow them on repeating tasks.
-
-### Are TaskMenu reminders the same as Google Tasks notifications?
-
-No. Google Tasks and Google Calendar can send their own notifications for tasks, including tasks with a date and time. TaskMenu can only see the date-only value exposed by the API, so its reminders are local macOS notifications scheduled by TaskMenu. They do not create or edit Google Tasks notification settings.
-
-### Can TaskMenu create or edit repeating tasks?
-
-Not currently. Google Tasks and Google Calendar can create repeating tasks, but the public Tasks API task resource does not expose a recurrence rule field that TaskMenu can read and write. Google's API documentation also calls out special restrictions for recurrent tasks in task moves. TaskMenu treats repeating tasks conservatively and does not create or edit repeat schedules.
-
-See Google's [repeating tasks help](https://support.google.com/tasks/answer/12132599?co=GENIE.Platform%3DDesktop&hl=en) and the Tasks API [`move` method](https://developers.google.com/workspace/tasks/reference/rest/v1/tasks/move).
-
-### Why does TaskMenu not show starred tasks or a Starred list?
-
-Stars are available in Google's Tasks UI, but starred status and the Starred smart list are not fields on the public `Task` or `TaskList` resources. Without an official API field, TaskMenu cannot reliably sync, set, or filter starred tasks.
-
-See Google's [starred tasks help](https://support.google.com/tasks/answer/12718779?co=GENIE.Platform%3DDesktop&hl=en).
-
-### What about tasks from Gmail, Docs, Chat, or Keep?
-
-Google's web apps can create tasks from other Workspace products. The Tasks API exposes some of that context as read-only links or assignment metadata, and assigned tasks from Docs or Chat are not returned by default unless an API client explicitly requests them. TaskMenu currently focuses on regular Google Tasks lists and does not request assigned tasks, so some source links, assignment details, and shared-task behaviors may be unavailable or read-only.
-
-See the [`tasks.list` reference](https://developers.google.com/workspace/tasks/reference/rest/v1/tasks/list) and [Tasks API usage limits](https://developers.google.com/workspace/tasks/limits).
-
-## Docs
-
-- [`CHANGELOG.md`](CHANGELOG.md) - version history and unreleased changes
-- [`AGENTS.md`](AGENTS.md) - context for coding agents and repository conventions
-- [`TaskMenu/README.md`](TaskMenu/README.md) - app architecture, lifecycle, and state flow
-- [`TaskMenuWidget/README.md`](TaskMenuWidget/README.md) - widget architecture and shared-source boundaries
-- [`TaskMenuTests/README.md`](TaskMenuTests/README.md) - test map and focused test selection
-- [`docs/RELEASING.md`](docs/RELEASING.md) - signing, packaging, Homebrew, and App Store distribution
-
-## Support
-
-- Website: [taskmenu.crazytan.dev](https://taskmenu.crazytan.dev/)
-- Direct Mac download: [latest GitHub release](https://github.com/crazytan/TaskMenu/releases/latest)
-- Mac App Store: [TaskMenu](https://apps.apple.com/app/taskmenu/id6763780237)
-- Help: [TaskMenu Support](https://taskmenu.crazytan.dev/support)
-- Bugs and feature requests: [GitHub Issues](https://github.com/crazytan/TaskMenu/issues)
-
-## Contributing
-
-Contributions are welcome. Open an issue for a bug or feature request, or submit a pull request with a focused improvement. Follow the [build instructions](#build-from-source) above, start with [`AGENTS.md`](AGENTS.md), and read the folder-local `README.md` closest to the code you are changing.
-
-## License
-
-TaskMenu is GPLv3 licensed. See [`LICENSE`](LICENSE) for details.
-
-## Star History
-
-[![Star History Chart](https://api.star-history.com/svg?repos=crazytan/TaskMenu&type=Date)](https://www.star-history.com/#crazytan/TaskMenu&Date)
+A .deb package.

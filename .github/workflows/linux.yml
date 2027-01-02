@@ -1,0 +1,38 @@
+name: Linux
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # The packages have no Google values: only their demo works.
+  build:
+    runs-on: ubuntu-24.04
+    container: swift:6.3-noble
+    steps:
+      - name: Install libraries
+        run: |
+          apt-get update
+          apt-get install -y build-essential debhelper desktop-file-utils libadwaita-1-dev \
+            libcurl4-openssl-dev libgtksourceview-5-dev libsecret-1-dev libxml2-dev lintian python3
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+      - name: Trust the checkout
+        run: git config --global --add safe.directory '*'
+      - name: Test
+        run: swift test
+        env:
+          TASKMENU_CONFIG: test-config.txt
+      - name: Build the packages
+        run: packaging/build-deb.sh build/deb
+      - name: Check the packages
+        run: lintian --fail-on error build/deb/*.deb
+      - uses: actions/upload-artifact@v4
+        with:
+          name: taskmenu-deb
+          path: build/deb/
