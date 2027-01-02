@@ -103,15 +103,8 @@ final class TaskDetailViewTests: XCTestCase {
         )
         _ = controller.view
 
-        // With Markdown on, Back is its arrow alone in both modes and names
-        // the parent in its tooltip, so the View / Edit switch never moves.
-        XCTAssertEqual(controller.notesMode, .edit)
         XCTAssertEqual(controller.backButton?.toolTip, "Parent")
-        XCTAssertEqual(controller.backButton?.title, "")
-
-        controller.setNotesMode(.view, focus: false)
-        XCTAssertEqual(controller.backButton?.toolTip, "Parent")
-        XCTAssertEqual(controller.backButton?.title, "")
+        XCTAssertEqual(controller.backButton?.title, "Parent")
     }
 
     @MainActor
@@ -632,8 +625,7 @@ final class TaskDetailViewTests: XCTestCase {
         XCTAssertEqual(title.frame.height, threeLines, accuracy: 0.5, "the title shows three lines", file: file, line: line)
     }
 
-    /// × or Back, the View / Edit switch (when there is one) and the trash
-    /// button, left to right, inside the editor and never overlapping.
+    /// × or Back, the title and the trash button, left to right, inside the editor and never overlapping.
     @MainActor
     private func assertHeaderFits(
         _ editor: TaskDetailAppKitViewController,
@@ -645,7 +637,7 @@ final class TaskDetailViewTests: XCTestCase {
         let back = try XCTUnwrap(editor.backButton, file: file, line: line)
         let delete = try XCTUnwrap(editor.deleteButton, file: file, line: line)
         let middle: NSView = try XCTUnwrap(
-            editor.notesModeControl ?? findLabel("Edit Task", in: editor.view), file: file, line: line
+            findLabel("Edit Task", in: editor.view), file: file, line: line
         )
         let frames = [back, middle, delete].map { $0.convert($0.bounds, to: editor.view) }
         for (left, right) in zip(frames, frames.dropFirst()) {
@@ -720,6 +712,12 @@ final class TaskDetailViewTests: XCTestCase {
             XCTAssertEqual(window.contentView?.bounds.height ?? 0, height, accuracy: 0.5, "the editor kept the pane's height")
             let subtaskScroll = try XCTUnwrap(editor.subtaskListStack.enclosingScrollView)
             XCTAssertGreaterThanOrEqual(subtaskScroll.frame.height, 2 * 32 - 0.5, "pane height \(height)")
+
+            // And with the format buttons under the notes.
+            editor.setNotesMode(.edit, focus: true)
+            XCTAssertEqual(editor.formatButtons?.isHidden, false)
+            try assertEditorFits(editor, in: window)
+            XCTAssertEqual(window.contentView?.bounds.height ?? 0, height, accuracy: 0.5, "typing, at pane height \(height)")
         }
     }
 
@@ -757,7 +755,7 @@ final class TaskDetailViewTests: XCTestCase {
 
     // MARK: - Delete in the header
 
-    /// A long list name, with and without the View / Edit switch, in one and
+    /// A long name, with and without Markdown, in one and
     /// two panes, for a task and for a subtask named after a long parent.
     @MainActor
     func testTheHeaderFitsTheTrashButtonWithLongNames() throws {
@@ -770,7 +768,7 @@ final class TaskDetailViewTests: XCTestCase {
                 for pane in panes {
                     pane.presentTaskDetail(for: makeTask(id: "p1", title: longName))
                     let editor = try XCTUnwrap(pane.detailController)
-                    XCTAssertEqual(editor.notesModeControl != nil, markdown)
+                    XCTAssertEqual(editor.formatButtons != nil, markdown)
                     try assertHeaderFits(editor, in: window)
                     editor.openSubtask(makeTask(id: "c1", title: "Subtask 1", parent: "p1"))
                     try assertHeaderFits(try XCTUnwrap(pane.subtaskDetailController), in: window)

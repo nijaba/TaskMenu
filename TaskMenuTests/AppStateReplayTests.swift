@@ -1097,6 +1097,33 @@ final class AppStateReplayTests: OfflineEditTestCase {
         let server = await api.serverTasks(in: "list2").first { $0.title == "Water plants" }
         XCTAssertEqual(server?.notes, "Twice a week", "left: \(second.pendingEditConflicts.map(\.reason))")
     }
+
+    /// A box in the editor's notes ticked and unticked before Google has
+    /// answered the tick: the untick counts too.
+    func testUntickingANotesBoxRightAwayEndsUnticked() async throws {
+        await api.changeElsewhere("t2", in: "list1") { $0.notes = "- [ ] Ship" }
+        let state = makeState()
+        state.markdownNotesEnabled = true
+        await state.loadTaskLists()
+        let editor = TaskDetailAppKitViewController(
+            appState: state, task: try XCTUnwrap(liveTask("t2", in: state)), onDismiss: {}
+        )
+        _ = editor.view
+        await api.pause(beforeWrite: 1)
+
+        editor.toggleChecklistItem(atBoxLocation: 2)
+        await waitUntil { [api] in await api!.isPaused }
+        editor.toggleChecklistItem(atBoxLocation: 2)
+        XCTAssertEqual(editor.currentNotesText, "- [ ] Ship")
+        try await Task.sleep(for: .milliseconds(50))
+        await api.resume()
+        await waitUntil { [api] in await api!.writes.count == 2 && state.pendingEditCount == 0 }
+
+        let writes = await api.writes
+        XCTAssertEqual(writes.count, 2, "the untick is sent too")
+        XCTAssertEqual(liveTask("t2", in: state)?.notes, "- [ ] Ship")
+        XCTAssertTrue(state.pendingEditConflicts.isEmpty)
+    }
 }
 
 /// A clock the test moves by hand.

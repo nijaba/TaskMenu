@@ -611,7 +611,6 @@ final class TaskListAppKitViewController: NSViewController {
         editorColumn.isHidden = !isEditorColumnShown
         editorDivider.isHidden = !isEditorColumnShown
         applyEditorColumnWidth()
-        if isEditorColumnShown { fitEditors(toColumnWidth: editorColumnWidth) }
         reportListWidth()
     }
 
@@ -825,17 +824,8 @@ final class TaskListAppKitViewController: NSViewController {
         )
         guard abs(width - editorColumnWidth) > 0.5 || listPageWidthConstraint?.constant != -width else { return }
         editorColumnWidth = width
-        fitEditors(toColumnWidth: width)
         editorColumnWidthConstraint?.constant = width
         listPageWidthConstraint?.constant = -width
-    }
-
-    /// Before the column narrows: all the format buttons of a wider header
-    /// would hold it open, over the list.
-    private func fitEditors(toColumnWidth width: CGFloat) {
-        for editor in [embeddedDetail, subtaskDetailController] {
-            editor?.fitFormatButtons(toHeaderWidth: width - TaskMenuMetrics.paneDividerWidth)
-        }
     }
 
     static let minimumEditorColumnWidth = TaskMenuMetrics.popoverWidth + TaskMenuMetrics.paneDividerWidth
