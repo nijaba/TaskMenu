@@ -10,7 +10,7 @@ Rules-Requires-Root: no
 
 Package: taskmenu
 Architecture: amd64 arm64
-Depends: ${shlibs:Depends}, ${misc:Depends}
+Depends: ca-certificates, ${shlibs:Depends}, ${misc:Depends}
 Recommends: gnome-shell-extension-taskmenu, gnome-keyring | org.freedesktop.secrets
 Description: Google Tasks in a small window
  TaskMenu shows and edits Google Tasks in a window that stays useful at any
