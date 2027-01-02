@@ -535,8 +535,8 @@ final class PopoverResizingTests: XCTestCase {
         XCTAssertEqual(list.selectedTaskIDs, ["today-review"])
     }
 
-    /// All the format buttons, which fit over the list, would hold the column
-    /// open beside it and cover the ends of the rows.
+    /// The row of format buttons must not hold the column open beside the
+    /// list and cover the ends of its rows.
     func testTheEditorNeverCoversTheListBesideIt() async throws {
         let isolated = IsolatedDefaults()
         defer { isolated.tearDown() }
@@ -545,9 +545,9 @@ final class PopoverResizingTests: XCTestCase {
         list.prefersReducedMotion = { true }
         list.openTask(withID: "today-review")
         let editor = try XCTUnwrap(list.detailController)
-        editor.setNotesMode(.edit, focus: false)
+        editor.setNotesMode(.edit, focus: true)
         popover.view.layoutSubtreeIfNeeded()
-        XCTAssertTrue(editor.showsAllFormatButtons)
+        XCTAssertEqual(editor.formatButtons?.isHidden, false)
         func check(_ width: CGFloat, line: UInt = #line) throws {
             popover.view.layoutSubtreeIfNeeded()
             let rows = try XCTUnwrap(Self.outline(in: list.view)?.enclosingScrollView)
