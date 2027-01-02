@@ -81,6 +81,7 @@
 - The sort button is highlighted and names the current sort in its tooltip whenever a list isn't in plain My order.
 
 ### Fixed
+- Unticking a checkbox in notes right after ticking it on the Mac is no longer lost, and the format shortcuts also work with Caps Lock on.
 - Adding a Google account, loading lists and changing tasks no longer wait for your answer to the system's notification question. Until you answered it, Add Account… stayed on “Waiting for Google…” and no other account could be added.
 - Signing out while a widget is renewing its access to Google no longer leaves a token in the Keychain.
 - "Today" and "Tomorrow" in the task rows change at midnight, also when nothing else does, for example in a popover that stays open overnight.
@@ -135,6 +136,7 @@
 - Opening a task's editor no longer leaves a blank strip on the left of the popover, or pushes two side-by-side lists sideways: the editor fills its list's full width.
 
 ### Changed
+- **Click notes to edit them on the Mac.** Formatted notes in the task editor turn into plain text when you click them, with the cursor where you clicked, and show formatted again when you move on. This replaces the View / Edit switch. While you type, one row under the notes has every format button, instead of the “Aa” menu. Escape first ends the typing; the next one closes the task and still asks before it drops what you typed.
 - **Subtasks are right under the title while you edit a task**, on the Mac, iPhone, iPad and Ubuntu, instead of at the bottom. Notes come next, then the dates and the list. On the Mac and Ubuntu, five subtasks show and the rest scroll, so the notes get the room. On iPhone and iPad, the first six show, then Show More.
 - **Every pane has the same “…” menu, on the Mac and Ubuntu.** The editor’s now has Settings, Sign out and Quit too. Edit View and Delete View moved to the end of the list picker, where lists have Rename and Delete. The commands for several selected tasks are in the bar below the list and in the right-click menu only.
 - **An account’s icon is beside its name everywhere**, on the Mac, iPhone, iPad and Ubuntu, with two or more accounts: also in New List, Add a task, the view editor, Settings Sync and the iPhone’s menus and search. The name of a list, or of a saved view with lists of one account only, has it too, now also on iPhone and iPad, in their widgets and on Ubuntu.
