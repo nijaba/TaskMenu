@@ -91,7 +91,6 @@ enum AppStateFactory {
             ))
             state.restoreSavedTasks()
         }
-        state.sideBySideListsEnabled = options.showsTwoLists
         if options.showsView, hasTwoAccounts { state.saveView(TestingWindowAccountProvider.seededView) }
         if options.syncsSettings, hasTwoAccounts {
             if options.hasViewClash { state.saveView(TestingWindowAccountProvider.clashingView) }
@@ -130,6 +129,8 @@ enum AppStateFactory {
     /// reminders. The sweep behind the Mac's menu bar count fetches the lists
     /// that aren't on screen.
     static func loadEveryList(in state: AppState) {
+        // An older version showed two lists on iPad, and the switch can still be on.
+        state.hasRoomForSecondaryPane = false
         state.remindsAboutEveryList = true
         state.menuBarCounterMode = .openTasks
     }

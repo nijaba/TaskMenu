@@ -10,36 +10,38 @@ final class MainLayoutTests: XCTestCase {
         XCTAssertEqual(MainLayout(horizontal: .regular, vertical: .regular), .panes, "iPad")
     }
 
-    func testDraggingTheDividerKeepsBothPanesUsable() {
-        let split = PaneSplit(length: 1000, minFirst: 280, minSecond: 320)
-        XCTAssertEqual(split.share(from: 0.4, draggedBy: 100), 0.5, accuracy: 0.001)
-        XCTAssertEqual(split.share(from: 0.4, draggedBy: -900), 0.28, accuracy: 0.001)
-        XCTAssertEqual(split.share(from: 0.4, draggedBy: 900), 0.68, accuracy: 0.001)
-    }
-
-    /// The share kept from a wide window can be too much for a narrow one.
-    func testADragStartsWhereTheDividerIs() {
-        let split = PaneSplit(length: 800, minFirst: 280, minSecond: 320)
-        XCTAssertEqual(split.firstLength(0.68), 480)
-        XCTAssertEqual(split.share(from: 0.68, draggedBy: -80), 0.5, accuracy: 0.001)
-    }
-
     func testTheSidebarNeedsRoomBesideTheTasks() {
-        func hasRoom(_ width: CGFloat, _ height: CGFloat, lists: Int = 1) -> Bool {
-            MainLayout.hasRoomForSidebar(in: CGSize(width: width, height: height), sidebarWidth: 300, listCount: lists)
+        func hasRoom(_ width: CGFloat, _ height: CGFloat) -> Bool {
+            MainLayout.hasRoomForSidebar(in: CGSize(width: width, height: height), sidebarWidth: 300)
         }
         XCTAssertTrue(hasRoom(1180, 820))
         XCTAssertFalse(hasRoom(820, 1180), "upright")
         XCTAssertTrue(hasRoom(750, 650), "a small window")
-        XCTAssertFalse(hasRoom(750, 650, lists: 2), "a small window with two lists")
         XCTAssertFalse(hasRoom(610, 500), "a tiny one")
         XCTAssertFalse(hasRoom(1024, 1366), "upright, also when wide")
     }
 
-    func testWithoutRoomForBothMinimumsThePanesShrinkAlike() {
-        let split = PaneSplit(length: 300, minFirst: 280, minSecond: 320)
-        XCTAssertEqual(split.firstLength(0.9), 140)
-        XCTAssertEqual(PaneSplit(length: 0, minFirst: 280, minSecond: 320).firstLength(0.5), 0)
+    /// The switch of an older version, which showed two lists on iPad, can
+    /// still be on.
+    @MainActor
+    func testOnlyOneListShowsAndIsFetched() {
+        let state = AppStateFactory.testing(LaunchOptions(arguments: ["--testing-window"]))
+        state.sideBySideListsEnabled = true
+        XCTAssertEqual(state.visiblePanes.map(\.id), [.primary])
+    }
+
+    /// A subtask opens over its parent: back closes only the subtask.
+    @MainActor
+    func testEachOpenTaskKeepsWhatIsTypedUntilItCloses() async throws {
+        let state = AppStateFactory.testing(LaunchOptions(arguments: ["--testing-window"]))
+        await state.refreshEverything()
+        let openTask = OpenTask()
+        let tasks = Array(state.tasks.prefix(2))
+        let drafts = tasks.map { openTask.draft($0.id, task: $0, listID: "seeded-list") }
+        openTask.close(allBut: Set(tasks.map(\.id)), in: state)
+        XCTAssertEqual(drafts.map(\.isClosed), [false, false])
+        openTask.close(allBut: [tasks[0].id], in: state)
+        XCTAssertEqual(drafts.map(\.isClosed), [false, true])
     }
 
     @MainActor

@@ -39,7 +39,7 @@ Rules for a catch-up:
 
 - Return in an existing row saves and closes; in a new row it starts another task.
 - New tasks and subtasks go last.
-- On iPad, a task's details are a popover beside it, and two lists can be shown.
+- One list at a time, also on iPad. There a task's details take the place of the list, and Back saves. (Since 2 January 2027 as in crazytan's version; before, they were a popover beside the row, and two lists could be shown.)
 - Views cannot be made, edited or deleted here; those from the shared settings are listed below the four.
 - Coming back to the app fetches every list.
 

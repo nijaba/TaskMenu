@@ -6,7 +6,6 @@ struct ListMenu: View {
     let state: AppState
     let pane: TaskListPane
     @Binding var showsCompleted: Bool
-    var showsTwoLists: Binding<Bool>?
     let select: () -> Void
     @State private var renames = false
     @State private var newTitle = ""
@@ -25,7 +24,6 @@ struct ListMenu: View {
                 Toggle("Reverse order", isOn: Binding { pane.isSortReversed } set: { state.setSortReversed($0, in: pane) })
                 Toggle("Show completed", isOn: $showsCompleted)
             }
-            TwoListsToggle(isOn: showsTwoLists)
             if let list = state.selectedList(in: pane) {
                 Section {
                     Button("Rename List…") {
@@ -115,7 +113,6 @@ struct ViewMenu: View {
     let state: AppState
     let pane: TaskListPane
     let view: SavedView
-    var showsTwoLists: Binding<Bool>?
     let select: () -> Void
 
     var body: some View {
@@ -135,18 +132,6 @@ struct ViewMenu: View {
                     })
                 }
             }
-            TwoListsToggle(isOn: showsTwoLists)
-        }
-    }
-}
-
-/// Only on an iPad, in a window with room for both.
-private struct TwoListsToggle: View {
-    let isOn: Binding<Bool>?
-
-    var body: some View {
-        if let isOn {
-            Section { Toggle("Show Two Lists", systemImage: "rectangle.split.2x1", isOn: isOn) }
         }
     }
 }

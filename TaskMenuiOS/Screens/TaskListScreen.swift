@@ -12,12 +12,8 @@ struct TaskListScreen: View {
     @Binding var wantsNewTask: Bool
     /// A tapped reminder waits for the typing to end: that ends it.
     var hasOpenRequest = false
-    /// Of two lists, the one used last gets the keys.
-    var takesKeys = true
-    /// Set where a second list has room.
-    var showsTwoLists: Binding<Bool>?
-    /// Set with two lists on screen: the title then picks what this one shows.
-    var choose: ((Selection) -> Void)?
+    /// On iPad `MainView` shows the details in place of the list.
+    var pushesDetails = false
     @AppStorage("showsCompletedTasks") private var listsShowCompleted = true
     /// Whether the completed tasks show at the end.
     @AppStorage("expandsCompletedTasks") private var expandsCompleted = false
@@ -36,11 +32,6 @@ struct TaskListScreen: View {
     /// The row being typed in.
     @State private var edit: InlineEdit?
     @State private var frames = RowFrames()
-    /// Of the open task, which can be open before its row is in place.
-    @State private var openRowFrame: CGRect?
-    /// Where this screen is in the window: the details point at a row from there.
-    @State private var origin = CGPoint.zero
-    @Environment(\.windowWidth) private var windowWidth
     /// Whether the title in the list is scrolled away, so the bar shows it.
     @State private var isTitleHidden = false
     /// Of a `TaskCheckbox`.
@@ -102,11 +93,8 @@ struct TaskListScreen: View {
         .navigationTitle(picks.isSelecting ? selectionTitle(shown) : barTitle)
         .navigationBarBackButtonHidden(picks.isSelecting)
         .navigationBarTitleDisplayMode(.inline)
-        .modifier(TitleMenu(state: state, pane: pane, choose: choose))
         .onChange(of: selectedTaskID) { if selectedTaskID != nil { picks.clear() } }
-        .onChange(of: openTaskID) { _, id in openRowFrame = id.flatMap { frames.byRow[$0] } }
         .onChange(of: keys?.pressCount) { performKeys(on: shown) }
-        .onChange(of: picks.wantsCursor) { picks.placeCursor(in: shown.map(\.id)) }
         .toolbar { toolbar(shown) }
         .toolbar { searchRow }
         .toolbar(isBarSmall ? .hidden : .automatic, for: BarStyle.placement)
@@ -117,23 +105,16 @@ struct TaskListScreen: View {
         }
         .safeAreaInset(edge: .top) { if isBarSmall, !BarStyle.isPhone { smallTitle } }
         .safeAreaInset(edge: .bottom) { bottomBar(shown) }
-        .holdsLayout(while: !tasksToDelete.isEmpty || edit != nil || selectedTaskID != nil)
+        .holdsLayout(while: !tasksToDelete.isEmpty || edit != nil || openedTask.wrappedValue != nil)
     }
 
     private func withSheets(_ content: some View) -> some View {
-        let details = detailsPlace
-        return content
-        .onGeometryChange(for: CGPoint.self) { $0.frame(in: .global).origin } action: { origin = $0 }
-        .popover(
-            item: openedTask,
-            attachmentAnchor: .rect(.rect(details.anchor)),
-            // The side of the details that has the arrow, on iOS: leading opens
-            // them to the right of the anchor.
-            arrowEdge: details.opensRight ? .leading : .trailing
-        ) { opened in
+        content
+        .sheet(item: openedTask) { opened in
             TaskDetails(state: state, pane: pane, openTask: openTask, taskID: opened.id) { selectedTaskID = nil }
-                .frame(minWidth: 320, idealWidth: Self.detailsWidth, minHeight: 320, idealHeight: 680)
-                .presentationCompactAdaptation(.sheet)
+                // One task can follow another without the details closing in
+                // between. Each has subtask pages of its own.
+                .id(opened.id)
         }
         .deleteConfirmation(
             of: tasksToDelete,
@@ -201,7 +182,7 @@ struct TaskListScreen: View {
                 if edit?.isNew == true { withAnimation { proxy.scrollTo(TaskListRow.newTaskID, anchor: .center) } }
             }
             .onChange(of: selectedTaskID, initial: true) {
-                // Opened by a link: the details point at its row.
+                // Opened from elsewhere: its row is there once they close.
                 if let id = selectedTaskID.map(state.firstID(ofTask:)), frames.byRow[id] == nil { proxy.scrollTo(id) }
             }
         }
@@ -212,10 +193,9 @@ struct TaskListScreen: View {
     @ToolbarContentBuilder
     private func toolbar(_ shown: [TaskItem]) -> some ToolbarContent {
         if !picks.isSelecting, !barTitle.isEmpty, let account = state.titleAccount(in: pane) {
-            // The bar's own title takes no image, so this takes its place. The
-            // system still adds the arrow and the menu of `TitleMenu`.
+            // The bar's own title takes no image, so this takes its place.
             ToolbarItem(placement: .principal) {
-                BarTitle(title: barTitle, account: account, opensMenu: choose != nil)
+                BarTitle(title: barTitle, account: account)
             }
         }
         if picks.isSelecting {
@@ -235,9 +215,9 @@ struct TaskListScreen: View {
         } else {
             ToolbarItem(placement: .primaryAction) {
                 if let view = state.savedView(in: pane) {
-                    ViewMenu(state: state, pane: pane, view: view, showsTwoLists: showsTwoLists, select: select)
+                    ViewMenu(state: state, pane: pane, view: view, select: select)
                 } else {
-                    ListMenu(state: state, pane: pane, showsCompleted: $listsShowCompleted, showsTwoLists: showsTwoLists, select: select)
+                    ListMenu(state: state, pane: pane, showsCompleted: $listsShowCompleted, select: select)
                 }
             }
             if !BarStyle.isPhone, canAddTasks {
@@ -342,8 +322,8 @@ struct TaskListScreen: View {
     private var show: SavedViewFilter? { state.savedView(in: pane)?.show }
 
     private var barTitle: String {
-        // With two lists the title is also the menu of lists.
-        choose != nil || isTitleHidden ? state.paneTitle(pane) : ""
+        // Behind open details it names the back button.
+        isTitleHidden || pushesDetails && selectedTaskID != nil ? state.paneTitle(pane) : ""
     }
 
     private var searchPrompt: String { state.savedView(in: pane) == nil ? "Search this list" : "Search this view" }
@@ -364,29 +344,11 @@ struct TaskListScreen: View {
 
     private var openedTask: Binding<OpenedTask?> {
         Binding {
-            openTaskID.map(OpenedTask.init)
+            pushesDetails ? nil : openTaskID.map(OpenedTask.init)
         } set: {
             if $0 == nil { selectedTaskID = nil }
         }
     }
-
-    /// Beside the start of the open task's row, so that its title stays in
-    /// sight; to the left of the row where there is no room for that, as in the
-    /// right one of two lists.
-    private var detailsPlace: (anchor: CGRect, opensRight: Bool) {
-        // `frames` is not observed: `openRowFrame` has the details follow their
-        // row, and stay where it was when it goes, as a ticked one does.
-        let lastFrame = openRowFrame
-        guard var row = openTaskID.flatMap({ frames.byRow[$0] ?? lastFrame }) else {
-            return (CGRect(x: 0, y: 0, width: 200, height: 60), true)
-        }
-        let room = windowWidth - row.minX - Self.detailsWidth - 40
-        let opensRight = room >= 160
-        if opensRight { row.size.width = min(row.width, room) }
-        return (row.offsetBy(dx: -origin.x, dy: -origin.y), opensRight)
-    }
-
-    private static let detailsWidth: CGFloat = 400
 
     private func openDetails(of task: TaskItem) {
         endEditing()
@@ -512,7 +474,7 @@ struct TaskListScreen: View {
     // MARK: - Keyboard
 
     private func performKeys(on rows: [TaskItem]) {
-        guard takesKeys, let keys else { return }
+        guard let keys else { return }
         for command in keys.take(where: { !$0.isForMainScreen }) { perform(command, on: rows) }
     }
 
@@ -564,22 +526,20 @@ struct TaskListScreen: View {
     private var header: some View {
         let note = state.savedView(in: pane) == nil ? nil : state.viewResolution(in: pane)?.note
         VStack(alignment: .leading, spacing: 2) {
-            if choose == nil {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    if let account = state.titleAccount(in: pane) { AccountIconImage(account: account).font(.title2) }
-                    Text(state.paneTitle(pane))
-                        .font(.largeTitle.bold())
-                        .foregroundStyle(fixedView?.color ?? .primary)
-                        .accessibilityAddTraits(.isHeader)
-                }
-                    .onGeometryChange(for: Bool.self) { $0.frame(in: .named(Self.space)).maxY < 0 } action: {
-                        isTitleHidden = $0
-                    }
-                    // The list lets go of the row once it is out of sight, and
-                    // of all rows when another screen covers it.
-                    .onAppear { isTitleHidden = false }
-                    .onDisappear { isTitleHidden = true }
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                if let account = state.titleAccount(in: pane) { AccountIconImage(account: account).font(.title2) }
+                Text(state.paneTitle(pane))
+                    .font(.largeTitle.bold())
+                    .foregroundStyle(fixedView?.color ?? .primary)
+                    .accessibilityAddTraits(.isHeader)
             }
+            .onGeometryChange(for: Bool.self) { $0.frame(in: .named(Self.space)).maxY < 0 } action: {
+                isTitleHidden = $0
+            }
+            // The list lets go of the row once it is out of sight, and of all
+            // rows when another screen covers it.
+            .onAppear { isTitleHidden = false }
+            .onDisappear { isTitleHidden = true }
             if let subtitle { Text(subtitle).font(.subheadline).foregroundStyle(.secondary) }
             if let note { Text(note).font(.footnote).foregroundStyle(.secondary) }
             StatusBanner(state: state).padding(.top, 10)
@@ -774,7 +734,6 @@ struct TaskListScreen: View {
         .alignmentGuide(.listRowSeparatorLeading) { _ in textStart }
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { [frames] in
             frames.byRow[id] = $0
-            if id == openTaskID { openRowFrame = $0 }
         }
         .onDisappear { [frames] in frames.byRow[id] = nil }
         .listRowInsets(TaskRowMetrics.insets)
@@ -930,8 +889,8 @@ struct TaskListScreen: View {
     }
 }
 
-/// Where the rows are, for the taps beside the edited one and for the arrow
-/// of the details. Not observed: it changes with every scroll.
+/// Where the rows are, for the taps beside the edited one. Not observed: it
+/// changes with every scroll.
 @MainActor
 private final class RowFrames {
     /// In the window: in the list's own space, a tap and a row differ by the
@@ -947,8 +906,6 @@ private extension FixedViewHeading? {
 struct BarTitle: View {
     let title: String
     let account: AccountSummary
-    /// For VoiceOver: the system opens the menu.
-    var opensMenu = false
 
     var body: some View {
         HStack(spacing: 5) {
@@ -957,63 +914,6 @@ struct BarTitle: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(title), \(account.displayName)")
-        .accessibilityAddTraits(opensMenu ? [.isHeader, .isButton] : .isHeader)
-    }
-}
-
-/// The lists and views under the title of one of two lists.
-private struct TitleMenu: ViewModifier {
-    let state: AppState
-    let pane: TaskListPane
-    let choose: ((Selection) -> Void)?
-
-    func body(content: Content) -> some View {
-        if let choose {
-            content.toolbarTitleMenu { PaneChoices(state: state, pane: pane, choose: choose) }
-        } else {
-            content
-        }
-    }
-}
-
-private struct PaneChoices: View {
-    let state: AppState
-    let pane: TaskListPane
-    let choose: (Selection) -> Void
-
-    var body: some View {
-        Picker("Views", selection: selection) {
-            ForEach(FixedView.allCases, id: \.self) {
-                Label(state.view($0).name, systemImage: $0.symbolName).tag(Selection.view($0.id) as Selection?)
-            }
-        }
-        .pickerStyle(.inline)
-        if !state.isDemoMode, !state.savedViews.isEmpty {
-            Picker("Saved Views", selection: selection) {
-                ForEach(state.savedViews) { Text($0.name).tag(Selection.view($0.id) as Selection?) }
-            }
-            .pickerStyle(.inline)
-        }
-        ForEach(ListSections.make(taskLists: state.taskLists, accounts: state.accounts)) { section in
-            // This menu shows no headings, so the account goes with the name.
-            Picker(section.title ?? "Lists", selection: selection) {
-                ForEach(section.lists) { list in
-                    Group {
-                        let title = state.title(of: list, namesAccount: state.hasMultipleAccounts)
-                        if let account = section.account { AccountLabel(title, account: account) } else if state.settingsSync.isSettingsList(list.id) {
-                            Label(title, systemImage: "gearshape")
-                        } else {
-                            Text(title)
-                        }
-                    }
-                    .tag(Selection.list(list.id) as Selection?)
-                }
-            }
-            .pickerStyle(.inline)
-        }
-    }
-
-    private var selection: Binding<Selection?> {
-        Binding { state.selection(in: pane) } set: { if let selection = $0 { choose(selection) } }
+        .accessibilityAddTraits(.isHeader)
     }
 }

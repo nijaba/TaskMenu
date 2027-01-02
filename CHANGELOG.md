@@ -36,8 +36,8 @@
 - **Menus, the open task and Settings on Ubuntu are arranged as on the Mac now.** Rename List and Delete List are at the end of the list picker. An open task has Delete at the top, and the question before deleting says how many subtasks go too. Settings has the tabs General, Tasks, Account, Sync and About, and Tasks can give the panel its usual size back.
 - **Pick up where you were on iPhone.** TaskMenu opens on the list or saved view you last had on screen, or on the lists if that is where you left. iPad already did this. A widget or a reminder still opens its own list or task.
 - **Extra Large widget.** On iPad and Mac, the wide Extra Large size shows one list or saved view in two columns, or two of them side by side: Edit Widget › Second List (Extra Large), which an iPhone does not have. With iOS 27 and macOS 27, iPhone and Mac also have a tall one with a single long list.
-- **Two lists side by side on iPad.** “…” › Show Two Lists. Tap a title to pick its list or saved view; each side has its own search, sort and “+”, and a task opens over its own list. Drag the line between them to resize both. A narrower window shows the first list until there is room again. ⌃⌥← and ⌃⌥→ move the keyboard to the other list.
-- **Select several tasks on iPhone and iPad.** “…” › Select Tasks, tap the tasks, then mark them done, move them to another list or delete them.
+- **A task's details take the place of the list on iPad**, with room to read and write. Back goes to the list and saves. The iPad shows one list at a time.
+- **Select several tasks on iPhone and iPad.** “…” › Select Tasks, tap the tasks, then mark them done, move them to another list or delete them. The Move menu says how many subtasks stay with their parent.
 - **Keyboard shortcuts on iPad.** With a keyboard, ↑ and ↓ go through the tasks, Return opens one, Space marks it done and ⌫ deletes it after asking. ⌘N, ⌘F, ⌘R, ⌘A and the keys that move a task work as on the Mac; hold ⌘ to see them.
 - **Tappable links on iPhone and iPad.** Web and email addresses in a task's title open with a tap in the list, and have a row of their own in the open task. With Markdown off, addresses in the notes open with a tap too.
 - **Support and Privacy in Settings on iPhone and iPad**, the same pages as on the Mac.
@@ -88,7 +88,6 @@
 - On iPhone and iPad, the details screen is readable at the largest text sizes.
 - On iPhone and iPad, the saved tasks stay when the system starts TaskMenu before the first unlock after a restart, and opening offline says how old they are.
 - On iPhone and iPad, a tapped reminder opens its task also while you type in a list.
-- On iPad, the sidebar stays beside two lists instead of covering the first one. A second list that has no room is not fetched.
 - A widget whose account has to sign in again keeps its list and says so, instead of showing another account's list.
 - On the Mac, going back to Settings while the popover is open, for example from Mission Control, no longer puts another app in front of it when the popover closes.
 - Signing out while a widget is renewing its access to Google no longer leaves a token in the Keychain.
@@ -101,7 +100,7 @@
 - At the largest text sizes, the four views on the iPhone's home screen are below each other, so their names are not cut off.
 - Switching lists right after adding or changing a task no longer leaves the new list empty or out of date until the next refresh.
 - **A copy of TaskMenu built with the wrong Google settings no longer signs you out.** Google then refuses the app, not your account: your sign-ins and unsent changes now stay, TaskMenu says to install it again, and a copy with the right settings carries on with them. Before, every account had to sign in again. A sign-in you withdraw at Google still ends at once.
-- On iPhone and iPad, a quick second tap unticks a checkbox in the notes, words typed fast in a list in the notes are no longer lost, and on iPad a task's details open beside it instead of jumping there.
+- On iPhone and iPad, a quick second tap unticks a checkbox in the notes, words typed fast in a list in the notes are no longer lost.
 - On iPhone and iPad, letters typed right after Return in a new task are no longer lost, and the next empty row no longer stays behind the keyboard.
 - On iPhone and iPad, the ⓘ of a new task opens its details, tapping the text being typed keeps the keyboard, and every new task gets the keyboard, not only the first.
 - Notes on iPhone and iPad with text that is both bold and italic, `***like this***`, no longer crash the app.
