@@ -99,8 +99,6 @@ final class TaskDraft {
     var newSubtask = ""
     /// The notes as typed instead of formatted.
     var editsNotes: Bool
-    /// Whether Show More was tapped, or a subtask added.
-    var showsAllSubtasks = false
     fileprivate(set) var isClosed = false
     /// The open subtasks that were ticked with the task.
     @ObservationIgnored private var tickedWithTask: [String] = []
@@ -109,11 +107,6 @@ final class TaskDraft {
         editor = TaskEditor(task: task, listID: listID)
         // Notes open formatted, a task without any ready to type.
         editsNotes = !editor.hasNotes
-    }
-
-    /// The first six until all are shown, so the notes are not far below.
-    func shown(_ subtasks: [TaskItem]) -> [TaskItem] {
-        showsAllSubtasks ? subtasks : Array(subtasks.prefix(6))
     }
 
     func save(in state: AppState) {

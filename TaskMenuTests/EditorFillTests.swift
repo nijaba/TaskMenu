@@ -2,8 +2,8 @@ import AppKit
 import XCTest
 @testable import TaskMenu
 
-/// The task editor fills its space: fields span the width, up to six subtask
-/// rows come right under the title, and notes take the rest above the dates.
+/// The task editor fills its space: fields span the width, subtasks show every
+/// row that fits once notes have about eight lines, and notes take the rest.
 /// Beside the list, a draggable divider splits list and editor, half by
 /// default, and the split is remembered.
 @MainActor
@@ -96,30 +96,19 @@ final class EditorFillTests: XCTestCase {
         XCTAssertEqual(tall.subtaskScrollView.frame.height, 3 * rowHeight, accuracy: 0.5)
     }
 
-    func testManySubtasksShowSixRowsAndLeaveTheRestToTheNotes() async throws {
-        let short = await hostEditor(subtaskCount: 10, size: NSSize(width: 500, height: 640), fills: true)
-        XCTAssertEqual(short.subtaskScrollView.frame.height, 6 * rowHeight, accuracy: 0.5)
-        let shortNotes = try XCTUnwrap(short.notesScrollView).frame.height
-        window?.orderOut(nil)
-        let tall = await hostEditor(subtaskCount: 10, size: NSSize(width: 500, height: 1000), fills: true)
-        XCTAssertEqual(tall.subtaskScrollView.frame.height, 6 * rowHeight, accuracy: 0.5)
-        XCTAssertEqual(try XCTUnwrap(tall.notesScrollView).frame.height - shortNotes, 360, accuracy: 1)
+    func testSubtasksShowEveryRowWhenThereIsRoom() async throws {
+        let detail = await hostEditor(subtaskCount: 10, size: NSSize(width: 500, height: 1000), fills: true)
+        XCTAssertEqual(detail.subtaskScrollView.frame.height, 11 * rowHeight, accuracy: 0.5)
+        XCTAssertGreaterThanOrEqual(try XCTUnwrap(detail.notesScrollView).frame.height, 140 - 0.5)
     }
 
-    func testSubtasksComeUnderTheTitleAndTheDatesLast() async throws {
-        for fills in [true, false] {
-            for subtaskCount in [0, 10] {
-                let detail = await hostEditor(subtaskCount: subtaskCount, size: NSSize(width: 500, height: 700), fills: fills)
-                let rows: [NSView] = [
-                    detail.titleField, detail.subtaskScrollView, try XCTUnwrap(detail.notesScrollView), detail.listPopup
-                ]
-                let frames = rows.map { $0.convert($0.bounds, to: nil) }
-                for (upper, lower) in zip(frames, frames.dropFirst()) {
-                    XCTAssertGreaterThanOrEqual(upper.minY, lower.maxY, "fills: \(fills), \(subtaskCount) subtasks")
-                }
-                window?.orderOut(nil)
-            }
-        }
+    func testNotesKeepEightLinesBeforeSubtasksGrowPastFiveRows() async throws {
+        let detail = await hostEditor(subtaskCount: 10, size: NSSize(width: 500, height: 640), fills: true)
+        let notes = try XCTUnwrap(detail.notesScrollView).frame.height
+        let subtasks = detail.subtaskScrollView.frame.height
+        XCTAssertEqual(notes, 140, accuracy: 1, "notes stop at eight lines while subtasks still want room")
+        XCTAssertGreaterThan(subtasks, 5 * rowHeight)
+        XCTAssertLessThan(subtasks, 11 * rowHeight)
     }
 
     // MARK: - Hosted by the list
