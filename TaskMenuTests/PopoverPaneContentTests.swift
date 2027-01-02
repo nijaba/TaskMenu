@@ -91,9 +91,9 @@ final class PopoverPaneContentTests: XCTestCase {
         XCTAssertNil(list.detailController, "no editor slides over the list")
     }
 
-    /// One header row (#42): the editor pane's own row shows View / Edit,
-    /// the formatting buttons and × in place of "Editor", and the editor
-    /// adds no header of its own under it.
+    /// One header row (#42): the editor pane's own row shows ×, "Edit
+    /// Task" and the trash in place of "Editor", and the editor adds no header
+    /// of its own under it.
     func testTheEditorPaneHeaderHoldsTheEditorControls() async throws {
         let state = await WindowTestSupport.makeSignedInState(userDefaults: isolated.defaults)
         let content = try await showPanes(state: state, size: NSSize(width: 800, height: 600))
@@ -109,12 +109,13 @@ final class PopoverPaneContentTests: XCTestCase {
         let controls = try XCTUnwrap(paneHeader.editorControls)
         XCTAssertTrue(controls === detail.headerView)
         XCTAssertFalse(controls.isDescendant(of: detail.view), "no second header row in the editor")
-        let modeControl = try XCTUnwrap(detail.notesModeControl)
-        XCTAssertTrue(modeControl.isDescendant(of: paneHeader))
-        XCTAssertTrue(try XCTUnwrap(detail.formatButtons).isDescendant(of: paneHeader))
+        let title = try XCTUnwrap(
+            WindowTestSupport.descendants(of: NSTextField.self, in: paneHeader).first { $0.stringValue == "Edit Task" }
+        )
+        XCTAssertTrue(try XCTUnwrap(detail.formatButtons).isDescendant(of: detail.view), "under the notes")
         XCTAssertTrue(try XCTUnwrap(detail.backButton).isDescendant(of: paneHeader))
         XCTAssertEqual(detail.backButton?.toolTip, "Save and close")
-        XCTAssertLessThanOrEqual(modeControl.frame.height, paneHeader.bounds.height)
+        XCTAssertLessThanOrEqual(title.frame.height, paneHeader.bounds.height)
 
         list.selectTasks(withIDs: [])
         await settle(content)

@@ -142,7 +142,7 @@ final class EditorFillTests: XCTestCase {
 
     func testAClickInCutNotesOpensThemForTyping() async throws {
         let detail = await hostLongNotes(subtaskCount: 12)
-        detail.notesTextView.onClick()
+        detail.notesTextView.finishClick(at: 0, distance: 0)
         window?.layoutIfNeeded()
         XCTAssertEqual(detail.notesMode, .edit)
         XCTAssertFalse(detail.notesAreCut)
