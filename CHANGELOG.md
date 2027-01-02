@@ -91,6 +91,7 @@
 - On iPhone and iPad, the details screen is readable at the largest text sizes.
 - On iPhone and iPad, the saved tasks stay when the system starts TaskMenu before the first unlock after a restart, and opening offline says how old they are.
 - On iPhone and iPad, a tapped reminder opens its task also while you type in a list.
+- On an iPad held sideways, the keyboard closes when you open a task from the search, instead of covering half of it.
 - A widget whose account has to sign in again keeps its list and says so, instead of showing another account's list.
 - On the Mac, going back to Settings while the popover is open, for example from Mission Control, no longer puts another app in front of it when the popover closes.
 - Signing out while a widget is renewing its access to Google no longer leaves a token in the Keychain.

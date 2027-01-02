@@ -218,6 +218,11 @@ struct MainView: View {
 
     /// A search result, in its list.
     private func open(_ found: FoundTask) {
+        // On iPad the search field stays in sight beside the details, and its
+        // keyboard would cover half of them.
+        if layout == .panes {
+            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        }
         let isInShownList = selection == .list(found.list.id)
         go(to: .list(found.list.id))
         openDetails(of: found.task.id, isInShownList: isInShownList)
