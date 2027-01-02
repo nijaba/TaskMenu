@@ -9,6 +9,14 @@ final class TaskListAppKitViewController: NSViewController {
     private let appState: AppState
     private let pane: TaskListPane
     private let onOpenSettings: () -> Void
+    private let onOpenSupport: () -> Void
+    /// The one-time thank-you card, while it is on screen.
+    private var supportCardView: SupportCardView?
+    /// Whether this is the list that shows the card: with several, one card is
+    /// enough.
+    var hostsSupportCard: Bool {
+        didSet { if hostsSupportCard != oldValue, isViewLoaded { renderSupportCard() } }
+    }
     private let onRequestClose: () -> Void
     private let appStateObserver = TaskMenuAppStateObserver()
     private var dayChangeObserver: (any NSObjectProtocol)?
@@ -250,11 +258,14 @@ final class TaskListAppKitViewController: NSViewController {
         appState: AppState,
         pane: TaskListPane,
         onOpenSettings: @escaping () -> Void,
+        onOpenSupport: @escaping () -> Void = {},
         onRequestClose: @escaping () -> Void
     ) {
         self.appState = appState
         self.pane = pane
         self.onOpenSettings = onOpenSettings
+        self.onOpenSupport = onOpenSupport
+        hostsSupportCard = pane.id == .primary
         self.onRequestClose = onRequestClose
         super.init(nibName: nil, bundle: nil)
     }
@@ -298,6 +309,10 @@ final class TaskListAppKitViewController: NSViewController {
         super.viewDidLayout()
         applyEditorColumnWidth()
         reportListWidth()
+        // Not inside the layout pass.
+        if showsSupportCard != (supportCardView != nil) {
+            Task { self.renderSupportCard() }
+        }
     }
 
     /// Only the primary pane takes focus; otherwise the last pane to appear
@@ -1748,8 +1763,40 @@ final class TaskListAppKitViewController: NSViewController {
         presentTaskDetail(for: task)
     }
 
+    /// A lower pane would have no room left for the tasks.
+    private static let minimumHeightForSupportCard: CGFloat = 420
+
+    private var showsSupportCard: Bool {
+        let height = containerView.bounds.height
+        return hostsSupportCard && appState.showsSupportCard && (height == 0 || height >= Self.minimumHeightForSupportCard)
+    }
+
+    /// Between the list and the add-task field, which stays where it is.
+    private func renderSupportCard() {
+        guard showsSupportCard != (supportCardView != nil) else { return }
+        if let supportCardView {
+            listPageView.removeArrangedSubview(supportCardView)
+            supportCardView.removeFromSuperview()
+            self.supportCardView = nil
+            return
+        }
+        let card = SupportCardView()
+        card.onLeaveTip = { [weak self] in
+            self?.appState.dismissSupportCard()
+            self?.onOpenSupport()
+        }
+        card.onDecline = { [weak self] in
+            self?.appState.dismissSupportCard()
+        }
+        let index = listPageView.arrangedSubviews.firstIndex(of: contentView).map { $0 + 1 }
+        listPageView.insertArrangedSubview(card, at: index ?? 0)
+        card.widthAnchor.constraint(equalTo: listPageView.widthAnchor).isActive = true
+        supportCardView = card
+    }
+
     private func renderListScreen() {
         presentTaskDetailForCaptureIfNeeded()
+        renderSupportCard()
         let listTitle = appState.paneTitle(pane)
         let view = appState.savedView(in: pane)
         // A list deleted or switched away from elsewhere (the other pane, a
@@ -2001,6 +2048,7 @@ final class TaskListAppKitViewController: NSViewController {
             _ = appState.isPopoverPinned
             _ = appState.notesPreviewEnabled
             _ = appState.markdownNotesEnabled
+            _ = appState.showsSupportCard
         } onChange: { [weak self] in
             self?.renderListScreen()
         }

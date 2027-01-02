@@ -11,6 +11,7 @@
 		01D0A6750C6B4BA3ED2FAFFD /* SettingsText.swift in Sources */ = {isa = PBXBuildFile; fileRef = B959CD14BEDD99C6ECC4B9B0 /* SettingsText.swift */; };
 		01FB860663F8A58E5E49425E /* AppStateWidgetPublishingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D5E9C8AE4C528271425E17D /* AppStateWidgetPublishingTests.swift */; };
 		021D8C6BC3C40E2DA406BE50 /* MetricKitService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 220E8145372B626FB6D267C7 /* MetricKitService.swift */; };
+		021DE22FDD1F423558DD76BA /* SupportCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 45ABD408AEDB48893260C497 /* SupportCard.swift */; };
 		036B645C297722449613C1ED /* AppStateMultiAccountOfflineTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3872417F9F62658F2B2D86AF /* AppStateMultiAccountOfflineTests.swift */; };
 		03F124137BFC52682B6B39EF /* KeychainMigration.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1FC3E52EBD19AA5646843B8F /* KeychainMigration.swift */; };
 		04909E2CC9A36E280F7BD220 /* TaskWidgetSnapshotStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A858318B7D833E317C2EE8B9 /* TaskWidgetSnapshotStoreTests.swift */; };
@@ -105,6 +106,7 @@
 		2D07067523B76604A11F1EDB /* PendingEditStripViewTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7922DAD38A1247FC8802A5C0 /* PendingEditStripViewTests.swift */; };
 		2E4111861B9E2E94E513E0F6 /* TaskWidgetDeepLinkRoutingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F56BCA81F24395E49EB81901 /* TaskWidgetDeepLinkRoutingTests.swift */; };
 		2E4B316E04CCBCD08DCBBD14 /* SideBySidePanesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1B43D453936E53D81D58BDCA /* SideBySidePanesTests.swift */; };
+		2E676EB4BDEC2B982F626836 /* SupportWindowController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5425F2C8368591EECABCD7AB /* SupportWindowController.swift */; };
 		2E779022D0D0412D7488223D /* IOSLayoutTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7B53A28FD38431C527F6F1D /* IOSLayoutTests.swift */; };
 		2EF141156AC7955A4EB83A26 /* WidgetAccountKeychainTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 451FC85FB1FF841A1CC99BCB /* WidgetAccountKeychainTests.swift */; };
 		3059000A80728B12B6989398 /* KeychainServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 058C00FB539FD9B1D05BCBFD /* KeychainServiceTests.swift */; };
@@ -143,6 +145,7 @@
 		44A6F4A2E806FF1D44F0E19B /* TestDueDateNotificationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = ADED99C71B9C470D7D37974C /* TestDueDateNotificationService.swift */; };
 		44B4274976080EC8786D1B31 /* TaskDetailScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0A1C1918B6C98B5D66B99E8 /* TaskDetailScreen.swift */; };
 		44D8CA5D6D124CF97A57EF1D /* TaskMenuAppTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9C0DB3189CC6045A5C0A230F /* TaskMenuAppTests.swift */; };
+		450439A796BC2294686C87C3 /* SupportCardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BCAE3915342D532D1F349D2E /* SupportCardView.swift */; };
 		45A7D4D0F1115C0CE97BF809 /* TaskCalendarOverlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8A7011AF817BEF2FCDE1122 /* TaskCalendarOverlay.swift */; };
 		460F7ADD9CB509FD58873A43 /* TaskListSections.swift in Sources */ = {isa = PBXBuildFile; fileRef = ED61A6ED06F2358CFE723684 /* TaskListSections.swift */; };
 		46E9331442F5B95B2AF61067 /* TaskWidgetDeepLinkTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5BCCC180B56433F0D3785804 /* TaskWidgetDeepLinkTests.swift */; };
@@ -190,6 +193,7 @@
 		58737F6B2EE6F690F2ABC92D /* AppStateTaskCacheTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C5B8A7F41A4630E064FCD37E /* AppStateTaskCacheTests.swift */; };
 		58A694D5F39483770EE93764 /* AccountIconTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FBD449046D42ADB10ED15380 /* AccountIconTests.swift */; };
 		58F65942A4D63C9279E10345 /* AppStateWidgetQueueTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E7F37E00D1DD6FFE956D204D /* AppStateWidgetQueueTests.swift */; };
+		595137A9C9FD8EB25776A546 /* SupportCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 45ABD408AEDB48893260C497 /* SupportCard.swift */; };
 		59D7747F76AD6D9D76A1D349 /* TaskOrdering.swift in Sources */ = {isa = PBXBuildFile; fileRef = A65E0D7C63FDBB47C0DD4EB2 /* TaskOrdering.swift */; };
 		5A1C126A3F558BD814ACAD76 /* GlobalShortcutServices.swift in Sources */ = {isa = PBXBuildFile; fileRef = B3D843BBEB20501C65ECCE67 /* GlobalShortcutServices.swift */; };
 		5A63B1BC1A703F771877916F /* StatusBarControllerPopoverTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1AC5BF1F682D8F6C4B6537C0 /* StatusBarControllerPopoverTests.swift */; };
@@ -413,6 +417,7 @@
 		B9FC89705ADBE70ACF3F162A /* AppState+BulkActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 07A147DDCC22141999E4D15B /* AppState+BulkActions.swift */; };
 		BA155712FA33601AF589512F /* TaskListWidgetView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9A46B10CA98AF461A5D40012 /* TaskListWidgetView.swift */; };
 		BB4A2FCA29FEECF353E6A381 /* LockScreenWidgetView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 305B7C50C6654689B5E9065B /* LockScreenWidgetView.swift */; };
+		BCB56606292BB8BE28A9629F /* SupportCardTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A917938ADF14F707D2D8DA81 /* SupportCardTests.swift */; };
 		BCCA980EB8713C181B582717 /* MarkdownPreview.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6D04AD1C0A073B896AD3F63A /* MarkdownPreview.swift */; };
 		BD3618F6DC1D3943DDC8F2E6 /* LaunchAtLoginService.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4518B3B64269E20FAE7E8AE /* LaunchAtLoginService.swift */; };
 		BD52C9C8FC7BCFDD8F7386D6 /* GoogleAccountStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3D40CFF6E0044BFFCDA96585 /* GoogleAccountStoreTests.swift */; };
@@ -719,6 +724,7 @@
 		448A5E3D0CA9030951C58BAF /* WindowPaneViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WindowPaneViews.swift; sourceTree = "<group>"; };
 		451FC85FB1FF841A1CC99BCB /* WidgetAccountKeychainTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetAccountKeychainTests.swift; sourceTree = "<group>"; };
 		455048603123AC6346672AA9 /* MarkdownNotesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MarkdownNotesView.swift; sourceTree = "<group>"; };
+		45ABD408AEDB48893260C497 /* SupportCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SupportCard.swift; sourceTree = "<group>"; };
 		46AC53CE971750D0618FBD64 /* TaskWidgetReplacedBuild.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskWidgetReplacedBuild.swift; sourceTree = "<group>"; };
 		48E669958A53FB6A528D7208 /* SettingsTextTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsTextTests.swift; sourceTree = "<group>"; };
 		48FBB819D64A78029A7592D6 /* MultiSelectTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MultiSelectTests.swift; sourceTree = "<group>"; };
@@ -743,6 +749,7 @@
 		536B9902C33710AD4A9654B7 /* MacWidgetTextSize.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacWidgetTextSize.swift; sourceTree = "<group>"; };
 		53D7C5006ACE4854C2DA8801 /* MainLayout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MainLayout.swift; sourceTree = "<group>"; };
 		5406249F4EFF66AAD5AABC67 /* TaskWidgetSavedViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskWidgetSavedViews.swift; sourceTree = "<group>"; };
+		5425F2C8368591EECABCD7AB /* SupportWindowController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SupportWindowController.swift; sourceTree = "<group>"; };
 		54B50907EBA7E020E2E9256E /* TaskMenuiOSWidget.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = TaskMenuiOSWidget.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		54CAE282135F0411585FA932 /* TaskListPicker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskListPicker.swift; sourceTree = "<group>"; };
 		5621A6A636306EEAAD2F842D /* SettingsFormViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsFormViews.swift; sourceTree = "<group>"; };
@@ -858,6 +865,7 @@
 		A85375BADD8AFA2A90600F7F /* TaskListPane.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskListPane.swift; sourceTree = "<group>"; };
 		A858318B7D833E317C2EE8B9 /* TaskWidgetSnapshotStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskWidgetSnapshotStoreTests.swift; sourceTree = "<group>"; };
 		A89EA1043488A445D1774BF4 /* StatusBanner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StatusBanner.swift; sourceTree = "<group>"; };
+		A917938ADF14F707D2D8DA81 /* SupportCardTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SupportCardTests.swift; sourceTree = "<group>"; };
 		ABEDDC0C1E91EE09C4B99120 /* IOSKeychainTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IOSKeychainTests.swift; sourceTree = "<group>"; };
 		ADED99C71B9C470D7D37974C /* TestDueDateNotificationService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TestDueDateNotificationService.swift; sourceTree = "<group>"; };
 		AEA1153349A2B891F0DAF939 /* TaskSections.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskSections.swift; sourceTree = "<group>"; };
@@ -891,6 +899,7 @@
 		BBF4A0FF30874121047212F7 /* WidgetGoogleAccessTokenProviderTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetGoogleAccessTokenProviderTests.swift; sourceTree = "<group>"; };
 		BC464570BA97DC8CE3D2A292 /* TaskWidgetDeepLinkRouting.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskWidgetDeepLinkRouting.swift; sourceTree = "<group>"; };
 		BCA8037864D32C162B1404DE /* SoftwareUpdateServiceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SoftwareUpdateServiceTests.swift; sourceTree = "<group>"; };
+		BCAE3915342D532D1F349D2E /* SupportCardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SupportCardView.swift; sourceTree = "<group>"; };
 		BD6D7871DA03DB5194DE6966 /* WidgetTextSize.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetTextSize.swift; sourceTree = "<group>"; };
 		BF14CFBA4646DF1DA25665A4 /* TaskWidgetProviderTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskWidgetProviderTests.swift; sourceTree = "<group>"; };
 		BFE9F6BF8DFE197A82CE6A11 /* InMemoryKeychainService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InMemoryKeychainService.swift; sourceTree = "<group>"; };
@@ -1128,6 +1137,7 @@
 				61ADE97564544207B0618216 /* SettingsSyncModel.swift */,
 				93E6A83611F9D6AA47BE745C /* SettingsSyncPresentation.swift */,
 				B959CD14BEDD99C6ECC4B9B0 /* SettingsText.swift */,
+				45ABD408AEDB48893260C497 /* SupportCard.swift */,
 				1CD51E43AB6E5559C98303A3 /* TaskItem.swift */,
 				633899C51990EF71D24F5C89 /* TaskList.swift */,
 				94D08F18AA286AC86EDA69EA /* TaskListDeletionSummary.swift */,
@@ -1237,6 +1247,8 @@
 				94DD7984F704FF6F43ED6409 /* SettingsSyncAlerts.swift */,
 				5D04BFBB6F10A824FCFD02C9 /* SettingsView.swift */,
 				A5C1DCCB38C003FE0E24CE9A /* ShortcutRecorderButton.swift */,
+				BCAE3915342D532D1F349D2E /* SupportCardView.swift */,
+				5425F2C8368591EECABCD7AB /* SupportWindowController.swift */,
 				B8A7011AF817BEF2FCDE1122 /* TaskCalendarOverlay.swift */,
 				9FF1D19734729E5A57C75905 /* TaskDates.swift */,
 				A44ED31409FC2742BB3F65ED /* TaskDeleteConfirmation.swift */,
@@ -1377,6 +1389,7 @@
 				1AC5BF1F682D8F6C4B6537C0 /* StatusBarControllerPopoverTests.swift */,
 				351FC1A360A2A41AFE45C00B /* StatusLineStripTests.swift */,
 				F249C4E5DA7BA00AC19BDEF2 /* SubtaskEditorNavigationTests.swift */,
+				A917938ADF14F707D2D8DA81 /* SupportCardTests.swift */,
 				818E5633CF834DD69348FEB6 /* SystemNetworkPathMonitorTests.swift */,
 				E30190E7163779A6EF1B1E49 /* SystemShortcutTests.swift */,
 				6F17D34667E622495B21BED7 /* TaskAppLinkTests.swift */,
@@ -1711,6 +1724,9 @@
 				5A7CB61EE1A7070FA97872C0 /* ShortcutRecorderButton.swift in Sources */,
 				8C3ACEE406BB0613A85D7554 /* SoftwareUpdateService.swift in Sources */,
 				769F9F3B097D5D7C678CEE7F /* StatusBarController.swift in Sources */,
+				595137A9C9FD8EB25776A546 /* SupportCard.swift in Sources */,
+				450439A796BC2294686C87C3 /* SupportCardView.swift in Sources */,
+				2E676EB4BDEC2B982F626836 /* SupportWindowController.swift in Sources */,
 				A0F09AFE803C535C3443DC11 /* SystemShortcutService.swift in Sources */,
 				C870CA19E5C5B1A65CBC7F7D /* TaskCacheStore.swift in Sources */,
 				45A7D4D0F1115C0CE97BF809 /* TaskCalendarOverlay.swift in Sources */,
@@ -1954,6 +1970,7 @@
 				5A63B1BC1A703F771877916F /* StatusBarControllerPopoverTests.swift in Sources */,
 				6D5069D753EFF7C5B873DA39 /* StatusLineStripTests.swift in Sources */,
 				C674030AB198F3DE66D94A3E /* SubtaskEditorNavigationTests.swift in Sources */,
+				BCB56606292BB8BE28A9629F /* SupportCardTests.swift in Sources */,
 				CE5884EA4F515D539B64861D /* SystemNetworkPathMonitorTests.swift in Sources */,
 				5002084030D41D5E27C8CEA0 /* SystemShortcutTests.swift in Sources */,
 				ED27FBD96B9305676EC9A55D /* TaskAppLinkTests.swift in Sources */,
@@ -2132,6 +2149,7 @@
 				69DD796EB4BD67F3638DB002 /* SignInView.swift in Sources */,
 				6BE434D17279C8788AF29BB1 /* StatusBanner.swift in Sources */,
 				C999A16A4753BC13BFB93EC4 /* StatusNote.swift in Sources */,
+				021DE22FDD1F423558DD76BA /* SupportCard.swift in Sources */,
 				C553DD74C9423AEBB98E4D02 /* TaskCacheStore.swift in Sources */,
 				B06F734296958B1CBD4E8FE4 /* TaskDates.swift in Sources */,
 				44B4274976080EC8786D1B31 /* TaskDetailScreen.swift in Sources */,

@@ -18,6 +18,7 @@ final class DesktopPresence {
     @ObservationIgnored var open: @MainActor (_ token: String?) -> Void = { _ in }
     @ObservationIgnored var newTask: @MainActor (_ token: String?) -> Void = { _ in }
     @ObservationIgnored var openSettings: @MainActor (_ token: String?) -> Void = { _ in }
+    @ObservationIgnored var openSupport: @MainActor (_ token: String?) -> Void = { _ in }
     @ObservationIgnored var quit: @MainActor () -> Void = {}
     private var icon: TopBarIcon?
     private var panel: TaskPanel?

@@ -809,10 +809,6 @@ private final class SyncSettingsViewController: SettingsPaneViewController {
 
 @MainActor
 private final class AboutSettingsViewController: SettingsPaneViewController {
-    #if !APP_STORE_BUILD
-    private let coffeeURL = URL(string: "https://buymeacoffee.com/crazytan")!
-    #endif
-    private let discordURL = URL(string: "https://discord.gg/2QaR8xVJJm")!
     private let githubURL = URL(string: "https://github.com/crazytan/TaskMenu")!
 
     override func makeSections() -> [NSView] {
@@ -827,8 +823,8 @@ private final class AboutSettingsViewController: SettingsPaneViewController {
             SettingsRowView(
                 title: "Support TaskMenu",
                 detail: "TaskMenu is free and open source, built with help from its contributors. Tips help keep it going.",
-                control: SettingsButton(title: "Buy Me a Coffee") { [coffeeURL] in
-                    NSWorkspace.shared.open(coffeeURL)
+                control: SettingsButton(title: "Leave a Tip…") {
+                    NSApp.sendAction(#selector(TaskMenuAppDelegate.showSupportWindow(_:)), to: NSApp.delegate, from: nil)
                 }
             )
         ]))
@@ -868,7 +864,7 @@ private final class AboutSettingsViewController: SettingsPaneViewController {
 
         let links = NSStackView(views: [
             SettingsButton(link: "Support", symbolName: "questionmark.circle", url: Constants.supportURL),
-            SettingsButton(link: "Discord", symbolName: "bubble.left.and.bubble.right", url: discordURL),
+            SettingsButton(link: "Discord", symbolName: "bubble.left.and.bubble.right", url: Constants.discordURL),
             SettingsButton(link: "GitHub", symbolName: "chevron.left.forwardslash.chevron.right", url: githubURL),
             SettingsButton(link: "Privacy", symbolName: "hand.raised", url: Constants.privacyURL)
         ])

@@ -69,6 +69,7 @@ struct SettingsScreen: View {
                 }
                 Section {
                     Link("Support", destination: Constants.supportURL)
+                    Link("Discord", destination: Constants.discordURL)
                     Link("Privacy", destination: Constants.privacyURL)
                 } footer: {
                     Text("TaskMenu \(state.currentAppVersionDisplay)")
