@@ -109,8 +109,11 @@ final class TaskDraft {
         editsNotes = !editor.hasNotes
     }
 
-    func save(in state: AppState) {
+    /// `addsSubtask`: false while the user may come right back to a subtask
+    /// that is only half typed.
+    func save(in state: AppState, addsSubtask: Bool = true) {
         editor.save(in: state)
+        guard addsSubtask else { return }
         editor.addSubtask(newSubtask, in: state)
         newSubtask = ""
     }
@@ -153,8 +156,8 @@ final class OpenTask {
         return draft
     }
 
-    func save(in state: AppState) {
-        for draft in drafts.values { draft.save(in: state) }
+    func save(in state: AppState, addsSubtask: Bool = true) {
+        for draft in drafts.values { draft.save(in: state, addsSubtask: addsSubtask) }
     }
 
     /// Saves and forgets a task whose screen was left.

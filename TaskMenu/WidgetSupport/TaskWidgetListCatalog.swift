@@ -17,11 +17,16 @@ struct TaskWidgetListCatalogEntry: Sendable, Equatable, Identifiable {
 enum TaskWidgetListCatalog {
     /// `TaskListEntityQuery.entities(for:)`: returns only entries that still
     /// exist in `snapshot`, in the order `identifiers` was given, and drops
-    /// unmatched ids rather than fabricating a placeholder list.
-    static func entries(for identifiers: [String], in snapshot: TaskWidgetSnapshot) -> [TaskWidgetListCatalogEntry] {
+    /// unmatched ids rather than fabricating a placeholder list. Only a list
+    /// whose account may have to sign in again (`mayNeedSignIn`) stays, so
+    /// that the widget can say so instead of showing something else.
+    static func entries(
+        for identifiers: [String], in snapshot: TaskWidgetSnapshot, mayNeedSignIn: (String) -> Bool = { _ in false }
+    ) -> [TaskWidgetListCatalogEntry] {
         let byID = Dictionary(uniqueKeysWithValues: snapshot.lists.map { ($0.id, $0) })
         return identifiers.compactMap { id in
-            byID[id].map { TaskWidgetListCatalogEntry(id: $0.id, title: $0.title) }
+            if let list = byID[id] { return TaskWidgetListCatalogEntry(id: list.id, title: list.title) }
+            return mayNeedSignIn(id) ? TaskWidgetListCatalogEntry(id: id, title: TaskWidgetAccounts.signedOutListTitle) : nil
         }
     }
 

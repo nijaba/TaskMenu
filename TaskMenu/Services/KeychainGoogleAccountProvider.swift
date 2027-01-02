@@ -1,4 +1,5 @@
 import Foundation
+import Security
 #if canImport(FoundationNetworking)
 import FoundationNetworking
 #endif
@@ -22,6 +23,17 @@ final class KeychainGoogleAccountProvider: GoogleAccountProviding {
         self.legacyKeychain = legacyKeychain
         self.session = session
         self.webAuthenticator = webAuthenticator
+    }
+
+    var isKeychainLocked: Bool {
+        do {
+            _ = try keychain.read(key: GoogleAccountKeychain.indexKey)
+            return false
+        } catch KeychainError.readFailed(errSecInteractionNotAllowed) {
+            return true
+        } catch {
+            return false
+        }
     }
 
     private var store: GoogleAccountKeychain { GoogleAccountKeychain(keychain: keychain) }

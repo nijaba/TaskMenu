@@ -81,6 +81,15 @@
 - The sort button is highlighted and names the current sort in its tooltip whenever a list isn't in plain My order.
 
 ### Fixed
+- Settings sync leaves your own tasks in the “TaskMenu settings” list alone, and deletes the list only when nothing of yours is in it. Changes saved on two devices at the same moment are both kept.
+- On iPhone and iPad, a half-typed subtask is no longer added when you open Control Center or the app switcher.
+- On iPhone and iPad, format buttons work on notes with Windows line endings, and on whole selected lines.
+- On iPhone and iPad, the details screen is readable at the largest text sizes.
+- On iPhone and iPad, the saved tasks stay when the system starts TaskMenu before the first unlock after a restart, and opening offline says how old they are.
+- On iPhone and iPad, a tapped reminder opens its task also while you type in a list.
+- On iPad, the sidebar stays beside two lists instead of covering the first one. A second list that has no room is not fetched.
+- A widget whose account has to sign in again keeps its list and says so, instead of showing another account's list.
+- On the Mac, going back to Settings while the popover is open, for example from Mission Control, no longer puts another app in front of it when the popover closes.
 - Signing out while a widget is renewing its access to Google no longer leaves a token in the Keychain.
 - "Today" and "Tomorrow" in the task rows change at midnight, also when nothing else does, for example in a popover that stays open overnight.
 - Saving an open task whose account was just removed says that it was not saved, instead of sending it to another account.

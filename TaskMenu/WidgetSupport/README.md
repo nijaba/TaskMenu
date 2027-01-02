@@ -104,6 +104,10 @@ security boundary and invariants agents must preserve.
   still waiting here, and `TaskWidgetTimelineLoader` leaves them out of the
   live fetch it draws, as `loadLiveView` does for a saved view, so neither the widget nor the app's publish shows them
   again before Google has them.
+  A list no longer in the snapshot, while an account has no sign-in, may be
+  that account's (`TaskWidgetAccounts.mayNeedSignIn(forList:in:)`): the widget
+  asks to sign in and uses no other account for it, and the catalogs keep such
+  a list when it was picked.
 - `TaskWidgetCompletionCoordinator.swift` - `TaskWidgetCompletionResult`
   (`success` / `partialFailure` / `transientFailure` / `queued` /
   `authFailure` / `taskNotInList`) and `TaskWidgetCompletionOutcome` (that result plus

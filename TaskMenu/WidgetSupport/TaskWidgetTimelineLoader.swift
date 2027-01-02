@@ -135,6 +135,11 @@ enum TaskWidgetTimelineLoader {
         }
     }
 
+    /// What a list shows whose account may have to sign in again.
+    static func signedOutContent(listID: String?, listTitle: String?, sortOrder: TaskSortOrder) -> TaskWidgetEntryContent {
+        TaskWidgetEntryContent(status: .signedOut, listID: listID, listTitle: listTitle, sortOrder: sortOrder, projection: nil)
+    }
+
     /// What a widget set to an account TaskMenu no longer has shows.
     static func accountRemovedContent(listID: String?, listTitle: String?, sortOrder: TaskSortOrder) -> TaskWidgetEntryContent {
         TaskWidgetEntryContent(status: .accountRemoved, listID: listID, listTitle: listTitle, sortOrder: sortOrder, projection: nil)

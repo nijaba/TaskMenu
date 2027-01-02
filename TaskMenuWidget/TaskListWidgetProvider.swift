@@ -143,6 +143,11 @@ struct TaskListWidgetProvider: AppIntentTimelineProvider {
                     listID: listID, listTitle: listTitle, sortOrder: configuration.sortOrder.sortOrder
                 )
             }
+            if resolution == .needsSignIn {
+                return TaskWidgetTimelineLoader.signedOutContent(
+                    listID: listID, listTitle: listTitle, sortOrder: configuration.sortOrder.sortOrder
+                )
+            }
             var content = TaskWidgetTimelineLoader.cachedContent(
                 listID: listID,
                 listTitle: listTitle,
@@ -210,6 +215,10 @@ struct TaskListWidgetProvider: AppIntentTimelineProvider {
             ) {
             case .removed:
                 return TaskWidgetTimelineLoader.accountRemovedContent(
+                    listID: listID, listTitle: listTitle, sortOrder: configuration.sortOrder.sortOrder
+                )
+            case .needsSignIn:
+                return TaskWidgetTimelineLoader.signedOutContent(
                     listID: listID, listTitle: listTitle, sortOrder: configuration.sortOrder.sortOrder
                 )
             case .account(let resolved):

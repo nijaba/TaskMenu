@@ -153,6 +153,19 @@ final class StatusBarControllerPopoverTests: XCTestCase {
         popover.removeChildWindow(child)
     }
 
+    /// Going back to Settings keeps the last app from coming in front of it.
+    @MainActor
+    func testSettingsIsAWindowOfItsOwnAndThePopoverIsNot() {
+        func makeWindow(_ style: NSWindow.StyleMask) -> NSWindow {
+            let window = NSWindow(contentRect: .zero, styleMask: style, backing: .buffered, defer: true)
+            window.isReleasedWhenClosed = false
+            return window
+        }
+        XCTAssertTrue(PopoverPinning.isWindowOfItsOwn(makeWindow([.titled, .closable])))
+        XCTAssertFalse(PopoverPinning.isWindowOfItsOwn(makeWindow([.borderless])))
+        XCTAssertFalse(PopoverPinning.isWindowOfItsOwn(nil))
+    }
+
     @MainActor
     func testThePinIsOffAtFirstAndRemembered() throws {
         let defaults = try makeDefaults()

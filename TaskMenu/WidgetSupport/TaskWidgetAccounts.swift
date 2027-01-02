@@ -16,6 +16,9 @@ enum TaskWidgetAccountResolution: Sendable, Equatable {
     case pending
     /// The widget was set to an account TaskMenu no longer has.
     case removed
+    /// The list may be of an account that has to sign in again: nobody is
+    /// asked, as Google would tell another account that the list is gone.
+    case needsSignIn
 }
 
 /// The widget's account choices and credentials, read from the shared
@@ -23,6 +26,25 @@ enum TaskWidgetAccountResolution: Sendable, Equatable {
 /// `TaskAccountEntityQuery` and `TaskListWidgetProvider` is testable from
 /// the app target.
 enum TaskWidgetAccounts {
+    /// Names a picked list that is gone from the snapshot while
+    /// `mayNeedSignIn(forList:in:keychain:)`, which also takes its title.
+    static let signedOutListTitle = "Signed-out list"
+
+    /// Whether a list may be gone from the snapshot because Google refused its
+    /// account's sign-in, which takes that account's lists out. Nothing says
+    /// whose list it was, so any account without a sign-in counts. One that
+    /// can't be read now, as on a locked device, doesn't.
+    static func mayNeedSignIn(
+        forList listID: String, in snapshot: TaskWidgetSnapshot, keychain: any KeychainServiceProtocol
+    ) -> Bool {
+        guard !snapshot.lists.contains(where: { $0.id == listID }) else { return false }
+        let accountIDs = GoogleAccountKeychain(keychain: keychain).readIndex()?.accountIDs ?? []
+        return accountIDs.contains { accountID in
+            let key = GoogleAccountKeychain.key(SharedConstants.Keychain.refreshTokenKey, for: .account(accountID))
+            do { return try (keychain.readString(key: key) ?? "").isEmpty } catch { return false }
+        }
+    }
+
     /// Every account TaskMenu has, in its order.
     static func entries(keychain: any KeychainServiceProtocol) -> [TaskWidgetAccountEntry] {
         let accounts = GoogleAccountKeychain(keychain: keychain)
@@ -57,6 +79,9 @@ enum TaskWidgetAccounts {
         if let listAccountID = snapshot.lists.first(where: { $0.id == listID })?.accountID,
            index?.accountIDs.contains(listAccountID) == true {
             return .account(listAccountID)
+        }
+        if let listID, mayNeedSignIn(forList: listID, in: snapshot, keychain: keychain) {
+            return .needsSignIn
         }
         if let defaultAccountID = index?.resolvedDefaultAccountID {
             return .account(defaultAccountID)

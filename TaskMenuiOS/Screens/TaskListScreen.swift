@@ -10,6 +10,8 @@ struct TaskListScreen: View {
     @Binding var selectedTaskID: String?
     /// Set to start typing a new task as soon as the list is there.
     @Binding var wantsNewTask: Bool
+    /// A tapped reminder waits for the typing to end: that ends it.
+    var hasOpenRequest = false
     /// Of two lists, the one used last gets the keys.
     var takesKeys = true
     /// Set where a second list has room.
@@ -80,6 +82,7 @@ struct TaskListScreen: View {
         .onChange(of: pane.searchText) { if pane.isSearching, edit?.isNew != true { endEditing() } }
         .onChange(of: state.selection(in: pane)) { _, selection in if edit?.shownIn != selection { endEditing() } }
         .onChange(of: scenePhase) { _, phase in if phase == .background { endEditing() } }
+        .onChange(of: hasOpenRequest) { if hasOpenRequest { endEditing() } }
         .onChange(of: pane.tasks) { followEditedTask() }
         .onChange(of: wantsNewTask, initial: true) {
             guard wantsNewTask else { return }

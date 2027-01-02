@@ -108,7 +108,10 @@ struct TaskListEntityQuery: EntityQuery {
     }
 
     func entities(for identifiers: [TaskListEntity.ID]) async throws -> [TaskListEntity] {
-        TaskWidgetListCatalog.entries(for: identifiers, in: store.read()).map(TaskListEntity.init)
+        let snapshot = store.read(), keychain = WidgetServices.keychain
+        return TaskWidgetListCatalog.entries(for: identifiers, in: snapshot) {
+            TaskWidgetAccounts.mayNeedSignIn(forList: $0, in: snapshot, keychain: keychain)
+        }.map(TaskListEntity.init)
     }
 
     func suggestedEntities() async throws -> [TaskListEntity] {
@@ -186,8 +189,10 @@ struct TaskWidgetSourceEntityQuery: EntityQuery {
     }
 
     func entities(for identifiers: [TaskWidgetSourceEntity.ID]) async throws -> [TaskWidgetSourceEntity] {
-        TaskWidgetSourceCatalog.entries(for: identifiers, in: store.read(), defaultAccountID: defaultAccountID)
-            .map(TaskWidgetSourceEntity.init)
+        let snapshot = store.read(), keychain = WidgetServices.keychain
+        return TaskWidgetSourceCatalog.entries(for: identifiers, in: snapshot, defaultAccountID: defaultAccountID) {
+            TaskWidgetAccounts.mayNeedSignIn(forList: $0, in: snapshot, keychain: keychain)
+        }.map(TaskWidgetSourceEntity.init)
     }
 
     func suggestedEntities() async throws -> IntentItemCollection<TaskWidgetSourceEntity> {

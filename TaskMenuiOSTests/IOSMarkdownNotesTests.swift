@@ -97,6 +97,28 @@ final class IOSMarkdownNotesTests: XCTestCase {
         XCTAssertEqual(typed(), "make 🎉 bold")
     }
 
+    func testAWholeLineTurnsBoldWithoutItsLineBreak() {
+        let (field, typed) = makeField("one\ntwo")
+        field.selectedRange = NSRange(location: 0, length: 4)
+        field.applyFormat(.bold)
+        XCTAssertEqual(typed(), "**one**\ntwo")
+        XCTAssertEqual((field.text as NSString).substring(with: field.selectedRange), "one")
+    }
+
+    /// Notes written on Windows end their lines with two characters.
+    func testFormatButtonsInNotesWithWindowsLineEndings() {
+        let (field, typed) = makeField("Milk\r\nEggs\r\nBread")
+        field.selectedRange = NSRange(location: 7, length: 0)
+        field.applyFormat(.line(.checklist))
+        XCTAssertEqual(typed(), "Milk\r\n- [ ] Eggs\r\nBread")
+        field.selectedRange = NSRange(location: 16, length: 0)
+        XCTAssertTrue(field.textView(field, shouldChangeTextIn: field.selectedRange, replacementText: "\n"))
+        field.insertText("\n")
+        XCTAssertEqual(typed(), "Milk\r\n- [ ] Eggs\n- [ ] \r\nBread")
+        XCTAssertFalse(field.textView(field, shouldChangeTextIn: field.selectedRange, replacementText: "\n"))
+        XCTAssertEqual(typed(), "Milk\r\n- [ ] Eggs\n\r\nBread", "Return on the empty item ends the list")
+    }
+
     func testReturnContinuesAListOnlyInMarkdown() {
         let end = NSRange(location: 9, length: 0)
         let (field, typed) = makeField("- [x] one")
@@ -164,5 +186,113 @@ final class IOSMarkdownNotesTests: XCTestCase {
 
         editor.toggleCheckbox(at: 0, in: state)
         XCTAssertEqual(editor.notes, saved.notes, "no box there")
+    }
+}
+
+/// What is typed in the notes of the open task is not mistaken for a change
+/// made elsewhere, and the other way round.
+@MainActor
+final class IOSNotesConflictTests: XCTestCase {
+    private var state: AppState!
+    private var api: ServerTasksAPI!
+    private let listID = "seeded-list"
+
+    override func setUp() async throws {
+        api = ServerTasksAPI(
+            taskLists: TestingWindowTasksAPI.seededLists,
+            // Stamped as Google does: conflicts are found by that stamp.
+            tasksByListID: TestingWindowTasksAPI.seededTasksByListID().mapValues { tasks in
+                tasks.map { $0.with(updated: .some(ServerTasksAPI.baseUpdated)) }
+            }
+        )
+        let suiteName = "IOSNotesConflictTests"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defaults.removePersistentDomain(forName: suiteName)
+        state = AppState(
+            authService: GoogleAuthService(keychain: TestingWindowKeychainService(), legacyKeychain: nil),
+            api: api,
+            userDefaults: defaults,
+            dueDateNotificationService: NoOpDueDateNotificationService(),
+            widgetSnapshotPublisher: NoOpTaskWidgetSnapshotPublisher(),
+            pendingEditStore: InMemoryPendingEditStore()
+        )
+        state.isSignedIn = true
+        await state.loadTaskLists()
+        await state.selectList(listID)
+    }
+
+    private func task(_ id: String) throws -> TaskItem {
+        try XCTUnwrap(state.tasks(in: listID).first { $0.id == id })
+    }
+
+    func testTypingAfterATickIsNoConflict() async throws {
+        let opened = try task("markdown-task")
+        let notes = try XCTUnwrap(opened.notes)
+        let draft = TaskDraft(task: opened, listID: listID)
+        draft.editor.toggleCheckbox(at: (notes as NSString).range(of: "[ ] Check").location, in: state)
+        await state.waitForPendingEditSync()
+        await state.refreshTasks()
+        draft.editor.follow(try task("markdown-task"))
+
+        draft.editor.notes += "\nTyped"
+        draft.save(in: state)
+        await state.waitForPendingEditSync()
+
+        let expected = notes.replacingOccurrences(of: "[ ] Check", with: "[x] Check") + "\nTyped"
+        let onGoogle = await api.serverTasks(in: listID)
+        XCTAssertEqual(onGoogle.first { $0.id == "markdown-task" }?.notes, expected)
+        XCTAssertTrue(state.pendingEditConflicts.isEmpty)
+    }
+
+    func testTypingWhileATickIsBeingSentIsNoConflict() async throws {
+        let opened = try task("markdown-task")
+        let notes = try XCTUnwrap(opened.notes)
+        let draft = TaskDraft(task: opened, listID: listID)
+        await api.pause(beforeWrite: 1)
+        draft.editor.toggleCheckbox(at: (notes as NSString).range(of: "[ ] Check").location, in: state)
+        for _ in 0..<500 {
+            if await api.isPaused { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        draft.editor.notes += "\nTyped"
+        draft.save(in: state)
+        await api.resume()
+        await state.waitForPendingEditSync()
+
+        let onGoogle = await api.serverTasks(in: listID)
+        XCTAssertEqual(onGoogle.first { $0.id == "markdown-task" }?.notes?.hasSuffix("\nTyped"), true)
+        XCTAssertTrue(state.pendingEditConflicts.isEmpty)
+    }
+
+    func testUntickingWhileTheTickIsBeingSentUndoesIt() async throws {
+        let opened = try task("markdown-task")
+        let notes = try XCTUnwrap(opened.notes)
+        let box = (notes as NSString).range(of: "[ ] Check").location
+        let draft = TaskDraft(task: opened, listID: listID)
+        await api.pause(beforeWrite: 1)
+        draft.editor.toggleCheckbox(at: box, in: state)
+        for _ in 0..<500 {
+            if await api.isPaused { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let isPaused = await api.isPaused
+        XCTAssertTrue(isPaused)
+        draft.editor.toggleCheckbox(at: box, in: state)
+        await api.resume()
+        await state.waitForPendingEditSync()
+
+        let onGoogle = await api.serverTasks(in: listID)
+        XCTAssertEqual(onGoogle.first { $0.id == "markdown-task" }?.notes, notes)
+        XCTAssertEqual(try task("markdown-task").notes, notes)
+        XCTAssertTrue(state.pendingEditConflicts.isEmpty)
+    }
+
+    func testNotesChangedElsewhereAreAConflict() async throws {
+        let draft = TaskDraft(task: try task("markdown-task"), listID: listID)
+        await api.changeElsewhere("markdown-task", in: listID) { $0.notes = "Theirs" }
+        draft.editor.notes = "Mine"
+        draft.save(in: state)
+        await state.waitForPendingEditSync()
+        XCTAssertEqual(state.pendingEditConflicts.count, 1)
     }
 }

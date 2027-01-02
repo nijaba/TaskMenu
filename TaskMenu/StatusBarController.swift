@@ -50,6 +50,9 @@ final class StatusBarController: NSObject {
     private var followsAppInFront = false
     /// The shortcut opens the popover, so TaskMenu takes the keyboard.
     private var activatesOnOpening = false
+    /// The shortcut is making TaskMenu the active app, not the user by going
+    /// to one of its windows.
+    private var isActivatingForShortcut = false
     private var appInFrontObserver: (any NSObjectProtocol)?
     /// The popover is closing for a click in another app.
     private var closesForAnotherApp = false
@@ -139,12 +142,32 @@ final class StatusBarController: NSObject {
         ].map { name in
             NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] notification in
                 let window = notification.object as? NSWindow
-                MainActor.assumeIsolated { self?.noteWindowInUse(window) }
+                let entersTaskMenu = notification.name == NSApplication.didBecomeActiveNotification
+                MainActor.assumeIsolated {
+                    if entersTaskMenu { self?.noteReturnToTaskMenu() }
+                    self?.noteWindowInUse(window)
+                }
             }
         }
         windowClickMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
-            MainActor.assumeIsolated { self?.noteWindowInUse(event.window) }
+            MainActor.assumeIsolated {
+                if PopoverPinning.isWindowOfItsOwn(event.window) { self?.forgetAppInFront() }
+                self?.noteWindowInUse(event.window)
+            }
             return event
+        }
+    }
+
+    /// The user came back to TaskMenu while the popover was open. If it was to
+    /// Settings, as from Mission Control, closing the popover must not bring
+    /// the other app in front of it.
+    private func noteReturnToTaskMenu() {
+        let isForShortcut = isActivatingForShortcut
+        isActivatingForShortcut = false
+        guard !isForShortcut, popover.isShown else { return }
+        // Once AppKit has chosen the window that gets the keyboard.
+        Task { @MainActor in
+            if PopoverPinning.isWindowOfItsOwn(NSApp.keyWindow) { forgetAppInFront() }
         }
     }
 
@@ -399,6 +422,7 @@ final class StatusBarController: NSObject {
             // Not while the popover is still on another desktop: macOS would
             // go there.
             activatesOnOpening = false
+            isActivatingForShortcut = !NSApp.isActive
             NSApp.activate(ignoringOtherApps: true)
         }
         let anchor = standInForHiddenIcon(button) ?? button
@@ -768,6 +792,14 @@ enum PopoverPinning {
     @MainActor
     static func isPinned(_ appState: AppState) -> Bool {
         appState.isPopoverPinned && appState.isSignedIn
+    }
+
+    /// Settings, Support or a question, and not the popover, one of its menus
+    /// or the icon: those have no title bar.
+    @MainActor
+    static func isWindowOfItsOwn(_ window: NSWindow?) -> Bool {
+        guard let window else { return false }
+        return (window.sheetParent ?? window).styleMask.contains(.titled)
     }
 
     /// macOS closes a transient popover on the next click elsewhere. A pinned

@@ -34,6 +34,11 @@ actor AccountFakeTasksAPI: TasksAPIProtocol {
 
     func recordedCalls() -> [String] { calls }
 
+    /// The lists whose tasks were asked for, in order.
+    var fetchedLists: [String] {
+        calls.filter { $0.hasPrefix("listTasks:") }.map { String($0.dropFirst("listTasks:".count)) }
+    }
+
     private func record(_ call: String) throws {
         calls.append(call)
         if isOffline { throw APIError.networkError(URLError(.notConnectedToInternet)) }

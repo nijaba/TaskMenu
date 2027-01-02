@@ -90,6 +90,9 @@ struct TaskDetailScreen: View {
     let close: () -> Void
     @State private var confirmsDeletion = false
     @State private var focusesNotes = false
+    @Environment(\.dynamicTypeSize) private var typeSize
+    /// As wide as the circles of the subtasks above.
+    @ScaledMetric(relativeTo: .body) private var markWidth: CGFloat = 28
     @FocusState private var isAddingSubtask: Bool
 
     private var editor: TaskEditor { draft.editor }
@@ -205,7 +208,7 @@ struct TaskDetailScreen: View {
         LabeledContent {
             HStack(spacing: 6) {
                 if let account { AccountIconImage(account: account) }
-                Text(value).lineLimit(1)
+                Text(value).lineLimit(typeSize.isAccessibilitySize ? nil : 1).multilineTextAlignment(.leading)
                 Image(systemName: "chevron.up.chevron.down").imageScale(.small).accessibilityHidden(true)
             }
         } label: {
@@ -246,7 +249,7 @@ struct TaskDetailScreen: View {
             LabeledContent {
                 HStack(spacing: 6) {
                     if let account { AccountIconImage(account: account) }
-                    Text(title).lineLimit(1)
+                    Text(title).lineLimit(typeSize.isAccessibilitySize ? nil : 1).multilineTextAlignment(.leading)
                 }
             } label: {
                 rowLabel("List", "list.bullet")
@@ -287,8 +290,11 @@ struct TaskDetailScreen: View {
                 }
             }
             HStack(spacing: TaskRowMetrics.spacing) {
-                Image(systemName: "plus").foregroundStyle(.tint).frame(width: 28, alignment: .leading)
-                    .accessibilityHidden(true)
+                // At the largest text sizes the line needs all the room.
+                if !typeSize.isAccessibilitySize {
+                    Image(systemName: "plus").foregroundStyle(.tint).frame(width: markWidth, alignment: .leading)
+                        .accessibilityHidden(true)
+                }
                 TextField("Add Subtask", text: $draft.newSubtask, prompt: Text("Add Subtask").foregroundStyle(.tint))
                     .focused($isAddingSubtask)
                     .submitLabel(.next)
