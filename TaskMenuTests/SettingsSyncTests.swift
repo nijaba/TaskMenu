@@ -973,8 +973,8 @@ final class SettingsSyncTests: XCTestCase {
         await assertQuiet()
     }
 
+    #if os(macOS)
     func testOfOneSettingChangedOnTwoDevicesAtOnceTheLastCounts() async {
-        (mac, other) = (Device(cloud, isMac: true), Device(cloud, isMac: true))
         await bothOn()
         mac.settings.windowTextScale = 1.15
         let cloud = cloud!
@@ -985,6 +985,7 @@ final class SettingsSyncTests: XCTestCase {
         XCTAssertEqual(other.settings.windowTextScale, 1.5)
         await assertQuiet()
     }
+    #endif
 
     func testTwoPartsOfAViewSavedAtOnceAreBothKept() async {
         mac.save(view("Week"))
@@ -1006,8 +1007,8 @@ final class SettingsSyncTests: XCTestCase {
         await assertQuiet()
     }
 
+    #if os(macOS)
     func testTheFirstSettingsTaskMadeOnTwoDevicesAtOnceHasBothChanges() async {
-        (mac, other) = (Device(cloud, isMac: true), Device(cloud, isMac: true))
         for device in [mac!, other!] { device.neverSet = Self.allSettings }
         await bothOn()
         mac.neverSet.remove("windowTextScale")
@@ -1026,6 +1027,7 @@ final class SettingsSyncTests: XCTestCase {
         XCTAssertEqual(titles.filter { $0 == "Settings for Macs" }.count, 1)
         await assertQuiet()
     }
+    #endif
 
     // MARK: Only what someone changed
 
