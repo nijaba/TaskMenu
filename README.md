@@ -118,7 +118,8 @@ and no password store. It also takes `--demo`, `--signed-out`, `--offline`,
 - `scripts/` - `install.sh`, `install-panel.sh`, `package.sh`, `version.sh` and `move-apple.sh`.
 - `packaging/` - `source-archive.sh` (all sources in one file, for builders without
   a network), `install-files.sh` (puts files in place for any package),
-  `build-deb.sh` and `debian/`, the app's store entry and its man page.
+  `build-deb.sh` and `debian/`, `try-package.sh` (runs a .deb apart from the
+  installed app, with a real Google client), the app's store entry and its man page.
 
 ## Desktop
 
