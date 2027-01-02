@@ -1,99 +1,44 @@
 name: Temporary Mac tests
-
 permissions:
   contents: read
-
 on:
   push:
     paths: [.github/workflows/mac-temporary.yml]
-
 jobs:
-  build-and-test:
+  test:
     runs-on: macos-26
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        on: [mac, iPhone]
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: 7650c946a2673bb15cbd590933c1414c337a9a00
-
-      - name: Create Config.xcconfig with dummy values
+        with: {ref: 7650c946a2673bb15cbd590933c1414c337a9a00}
+      - run: |
+          printf 'GOOGLE_CLIENT_ID = dummy-client-id.apps.googleusercontent.com\nGOOGLE_REDIRECT_SCHEME = com.googleusercontent.apps.dummy-client-id\n' > Config.xcconfig
+          ./scripts/stamp_build_metadata.sh .
+          brew install xcodegen
+          xcodegen generate
+          cat > /tmp/ci.entitlements <<'P'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+          	<key>com.apple.security.app-sandbox</key>
+          	<true/>
+          	<key>com.apple.security.network.client</key>
+          	<true/>
+          </dict>
+          </plist>
+          P
+      - if: matrix.on == 'mac'
         run: |
-          cat > Config.xcconfig <<'EOF'
-          GOOGLE_CLIENT_ID = dummy-client-id.apps.googleusercontent.com
-          GOOGLE_REDIRECT_SCHEME = com.googleusercontent.apps.dummy-client-id
-          EOF
-
-      - name: Stamp build metadata
-        run: ./scripts/stamp_build_metadata.sh .
-
-      - name: Install XcodeGen
-        run: brew install xcodegen
-
-      - name: Generate Xcode project
-        run: xcodegen generate
-
-      - name: Build
-        run: xcodebuild build -project TaskMenu.xcodeproj -scheme TaskMenu -destination "platform=macOS" CODE_SIGN_IDENTITY="" CODE_SIGNING_REQUIRED=NO CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM=""
-
-      - name: Test
-        run: xcodebuild test -project TaskMenu.xcodeproj -scheme TaskMenu -destination "platform=macOS" CODE_SIGN_IDENTITY="" CODE_SIGNING_REQUIRED=NO CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM=""
-
-  build-and-test-ios:
-    runs-on: macos-26
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: 7650c946a2673bb15cbd590933c1414c337a9a00
-
-      - name: Create Config.xcconfig with dummy values
-        run: |
-          cat > Config.xcconfig <<'EOF'
-          GOOGLE_CLIENT_ID = dummy-client-id.apps.googleusercontent.com
-          GOOGLE_REDIRECT_SCHEME = com.googleusercontent.apps.dummy-client-id
-          EOF
-
-      - name: Stamp build metadata
-        run: ./scripts/stamp_build_metadata.sh .
-
-      - name: Install XcodeGen
-        run: brew install xcodegen
-
-      - name: Generate Xcode project
-        run: xcodegen generate
-
-      - name: Pick an iPhone simulator
+          xcodebuild test -project TaskMenu.xcodeproj -scheme TaskMenu -destination "platform=macOS" -test-timeouts-enabled YES -default-test-execution-time-allowance 120 CODE_SIGN_IDENTITY=- CODE_SIGN_ENTITLEMENTS=/tmp/ci.entitlements CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= > /tmp/log 2>&1
+      - if: matrix.on == 'iPhone'
         run: |
           udid="$(xcrun simctl list devices available | sed -nE 's/^ *iPhone.*\(([0-9A-F-]{36})\).*/\1/p' | head -1)"
           test -n "$udid"
-          echo "SIMULATOR_UDID=$udid" >> "$GITHUB_ENV"
-
-      - name: Build and test
-        run: xcodebuild test -project TaskMenu.xcodeproj -scheme TaskMenuiOS -destination "id=$SIMULATOR_UDID"
-
-  # The build that ships in the DMG, with Sparkle linked.
-  direct-download:
-    runs-on: macos-26
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: 7650c946a2673bb15cbd590933c1414c337a9a00
-
-      - name: Test the update scripts
-        run: |
-          python3 scripts/test_generate_appcast.py
-          ./scripts/verify_update_signature.swift --self-test
-
-      - name: Create Config.xcconfig with dummy values
-        run: |
-          cat > Config.xcconfig <<'EOF'
-          GOOGLE_CLIENT_ID = dummy-client-id.apps.googleusercontent.com
-          GOOGLE_REDIRECT_SCHEME = com.googleusercontent.apps.dummy-client-id
-          EOF
-
-      - name: Generate Xcode project
-        run: |
-          ./scripts/stamp_build_metadata.sh .
-          brew install xcodegen
-          xcodegen generate --spec project-direct.yml
-
-      - name: Test
-        run: xcodebuild test -project TaskMenuDirect.xcodeproj -scheme TaskMenu -destination "platform=macOS" -only-testing:TaskMenuTests/SoftwareUpdateServiceTests -only-testing:TaskMenuTests/DistributionChannelTests CODE_SIGN_IDENTITY="" CODE_SIGNING_REQUIRED=NO CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM=""
+          xcodebuild test -project TaskMenu.xcodeproj -scheme TaskMenuiOS -destination "id=$udid" -test-timeouts-enabled YES -default-test-execution-time-allowance 180 > /tmp/log 2>&1
+      - if: always()
+        run: grep -E "error:|Executed|Test run|\*\* " /tmp/log | sort -u | tail -40
