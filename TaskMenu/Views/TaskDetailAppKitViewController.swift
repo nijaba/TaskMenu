@@ -76,6 +76,11 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
     private(set) var formatButtons: NSStackView?
     /// Tests replace it to hold the button down.
     var isMouseButtonDown: () -> Bool = { NSEvent.pressedMouseButtons & 1 != 0 }
+    /// Watches for clicks outside the notes while typing in them.
+    private var clickMonitor: TaskDetailClickMonitor?
+    /// Everything below the header.
+    private weak var contentView: NSView?
+    private var clickedOutsideNotes = false
     private var defaultLinkTextAttributes: [NSAttributedString.Key: Any] = [:]
     private let notesPlaceholderLabel = TaskMenuAppKit.label(
         "Notes",
@@ -179,7 +184,9 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
 
         rootStack.addArrangedSubview(header())
         rootStack.addArrangedSubview(TaskMenuAppKit.separator())
-        rootStack.addArrangedSubview(content())
+        let content = content()
+        rootStack.addArrangedSubview(content)
+        contentView = content
         // The stack's `.width` alignment gives way to the rows' own widths.
         for row in rootStack.arrangedSubviews {
             row.widthAnchor.constraint(equalTo: rootStack.widthAnchor).isActive = true
@@ -444,12 +451,28 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         }
     }
 
+    /// A click below the header that isn't in the notes or on their format
+    /// buttons ends the typing. Buttons, such as a subtask's circle, don't
+    /// take the cursor themselves. Internal so tests can click without a mouse.
+    func mouseWentDown(at windowPoint: NSPoint) {
+        func isInside(_ view: NSView?) -> Bool {
+            view.map { $0.bounds.contains($0.convert(windowPoint, from: nil)) } ?? false
+        }
+        clickedOutsideNotes = isTypingNotes && isInside(contentView)
+            && !isInside(notesTextView.enclosingScrollView) && !isInside(formatButtons)
+        if clickedOutsideNotes { endNotesEditingAfterClick(wasMouseDown: true) }
+    }
+
     private func endNotesEditing() {
         // Without a window the popover is closed, and with a question on
         // screen the cursor comes back: both leave the notes as they are.
-        guard isTypingNotes, !isClosing, let window = view.window,
-              window.firstResponder !== notesTextView, appState.alerts.current == nil
-        else { return }
+        guard isTypingNotes, !isClosing, let window = view.window, appState.alerts.current == nil else { return }
+        if clickedOutsideNotes, window.firstResponder === notesTextView {
+            // Comes back here once the focus has moved.
+            clickedOutsideNotes = false
+            window.makeFirstResponder(view)
+        }
+        guard window.firstResponder !== notesTextView else { return }
         if hasNotes {
             setNotesMode(.view, focus: false)
         } else {
@@ -460,6 +483,15 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
     private func showFormatButtons(_ isTyping: Bool) {
         isTypingNotes = isTyping
         formatButtons?.isHidden = !isTyping
+        clickedOutsideNotes = false
+        if !isTyping {
+            clickMonitor = nil
+        } else if clickMonitor == nil {
+            clickMonitor = TaskDetailClickMonitor { [weak self] event in
+                guard let self, event.window === view.window else { return }
+                mouseWentDown(at: event.locationInWindow)
+            }
+        }
     }
 
     /// Switches the notes between the formatted copy and the plain text.
@@ -662,12 +694,16 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         configureTitleField()
         let notesField = notesFieldContainer()
         var fields: [NSView] = [titleField, notesField, metaGroup()]
-        fields.forEach(stack.addArrangedSubview)
-        if formatsMarkdown {
-            let formatButtons = makeFormatButtons()
-            formatButtons.isHidden = true
-            stack.insertArrangedSubview(formatButtons, at: 2)
-            self.formatButtons = formatButtons
+        for field in fields {
+            stack.addArrangedSubview(field)
+            // Right after the notes, for VoiceOver's order as well.
+            if field === notesField, formatsMarkdown {
+                let formatButtons = makeFormatButtons()
+                formatButtons.isHidden = true
+                stack.addArrangedSubview(formatButtons)
+                self.formatButtons = formatButtons
+                titleField.nextKeyView = notesTextView
+            }
         }
 
         if task.parent == nil {
@@ -1732,6 +1768,23 @@ enum TaskDetailNotesMode: Equatable, Sendable {
     case edit
 }
 
+/// Hears of the app's clicks before the views do, for as long as it exists.
+@MainActor
+private final class TaskDetailClickMonitor {
+    private nonisolated(unsafe) var token: Any?
+
+    init(onMouseDown: @escaping @MainActor (NSEvent) -> Void) {
+        token = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { event in
+            MainActor.assumeIsolated { onMouseDown(event) }
+            return event
+        }
+    }
+
+    deinit {
+        if let token { NSEvent.removeMonitor(token) }
+    }
+}
+
 /// The notes text view: formatting shortcuts reach it before the menu bar,
 /// and a plain click on the formatted notes starts editing them.
 @MainActor
@@ -1757,6 +1810,11 @@ final class MarkdownNotesTextView: NSTextView {
             return true
         }
         return super.performKeyEquivalent(with: event)
+    }
+
+    /// Tab skips text that can't be edited; the formatted notes take it.
+    override var canBecomeKeyView: Bool {
+        super.canBecomeKeyView || (onStartEditing != nil && !isHiddenOrHasHiddenAncestor)
     }
 
     override func becomeFirstResponder() -> Bool {

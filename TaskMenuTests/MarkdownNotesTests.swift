@@ -645,6 +645,38 @@ final class MarkdownNotesTests: XCTestCase {
         XCTAssertEqual(state.tasks.first?.notes, "- [x] Ship")
     }
 
+    /// Buttons such as a subtask's circle don't take the cursor themselves.
+    func testAClickOnAButtonBelowEndsTheTypingButTheHeaderAndFormatsDoNot() async throws {
+        let (_, editor) = makeEditor(notes: "Hi")
+        let window = host(editor)
+        defer { window.close() }
+        editor.isMouseButtonDown = { false }
+        editor.startEditingNotes()
+        window.layoutIfNeeded()
+        let format = try XCTUnwrap(editor.formatButtons?.arrangedSubviews.first)
+        for view in [editor.notesTextView, format, try XCTUnwrap(editor.deleteButton)] {
+            editor.mouseWentDown(at: view.convert(NSPoint(x: view.bounds.midX, y: view.bounds.midY), to: nil))
+            try await Task.sleep(for: .milliseconds(150))
+            XCTAssertEqual(editor.notesMode, .edit, "\(view)")
+        }
+
+        let list = editor.listPopup
+        editor.mouseWentDown(at: list.convert(NSPoint(x: list.bounds.midX, y: list.bounds.midY), to: nil))
+        await settle { editor.notesMode == .view }
+        XCTAssertEqual(editor.notesMode, .view)
+        XCTAssertTrue(window.firstResponder === editor.view)
+    }
+
+    func testTabGoesFromTheTitleToTheFormattedNotes() {
+        let (_, editor) = makeEditor(notes: "Hi")
+        let window = host(editor)
+        defer { window.close() }
+        XCTAssertEqual(editor.notesMode, .view)
+        window.makeFirstResponder(editor.titleField)
+        window.selectKeyView(following: editor.titleField)
+        XCTAssertTrue(window.firstResponder === editor.notesTextView)
+    }
+
     /// A quick second click counts as a double-click, which would select the
     /// box instead of unticking it.
     func testAFastSecondClickUnticksABoxAgain() throws {
