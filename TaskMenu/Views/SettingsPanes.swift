@@ -189,7 +189,7 @@ private final class GeneralSettingsViewController: SettingsPaneViewController {
         onRefresh { [appState] in
             if recorder.shortcut != appState.globalShortcut { recorder.shortcut = appState.globalShortcut }
             shortcutRow.detailText = appState.globalShortcutRefusal?.message
-                ?? "Opens and pins TaskMenu from any app, or closes it."
+                ?? "Opens and closes TaskMenu from any app."
             shortcutRow.detailColor = appState.globalShortcutRefusal == nil ? .secondaryLabelColor : .systemRed
         }
 
@@ -218,7 +218,13 @@ private final class GeneralSettingsViewController: SettingsPaneViewController {
                     isOn: { [appState] in appState.dueDateNotificationsEnabled },
                     onChange: { [appState] in appState.dueDateNotificationsEnabled = $0 }
                 ),
-                shortcutRow
+                shortcutRow,
+                switchRow(
+                    "Keep open when opened with the shortcut",
+                    detail: "TaskMenu then stays open until you press the shortcut again, or click its icon or the pin.",
+                    isOn: { [appState] in appState.shortcutKeepsPopoverOpen },
+                    onChange: { [appState] in appState.shortcutKeepsPopoverOpen = $0 }
+                )
             ])
         ]
         // Only the direct download updates itself (guideline 2.4.5(vii)).

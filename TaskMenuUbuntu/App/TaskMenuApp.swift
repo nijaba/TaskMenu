@@ -130,7 +130,7 @@ private final class Session {
             }
         }
         shortcut.pressed = { [weak window, weak panel] in
-            if desktop.isPanelShown { panel?.togglePinned(token: $0) } else { window?.toggleByShortcut(token: $0) }
+            if desktop.isPanelShown { panel?.togglePanel(token: $0) } else { window?.toggleByShortcut(token: $0) }
         }
         state.activateGlobalShortcut {}
         desktop.open = { [weak window] in window?.present(token: $0) }

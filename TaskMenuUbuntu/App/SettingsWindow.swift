@@ -26,6 +26,7 @@ final class SettingsWindow {
     private let shortcut: DesktopShortcut?
     private lazy var shortcutButton = ShortcutButton { [state] in state.setGlobalShortcut($0) }
     private let shortcutNote = SettingsWindow.text()
+    private let shortcutKeepsOpen = Switch()
     private let sync = Switch()
     private let syncAccountButton = Button()
     private let syncAccountName = Label("")
@@ -176,6 +177,7 @@ final class SettingsWindow {
     private func makeGeneral() -> Widget {
         follow(login) { $0.desktop.setStartsAtLogin($1) }
         follow(reminders) { $0.state.dueDateNotificationsEnabled = $1 }
+        follow(shortcutKeepsOpen) { $0.state.shortcutKeepsPopoverOpen = $1 }
         follow(icon) { $0.desktop.wantsIcon = $1 }
         iconCount.onSelectedChanged { [weak self] in
             guard let self, !isShowing, let index = iconCount.selectedIndex else { return }
@@ -190,6 +192,10 @@ final class SettingsWindow {
             Self.row("Show in top bar", iconCount, note: Self.note("The number of tasks next to the icon.")),
             Self.row("Scheduled task notifications", reminders, note: remindersNote),
             Self.row("Keyboard shortcut", shortcutButton.button, note: shortcutNote),
+            Self.row(
+                "Keep open when opened with the shortcut", shortcutKeepsOpen,
+                note: Self.note("TaskMenu then stays open until you press the shortcut again, or click its icon or the pin.")
+            ),
         ])
     }
 
@@ -247,6 +253,9 @@ final class SettingsWindow {
         notes.active = state.notesPreviewEnabled
         markdown.active = state.markdownNotesEnabled
         panelSize.sensitive = state.hasCustomPopoverSize
+        shortcutKeepsOpen.active = state.shortcutKeepsPopoverOpen
+        // Only the panel closes when something else is clicked.
+        shortcutKeepsOpen.sensitive = hasAddOn && desktop.isPanelShown
         shortcutButton.show(state.globalShortcut)
         shortcutButton.button.sensitive = hasAddOn
         shortcutButton.button.tooltipText = "Click to choose other keys, or press Backspace for none"
@@ -255,8 +264,7 @@ final class SettingsWindow {
         shortcutNote.setClass("dim-label", !hasAddOn || !isTaken)
         shortcutNote.text = !hasAddOn ? "This needs TaskMenu's add-on for GNOME."
             : isTaken ? "These keys are taken by the desktop or another app."
-            : desktop.isPanelShown ? "Opens and pins TaskMenu from any app, or closes it."
-            : "Opens TaskMenu from any app, or closes it."
+            : "Opens and closes TaskMenu from any app."
     }
 
     private func makeKeys() -> Widget {
