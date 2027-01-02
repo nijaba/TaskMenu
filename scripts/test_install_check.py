@@ -69,6 +69,11 @@ class World(unittest.TestCase):
 
         self.repo.mkdir()
         git("init", "-q")
+        (self.repo / "TaskMenu.xcodeproj").mkdir()
+        (self.repo / "TaskMenu.xcodeproj/project.pbxproj").write_text(
+            "A = dev.crazytan.TaskMenu;\nB = dev.crazytan.TaskMenu.Widget;\n"
+        )
+        git("add", ".")
         self.versions = []
         for number in range(3):
             git("commit", "-q", "--allow-empty", "-m", str(number))
@@ -143,6 +148,8 @@ class World(unittest.TestCase):
             return 0, "", ""
         if name == "log":
             return 0, self.log, ""
+        if name == "lsregister":
+            return 0, "", ""
         if name == "xcrun":
             return int(self.device_fails), "", ""
         raise AssertionError(f"Unexpected command: {command}")
@@ -318,6 +325,40 @@ class MacTests(World):
         source.write_text(before.replace(GOOD, PLACEHOLDER))
         self.assertStops("placeholder", "settings", "mac", source)
         self.assertEqual(kept.read_text(), before)
+
+    def test_build(self):
+        state, folder = self.root / "state", self.home / "profiles"
+        folder.mkdir()
+        for name in (ic.MAC_ID, ic.MAC_ID + ".Widget", "com.example.Other"):
+            profile = {"Entitlements": {"com.apple.application-identifier": "TEAM." + name}}
+            (folder / f"{name}.provisionprofile").write_bytes(plistlib.dumps(profile))
+        names = sorted(path.name for path in folder.iterdir())
+        (state / "mac.xcconfig").write_text("DEVELOPMENT_TEAM = TEAM\n")
+        seen = []
+
+        def built(status):
+            def run_build(command, source, log):
+                project = (source / "TaskMenu.xcodeproj/project.pbxproj").read_text()
+                self.assertEqual(project, f"A = {ic.MAC_ID};\nB = {ic.MAC_ID}.Widget;\n")
+                self.assertIn(f"GIT_COMMIT_HASH={self.versions[2]}", command)
+                seen.append(len(list(folder.iterdir())))
+                self.make_app(source.parent / "dd/Build/Products/Release/TaskMenu.app", self.versions[2])
+                return status
+            return run_build
+
+        def build(out, status, *options):
+            with mock.patch.object(ic, "PROFILES", [folder]), mock.patch.object(ic, "run_build", built(status)):
+                return self.command("build", "mac", "--commit", self.versions[2], "--out", self.root / out, *options)
+
+        self.assertEqual(build("plain", 0), 0, self.printed)
+        self.assertTrue([call for call in self.calls if "lsregister" in call[0]])
+        self.assertEqual(build("failed", 1, "--renewal"), 1)
+        for out in ("plain", "failed"):
+            self.assertFalse((self.root / out / "source/Config.xcconfig").exists())
+        self.assertEqual(sorted(path.name for path in folder.iterdir()), names)
+        self.assertEqual(build("renewed", 0, "--renewal"), 0, self.printed)
+        self.assertEqual([path.name for path in folder.iterdir()], ["com.example.Other.provisionprofile"])
+        self.assertEqual(seen, [3, 1, 1])
 
     def test_a_missing_team_comes_from_the_other_settings_file_if_it_is_the_right_one(self):
         source, other = self.root / "Config.xcconfig", self.root / "state/ios.xcconfig"

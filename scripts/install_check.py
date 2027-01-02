@@ -39,6 +39,14 @@ SIGN_IN_SERVICE = "dev.crazytan.TaskMenu.oauth"
 GOOGLE_SUFFIX = ".apps.googleusercontent.com"
 # Shorter than this, a build is not worth installing.
 MINIMUM_SIGNING = dt.timedelta(days=1)
+# Of Xcode 16 and later, then of earlier ones.
+PROFILES = [
+    HOME / "Library/Developer/Xcode/UserData/Provisioning Profiles",
+    HOME / "Library/MobileDevice/Provisioning Profiles",
+]
+LAUNCH_SERVICES = (
+    "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+)
 CHECK_LASTS = dt.timedelta(hours=24)
 WORDS = {
     "client": "Google ID", "scheme": "Google return address", "app_id": "app ID", "widget_id": "widget ID",
@@ -381,7 +389,23 @@ def record(platform, path=None):
 # Build
 
 
-def build(platform, commit, out):
+def set_profiles_aside(app_id, platform):
+    """Xcode reuses a profile as long as it finds it: without, it gets a new one."""
+    aside = state_folder() / f"old-profiles {now():%Y-%m-%d %H%M%S}"
+    moved = []
+    for folder in PROFILES:
+        for path in sorted(folder.glob("*.provisionprofile" if platform == "mac" else "*.mobileprovision")):
+            granted = plistlib.loads(run("security", "cms", "-D", "-i", path).stdout.encode())["Entitlements"]
+            name = granted.get("com.apple.application-identifier") or granted.get("application-identifier", "")
+            # After the team, which comes first.
+            if name.partition(".")[2] in (app_id, app_id + ".Widget"):
+                aside.mkdir(exist_ok=True)
+                path.rename(aside / path.name)
+                moved.append((aside / path.name, path))
+    return moved
+
+
+def build(platform, commit, out, renewal=False):
     settings = state_folder() / f"{platform}.xcconfig"
     if not settings.exists():
         raise Stop(f"No settings file kept for {platform}: run `settings {platform} FILE` first.")
@@ -423,8 +447,19 @@ def build(platform, commit, out):
             "REGISTER_APP_GROUPS=YES",
         ]
         product = None
-    with open(out / "build.log", "w") as log:
-        status = subprocess.run([str(part) for part in command], cwd=source, stdout=log, stderr=log).returncode
+    app_id = MAC_ID if platform == "mac" else parse_settings(settings)["TASKMENU_IOS_BUNDLE_ID"]
+    aside = set_profiles_aside(app_id, platform) if renewal else []
+    status = 1
+    try:
+        status = run_build(command, source, out / "build.log")
+    finally:
+        (source / "Config.xcconfig").unlink()
+        if status != 0:
+            for now_at, before in aside:
+                now_at.rename(before)
+    if platform == "mac" and product.exists():
+        # macOS lists a built app, and would show its widget instead of the installed one.
+        run(LAUNCH_SERVICES, "-u", product, check=False)
     if status != 0:
         raise Stop(f"The build failed; see {out / 'build.log'}.")
     if product is None:
@@ -432,8 +467,12 @@ def build(platform, commit, out):
         if len(found) != 1:
             raise Stop("The build made no app, or several.")
         product = found[0]
-    (source / "Config.xcconfig").unlink()
     print(product)
+
+
+def run_build(command, folder, log):
+    with open(log, "w") as file:
+        return subprocess.run([str(part) for part in command], cwd=folder, stdout=file, stderr=file).returncode
 
 
 def replace_in(path, changes):
@@ -737,6 +776,7 @@ def main(arguments=None):
     building = command("build", ("mac", "ios"))
     building.add_argument("--commit", required=True)
     building.add_argument("--out", required=True)
+    building.add_argument("--renewal", action="store_true", help="get new signing instead of the stored one")
     recording = command("record")
     recording.add_argument("path", nargs="?", help="default: the installed app")
     recording.add_argument("--installed", help="the version on the iPhone and iPad, when it is not the recorded one")
@@ -761,7 +801,7 @@ def main(arguments=None):
         if given.command == "settings":
             keep_settings(given.platform, given.file)
         elif given.command == "build":
-            build(given.platform, given.commit, given.out)
+            build(given.platform, given.commit, given.out, given.renewal)
         elif given.command == "record":
             if given.platform == "ios" and not given.path:
                 raise Stop("Name the build that is on the device: an iPhone can't be read.")
