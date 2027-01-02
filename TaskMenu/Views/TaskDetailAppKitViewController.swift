@@ -64,21 +64,18 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
     /// Whether this editor formats notes as Markdown (#42), read once at
     /// load so a Settings change never swaps controls under the cursor.
     let formatsMarkdown: Bool
-    /// View shows the formatted notes, Edit the raw text. Without Markdown
-    /// formatting the editor is always in Edit.
+    /// View shows the formatted notes, Edit the plain text. A click on the
+    /// formatted notes starts editing and leaving them ends it; empty notes,
+    /// and every note without Markdown, are always in Edit.
     private(set) var notesMode: TaskDetailNotesMode = .edit
     /// The raw notes while the View mode shows their formatted copy.
     private var notesSource: String
-    /// Internal so tests can switch modes and inspect the header.
-    private(set) var notesModeControl: NSSegmentedControl?
-    /// Shown in Edit only.
+    /// Whether the cursor is in the notes. The format buttons show only then.
+    private(set) var isTypingNotes = false
+    /// The row of format buttons under the notes; nil without Markdown.
     private(set) var formatButtons: NSStackView?
-    /// Heading, Bullet List, Link and Code: buttons only when the header has
-    /// room for the whole set; otherwise they stay in the "Aa" menu.
-    private var wideFormatButtons: [NSView] = []
-    /// Whether the header shows every format button rather than B, I,
-    /// checklist and "Aa" (#42). Follows the header's width.
-    private(set) var showsAllFormatButtons = false
+    /// Tests replace it to hold the button down.
+    var isMouseButtonDown: () -> Bool = { NSEvent.pressedMouseButtons & 1 != 0 }
     private var defaultLinkTextAttributes: [NSAttributedString.Key: Any] = [:]
     private let notesPlaceholderLabel = TaskMenuAppKit.label(
         "Notes",
@@ -99,6 +96,9 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
     private var ownNotes: Set<String?>
     /// The last of them known to be saved.
     private var savedNotes: String?
+    /// What the last ticked box sent, while ticks are still being saved.
+    private var sentNotes: String?
+    private var ticksBeingSaved = 0
     /// The list the task was opened from: a save as the pane changes to
     /// another list still goes there.
     private let openedListID: String?
@@ -201,6 +201,12 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
             notesTextView.setFrameSize(NSSize(width: scrollView.contentSize.width, height: notesTextView.frame.height))
             if notesMode == .view { fitNotesHeightToRenderedText() }
         }
+        // The text fills its box, so a click below the last line counts too.
+        if let height = notesTextView.enclosingScrollView?.contentSize.height,
+           abs(notesTextView.minSize.height - height) > 0.5 {
+            notesTextView.minSize = NSSize(width: 0, height: height)
+            notesTextView.sizeToFit()
+        }
         if abs(subtaskDocumentView.frame.width - subtaskDocumentWidth) > 0.5 {
             updateSubtaskScrollMetrics()
         }
@@ -217,10 +223,8 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         renderSubtasks()
         observeAppState()
         observeTextScale()
-        // Notes open formatted when there are any; new or empty notes open
-        // ready to type.
-        let hasNotes = !notesSource.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        setNotesMode(formatsMarkdown && hasNotes ? .view : .edit, focus: false)
+        // Empty notes are ready to type.
+        setNotesMode(hasNotes ? .view : .edit, focus: false)
     }
 
     override func cancelOperation(_ sender: Any?) {
@@ -243,10 +247,15 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
     }
 
     /// Return in a Markdown list starts the next item (or ends the list on
-    /// an empty one).
+    /// an empty one). Escape only ends the typing, as it closes the calendar
+    /// first; the next one closes the editor.
     func textView(_ textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
-        guard textView === notesTextView, formatsMarkdown, notesMode == .edit,
-              commandSelector == #selector(NSResponder.insertNewline(_:)),
+        guard textView === notesTextView, formatsMarkdown, notesMode == .edit else { return false }
+        if commandSelector == #selector(NSResponder.cancelOperation(_:)), !isCalendarOpen, isTypingNotes {
+            view.window?.makeFirstResponder(view)
+            return true
+        }
+        guard commandSelector == #selector(NSResponder.insertNewline(_:)),
               let edit = MarkdownEditing.continueList(in: textView.string, selection: textView.selectedRange())
         else { return false }
         applyNotesEdit(edit)
@@ -268,25 +277,22 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
     }
 
     private func header() -> NSView {
-        let container = TaskDetailHeaderView()
-        container.onLayout = { [weak self] width in
-            self?.fitFormatButtons(toHeaderWidth: width)
-        }
+        let container = NSView()
         container.translatesAutoresizingMaskIntoConstraints = false
 
         let stack = NSStackView()
         stack.orientation = .horizontal
         stack.alignment = .centerY
-        stack.spacing = formatsMarkdown ? Self.markdownHeaderSpacing : 8
+        stack.spacing = 8
         container.addSubview(stack)
         TaskMenuAppKit.pin(
             stack,
             to: container,
-            insets: NSEdgeInsets(top: 9, left: formatsMarkdown ? Self.markdownHeaderLeftInset : 10, bottom: 8, right: 10)
+            insets: NSEdgeInsets(top: 9, left: 10, bottom: 8, right: 10)
         )
 
         let backName = backTitle ?? appState.paneTitle(pane)
-        let backButton = TaskMenuActionButton(title: formatsMarkdown ? "" : backName, symbolName: "chevron.left", pointSize: 12, weight: .medium, accessibilityDescription: "Back") { [weak self] in
+        let backButton = TaskMenuActionButton(title: backName, symbolName: "chevron.left", pointSize: 12, weight: .medium, accessibilityDescription: "Back") { [weak self] in
             self?.onDismiss()
         }
         backButton.imagePosition = .imageLeading
@@ -297,11 +303,10 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         stack.addArrangedSubview(backButton)
         self.backButton = backButton
 
-        let spacer = TaskMenuAppKit.spacer()
-        stack.addArrangedSubview(spacer)
+        stack.addArrangedSubview(TaskMenuAppKit.spacer())
 
-        // An icon, because the 320 pt header also holds Back, the View / Edit
-        // switch and Done. It sits right beside Done, so it asks first.
+        // An icon, because the 320 pt header also holds Back, the title and
+        // Done. It sits right beside Done, so it asks first.
         let deleteButton = TaskMenuActionButton(
             symbolName: "trash",
             pointSize: 13,
@@ -324,181 +329,140 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         stack.addArrangedSubview(doneButton)
         self.doneButton = doneButton
 
-        guard formatsMarkdown else {
-            let title = TaskMenuAppKit.label(
-                "Edit Task",
-                font: .boldSystemFont(ofSize: 13),
-                color: .labelColor
-            )
-            container.addSubview(title)
-            NSLayoutConstraint.activate([
-                title.centerXAnchor.constraint(equalTo: container.centerXAnchor),
-                title.centerYAnchor.constraint(equalTo: stack.centerYAnchor)
-            ])
-            return container
-        }
-
-        // The View / Edit switch takes the title's place (#42), right after
-        // Back, and stays put in both modes: the formatting buttons appear
-        // to its right in Edit. Back is its arrow alone (the list or parent
-        // name is its tooltip) so all of it fits the 320 pt popover.
-        backButton.imagePosition = .imageOnly
-        backButton.toolTip = backName
-        backButton.setAccessibilityLabel("Back to \(backName)")
-        NSLayoutConstraint.activate([
-            backButton.widthAnchor.constraint(equalToConstant: Self.markdownBackWidth),
-            backButton.heightAnchor.constraint(equalToConstant: Self.headerIconHeight)
-        ])
-        // One gap between the spacer's neighbours, not two.
-        stack.setCustomSpacing(0, after: spacer)
-
-        let modeControl = NSSegmentedControl(
-            labels: ["View", "Edit"],
-            trackingMode: .selectOne,
-            target: self,
-            action: #selector(notesModeChanged(_:))
+        let title = TaskMenuAppKit.label(
+            "Edit Task",
+            font: .boldSystemFont(ofSize: 13),
+            color: .labelColor
         )
-        modeControl.controlSize = .small
-        modeControl.segmentStyle = .rounded
-        modeControl.setAccessibilityLabel("Notes mode")
-        modeControl.setToolTip("Show the notes formatted", forSegment: 0)
-        modeControl.setToolTip("Edit the notes as Markdown text", forSegment: 1)
-        stack.insertArrangedSubview(modeControl, at: 1)
-
-        let formatButtons = makeFormatButtons()
-        // Before the trash and Done.
-        stack.insertArrangedSubview(formatButtons, at: stack.arrangedSubviews.count - 2)
-        self.formatButtons = formatButtons
-        notesModeControl = modeControl
+        container.addSubview(title)
+        NSLayoutConstraint.activate([
+            title.centerXAnchor.constraint(equalTo: container.centerXAnchor),
+            title.centerYAnchor.constraint(equalTo: stack.centerYAnchor)
+        ])
         return container
     }
 
+    /// Every format, in one row that fits the 320 pt popover.
     private func makeFormatButtons() -> NSStackView {
         let stack = NSStackView()
         stack.orientation = .horizontal
         stack.alignment = .centerY
         stack.spacing = 2
-        // The Bool marks the buttons shown only when the header is wide.
-        let buttons: [(String, String, Bool, () -> Void)] = [
-            ("bold", "Bold (⌘B)", false, { [weak self] in self?.applyNotesFormat(.bold) }),
-            ("italic", "Italic (⌘I)", false, { [weak self] in self?.applyNotesFormat(.italic) }),
-            ("textformat.size", "Heading", true, { [weak self] in self?.applyNotesFormat(.line(.heading)) }),
-            ("list.bullet", "Bullet List", true, { [weak self] in self?.applyNotesFormat(.line(.bullet)) }),
-            ("checklist", "Checklist", false, { [weak self] in self?.applyNotesFormat(.line(.checklist)) }),
-            ("link", "Link (⌘K)", true, { [weak self] in self?.applyNotesFormat(.link) }),
-            ("chevron.left.forwardslash.chevron.right", "Code", true, { [weak self] in self?.applyNotesFormat(.code) })
+        let buttons: [(String, String, TaskDetailNotesFormat)] = [
+            ("bold", "Bold (⌘B)", .bold),
+            ("italic", "Italic (⌘I)", .italic),
+            ("strikethrough", "Strikethrough (⇧⌘X)", .strikethrough),
+            ("textformat.size", "Heading", .line(.heading)),
+            ("list.bullet", "Bullet List", .line(.bullet)),
+            ("list.number", "Numbered List", .line(.numbered)),
+            ("checklist", "Checklist", .line(.checklist)),
+            ("text.quote", "Quote", .line(.quote)),
+            ("link", "Link (⌘K)", .link),
+            ("chevron.left.forwardslash.chevron.right", "Code", .code)
         ]
-        for (symbol, label, wideOnly, action) in buttons {
+        for (symbol, label, format) in buttons {
             let button = TaskMenuActionButton(
                 symbolName: symbol,
                 pointSize: 12,
                 weight: .medium,
-                accessibilityDescription: label,
-                onPress: action
-            )
+                accessibilityDescription: label
+            ) { [weak self] in
+                self?.applyNotesFormat(format)
+            }
             button.contentTintColor = .labelColor
             button.toolTip = label
-            button.widthAnchor.constraint(equalToConstant: 22).isActive = true
-            button.heightAnchor.constraint(equalToConstant: Self.headerIconHeight).isActive = true
+            // Else a click could take the cursor out of the notes.
+            button.refusesFirstResponder = true
+            NSLayoutConstraint.activate([
+                button.widthAnchor.constraint(equalToConstant: 24),
+                button.heightAnchor.constraint(equalToConstant: 22)
+            ])
             stack.addArrangedSubview(button)
-            if wideOnly {
-                button.isHidden = true
-                wideFormatButtons.append(button)
-            }
         }
-        // "Aa" with a small chevron: it opens a menu.
-        let more = TaskMenuActionButton(
-            title: "Aa",
-            symbolName: "chevron.down",
-            pointSize: 7,
-            weight: .bold,
-            accessibilityDescription: "More formatting"
-        )
-        more.imagePosition = .imageTrailing
-        more.font = .systemFont(ofSize: 12, weight: .medium)
-        more.onPress = { [weak self, weak more] in
-            guard let self, let more else { return }
-            self.formatMenu().popUp(positioning: nil, at: NSPoint(x: 0, y: more.bounds.maxY + 4), in: more)
-        }
-        more.contentTintColor = .labelColor
-        more.widthAnchor.constraint(equalToConstant: 32).isActive = true
-        more.heightAnchor.constraint(equalToConstant: Self.headerIconHeight).isActive = true
-        stack.addArrangedSubview(more)
         return stack
     }
 
-    /// Between the header's groups. With 8 pt, Edit with the trash is wider
-    /// than the popover.
-    private static let markdownHeaderSpacing: CGFloat = 5
-
-    /// Back's arrow is only about 10 pt wide. Its button takes some of the
-    /// header's left margin, for a bigger click area in the same space.
-    private static let markdownHeaderLeftInset: CGFloat = 4
-    private static let markdownBackWidth: CGFloat = 16
-
-    /// The icons are about 10 pt tall; the buttons are as tall as the trash,
-    /// so a click just above or below an icon counts.
-    private static let headerIconHeight: CGFloat = 22
-
-    /// Room the whole button set needs beyond the narrow one: four more
-    /// 22 pt buttons and their 2 pt spacing.
-    static let wideFormatButtonsExtraWidth: CGFloat = 4 * (22 + 2)
-
-    /// Shows the whole format set when the header has room for it next to
-    /// Back, View / Edit and Done; B, I, checklist and "Aa" otherwise.
-    /// Internal so tests can call it with a width.
-    func fitFormatButtons(toHeaderWidth width: CGFloat) {
-        guard let formatButtons, let modeControl = notesModeControl else { return }
-        let backWidth = Self.markdownBackWidth + Self.markdownHeaderSpacing
-        let doneWidth = doneButton?.fittingSize.width ?? 50
-        let narrowFormatsWidth = showsAllFormatButtons
-            ? formatButtons.fittingSize.width - Self.wideFormatButtonsExtraWidth
-            : formatButtons.fittingSize.width
-        // Header insets (left and 10), the 24 pt trash, and the gaps after View /
-        // Edit, the formats and the trash.
-        let needed = Self.markdownHeaderLeftInset + 10 + 24 + backWidth + modeControl.fittingSize.width + 3 * Self.markdownHeaderSpacing
-            + narrowFormatsWidth + Self.wideFormatButtonsExtraWidth + doneWidth
-        let showsAll = width >= needed
-        guard showsAll != showsAllFormatButtons else { return }
-        showsAllFormatButtons = showsAll
-        wideFormatButtons.forEach { $0.isHidden = !showsAll }
+    private var hasNotes: Bool {
+        !currentNotesText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
-    /// The "Aa" menu: the formats without a button of their own (Checklist
-    /// always has one; Heading, Bullet List, Link and Code when the header
-    /// is wide).
-    func formatMenu() -> NSMenu {
-        let menu = NSMenu()
-        let buttonFormats: Set<String> = showsAllFormatButtons ? ["Heading", "Bullet List", "Link…", "Code"] : []
-        let items: [(String, String, NSEvent.ModifierFlags, TaskDetailNotesFormat)] = [
-            ("Heading", "", [], .line(.heading)),
-            ("Bullet List", "", [], .line(.bullet)),
-            ("Numbered List", "", [], .line(.numbered)),
-            ("Quote", "", [], .line(.quote)),
-            ("Link…", "k", [.command], .link),
-            ("Code", "", [], .code),
-            ("Strikethrough", "x", [.command, .shift], .strikethrough)
-        ]
-        for (title, key, modifiers, format) in items where !buttonFormats.contains(title) {
-            let item = NSMenuItem(title: title, action: #selector(formatMenuItemChosen(_:)), keyEquivalent: key)
-            item.keyEquivalentModifierMask = modifiers
-            item.target = self
-            item.representedObject = TaskDetailNotesFormatBox(format)
-            menu.addItem(item)
+    /// A click on the formatted notes, Tab or Return in them, or VoiceOver:
+    /// shows the plain text with the cursor where `renderedIndex` was clicked,
+    /// or at the end. Internal so tests can start without a mouse.
+    func startEditingNotes(atRenderedIndex renderedIndex: Int? = nil) {
+        guard formatsMarkdown, notesMode == .view, !isClosing else { return }
+        let location = renderedIndex.flatMap { index in
+            notesTextView.textStorage.map {
+                MarkdownNotesRenderer.sourceLocation(ofRenderedIndex: index, in: $0, source: notesSource)
+            }
         }
-        return menu
+        setNotesMode(.edit, focus: true)
+        if let location {
+            let caret = NSRange(location: location, length: 0)
+            notesTextView.setSelectedRange(caret)
+            notesTextView.scrollRangeToVisible(caret)
+        }
     }
 
-    @objc private func formatMenuItemChosen(_ sender: NSMenuItem) {
-        guard let box = sender.representedObject as? TaskDetailNotesFormatBox else { return }
-        applyNotesFormat(box.format)
+    private func notesFocusChanged(_ isFocused: Bool) {
+        guard formatsMarkdown else { return }
+        if isFocused {
+            if notesMode == .edit {
+                showFormatButtons(true)
+            } else if let event = NSApp.currentEvent, event.type == .keyDown, event.keyCode == 48 {
+                // Tab starts typing, as in the other fields. Not while the
+                // window is still moving the focus.
+                Task { [weak self] in
+                    guard let self, view.window?.firstResponder === notesTextView else { return }
+                    startEditingNotes()
+                }
+            }
+        } else if isTypingNotes {
+            endNotesEditingAfterClick()
+        }
     }
 
-    @objc private func notesModeChanged(_ sender: NSSegmentedControl) {
-        setNotesMode(sender.selectedSegment == 0 ? .view : .edit, focus: true)
+    /// Shows the notes formatted once the click that took the cursor out of
+    /// them is over: the notes change height, and what is below them must not
+    /// move from under the mouse.
+    private func endNotesEditingAfterClick(wasMouseDown: Bool = false) {
+        // The default mode, which a control following the mouse keeps waiting.
+        RunLoop.main.perform(inModes: [.default]) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                let isMouseDown = self.isMouseButtonDown()
+                guard isMouseDown || wasMouseDown else {
+                    self.endNotesEditing()
+                    return
+                }
+                // Once more after the button is up, for the click's own action.
+                Task { @MainActor [weak self] in
+                    try? await Task.sleep(for: .milliseconds(50))
+                    self?.endNotesEditingAfterClick(wasMouseDown: isMouseDown)
+                }
+            }
+        }
     }
 
-    /// Switches the notes between the formatted View and the raw Edit text.
+    private func endNotesEditing() {
+        // Without a window the popover is closed, and with a question on
+        // screen the cursor comes back: both leave the notes as they are.
+        guard isTypingNotes, !isClosing, let window = view.window,
+              window.firstResponder !== notesTextView, appState.alerts.current == nil
+        else { return }
+        if hasNotes {
+            setNotesMode(.view, focus: false)
+        } else {
+            showFormatButtons(false)
+        }
+    }
+
+    private func showFormatButtons(_ isTyping: Bool) {
+        isTypingNotes = isTyping
+        formatButtons?.isHidden = !isTyping
+    }
+
+    /// Switches the notes between the formatted copy and the plain text.
     /// Internal so tests can drive it.
     func setNotesMode(_ mode: TaskDetailNotesMode, focus: Bool) {
         let mode: TaskDetailNotesMode = formatsMarkdown ? mode : .edit
@@ -506,20 +470,19 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
             notesSource = notesTextView.string
         }
         notesMode = mode
-        notesModeControl?.selectedSegment = mode == .view ? 0 : 1
-        formatButtons?.isHidden = mode == .view
 
         // Undo history belongs to the raw text; the formatted copy is not an edit.
         notesTextView.undoManager?.removeAllActions(withTarget: notesTextView)
         if let storage = notesTextView.textStorage {
             notesTextView.undoManager?.removeAllActions(withTarget: storage)
         }
+        notesTextView.onStartEditing = mode == .view
+            ? { [weak self] in self?.startEditingNotes(atRenderedIndex: $0) }
+            : nil
         switch mode {
         case .view:
             renderNotesView()
-            if focus, view.window?.firstResponder === notesTextView {
-                view.window?.makeFirstResponder(nil)
-            }
+            showFormatButtons(false)
         case .edit:
             let attributes = plainNotesAttributes
             notesTextView.isEditable = true
@@ -532,6 +495,7 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
                 view.window?.makeFirstResponder(notesTextView)
                 notesTextView.setSelectedRange(NSRange(location: (notesSource as NSString).length, length: 0))
             }
+            showFormatButtons(formatsMarkdown && view.window?.firstResponder === notesTextView)
         }
     }
 
@@ -595,11 +559,15 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         let notes = updated.trimmingCharacters(in: .whitespacesAndNewlines)
         edited.notes = notes.isEmpty ? nil : notes
         ownNotes.insert(edited.notes)
+        sentNotes = edited.notes
+        ticksBeingSaved += 1
         Task { [weak self, appState, pane, openedListID, edited] in
             let outcome = await appState.updateTask(
                 edited, openedAs: baseline, in: pane, openedInListID: openedListID
             )
-            if outcome == .saved { self?.savedNotes = edited.notes }
+            guard let self else { return }
+            ticksBeingSaved -= 1
+            if outcome == .saved { savedNotes = edited.notes }
         }
     }
 
@@ -608,9 +576,15 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
     /// a tick would look like a conflict with another device.
     private func savedBaseline() -> TaskItem {
         var baseline = openedTask
+        // The list still shows the notes from before a tick that Google hasn't
+        // answered. Compared with those, unticking the box would be no change.
+        if ticksBeingSaved > 0 {
+            baseline.notes = sentNotes
+            return baseline
+        }
         baseline.notes = savedNotes
-        // A tick may still be on its way, or have failed: then what the list
-        // shows is what the next save starts from.
+        // A tick may have failed or wait to be sent: then what the list shows
+        // is what the next save starts from.
         let listed = appState.siblingTasks(ofTaskID: task.id, in: pane)
         if let current = listed.first(where: { $0.id == task.id }), ownNotes.contains(current.notes) {
             baseline.notes = current.notes
@@ -649,7 +623,8 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
     /// ⌘B, ⌘I, ⌘K and ⇧⌘X while typing in the notes.
     private func handleNotesShortcut(_ event: NSEvent) -> Bool {
         guard formatsMarkdown, notesMode == .edit else { return false }
-        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        // Caps Lock is a modifier too, and must not get in the way.
+        let flags = event.modifierFlags.intersection([.command, .shift, .option, .control])
         let key = event.charactersIgnoringModifiers?.lowercased() ?? ""
         let format: TaskDetailNotesFormat
         switch (flags, key) {
@@ -685,8 +660,15 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         )
 
         configureTitleField()
-        var fields: [NSView] = [titleField, notesFieldContainer(), metaGroup()]
+        let notesField = notesFieldContainer()
+        var fields: [NSView] = [titleField, notesField, metaGroup()]
         fields.forEach(stack.addArrangedSubview)
+        if formatsMarkdown {
+            let formatButtons = makeFormatButtons()
+            formatButtons.isHidden = true
+            stack.insertArrangedSubview(formatButtons, at: 2)
+            self.formatButtons = formatButtons
+        }
 
         if task.parent == nil {
             let subtasksLabel = TaskMenuAppKit.label(
@@ -744,6 +726,7 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         notesTextView.onKeyEquivalent = { [weak self] event in
             self?.handleNotesShortcut(event) ?? false
         }
+        notesTextView.onFocusChange = { [weak self] in self?.notesFocusChanged($0) }
         notesTextView.string = task.notes ?? ""
         notesTextView.font = .systemFont(ofSize: 13 * textScale)
         notesPlaceholderLabel.font = .systemFont(ofSize: 13 * textScale)
@@ -1749,18 +1732,25 @@ enum TaskDetailNotesMode: Equatable, Sendable {
     case edit
 }
 
-/// Carries a format through `NSMenuItem.representedObject`.
-private final class TaskDetailNotesFormatBox: NSObject {
-    let format: TaskDetailNotesFormat
-    init(_ format: TaskDetailNotesFormat) {
-        self.format = format
-    }
-}
-
-/// The notes text view: formatting shortcuts reach it before the menu bar.
+/// The notes text view: formatting shortcuts reach it before the menu bar,
+/// and a plain click on the formatted notes starts editing them.
 @MainActor
 final class MarkdownNotesTextView: NSTextView {
     var onKeyEquivalent: ((NSEvent) -> Bool)?
+    var onFocusChange: ((Bool) -> Void)?
+    /// Set while the notes show formatted. Gets the character clicked, or nil
+    /// when editing starts without the mouse.
+    var onStartEditing: ((Int?) -> Void)? {
+        didSet {
+            setAccessibilityHelp(onStartEditing == nil ? nil : "Press Return to edit the notes")
+            setAccessibilityCustomActions(onStartEditing == nil ? nil : [
+                NSAccessibilityCustomAction(name: "Edit Notes") { [weak self] in
+                    self?.startEditing() ?? false
+                }
+            ])
+        }
+    }
+    private var clickFollowedALink = false
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         if window?.firstResponder === self, isEditable, onKeyEquivalent?(event) == true {
@@ -1768,16 +1758,63 @@ final class MarkdownNotesTextView: NSTextView {
         }
         return super.performKeyEquivalent(with: event)
     }
-}
 
-/// The editor's header row; reports its width after each layout so the
-/// format buttons can fit it.
-@MainActor
-final class TaskDetailHeaderView: NSView {
-    var onLayout: ((CGFloat) -> Void)?
+    override func becomeFirstResponder() -> Bool {
+        let didBecome = super.becomeFirstResponder()
+        if didBecome { onFocusChange?(true) }
+        return didBecome
+    }
 
-    override func layout() {
-        super.layout()
-        onLayout?(bounds.width)
+    override func resignFirstResponder() -> Bool {
+        let didResign = super.resignFirstResponder()
+        if didResign { onFocusChange?(false) }
+        return didResign
+    }
+
+    /// Dragging still selects text to copy, and links and checkboxes only do
+    /// their own job.
+    override func mouseDown(with event: NSEvent) {
+        let isPlain = event.modifierFlags.isDisjoint(with: [.command, .shift, .option, .control])
+        guard onStartEditing != nil, isPlain, event.clickCount == 1 else {
+            super.mouseDown(with: event)
+            return
+        }
+        let index = characterIndexForInsertion(at: convert(event.locationInWindow, from: nil))
+        clickFollowedALink = false
+        // Returns once the button is up.
+        super.mouseDown(with: event)
+        let end = NSApp.currentEvent.flatMap { $0.type == .leftMouseUp ? $0.locationInWindow : nil }
+            ?? event.locationInWindow
+        let distance = hypot(end.x - event.locationInWindow.x, end.y - event.locationInWindow.y)
+        finishClick(at: index, distance: distance)
+    }
+
+    /// Internal so tests can click without a mouse.
+    func finishClick(at index: Int, distance: CGFloat) {
+        guard !clickFollowedALink, distance < 4, selectedRange().length == 0 else { return }
+        onStartEditing?(index)
+    }
+
+    override func clicked(onLink link: Any, at charIndex: Int) {
+        clickFollowedALink = true
+        super.clicked(onLink: link, at: charIndex)
+    }
+
+    /// Return and Space start editing the formatted notes.
+    override func keyDown(with event: NSEvent) {
+        let isPlain = event.modifierFlags.isDisjoint(with: [.command, .shift, .option, .control])
+        if isPlain, [36, 49, 76].contains(event.keyCode), startEditing() { return }
+        super.keyDown(with: event)
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        if startEditing() { return true }
+        return super.accessibilityPerformPress()
+    }
+
+    private func startEditing() -> Bool {
+        guard let onStartEditing else { return false }
+        onStartEditing(nil)
+        return true
     }
 }
