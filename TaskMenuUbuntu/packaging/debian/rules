@@ -20,3 +20,6 @@ override_dh_auto_install:
 	desktop-file-validate debian/tmp/usr/share/applications/*.desktop
 
 override_dh_auto_clean:
+
+# dwz cannot read what Swift writes.
+override_dh_dwz:
