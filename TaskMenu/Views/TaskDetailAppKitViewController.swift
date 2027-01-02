@@ -1775,6 +1775,10 @@ final class MarkdownNotesTextView: NSTextView {
     /// their own job.
     override func mouseDown(with event: NSEvent) {
         let isPlain = event.modifierFlags.isDisjoint(with: [.command, .shift, .option, .control])
+        var event = event
+        if onStartEditing != nil, isPlain, event.clickCount > 1, isOnCheckbox(event) {
+            event = Self.singleClick(event)
+        }
         guard onStartEditing != nil, isPlain, event.clickCount == 1 else {
             super.mouseDown(with: event)
             return
@@ -1787,6 +1791,25 @@ final class MarkdownNotesTextView: NSTextView {
             ?? event.locationInWindow
         let distance = hypot(end.x - event.locationInWindow.x, end.y - event.locationInWindow.y)
         finishClick(at: index, distance: distance)
+    }
+
+    private func isOnCheckbox(_ event: NSEvent) -> Bool {
+        guard let window, let storage = textStorage else { return false }
+        let index = characterIndex(for: window.convertPoint(toScreen: event.locationInWindow))
+        guard index < storage.length, let link = storage.attribute(.link, at: index, effectiveRange: nil) else {
+            return false
+        }
+        return MarkdownNotesRenderer.checkboxLocation(from: link) != nil
+    }
+
+    /// A box ticked and unticked quickly gets a double-click, which would
+    /// select the box. As two single clicks, both count.
+    private static func singleClick(_ event: NSEvent) -> NSEvent {
+        NSEvent.mouseEvent(
+            with: event.type, location: event.locationInWindow, modifierFlags: event.modifierFlags,
+            timestamp: event.timestamp, windowNumber: event.windowNumber, context: nil,
+            eventNumber: event.eventNumber, clickCount: 1, pressure: event.pressure
+        ) ?? event
     }
 
     /// Internal so tests can click without a mouse.

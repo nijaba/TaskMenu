@@ -645,6 +645,35 @@ final class MarkdownNotesTests: XCTestCase {
         XCTAssertEqual(state.tasks.first?.notes, "- [x] Ship")
     }
 
+    /// A quick second click counts as a double-click, which would select the
+    /// box instead of unticking it.
+    func testAFastSecondClickUnticksABoxAgain() throws {
+        let (_, editor) = makeEditor(notes: "- [ ] Ship")
+        let window = host(editor)
+        defer { window.close() }
+        window.layoutIfNeeded()
+        let notes = editor.notesTextView
+        let box = notes.firstRect(forCharacterRange: NSRange(location: 0, length: 1), actualRange: nil)
+        let point = window.convertPoint(fromScreen: NSPoint(x: box.midX, y: box.midY))
+        func click(count: Int) throws {
+            func event(_ type: NSEvent.EventType) throws -> NSEvent {
+                try XCTUnwrap(NSEvent.mouseEvent(
+                    with: type, location: point, modifierFlags: [],
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                    context: nil, eventNumber: count, clickCount: count, pressure: 1
+                ))
+            }
+            NSApp.postEvent(try event(.leftMouseUp), atStart: true)
+            notes.mouseDown(with: try event(.leftMouseDown))
+        }
+
+        try click(count: 1)
+        XCTAssertEqual(editor.currentNotesText, "- [x] Ship")
+        try click(count: 2)
+        XCTAssertEqual(editor.currentNotesText, "- [ ] Ship")
+        XCTAssertEqual(editor.notesMode, .view)
+    }
+
     private func settle(until done: () -> Bool) async {
         for _ in 0..<100 where !done() {
             try? await Task.sleep(nanoseconds: 10_000_000)
