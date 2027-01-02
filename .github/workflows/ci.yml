@@ -11,7 +11,7 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-        with: {fetch-depth: 2}
+        with: {fetch-depth: 0}
       - run: |
           printf 'GOOGLE_CLIENT_ID = dummy-client-id.apps.googleusercontent.com\nGOOGLE_REDIRECT_SCHEME = com.googleusercontent.apps.dummy-client-id\n' > Config.xcconfig
           ./scripts/stamp_build_metadata.sh .
@@ -20,10 +20,10 @@ jobs:
         run: |
           mkdir -p out
           cp project.yml /tmp/p.yml
-          git show HEAD~1:project.yml > project.yml
+          git show d2d1221:project.yml > project.yml
           xcodegen generate
           cp TaskMenu.xcodeproj/project.pbxproj out/
-          git diff HEAD~1 -- TaskMenu.xcodeproj > out/project.diff || true
+          git diff d2d1221 -- TaskMenu.xcodeproj > out/project.diff || true
           wc -l out/project.diff
           cp /tmp/p.yml project.yml
       - run: xcodebuild build -project TaskMenu.xcodeproj -scheme "TaskMenu (App Store)" -configuration AppStore -destination "platform=macOS" -derivedDataPath /tmp/dd-store $ADHOC -quiet
