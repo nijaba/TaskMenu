@@ -61,6 +61,10 @@ enum AppStateFactory {
         let suiteName = "TaskMenu.TestingWindow"
         let userDefaults = UserDefaults(suiteName: suiteName) ?? .standard
         userDefaults.removePersistentDomain(forName: suiteName)
+        if options.showsSupportCard {
+            userDefaults.set(Date.distantPast, forKey: Constants.UserDefaults.supportCardFirstUseKey)
+            userDefaults.set(SupportCard.requiredCompletions, forKey: Constants.UserDefaults.supportCardCompletionsKey)
+        }
         useUpdates(options.hasUpdate ? TestingUpdateChecker() : DisabledUpdateChecker(), defaults: userDefaults)
         let queueAPI = options.hasConflict ? QueueTestingWindowTasksAPI() : nil
         let api: any TasksAPIProtocol = if let queueAPI {

@@ -48,6 +48,13 @@ final class ListPaneView {
     private let selectionBar = Box(orientation: .horizontal, spacing: 6).margins(12)
     private let selectionCount = Label("").halign(.start).hexpand()
     private let selectionDone = Button(label: "Done").cssClass(.suggestedAction)
+    private lazy var supportCard = SupportCardView(
+        onLeaveTip: { [weak self] in
+            self?.state.dismissSupportCard()
+            self?.window.openSupport()
+        },
+        onDecline: { [state] in state.dismissSupportCard() }
+    )
     private lazy var newTask = NewTaskField(state: state, pane: pane) { [weak self] in
         self?.selectedTasks.map(\.id) ?? []
     }
@@ -96,7 +103,10 @@ final class ListPaneView {
         widget.addTopBar(header)
         widget.addTopBar(demoBanner)
         widget.addTopBar(searchRow)
-        widget.setContent(scroll)
+        // Not a bottom bar: those get too little height for text that wraps.
+        let tasks = Box(orientation: .vertical)
+        tasks.appendAll([scroll, supportCard.widget])
+        widget.setContent(tasks)
         widget.addBottomBar(selectionBar)
         widget.addBottomBar(newTask.widget)
     }
@@ -210,7 +220,7 @@ final class ListPaneView {
     }
 
     /// What the text size applies to: everything but the header.
-    var scaledWidgets: [Widget] { [content, searchRow, newTask.widget, selectionBar] }
+    var scaledWidgets: [Widget] { [content, searchRow, supportCard.widget, newTask.widget, selectionBar] }
 
     func showWindowButtons(start: Bool, end: Bool) { header.showWindowButtons(start: start, end: end) }
 
@@ -310,6 +320,9 @@ final class ListPaneView {
         note.text = missing ?? ""
         showEmpty(rows.active.isEmpty && !(showsDone && !rows.completed.isEmpty))
 
+        // With several lists, one card is enough.
+        supportCard.widget.visible = state.showsSupportCard && room.isFirst && room.hasSupportCard
+        supportCard.isNarrow = room.isNarrow
         demoBanner.revealed = state.isDemoMode && room.isFirst && !isCramped
         // Hidden it would still keep the list from getting narrow.
         demoBanner.visible = demoBanner.revealed
