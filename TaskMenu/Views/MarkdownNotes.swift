@@ -8,8 +8,8 @@ import AppKit
 /// list preview show.
 @MainActor
 enum MarkdownNotesRenderer {
-    /// Checklist boxes in View mode are links with this scheme; the host
-    /// toggles the box whose source offset follows the colon.
+    /// Checklist boxes in the formatted notes are links with this scheme; the
+    /// host toggles the box whose source offset follows the colon.
     static let checkboxURLScheme = "taskmenu-checkbox"
 
     static func checkboxURL(boxLocation: Int) -> URL? {
@@ -21,6 +21,35 @@ enum MarkdownNotesRenderer {
         let url = (link as? URL) ?? (link as? String).flatMap { URL(string: $0) }
         guard let url, url.scheme == checkboxURLScheme else { return nil }
         return Int(url.absoluteString.dropFirst(checkboxURLScheme.count + 1))
+    }
+
+    /// Marks each run of rendered text with the offset its first character has
+    /// in the source.
+    private static let sourceLocationKey = NSAttributedString.Key("TaskMenuMarkdownSourceLocation")
+
+    /// Where in `source` the cursor goes for a click before character `index`
+    /// of the rendered notes. List markers count as the start of their text.
+    static func sourceLocation(ofRenderedIndex index: Int, in rendered: NSAttributedString, source: String) -> Int {
+        let whole = NSRange(location: 0, length: rendered.length)
+        let sourceLength = (source as NSString).length
+        func start(of character: Int) -> Int? {
+            guard NSLocationInRange(character, whole) else { return nil }
+            var run = NSRange()
+            let value = rendered.attribute(
+                sourceLocationKey, at: character, longestEffectiveRange: &run, in: whole
+            ) as? Int
+            return value.map { $0 + index - run.location }
+        }
+        if let location = start(of: index) ?? start(of: index - 1) { return min(max(location, 0), sourceLength) }
+        var next: Int?
+        if index < rendered.length {
+            let rest = NSRange(location: max(index, 0), length: rendered.length - max(index, 0))
+            rendered.enumerateAttribute(sourceLocationKey, in: rest) { value, _, stop in
+                next = value as? Int
+                if next != nil { stop.pointee = true }
+            }
+        }
+        return min(next ?? sourceLength, sourceLength)
     }
 
     /// One font for both checklist boxes. The system font has a ticked box but
@@ -79,7 +108,8 @@ enum MarkdownNotesRenderer {
                     attributes: [
                         .font: mono,
                         .foregroundColor: color,
-                        .backgroundColor: codeBackground
+                        .backgroundColor: codeBackground,
+                        sourceLocationKey: line.range.location
                     ]
                 ))
             case .rule:
@@ -91,15 +121,15 @@ enum MarkdownNotesRenderer {
             case .heading(let level):
                 let size = font.pointSize + CGFloat(max(0, 4 - level))
                 attributes[.font] = NSFont.systemFont(ofSize: size, weight: .bold)
-                lineOutput.append(inline(text, line.contentRange, attributes, appResolver: appResolver))
+                lineOutput.append(inline(text, line.contentRange, attributes, appResolver: appResolver, marksSource: true))
             case .bullet:
                 listStyle(line.indentLevel)
                 lineOutput.append(NSAttributedString(string: "\u{2022}\t", attributes: attributes))
-                lineOutput.append(inline(text, line.contentRange, attributes, appResolver: appResolver))
+                lineOutput.append(inline(text, line.contentRange, attributes, appResolver: appResolver, marksSource: true))
             case .ordered(let marker):
                 listStyle(line.indentLevel, markerWidth: markerWidth + 6)
                 lineOutput.append(NSAttributedString(string: "\(marker)\t", attributes: attributes))
-                lineOutput.append(inline(text, line.contentRange, attributes, appResolver: appResolver))
+                lineOutput.append(inline(text, line.contentRange, attributes, appResolver: appResolver, marksSource: true))
             case .task(let isChecked, let box):
                 listStyle(line.indentLevel, markerWidth: markerWidth + 2)
                 var boxAttributes: [NSAttributedString.Key: Any] = [
@@ -117,7 +147,7 @@ enum MarkdownNotesRenderer {
                     attributes[.foregroundColor] = NSColor.secondaryLabelColor
                     attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue
                 }
-                lineOutput.append(inline(text, line.contentRange, attributes, appResolver: appResolver))
+                lineOutput.append(inline(text, line.contentRange, attributes, appResolver: appResolver, marksSource: true))
             case .quote:
                 paragraph.headIndent = 12
                 attributes[.foregroundColor] = NSColor.secondaryLabelColor
@@ -125,9 +155,9 @@ enum MarkdownNotesRenderer {
                     string: "\u{258E} ",
                     attributes: [.font: font, .foregroundColor: NSColor.tertiaryLabelColor]
                 ))
-                lineOutput.append(inline(text, line.contentRange, attributes, appResolver: appResolver))
+                lineOutput.append(inline(text, line.contentRange, attributes, appResolver: appResolver, marksSource: true))
             case .paragraph:
-                lineOutput.append(inline(text, line.contentRange, attributes, appResolver: appResolver))
+                lineOutput.append(inline(text, line.contentRange, attributes, appResolver: appResolver, marksSource: true))
             }
             if line.kind != .blank { previousWasBlank = false }
 
@@ -151,7 +181,8 @@ enum MarkdownNotesRenderer {
         _ text: NSString,
         _ range: NSRange,
         _ attributes: [NSAttributedString.Key: Any],
-        appResolver: TaskAppLinkResolver = .system
+        appResolver: TaskAppLinkResolver = .system,
+        marksSource: Bool = false
     ) -> NSAttributedString {
         let output = NSMutableAttributedString(string: text.substring(with: range), attributes: attributes)
         let spans = MarkdownNotesParser.inlineSpans(in: text, range: range)
@@ -184,6 +215,11 @@ enum MarkdownNotesRenderer {
         var hidden = IndexSet()
         for marker in spans.flatMap(\.markerRanges).map(local) {
             hidden.insert(integersIn: marker.location..<NSMaxRange(marker))
+        }
+        if marksSource {
+            for shown in IndexSet(integersIn: 0..<output.length).subtracting(hidden).rangeView {
+                output.addAttribute(sourceLocationKey, value: range.location + shown.lowerBound, range: NSRange(shown))
+            }
         }
         for marker in hidden.rangeView.reversed() {
             output.deleteCharacters(in: NSRange(marker))
