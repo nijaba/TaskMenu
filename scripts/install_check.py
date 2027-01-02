@@ -391,7 +391,7 @@ def record(platform, path=None):
 
 def set_profiles_aside(app_id, platform):
     """Xcode reuses a profile as long as it finds it: without, it gets a new one."""
-    aside = state_folder() / f"old-profiles {now():%Y-%m-%d %H%M%S}"
+    aside = free_name(state_folder(), f"old-profiles {now():%Y-%m-%d %H%M%S}")
     found = []
     for folder in PROFILES:
         for path in sorted(folder.glob("*.provisionprofile" if platform == "mac" else "*.mobileprovision")):
