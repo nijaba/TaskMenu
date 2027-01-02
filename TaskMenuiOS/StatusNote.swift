@@ -53,11 +53,12 @@ extension AppState {
         return StatusNote.make(
             error: errorMessage,
             isOffline: isOffline,
-            savedAt: tasksUpdatedDate,
+            // Opened without a connection, only the saved tasks have a time.
+            savedAt: tasksUpdatedDate ?? savedTasksDate,
             waitingCount: pendingItemCount,
             conflictCount: pendingEditConflicts.count,
             isSigningOut: statusLine()?.action == .cancelSignOut,
-            now: Date()
+            now: now
         )
     }
 }

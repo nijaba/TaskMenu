@@ -464,7 +464,7 @@ final class AppState {
     /// both while the side-by-side layout is on) and every list pane of the
     /// pane layout. Loads, refreshes and commits reach these.
     var visiblePanes: [TaskListPane] {
-        var panes = sideBySideListsEnabled ? [primaryPane, secondaryPane] : [primaryPane]
+        var panes = sideBySideListsEnabled && hasRoomForSecondaryPane ? [primaryPane, secondaryPane] : [primaryPane]
         for pane in windowListPanes where !panes.contains(where: { $0 === pane }) {
             panes.append(pane)
         }
@@ -717,19 +717,31 @@ final class AppState {
     var sideBySideListsEnabled: Bool {
         didSet {
             userDefaults.set(sideBySideListsEnabled, forKey: Constants.UserDefaults.sideBySideListsEnabledKey)
-            guard sideBySideListsEnabled, !oldValue, isSignedIn else { return }
-            ensureSecondaryPaneSelection()
-            if let listId = secondaryPane.selectedListId {
-                // The pane may have gone stale while hidden (it is not a
-                // commit target then); the cache is current.
-                showCachedTasks(of: listId, in: secondaryPane)
-            } else if secondaryPane.selectedViewID != nil {
-                rebuildView(in: secondaryPane)
-            }
-            let secondaryPane = secondaryPane
-            Task { [weak self] in
-                await self?.refreshTasks(in: secondaryPane)
-            }
+            if sideBySideListsEnabled, !oldValue, hasRoomForSecondaryPane { secondaryPaneAppeared() }
+        }
+    }
+
+    /// False while an iPad window is too narrow for two lists: the second one
+    /// is then not refreshed. Always true on the Mac.
+    var hasRoomForSecondaryPane = true {
+        didSet {
+            if hasRoomForSecondaryPane, !oldValue, sideBySideListsEnabled { secondaryPaneAppeared() }
+        }
+    }
+
+    private func secondaryPaneAppeared() {
+        guard isSignedIn else { return }
+        ensureSecondaryPaneSelection()
+        if let listId = secondaryPane.selectedListId {
+            // The pane may have gone stale while hidden (it is not a
+            // commit target then); the cache is current.
+            showCachedTasks(of: listId, in: secondaryPane)
+        } else if secondaryPane.selectedViewID != nil {
+            rebuildView(in: secondaryPane)
+        }
+        let secondaryPane = secondaryPane
+        Task { [weak self] in
+            await self?.refreshTasks(in: secondaryPane)
         }
     }
 
@@ -1645,6 +1657,8 @@ final class AppState {
     /// The clock for the saved task cache: its save time and the offline
     /// message's "today" check. Tests inject a fixed date.
     private let currentDate: @Sendable () -> Date
+    /// The time the iPhone's line under the title goes by; tests set it.
+    var now: Date { currentDate() }
     /// Keeps `pendingEdits` and `pendingEditConflicts` across launches.
     private let pendingEditStore: any PendingEditStoring
     /// Completions tapped in the widget while offline, waiting in the App
@@ -1819,7 +1833,7 @@ final class AppState {
             restoreSavedTasks()
             restorePendingEdits()
             importWidgetCompletions()
-        } else {
+        } else if accountProvider?.isKeychainLocked != true {
             // The widget can sign the app out by deleting the shared
             // credentials after Google rejects them; the signed-out
             // accounts' saved tasks must not stay on disk.
@@ -1833,7 +1847,7 @@ final class AppState {
         assignMissingAccountAppearances()
         forgetStoredDefaults()
         self.settingsSync.host = self
-        self.settingsSync.launched(onNewDevice: !isSignedIn && savedViews.isEmpty && accountAppearances.isEmpty
+        self.settingsSync.launched(onNewDevice: !isSignedIn && accountProvider?.isKeychainLocked != true && savedViews.isEmpty && accountAppearances.isEmpty
             && self.accountSessions.allSatisfy { $0.accountID == nil })
         self.settingsSync.watchSettings()
     }
@@ -3140,9 +3154,12 @@ final class AppState {
     /// N, no request burst).
     /// Returns whether every list was fetched and stored.
     @discardableResult
-    private func refreshMenuBarCounts(includingSelectedList: Bool) async -> Bool {
+    private func refreshMenuBarCounts(includingSelectedList: Bool, notFetchedSince date: Date? = nil) async -> Bool {
         let shownIDs = visiblePanes.compactMap(\.selectedListId)
-        let listIDs = taskLists.map(\.id).filter { !settingsSync.isSettingsList($0) || shownIDs.contains($0) }
+        let listIDs = taskLists.map(\.id).filter { listID in
+            if let date, let fetched = taskSavedAtByListID[listID], fetched >= date { return false }
+            return !settingsSync.isSettingsList(listID) || shownIDs.contains(listID)
+        }
         return await fetchQuietly(listIDs, includingSelectedList: includingSelectedList) { $0.loadsEveryList }
     }
 
@@ -3285,9 +3302,21 @@ final class AppState {
     /// sending an edit with a revoked sign-in signs out as it does on screen.
     func refreshInBackground() async {
         guard isSignedIn, !isDemoMode else { return }
+        // Sending edits ends with a fetch of every list: those are not asked
+        // for twice.
+        let started = hasReplayableEdits ? currentDate() : nil
         if hasReplayableEdits { await syncPendingEdits() }
         await settingsSync.sync()
-        if await refreshMenuBarCounts(includingSelectedList: true), savedTasksDate != nil {
+        // One sweep at a time: an older answer must not replace a newer one.
+        // The one after sending edits is waited for; one from the launch skips
+        // the list on screen, so this refresh takes its place.
+        if started != nil {
+            await menuBarCountRefreshTask?.value
+        } else {
+            menuBarCountRefreshTask?.cancel()
+            menuBarCountRefreshTask = nil
+        }
+        if await refreshMenuBarCounts(includingSelectedList: true, notFetchedSince: started), savedTasksDate != nil {
             savedTasksDate = currentDate()
         }
         // iOS suspends the app once this returns.

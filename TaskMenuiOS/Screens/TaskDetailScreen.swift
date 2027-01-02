@@ -72,7 +72,7 @@ private struct TaskDetailPage: View {
     }
 }
 
-/// One task: title, subtasks, notes, dates and list. There is no Cancel:
+/// One task: title, notes, dates, list and subtasks. There is no Cancel:
 /// changes are saved by the circle, by closing or leaving the screen and by
 /// leaving the app.
 struct TaskDetailScreen: View {
@@ -90,6 +90,13 @@ struct TaskDetailScreen: View {
     let close: () -> Void
     @State private var confirmsDeletion = false
     @State private var focusesNotes = false
+    @Environment(\.dynamicTypeSize) private var typeSize
+    /// As wide as the circles of the subtasks above.
+    @ScaledMetric(relativeTo: .body) private var markWidth: CGFloat = 28
+    /// The height of all of the notes, also while they are cut.
+    @State private var notesHeight: CGFloat = 0
+    /// About eight lines.
+    @ScaledMetric(relativeTo: .body) private var shortNotesHeight: CGFloat = 190
     @FocusState private var isAddingSubtask: Bool
 
     private var editor: TaskEditor { draft.editor }
@@ -118,7 +125,6 @@ struct TaskDetailScreen: View {
                         .strikethrough(task.isCompleted)
                         .foregroundStyle(task.isCompleted ? .secondary : .primary)
                 }
-                .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
                 // The title is a field, where a tap places the cursor.
                 ForEach(TaskLinks.addresses(in: editor.title)) { address in
                     Link(destination: address.url) {
@@ -128,10 +134,14 @@ struct TaskDetailScreen: View {
                     }
                     .accessibilityLabel("Open \(address.text)")
                 }
-                if task.parent == nil { subtaskRows } else { notes($editor.notes) }
-            }
-            if task.parent == nil {
-                Section { notes($editor.notes) }
+                notesRow($editor.notes)
+                if cutsNotes {
+                    Button { withAnimation { draft.showsAllNotes = true } } label: {
+                        Label("Show More", systemImage: "chevron.down")
+                    }
+                    .accessibilityHint("Shows all of the notes")
+                    .listRowSeparator(.hidden, edges: .top)
+                }
             }
             Section {
                 DueDateMenu(date: $editor.dueDate) {
@@ -145,6 +155,7 @@ struct TaskDetailScreen: View {
                 }
                 if let parent { parentRow(parent) } else { listRow }
             }
+            if task.parent == nil { subtasksSection }
             Section {
                 Button("Delete Task", role: .destructive) { confirmsDeletion = true }
                     .deleteConfirmation(of: [task], haveSubtasks: !state.subtasks(of: task.id, inList: listID).isEmpty, isPresented: $confirmsDeletion) {
@@ -173,6 +184,32 @@ struct TaskDetailScreen: View {
         .holdsLayout(while: confirmsDeletion)
     }
 
+    private var cutsNotes: Bool {
+        !draft.showsAllNotes && NotesCut.cuts(notesHeight, to: shortNotesHeight)
+    }
+
+    /// Long notes end in a fade. The views around the field stay the same when
+    /// they open, so a tap in them keeps the keyboard.
+    private func notesRow(_ text: Binding<String>) -> some View {
+        NotesCut(limit: draft.showsAllNotes ? nil : shortNotesHeight) {
+            notes(text)
+                .onGeometryChange(for: CGFloat.self, of: \.size.height) { notesHeight = $0 }
+        }
+        .mask {
+            if cutsNotes {
+                LinearGradient(
+                    stops: [.init(color: .black, location: 0.75), .init(color: .clear, location: 1)],
+                    startPoint: .top, endPoint: .bottom
+                )
+            } else {
+                // Leaves room for the handles of a selection.
+                Rectangle().padding(-20)
+            }
+        }
+        .listRowSeparator(cutsNotes ? .hidden : .automatic, edges: .bottom)
+        .id("notes")
+    }
+
     /// Formatted until they are tapped.
     @ViewBuilder
     private func notes(_ text: Binding<String>) -> some View {
@@ -183,19 +220,19 @@ struct TaskDetailScreen: View {
             .contentShape(.rect)
             .onTapGesture { editNotes() }
             .accessibilityAction(named: "Edit Notes") { editNotes() }
-            .id("notes")
         } else {
             NotesField(
                 text: text,
                 formatsMarkdown: state.markdownNotesEnabled,
                 takesFocus: $focusesNotes,
+                began: { draft.showsAllNotes = true },
                 ended: { draft.editsNotes = !editor.hasNotes }
             )
-            .id("notes")
         }
     }
 
     private func editNotes() {
+        draft.showsAllNotes = true
         draft.editsNotes = true
         focusesNotes = true
     }
@@ -208,7 +245,7 @@ struct TaskDetailScreen: View {
         LabeledContent {
             HStack(spacing: 6) {
                 if let account { AccountIconImage(account: account) }
-                Text(value).lineLimit(1)
+                Text(value).lineLimit(typeSize.isAccessibilitySize ? nil : 1).multilineTextAlignment(.leading)
                 Image(systemName: "chevron.up.chevron.down").imageScale(.small).accessibilityHidden(true)
             }
         } label: {
@@ -249,7 +286,7 @@ struct TaskDetailScreen: View {
             LabeledContent {
                 HStack(spacing: 6) {
                     if let account { AccountIconImage(account: account) }
-                    Text(title).lineLimit(1)
+                    Text(title).lineLimit(typeSize.isAccessibilitySize ? nil : 1).multilineTextAlignment(.leading)
                 }
             } label: {
                 rowLabel("List", "list.bullet")
@@ -272,14 +309,9 @@ struct TaskDetailScreen: View {
         Task { await state.moveTask(task, toList: list.id, from: pane) }
     }
 
-    /// Under the title, a step in: the first six, the rest after Show More,
-    /// then the field for a new one.
-    @ViewBuilder
-    private var subtaskRows: some View {
-        let subtasks = subtasksWithCompletedLast(state.subtasks(of: task.id, inList: listID))
-        let shown = draft.shown(subtasks)
-        Group {
-            ForEach(shown) { subtask in
+    private var subtasksSection: some View {
+        Section {
+            ForEach(subtasksWithCompletedLast(state.subtasks(of: task.id, inList: listID))) { subtask in
                 HStack(alignment: .firstTextBaseline, spacing: TaskRowMetrics.spacing) {
                     TaskCheckbox(task: subtask, isSubtask: true) {
                         Task { await state.toggleTask(subtask, in: pane, listID: listID) }
@@ -294,39 +326,49 @@ struct TaskDetailScreen: View {
                     .buttonStyle(.plain)
                 }
             }
-            if shown.count < subtasks.count {
-                Button { withAnimation { draft.showsAllSubtasks = true } } label: {
-                    HStack(spacing: TaskRowMetrics.spacing) {
-                        subtaskSymbol("chevron.down")
-                        Text("Show \(subtasks.count - shown.count) More")
-                    }
-                }
-            }
             HStack(spacing: TaskRowMetrics.spacing) {
-                subtaskSymbol("plus")
+                // At the largest text sizes the line needs all the room.
+                if !typeSize.isAccessibilitySize {
+                    Image(systemName: "plus").foregroundStyle(.tint).frame(width: markWidth, alignment: .leading)
+                        .accessibilityHidden(true)
+                }
                 TextField("Add Subtask", text: $draft.newSubtask, prompt: Text("Add Subtask").foregroundStyle(.tint))
                     .focused($isAddingSubtask)
                     .submitLabel(.next)
                     .onSubmit(addSubtask)
             }
+        } header: {
+            Text("Subtasks").textCase(nil)
         }
-        .padding(.leading, TaskRowMetrics.indent)
-        .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
-    }
-
-    private func subtaskSymbol(_ name: String) -> some View {
-        Image(systemName: name).foregroundStyle(.tint).frame(width: 28, alignment: .leading)
-            .accessibilityHidden(true)
     }
 
     private func addSubtask() {
         guard !draft.newSubtask.isEmpty else { return }
         editor.addSubtask(draft.newSubtask, in: state)
         draft.newSubtask = ""
-        // The new one is last, which may be out of sight.
-        draft.showsAllSubtasks = true
         // Stays ready for the next one.
         isAddingSubtask = true
+    }
+}
+
+/// Gives long notes only their first `limit` points; what is below is drawn,
+/// and has to be masked.
+struct NotesCut: Layout {
+    /// Nil shows them whole.
+    let limit: CGFloat?
+
+    /// Notes only a little longer are not worth a button.
+    static func cuts(_ height: CGFloat, to limit: CGFloat) -> Bool { height > limit * 1.35 }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let notes = subviews.first else { return .zero }
+        var size = notes.sizeThatFits(.init(width: proposal.width, height: nil))
+        if let limit, Self.cuts(size.height, to: limit) { size.height = limit }
+        return size
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: .init(width: bounds.width, height: nil))
     }
 }
 

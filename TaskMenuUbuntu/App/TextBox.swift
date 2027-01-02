@@ -7,10 +7,12 @@ import CAdwaita
 final class TextBox {
     let widget = Overlay()
     let typed = TextView()
-    private let scroll: ScrolledWindow
+    let scroll: ScrolledWindow
     private let placeholder: Label
     private let lines: ClosedRange<Int>
     private let keepsHeight: Bool
+    /// Fewer lines than `lines` allows, for now.
+    var mostLines: Int? { didSet { if mostLines != oldValue { fitLines() } } }
 
     /// `keepsHeight`: shows its lines also where there is little height,
     /// instead of scrolling.
@@ -63,7 +65,7 @@ final class TextBox {
     func fitLines() {
         let line = height(of: "X", width: nil)
         let margins = CInt(typed.topMargin + typed.bottomMargin)
-        let most = CInt(lines.upperBound) * line
+        let most = CInt(mostLines ?? lines.upperBound) * line
         var least = CInt(lines.lowerBound) * line
         if keepsHeight, typed.width > 0 {
             least = min(max(least, height(of: text, width: typed.width - typed.leftMargin - typed.rightMargin)), most)
@@ -82,6 +84,11 @@ final class TextBox {
         pango_layout_get_pixel_size(layout, nil, &height)
         g_object_unref(layout.map(UnsafeMutableRawPointer.init))
         return height
+    }
+
+    /// How high that many lines are, with the field's margins.
+    func height(ofLines count: Int) -> CInt {
+        CInt(count) * height(of: "X", width: nil) + CInt(typed.topMargin + typed.bottomMargin)
     }
 
     private func showPlaceholder() { placeholder.visible = typed.buffer.charCount == 0 }

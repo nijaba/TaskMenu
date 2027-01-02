@@ -55,6 +55,36 @@ final class MainLayoutTests: XCTestCase {
     }
 }
 
+/// Long notes in the open task.
+@MainActor
+final class NotesCutTests: XCTestCase {
+    private func height(of notes: CGFloat, limit: CGFloat?) -> CGFloat {
+        let view = NotesCut(limit: limit) { Color.clear.frame(height: notes) }
+        return UIHostingController(rootView: view).sizeThatFits(in: CGSize(width: 300, height: 5000)).height
+    }
+
+    func testOnlyLongNotesAreCut() {
+        XCTAssertEqual(height(of: 80, limit: 200), 80, accuracy: 1)
+        XCTAssertEqual(height(of: 250, limit: 200), 250, accuracy: 1, "a little longer")
+        XCTAssertEqual(height(of: 900, limit: 200), 200, accuracy: 1)
+        XCTAssertEqual(height(of: 900, limit: nil), 900, accuracy: 1, "opened")
+    }
+
+    /// Typing in cut notes opens them, and they stay open for the next look.
+    func testTheFieldTellsWhenTheTypingStarts() throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+        let window = UIWindow(windowScene: scene)
+        let field = NotesTextView()
+        var starts = 0
+        field.onBegin = { starts += 1 }
+        window.addSubview(field)
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        XCTAssertTrue(field.becomeFirstResponder())
+        XCTAssertEqual(starts, 1)
+    }
+}
+
 /// What is typed in the open task when the device turns or it is closed.
 @MainActor
 final class OpenTaskTests: XCTestCase {
@@ -84,16 +114,6 @@ final class OpenTaskTests: XCTestCase {
         XCTAssertEqual(try self.task(task.id).title, task.title, "not saved yet")
     }
 
-    func testSixSubtasksShowUntilAllAreAskedFor() throws {
-        let draft = TaskDraft(task: try task("active-standalone"), listID: listID)
-        let subtasks = state.tasks(in: listID) + state.tasks(in: listID)
-        XCTAssertGreaterThan(subtasks.count, 6)
-        XCTAssertEqual(draft.shown(subtasks), Array(subtasks.prefix(6)))
-        XCTAssertEqual(draft.shown(Array(subtasks.prefix(6))).count, 6)
-        draft.showsAllSubtasks = true
-        XCTAssertEqual(draft.shown(subtasks), subtasks)
-    }
-
     func testClosingTheTaskSavesItOnce() throws {
         let openTask = OpenTask()
         let task = try task("active-standalone")
@@ -108,6 +128,26 @@ final class OpenTaskTests: XCTestCase {
         XCTAssertEqual(state.tasks(in: listID).filter { $0.title == "New subtask" }.count, 1)
         XCTAssertTrue(draft.isClosed)
         XCTAssertFalse(openTask.draft(task.id, task: task, listID: listID) === draft)
+    }
+
+    /// Control Center and the app switcher make the app inactive and no more.
+    func testAHalfTypedSubtaskIsNotAddedWhileTheAppIsInactive() throws {
+        let openTask = OpenTask()
+        let task = try task("active-standalone")
+        let draft = openTask.draft(task.id, task: task, listID: listID)
+        draft.editor.title = "Typed"
+        draft.newSubtask = "Half a subt"
+
+        openTask.save(in: state, addsSubtask: false)
+
+        XCTAssertEqual(try self.task(task.id).title, "Typed")
+        XCTAssertEqual(draft.newSubtask, "Half a subt")
+        XCTAssertTrue(state.subtasks(of: task.id, inList: listID).isEmpty)
+
+        draft.newSubtask = "Half a subtask no more"
+        openTask.save(in: state)
+        openTask.save(in: state)
+        XCTAssertEqual(state.subtasks(of: task.id, inList: listID).map(\.title), ["Half a subtask no more"])
     }
 
     func testOpeningAnotherTaskSavesTheFirst() throws {

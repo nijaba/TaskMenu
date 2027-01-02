@@ -264,7 +264,24 @@ actor TestingWindowTasksAPI: TasksAPIProtocol {
                 task(refusesDeadlineTaskID, "Repeats, so a deadline is refused", dueInDays: 2, position: 11)
             ],
             "seeded-long-subtasks": [
-                task("long-parent", "Parent with 12 subtasks", position: 0)
+                task(
+                    "long-parent", "Parent with 12 subtasks",
+                    notes: """
+                    # Agenda
+                    **Owner:** Sam, due _Friday_
+                    - [x] Draft the release notes
+                    - [ ] Check the build
+                    - [ ] Ask design for screenshots
+                    Spec: [launch doc](https://example.com/launch)
+
+                    We ship on Friday morning, once the signed build has run for a full day on all three test machines.
+
+                    If the build fails on Thursday, move the launch to Monday and tell the beta testers the same evening.
+
+                    Keep the announcement short: what is new, how to update, where to ask for help.
+                    """,
+                    position: 0
+                )
             ] + longSubtasks,
             "seeded-empty": [],
             "seeded-completed": [

@@ -11,6 +11,9 @@ final class NotesEditor {
         .notes-modes > button { font-size: 85%; font-weight: normal; min-height: 0; padding: 2px 10px; }
         .notes-modes > button:first-child { border-radius: 6px 0 0 6px; }
         .notes-modes > button:last-child { border-radius: 0 6px 6px 0; }
+        .notes-fade { background-image: linear-gradient(to bottom, alpha(@card_bg_color, 0), @card_bg_color),
+            linear-gradient(to bottom, alpha(@window_bg_color, 0), @window_bg_color); }
+        .notes-more { min-height: 24px; padding: 2px 8px; font-weight: normal; }
         .format-button { min-width: 16px; min-height: 22px; padding: 0 5px; border-radius: 6px; }
         """
 
@@ -25,11 +28,44 @@ final class NotesEditor {
     private lazy var formatted = FormattedNotes { [weak self] in self?.tick($0) }
     private let isFormatting: Bool
 
+    private static let cutLines = 8
+    /// As high as eight lines with a heading and checklist boxes.
+    private static let cutFormattedLines = 10
+    private let fade = Box(orientation: .vertical).valign(.end)
+    private let more = Button().halign(.start).cssClass(.flat)
+    private var isCut = false
+    /// Show More, a click in cut notes or typing opened them.
+    private(set) var isOpened = false
+    /// Long notes show only their first lines, as the subtasks need the room.
+    var makesRoom = false { didSet { if makesRoom != oldValue { fitHeight() } } }
+    var onOpened: @MainActor () -> Void = {}
+
     /// `isFormatting` off: only the text as typed.
     init(isFormatting: Bool) {
         self.isFormatting = isFormatting
         stack.addNamed(box.widget.vexpand(), name: "edit")
         stack.addNamed(formatted.widget, name: "view")
+        // The frame is around the text and Show More.
+        box.scroll.removeCSSClass(.card)
+        let frame = Box(orientation: .vertical).cssClass(.card)
+        gtk_widget_set_overflow(frame.widgetPointer, GTK_OVERFLOW_HIDDEN)
+        let text = Overlay()
+        text.child = stack
+        fade.addCSSClass("notes-fade")
+        gtk_widget_set_size_request(fade.widgetPointer, -1, 32)
+        gtk_widget_set_can_target(fade.widgetPointer, 0)
+        text.addOverlay(fade)
+        text.vexpand()
+        let moreLabel = Box(orientation: .horizontal, spacing: 6)
+        moreLabel.appendAll([Image(icon: .custom("pan-down-symbolic")), Label("Show More")])
+        more.child = moreLabel
+        more.addCSSClass("notes-more")
+        more.addCSSClass(.accent)
+        more.setMargins(4)
+        more.onClicked { [weak self] in self?.open() }
+        frame.appendAll([text, more])
+        fade.visible = false
+        more.visible = false
 
         edit.setGroup(view)
         let modes = Box(orientation: .horizontal).cssClass(.linked).valign(.center)
@@ -37,11 +73,12 @@ final class NotesEditor {
         modes.appendAll([view, edit])
         bar.appendAll([modes, format.widget])
         bar.visible = isFormatting
-        widget.appendAll([bar, stack])
+        widget.appendAll([bar, frame])
         view.onToggled { [weak self] in self?.showMode() }
         if isFormatting { addKeys() }
         edit.active = true
         showMode()
+        addOpening()
     }
 
     var text: String {
@@ -58,7 +95,74 @@ final class NotesEditor {
         if isFormatting, !text.isEmpty { view.active = true }
     }
 
-    func fitLines() { box.fitLines() }
+    func fitLines() {
+        box.fitLines()
+        fitHeight()
+    }
+
+    // MARK: - Cut notes
+
+    private func open() {
+        guard !isOpened else { return }
+        isOpened = true
+        // Notes that weren't cut need no more room.
+        guard isCut else { return }
+        fitHeight()
+        // Else a low window would show no more of them than before.
+        if isLong { formatted.widget.setContentHeight(FormattedNotes.most...FormattedNotes.most) }
+        onOpened()
+    }
+
+    /// As last seen in View.
+    private var isLong: Bool { formatted.widget.verticalAdjustment.upper > Double(FormattedNotes.most) }
+
+    private func addOpening() {
+        for scroll in [box.scroll, formatted.widget] {
+            // Not inside GTK's layout pass.
+            scroll.verticalAdjustment.onChanged { [weak self] in Task { @MainActor in self?.fitHeight() } }
+            let wheel = EventControllerScroll(flags: GTK_EVENT_CONTROLLER_SCROLL_VERTICAL)
+            wheel.propagationPhase = .capture
+            wheel.onScroll { [weak self] _, _ in self?.isCut ?? false }
+            scroll.addController(wheel)
+        }
+        let focus = EventControllerFocus()
+        focus.onEnter { [weak self] in self?.open() }
+        typed.addController(focus)
+        let click = GestureClick()
+        click.button = 1
+        click.propagationPhase = .capture
+        click.onReleased { [weak self] count, x, y in
+            guard let self, isCut, count == 1, formatted.isText(atX: x, y: y) else { return }
+            open()
+            edit.active = true
+            Task { @MainActor in _ = self.typed.grabFocus() }
+        }
+        formatted.widget.addController(click)
+    }
+
+    /// Whether notes this high are worth a button: not if only a little is cut.
+    static func cuts(_ height: Double, to cut: Double) -> Bool { height > cut * 1.35 }
+
+    private func fitHeight() {
+        let cut = box.height(ofLines: view.active ? Self.cutFormattedLines : Self.cutLines)
+        let scroll = view.active ? formatted.widget : box.scroll
+        let adjustment = scroll.verticalAdjustment
+        let isCut = makesRoom && !isOpened && Self.cuts(adjustment.upper, to: Double(cut))
+        guard isCut != self.isCut || isCut else { return }
+        if isCut { adjustment.value = 0 }
+        if view.active {
+            formatted.widget.setContentHeight(60...(isCut ? max(cut, 60) : FormattedNotes.most))
+        } else {
+            box.mostLines = isCut ? Self.cutLines : nil
+        }
+        guard isCut != self.isCut else { return }
+        self.isCut = isCut
+        for scroll in [box.scroll, formatted.widget] {
+            scroll.setPolicy(horizontal: .never, vertical: isCut ? .external : .automatic)
+        }
+        fade.visible = isCut
+        more.visible = isCut
+    }
 
     private func showMode() {
         if view.active { formatted.show(typed.text) }

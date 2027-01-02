@@ -76,6 +76,14 @@ protocol GoogleAccountProviding: AnyObject {
     func removeAccount(_ session: GoogleAccountSession) async -> Bool
     func saveOrder(_ accountIDs: [String])
     func setDefaultAccount(_ accountID: String)
+    /// After a restart, iOS can launch the app in the background before the
+    /// first unlock. The sign-ins can't be read then, which does not mean that
+    /// there are none.
+    var isKeychainLocked: Bool { get }
+}
+
+extension GoogleAccountProviding {
+    var isKeychainLocked: Bool { false }
 }
 
 enum GoogleAccountError: LocalizedError, Equatable {

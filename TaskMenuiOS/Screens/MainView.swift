@@ -78,8 +78,15 @@ struct MainView: View {
         .onChange(of: hasRoomForSidebar, initial: true) { _, hasRoom in
             columnVisibility = hasRoom ? .all : .detailOnly
         }
-        .onChange(of: scenePhase) { _, phase in if phase != .active { openTask.save(in: state) } }
+        // Control Center and the app switcher only make the app inactive: a
+        // subtask being typed stays in its field.
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active { openTask.save(in: state, addsSubtask: phase == .background) }
+        }
         .onChange(of: fittingLayout, initial: true) { adoptLayout() }
+        .onChange(of: hasRoomForTwoLists) { state.hasRoomForSecondaryPane = hasRoomForTwoLists }
+        // Also for a window that is narrow from the start.
+        .onChange(of: windowSize) { state.hasRoomForSecondaryPane = hasRoomForTwoLists }
         .onChange(of: hold.isHeld) {
             adoptLayout()
             openTarget()
@@ -176,7 +183,14 @@ struct MainView: View {
             NavigationSplitView(columnVisibility: $columnVisibility) {
                 home.navigationSplitViewColumnWidth(Self.sidebarWidth)
             } detail: {
-                if showsTwoLists { listSide(isSecond: false) } else { tasks() }
+                if showsTwoLists {
+                    // By itself the split view wants more room for a list than
+                    // it has here, and puts the sidebar over it.
+                    listSide(isSecond: false)
+                        .navigationSplitViewColumnWidth(min: PaneSplit.minListWidth, ideal: PaneSplit.minListWidth)
+                } else {
+                    tasks()
+                }
             }
         } second: {
             listSide(isSecond: true)
@@ -279,6 +293,7 @@ struct MainView: View {
                 state: state, pane: pane, openTask: openTask, picks: isSecond ? secondPicks : picks,
                 selectedTaskID: isSecond ? $secondTaskID : $selectedTaskID,
                 wantsNewTask: isSecond ? .constant(false) : $wantsNewTask,
+                hasOpenRequest: openRequests.target != nil,
                 takesKeys: !showsTwoLists || isSecond == isSecondInUse,
                 showsTwoLists: twoListsSwitch,
                 choose: showsTwoLists ? { choose($0, isSecond: isSecond) } : nil

@@ -63,7 +63,7 @@ struct CompleteTaskIntent: AppIntent {
             snapshot: store.read(),
             keychain: keychain
         ) {
-        case .removed:
+        case .removed, .needsSignIn:
             Self.reloadWidgets()
             throw CompleteTaskIntentError.notCompleted
         case .account(let resolved):

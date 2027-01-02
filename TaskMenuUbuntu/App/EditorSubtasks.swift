@@ -49,8 +49,8 @@ final class EditorSubtasks {
 
     /// Rows that stay in view when there is little height, and scroll there.
     private static let fewestRows = 2
-    /// Rows shown when there is room; the rest scroll and the notes get it.
-    private static let mostRows = 5
+    /// Rows that show once the notes are opened.
+    private static let rowsBesideNotes = 5
 
     let widget = Box(orientation: .vertical, spacing: 6)
     private let state: AppState
@@ -59,6 +59,10 @@ final class EditorSubtasks {
     private let scroll = ScrolledWindow()
     private var rows: [String: Row] = [:]
     private var shownIDs: [String] = []
+    /// Opened notes take the room; the rows past the first scroll.
+    var leavesRoom = false { didSet { if leavesRoom != oldValue { fitRows() } } }
+    /// More of them than show beside opened notes.
+    var needsRoom: Bool { shownIDs.count > Self.rowsBesideNotes }
     private let onAdd: @MainActor (_ title: String) -> Void
     private let onOpen: @MainActor (_ id: String) -> Void
     private let onToggle: @MainActor (_ id: String) -> Void
@@ -87,10 +91,9 @@ final class EditorSubtasks {
         scroll.visible = false
         scroll.setPolicy(horizontal: .never, vertical: .automatic)
         scroll.propagateNaturalHeight = true
-        // A step in from the title above, the circles a little more.
-        newSubtask.marginStart = 12
-        scroll.marginStart = 18
-        widget.appendAll([newSubtask, scroll])
+        widget.appendAll([
+            Label("Subtasks").halign(.start).cssClass(.captionHeading).cssClass(.dimLabel), newSubtask, scroll,
+        ])
         widget.onMap { [weak self] in self?.fitRows() }
     }
 
@@ -135,10 +138,8 @@ final class EditorSubtasks {
         guard let row = shownIDs.first.flatMap({ rows[$0] }) else { return }
         var height: CInt = 0
         gtk_widget_measure(row.widget.widgetPointer, GTK_ORIENTATION_VERTICAL, -1, nil, &height, nil, nil)
-        let count = shownIDs.count
-        scroll.setContentHeight(
-            height * CInt(min(count, Self.fewestRows))...max(height * CInt(min(count, Self.mostRows)), 1)
-        )
+        let all = height * CInt(leavesRoom ? min(shownIDs.count, Self.rowsBesideNotes) : shownIDs.count)
+        scroll.setContentHeight(min(all, height * CInt(Self.fewestRows))...max(all, 1))
     }
 
     private func makeRow(_ id: String) -> Row {

@@ -193,6 +193,35 @@ final class WidgetMultiAccountTests: XCTestCase {
         )
     }
 
+    /// The refusal takes the account's lists out of the snapshot: the widget
+    /// must not take them for the default account's, nor lose its choice.
+    func testAListOfARefusedAccountKeepsAskingToSignIn() throws {
+        let keychain = try twoAccounts()
+        let store = try twoAccountStore()
+        XCTAssertTrue(TaskWidgetAccounts.handleRejection(accountID: F.first, keychain: keychain, store: store))
+        let snapshot = store.read()
+        func resolve(_ listID: String) -> TaskWidgetAccountResolution {
+            TaskWidgetAccounts.resolve(configuredAccountID: nil, listID: listID, snapshot: snapshot, keychain: keychain)
+        }
+        let mayNeedSignIn = { TaskWidgetAccounts.mayNeedSignIn(forList: $0, in: snapshot, keychain: keychain) }
+
+        XCTAssertEqual(resolve("a1"), .needsSignIn)
+        XCTAssertEqual(resolve("b1"), .account(F.second), "the other account goes on")
+        let kept = TaskWidgetSourceCatalog.entries(
+            for: ["list:a1", "list:b1"], in: snapshot, defaultAccountID: F.second, mayNeedSignIn: mayNeedSignIn
+        )
+        XCTAssertEqual(kept.map(\.id), ["list:a1", "list:b1"])
+        XCTAssertEqual(kept.first?.title, TaskWidgetAccounts.signedOutListTitle)
+        XCTAssertEqual(
+            TaskWidgetListCatalog.entries(for: ["a1"], in: snapshot, mayNeedSignIn: mayNeedSignIn).map(\.id), ["a1"]
+        )
+        XCTAssertFalse(
+            TaskWidgetSourceCatalog.entries(in: snapshot, accountOrder: [F.first, F.second], defaultAccountID: F.second)
+                .contains { $0.id == "list:a1" },
+            "but it can't be picked anew"
+        )
+    }
+
     func testAWidgetWithoutAnAccountOnAPendingSignInUsesIt() throws {
         let keychain = InMemoryKeychainService(accessGroup: "shared-group")
         try F.seedUnqualified(keychain)

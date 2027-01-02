@@ -135,14 +135,26 @@ enum TaskWidgetSourceCatalog {
     }
 
     /// The entries still there, in the order asked; gone ones are dropped.
-    static func entries(for identifiers: [String], in snapshot: TaskWidgetSnapshot, defaultAccountID: String?) -> [TaskWidgetSourceCatalogEntry] {
+    /// Without an entry the system leaves the choice empty and the widget
+    /// shows something else, so a picked list whose account may have to sign
+    /// in again (`mayNeedSignIn`) stays too.
+    static func entries(
+        for identifiers: [String], in snapshot: TaskWidgetSnapshot, defaultAccountID: String?,
+        mayNeedSignIn: (String) -> Bool = { _ in false }
+    ) -> [TaskWidgetSourceCatalogEntry] {
         identifiers.compactMap { identifier in
             switch TaskWidgetSource(identifier: identifier) {
             case .view(let id):
                 if let fixed = UUID(uuidString: id).flatMap(FixedView.init(id:)) { return fixedEntry(fixed, in: snapshot) }
                 return snapshot.view(withID: id).map(viewEntry)
             case .list(let id):
-                return snapshot.lists.first { $0.id == id }.map { listEntry($0, defaultAccountID: defaultAccountID) }
+                if let list = snapshot.lists.first(where: { $0.id == id }) {
+                    return listEntry(list, defaultAccountID: defaultAccountID)
+                }
+                guard mayNeedSignIn(id) else { return nil }
+                return TaskWidgetSourceCatalogEntry(
+                    id: identifier, title: TaskWidgetAccounts.signedOutListTitle, section: .account(nil)
+                )
             case nil:
                 return nil
             }

@@ -70,6 +70,11 @@ enum SettingsSyncPage: Hashable, Sendable {
         }
     }
 
+    /// Of its settings, folded.
+    fileprivate var lineNames: Set<String> {
+        Set(SettingsText.fields.filter { settingKeys.contains($0.key) }.map { SettingsText.folded($0.name) })
+    }
+
     fileprivate var settingKeys: [String] {
         switch self {
         case .allDevices: Self.allDevicesKeys
@@ -245,6 +250,11 @@ struct SettingsSyncRemote {
                   page != .macs || includingMacs
             else { continue }
             let (read, skipped) = Self.read(notes, page: page, current: current, names: names, lastGood: lastGood)
+            if !hasID, !pageTaskIDs.values.contains(task.id), read.isEmpty || !SettingsSyncNotes.isViewByHand(notes) {
+                // Not a view after all, or not yet: only named, never written to.
+                mistakes += skipped.map { "\(Self.title(of: task)), \($0)" }
+                continue
+            }
             if pages[page] != nil {
                 let isSame = read.allSatisfy { values[$0.key] == $0.value }
                 repeated.append((page, task, isSame))
@@ -269,16 +279,21 @@ struct SettingsSyncRemote {
         SettingsText.quoted(task.title)
     }
 
-    /// What a task holds: a view if its notes say so, else what this device
-    /// knows it as, its title, or the settings in it. Nil for a task someone
-    /// else put in the list, which is left alone.
+    /// What a task holds: a view if its notes say so, else the settings its
+    /// title names. Nil for a task someone else put in the list, which is left
+    /// alone; that a line of it looks like a setting says nothing. A task this
+    /// device knows counts as long as something of a page is left in it.
     private static func page(
         of task: TaskItem, notes: String, pageTaskIDs: [String: String]
     ) -> (SettingsSyncPage, hasID: Bool)? {
         let lines = SettingsSyncNotes.lines(of: notes)
+        let lineNames = Set(lines.compactMap(SettingsSyncNotes.name(of:)))
         let known = pageTaskIDs.first { $0.value == task.id }?.key
-        let knownView = known.flatMap(SettingsSyncPage.init(key:))
-        if knownView != nil || lines.contains(where: { SettingsSyncNotes.name(of: $0) == "view" }) {
+        var knownView = known.flatMap(SettingsSyncPage.init(key:))
+        if SettingsSyncNotes.viewLines.isDisjoint(with: lineNames), SettingsSyncNotes.name(of: task.title) != "view" {
+            knownView = nil
+        }
+        if knownView != nil || lineNames.contains("view") {
             let id = lines.first { SettingsSyncNotes.name(of: $0) == "id" }
                 .flatMap { UUID(uuidString: SettingsText.unquoted(SettingsSyncNotes.value(of: $0))) }
             if let id { return (.view(id), true) }
@@ -286,16 +301,10 @@ struct SettingsSyncRemote {
             if knownView == nil, let name, let view = SettingsDefaults.view(named: name) { return (.view(view.id), false) }
             return (knownView ?? .view(stableID(for: task.id)), false)
         }
-        let pages: [SettingsSyncPage] = [.allDevices, .macs, .accounts]
-        if let page = pages.first(where: { $0.id == known }) { return (page, true) }
-        if let page = pages.first(where: { SettingsText.folded($0.title) == SettingsText.folded(task.title) }) {
-            return (page, true)
-        }
-        let names = Set(lines.compactMap(SettingsSyncNotes.name(of:)))
-        if names.contains("account") { return (.accounts, true) }
-        return pages.first { page in
-            SettingsText.fields.contains { page.settingKeys.contains($0.key) && names.contains(SettingsText.folded($0.name)) }
-        }.map { ($0, true) }
+        if SettingsSyncNotes.isAccounts(task, isKnown: known == SettingsSyncPage.accounts.id) { return (.accounts, true) }
+        let pages: [SettingsSyncPage] = [.allDevices, .macs]
+        if let page = pages.first(where: { $0.id == known }), !page.lineNames.isDisjoint(with: lineNames) { return (page, true) }
+        return pages.first { SettingsText.folded($0.title) == SettingsText.folded(task.title) }.map { ($0, true) }
     }
 
     /// The same on every device, so two that see a new view written by hand
@@ -480,6 +489,27 @@ enum SettingsSyncNotes {
         - TaskMenu skips a line it can't read, and names it in Settings, under Sync.
         """
 
+    /// What it said before. A list keeps the text it was made with, so add the
+    /// old one here when `about` changes.
+    static let earlierAbouts = ["""
+        TaskMenu keeps your settings here so they are the same on all your devices. If you delete this list, the \
+        sync turns off. Your settings and tasks stay.
+        """, """
+        TaskMenu keeps your settings here so they are the same on all your devices. If you delete this list, the \
+        sync turns off. Your settings and tasks stay.
+
+        The list holds only what you changed. The task \u{201C}Defaults\u{201D} shows everything else: what TaskMenu comes with.
+
+        TaskMenu writes this list by itself, but you can also change it by hand:
+        - Each line is one setting: its name, a colon and its value, such as Text size: 115%. Capitals and extra \
+        spaces don't matter.
+        - A line that starts with # is a note for yourself. TaskMenu doesn't read it.
+        - To get a default back, type the value that \u{201C}Defaults\u{201D} shows. Removing the line changes nothing.
+        - Each view is a task of its own. Delete the task to delete the view.
+        - Names, colors, icons and the order of your accounts are in the task \u{201C}Accounts\u{201D}.
+        - TaskMenu skips a line it can't read, and names it in Settings, under Sync.
+        """]
+
     static func isAbout(_ task: TaskItem) -> Bool {
         SettingsText.folded(task.title) == SettingsText.folded(aboutTitle)
     }
@@ -505,6 +535,64 @@ enum SettingsSyncNotes {
             lines.removeAll(where: isSame)
         }
         return lines.count == count ? nil : joined(lines)
+    }
+
+    /// Whether TaskMenu surely wrote `task`, so that it may be deleted with the
+    /// list. In doubt it is someone's own: a line of free text in a settings
+    /// task is enough.
+    static func isSurelyTaskMenus(_ task: TaskItem) -> Bool {
+        let lines = contentLines(of: task.notes ?? "")
+        if SettingsDefaults.version(of: task) != nil {
+            // At first every line of it was a remark.
+            return lines.isEmpty || lines == contentLines(of: SettingsDefaults.taskNotes)
+        }
+        if isAbout(task) { return ([about] + earlierAbouts).contains(joined(Self.lines(of: task.notes ?? ""))) }
+        let names = lines.map(name(of:))
+        if isAccounts(task) { return names.allSatisfy { accountLines.contains($0 ?? "") } }
+        // A newer version's lines are names and values too.
+        guard !names.contains(nil) else { return false }
+        if names.contains("view") {
+            return lines.contains { name(of: $0) == "id" && UUID(uuidString: SettingsText.unquoted(value(of: $0))) != nil }
+        }
+        return [SettingsSyncPage.allDevices, .macs].contains { page in
+            SettingsText.folded(task.title) == SettingsText.folded(page.title)
+                && names.contains { page.lineNames.contains($0 ?? "") }
+        }
+    }
+
+    /// The lines of the Accounts task.
+    private static let accountLines: Set<String> = [
+        "account", "name", "color", "colour", "icon", SettingsText.folded(SettingsSyncAccountOrder.lineName)
+    ]
+
+    /// The task with the looks and the order of the accounts, and not someone's
+    /// own with an account number in it: one this device knows, or one with its
+    /// title and a line only TaskMenu would write.
+    static func isAccounts(_ task: TaskItem, isKnown: Bool = false) -> Bool {
+        let lines = contentLines(of: task.notes ?? "")
+        if isKnown { return lines.contains { accountLines.contains(name(of: $0) ?? "") } }
+        guard SettingsText.folded(task.title) == SettingsText.folded(SettingsSyncPage.accounts.title) else { return false }
+        return lines.contains { line in
+            let value = value(of: line)
+            switch name(of: line) {
+            case "account": return value.count >= 15 && value.allSatisfy(\.isNumber)
+            case "color", "colour": return value.wholeMatch(of: /#[0-9A-Fa-f]{6}/) != nil
+            case "icon": return !value.isEmpty
+            default: return isAccountOrder(line)
+            }
+        }
+    }
+
+    /// Whether notes without an ID are a view someone wrote: nothing but the
+    /// lines of one, and more than its name.
+    static func isViewByHand(_ notes: String) -> Bool {
+        let lines = contentLines(of: notes)
+        return lines.count > 1 && lines.allSatisfy { viewLines.contains(name(of: $0) ?? "") }
+    }
+
+    /// Without empty lines and remarks.
+    private static func contentLines(of notes: String) -> [String] {
+        lines(of: notes).filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty && !SettingsText.isComment($0) }
     }
 
     static func lines(of notes: String) -> [String] {
@@ -623,7 +711,7 @@ enum SettingsSyncNotes {
         return joined(lines)
     }
 
-    private static let viewLines: Set<String> = [
+    static let viewLines: Set<String> = [
         "view", "id", "sort", "reverse order", "show completed", "search", "list", "all lists of account",
         "new tasks go to", "show", "all accounts"
     ]
