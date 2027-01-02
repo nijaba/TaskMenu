@@ -7,6 +7,7 @@ enum SettingsPane: String, CaseIterable, Sendable {
     case general
     case tasks
     case account
+    case sync
     case about
 
     var title: String {
@@ -14,6 +15,7 @@ enum SettingsPane: String, CaseIterable, Sendable {
         case .general: "General"
         case .tasks: "Tasks"
         case .account: "Account"
+        case .sync: "Sync"
         case .about: "About"
         }
     }
@@ -23,6 +25,7 @@ enum SettingsPane: String, CaseIterable, Sendable {
         case .general: "gearshape"
         case .tasks: "checklist"
         case .account: "person.crop.circle"
+        case .sync: "arrow.triangle.2.circlepath"
         case .about: "info.circle"
         }
     }
@@ -39,6 +42,8 @@ enum SettingsPane: String, CaseIterable, Sendable {
             TasksSettingsViewController(appState: appState)
         case .account:
             AccountSettingsViewController(appState: appState)
+        case .sync:
+            SyncSettingsViewController(appState: appState)
         case .about:
             AboutSettingsViewController(appState: appState)
         }
@@ -166,7 +171,13 @@ private final class GeneralSettingsViewController: SettingsPaneViewController {
                     isOn: { [appState] in appState.dueDateNotificationsEnabled },
                     onChange: { [appState] in appState.dueDateNotificationsEnabled = $0 }
                 ),
-                globalShortcutRow()
+                globalShortcutRow(),
+                switchRow(
+                    "Keep open when opened with the shortcut",
+                    detail: "TaskMenu then stays open until you press the shortcut again, or click its icon or the pin.",
+                    isOn: { [appState] in appState.shortcutKeepsPopoverOpen },
+                    onChange: { [appState] in appState.shortcutKeepsPopoverOpen = $0 }
+                )
             ])
         ]
         // Only the direct download updates itself (guideline 2.4.5(vii)).
@@ -556,16 +567,127 @@ private final class AccountSettingsViewController: SettingsPaneViewController {
     }
 }
 
-/// What removing one account asks first.
-enum AccountRemovalPresentation {
-    static func message(unsyncedChangeCount count: Int) -> String {
-        let base = "TaskMenu signs out of this account and revokes its access. "
-            + "Its tasks stay in Google Tasks, and your other accounts are not affected."
-        guard count > 0 else { return base }
-        let changes = count == 1
-            ? "1 change to it hasn’t reached Google Tasks yet and will be lost."
-            : "\(count) changes to it haven’t reached Google Tasks yet and will be lost."
-        return "\(changes) \(base)"
+// MARK: - Sync
+
+/// Taking the settings to other devices.
+@MainActor
+private final class SyncSettingsViewController: SettingsPaneViewController {
+    private let syncStatus = NSStackView()
+    /// The titles and colors `syncStatus` was last built from.
+    private var shownSyncStatus: [String]?
+
+    /// A switch, the account that holds the list when there are several, how
+    /// the sync is going, and deleting the list.
+    override func makeSections() -> [NSView] {
+        let sync = appState.settingsSync
+        let toggle = SettingsSwitch(title: "Sync settings between devices", help: "") { [appState] isOn in
+            if isOn, let account = appState.settingsSyncAccounts.first {
+                sync.turnOn(accountID: account.id)
+            } else {
+                sync.turnOff()
+            }
+        }
+        let accountPopUp = SettingsPopUpButton(title: "Keep them in", help: "", options: []) { [appState] index in
+            let accounts = appState.settingsSyncAccounts
+            guard accounts.indices.contains(index) else { return }
+            sync.turnOn(accountID: accounts[index].id)
+        }
+        let accountRow = SettingsRowView(title: "Keep them in", control: accountPopUp)
+        syncStatus.orientation = .vertical
+        syncStatus.alignment = .leading
+        syncStatus.spacing = 6
+        onRefresh { [weak self, appState] in
+            let accounts = appState.settingsSyncAccounts
+            toggle.state = sync.isOn ? .on : .off
+            toggle.isEnabled = sync.isOn || !accounts.isEmpty
+            let names = accounts.map(\.displayName)
+            if accountPopUp.itemTitles != names {
+                accountPopUp.removeAllItems()
+                accountPopUp.addItems(withTitles: names)
+            }
+            accountPopUp.selectItem(at: accounts.firstIndex { $0.id == sync.accountID } ?? -1)
+            accountRow.isHidden = !sync.isOn || accounts.count < 2
+            self?.showSyncStatus()
+        }
+        return [SettingsSectionView(title: "Settings Sync", rows: [
+            SettingsRowView(title: "Sync settings between devices", control: toggle),
+            accountRow,
+            SettingsCustomRowView(syncStatus)
+        ])]
+    }
+
+    private func showSyncStatus() {
+        let sync = appState.settingsSync
+        let accounts = appState.settingsSyncAccounts
+        let needsSignIn = accounts.isEmpty && !sync.isOn
+        let lines: [(text: String, color: NSColor)] = [
+            (SettingsSyncPresentation.status(of: sync), NSColor.secondaryLabelColor),
+            (needsSignIn ? "Sign in with Google to turn this on." : nil, NSColor.secondaryLabelColor),
+            (SettingsSyncPresentation.mistakes(of: sync), NSColor.systemRed),
+            (SettingsSyncPresentation.clashes(of: sync), NSColor.systemRed)
+        ].compactMap { text, color in text.map { ($0, color) } }
+        let hasClashes = !sync.viewClashes.isEmpty
+        let deletable = accounts.filter { SettingsSyncPresentation.canDeleteList(of: $0.id, in: sync) }
+
+        // Rebuilt only when it says something else, so the keyboard stays
+        // where it is.
+        let shown = lines.map(\.text) + ["\(hasClashes)", "\(accounts.count > 1)"]
+            + deletable.map { "\($0.id) \($0.displayName)" }
+        guard shown != shownSyncStatus else { return }
+        shownSyncStatus = shown
+        syncStatus.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        for (text, color) in lines {
+            let line = SettingsRowView.detailLabel(text)
+            line.textColor = color
+            line.preferredMaxLayoutWidth = SettingsFormMetrics.groupWidth - 2 * SettingsFormMetrics.rowInset
+            syncStatus.addArrangedSubview(line)
+        }
+        if hasClashes {
+            syncStatus.addArrangedSubview(SettingsButton(title: "Choose…") { [weak self] in
+                guard let self else { return }
+                chooseBetweenViews(appState.settingsSync.viewClashes)
+            })
+        }
+        for account in deletable {
+            let name = accounts.count > 1 ? " from \(account.displayName)" : ""
+            let button = SettingsButton(title: "Delete Synced Settings\(name)…") { [weak self] in
+                self?.confirmDeleteSettingsList(accountID: account.id)
+            }
+            button.hasDestructiveAction = true
+            syncStatus.addArrangedSubview(button)
+        }
+    }
+
+    /// One question after the other; Later ends them.
+    private func chooseBetweenViews(_ clashes: [SettingsSyncViewClash]) {
+        guard let clash = clashes.first else { return }
+        let question = SettingsSyncPresentation.question(about: clash, in: appState)
+        let choices = SettingsSyncViewClash.Choice.allCases
+        let alert = NSAlert()
+        alert.messageText = question.title
+        alert.informativeText = question.message
+        for choice in choices { alert.addButton(withTitle: question.buttonTitle(choice)) }
+        // Escape is the last one, which changes nothing.
+        alert.addButton(withTitle: question.laterTitle).keyEquivalent = "\u{1b}"
+        present(alert) { [weak self] response in
+            let index = response.rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
+            guard let self, choices.indices.contains(index) else { return }
+            appState.settingsSync.settle(clash, choices[index])
+            chooseBetweenViews(Array(clashes.dropFirst()))
+        }
+    }
+
+    private func confirmDeleteSettingsList(accountID: String) {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = SettingsSyncPresentation.deleteQuestion
+        alert.informativeText = SettingsSyncPresentation.deleteExplanation
+        alert.addButton(withTitle: "Delete")
+        alert.addButton(withTitle: "Cancel")
+        present(alert) { [appState] response in
+            guard response == .alertFirstButtonReturn else { return }
+            Task { await appState.settingsSync.deleteList(accountID: accountID) }
+        }
     }
 }
 
@@ -575,8 +697,6 @@ enum AccountRemovalPresentation {
 private final class AboutSettingsViewController: SettingsPaneViewController {
     private let discordURL = URL(string: "https://discord.gg/2QaR8xVJJm")!
     private let githubURL = URL(string: "https://github.com/crazytan/TaskMenu")!
-    private let supportURL = URL(string: "https://taskmenu.crazytan.dev/support")!
-    private let privacyURL = URL(string: "https://taskmenu.crazytan.dev/privacy")!
 
     override func makeSections() -> [NSView] {
         [
@@ -624,10 +744,10 @@ private final class AboutSettingsViewController: SettingsPaneViewController {
         #endif
 
         let links = NSStackView(views: [
-            SettingsButton(link: "Support", symbolName: "questionmark.circle", url: supportURL),
+            SettingsButton(link: "Support", symbolName: "questionmark.circle", url: Constants.supportURL),
             SettingsButton(link: "Discord", symbolName: "bubble.left.and.bubble.right", url: discordURL),
             SettingsButton(link: "GitHub", symbolName: "chevron.left.forwardslash.chevron.right", url: githubURL),
-            SettingsButton(link: "Privacy", symbolName: "hand.raised", url: privacyURL)
+            SettingsButton(link: "Privacy", symbolName: "hand.raised", url: Constants.privacyURL)
         ])
         links.spacing = 20
         if let last = stack.arrangedSubviews.last { stack.setCustomSpacing(16, after: last) }

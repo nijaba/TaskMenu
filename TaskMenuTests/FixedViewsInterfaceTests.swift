@@ -271,6 +271,32 @@ final class FixedViewsInterfaceTests: SeveralAccountsTestCase {
         XCTAssertTrue(state.pendingEditConflicts.isEmpty)
     }
 
+    /// The second click comes while Google hasn't answered the first.
+    func testUntickingABoxRightAwayEndsUnticked() async throws {
+        await api.changeElsewhere("t2", in: "list1") { $0.notes = "- [ ] Ship" }
+        let (state, page) = try await makePage()
+        state.markdownNotesEnabled = true
+        page.prefersReducedMotion = { true }
+        page.presentTaskDetail(for: try XCTUnwrap(state.tasks.first { $0.id == "t2" }))
+        let editor = try XCTUnwrap(page.detailController)
+        await api.pause(beforeWrite: 1)
+
+        editor.toggleChecklistItem(atBoxLocation: 2)
+        await waitUntil { [api] in await api!.isPaused }
+        editor.toggleChecklistItem(atBoxLocation: 2)
+        XCTAssertEqual(editor.currentNotesText, "- [ ] Ship")
+        try await Task.sleep(for: .milliseconds(50))
+        await api.resume()
+        await waitUntil { [api] in await api!.writes.count == 2 && state.pendingEditCount == 0 }
+
+        let writes = await api.writes
+        XCTAssertEqual(writes.count, 2, "the untick is sent too")
+        XCTAssertEqual(state.tasks(in: "list1").first { $0.id == "t2" }?.notes, "- [ ] Ship")
+        XCTAssertTrue(state.pendingEditConflicts.isEmpty)
+        await state.refreshTasks()
+        XCTAssertEqual(state.tasks(in: "list1").first { $0.id == "t2" }?.notes, "- [ ] Ship", "on Google as well")
+    }
+
     /// The tick is already saved, so nothing is left to send.
     func testLeavingTheEditorAfterOnlyATickSendsNothingMore() async throws {
         await api.changeElsewhere("t2", in: "list1") { $0.notes = "- [ ] Ship" }
@@ -593,12 +619,17 @@ final class FixedViewsInterfaceTests: SeveralAccountsTestCase {
 
     /// A pinned popover stays open overnight, with nothing to draw it again.
     func testAListNamesTheNewDayAtMidnight() async throws {
-        let (_, page) = try await makePage()
-        XCTAssertTrue(try rowTexts(page).contains { $0.contains("Today") })
         let zone = NSTimeZone.default
         defer { NSTimeZone.default = zone }
-        let hour = Calendar.current.component(.hour, from: Date())
-        NSTimeZone.default = try XCTUnwrap(TimeZone(secondsFromGMT: zone.secondsFromGMT() + (24 - hour) * 3600))
+        // Starts where it is past 22:00 and goes two hours east, which is the
+        // next day. Counted from this Mac's own zone, midnight can be further
+        // away than time zones go (18 hours from GMT).
+        let hourInGMT = Int(Date().timeIntervalSince1970) / 3600 % 24
+        let offset = hourInGMT < 10 ? -2 - hourInGMT : 22 - hourInGMT
+        NSTimeZone.default = try XCTUnwrap(TimeZone(secondsFromGMT: offset * 3600))
+        let (_, page) = try await makePage()
+        XCTAssertTrue(try rowTexts(page).contains { $0.contains("Today") })
+        NSTimeZone.default = try XCTUnwrap(TimeZone(secondsFromGMT: (offset + 2) * 3600))
 
         NotificationCenter.default.post(name: .NSCalendarDayChanged, object: nil)
 
