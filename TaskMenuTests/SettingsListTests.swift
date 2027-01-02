@@ -118,6 +118,7 @@ final class SettingsListTests: XCTestCase {
 
         await state.selectList("b-settings")
         await state.refreshTasks()
+        await state.waitForNotificationWork()
         XCTAssertFalse(reminders.listIDs.isEmpty)
         XCTAssertFalse(reminders.listIDs.contains("b-settings"))
         XCTAssertFalse(widget.catalogs.isEmpty)
