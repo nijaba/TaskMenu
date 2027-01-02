@@ -85,6 +85,7 @@ and no password store. It also takes `--demo`, `--signed-out`, `--offline`,
   into Pango markup. `ViewEditorDialog`, `SettingsSyncQuestions`,
   `ShortcutsDialog`, `AccountBadge`, `SignInPage`, `Questions`,
   `SignOutQuestion` and `MenuPopover` (with submenus) do what they say.
+  `OpenPopovers` keeps the window's bottom line still while a menu or calendar is open.
   `SettingsWindow` has the tabs, names and order of the Mac's Settings, with
   `AccountsSection` and `UpdatesSection` (version, updates, links).
   `SupportWindow` opens from there and from
