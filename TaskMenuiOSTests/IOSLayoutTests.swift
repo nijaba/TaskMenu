@@ -84,16 +84,6 @@ final class OpenTaskTests: XCTestCase {
         XCTAssertEqual(try self.task(task.id).title, task.title, "not saved yet")
     }
 
-    func testSixSubtasksShowUntilAllAreAskedFor() throws {
-        let draft = TaskDraft(task: try task("active-standalone"), listID: listID)
-        let subtasks = state.tasks(in: listID) + state.tasks(in: listID)
-        XCTAssertGreaterThan(subtasks.count, 6)
-        XCTAssertEqual(draft.shown(subtasks), Array(subtasks.prefix(6)))
-        XCTAssertEqual(draft.shown(Array(subtasks.prefix(6))).count, 6)
-        draft.showsAllSubtasks = true
-        XCTAssertEqual(draft.shown(subtasks), subtasks)
-    }
-
     func testClosingTheTaskSavesItOnce() throws {
         let openTask = OpenTask()
         let task = try task("active-standalone")

@@ -72,7 +72,7 @@ private struct TaskDetailPage: View {
     }
 }
 
-/// One task: title, subtasks, notes, dates and list. There is no Cancel:
+/// One task: title, notes, dates, list and subtasks. There is no Cancel:
 /// changes are saved by the circle, by closing or leaving the screen and by
 /// leaving the app.
 struct TaskDetailScreen: View {
@@ -118,7 +118,6 @@ struct TaskDetailScreen: View {
                         .strikethrough(task.isCompleted)
                         .foregroundStyle(task.isCompleted ? .secondary : .primary)
                 }
-                .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
                 // The title is a field, where a tap places the cursor.
                 ForEach(TaskLinks.addresses(in: editor.title)) { address in
                     Link(destination: address.url) {
@@ -128,10 +127,7 @@ struct TaskDetailScreen: View {
                     }
                     .accessibilityLabel("Open \(address.text)")
                 }
-                if task.parent == nil { subtaskRows } else { notes($editor.notes) }
-            }
-            if task.parent == nil {
-                Section { notes($editor.notes) }
+                notes($editor.notes)
             }
             Section {
                 DueDateMenu(date: $editor.dueDate) {
@@ -145,6 +141,7 @@ struct TaskDetailScreen: View {
                 }
                 if let parent { parentRow(parent) } else { listRow }
             }
+            if task.parent == nil { subtasksSection }
             Section {
                 Button("Delete Task", role: .destructive) { confirmsDeletion = true }
                     .deleteConfirmation(of: [task], haveSubtasks: !state.subtasks(of: task.id, inList: listID).isEmpty, isPresented: $confirmsDeletion) {
@@ -272,14 +269,9 @@ struct TaskDetailScreen: View {
         Task { await state.moveTask(task, toList: list.id, from: pane) }
     }
 
-    /// Under the title, a step in: the first six, the rest after Show More,
-    /// then the field for a new one.
-    @ViewBuilder
-    private var subtaskRows: some View {
-        let subtasks = subtasksWithCompletedLast(state.subtasks(of: task.id, inList: listID))
-        let shown = draft.shown(subtasks)
-        Group {
-            ForEach(shown) { subtask in
+    private var subtasksSection: some View {
+        Section {
+            ForEach(subtasksWithCompletedLast(state.subtasks(of: task.id, inList: listID))) { subtask in
                 HStack(alignment: .firstTextBaseline, spacing: TaskRowMetrics.spacing) {
                     TaskCheckbox(task: subtask, isSubtask: true) {
                         Task { await state.toggleTask(subtask, in: pane, listID: listID) }
@@ -294,37 +286,23 @@ struct TaskDetailScreen: View {
                     .buttonStyle(.plain)
                 }
             }
-            if shown.count < subtasks.count {
-                Button { withAnimation { draft.showsAllSubtasks = true } } label: {
-                    HStack(spacing: TaskRowMetrics.spacing) {
-                        subtaskSymbol("chevron.down")
-                        Text("Show \(subtasks.count - shown.count) More")
-                    }
-                }
-            }
             HStack(spacing: TaskRowMetrics.spacing) {
-                subtaskSymbol("plus")
+                Image(systemName: "plus").foregroundStyle(.tint).frame(width: 28, alignment: .leading)
+                    .accessibilityHidden(true)
                 TextField("Add Subtask", text: $draft.newSubtask, prompt: Text("Add Subtask").foregroundStyle(.tint))
                     .focused($isAddingSubtask)
                     .submitLabel(.next)
                     .onSubmit(addSubtask)
             }
+        } header: {
+            Text("Subtasks").textCase(nil)
         }
-        .padding(.leading, TaskRowMetrics.indent)
-        .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
-    }
-
-    private func subtaskSymbol(_ name: String) -> some View {
-        Image(systemName: name).foregroundStyle(.tint).frame(width: 28, alignment: .leading)
-            .accessibilityHidden(true)
     }
 
     private func addSubtask() {
         guard !draft.newSubtask.isEmpty else { return }
         editor.addSubtask(draft.newSubtask, in: state)
         draft.newSubtask = ""
-        // The new one is last, which may be out of sight.
-        draft.showsAllSubtasks = true
         // Stays ready for the next one.
         isAddingSubtask = true
     }
