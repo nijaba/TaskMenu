@@ -747,8 +747,8 @@ final class AppState {
         }
     }
 
-    /// False while an iPad window is too narrow for two lists: the second one
-    /// is then not refreshed. Always true on the Mac.
+    /// False on iPhone and iPad, which show one list: a second one is then not
+    /// fetched, whatever `sideBySideListsEnabled` says. True on the Mac.
     var hasRoomForSecondaryPane = true {
         didSet {
             if hasRoomForSecondaryPane, !oldValue, sideBySideListsEnabled { secondaryPaneAppeared() }
