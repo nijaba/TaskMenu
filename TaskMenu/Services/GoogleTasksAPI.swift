@@ -6,6 +6,10 @@ import FoundationNetworking
 enum APIError: Error, Sendable {
     case unauthorized
     case insufficientScope
+    /// Google doesn't know the client ID this copy of the app was built with,
+    /// or doesn't let it use this sign-in. Nothing is wrong with the sign-in:
+    /// keep it, and keep edits waiting, for a properly built copy.
+    case appNotRecognized
     case networkError(URLError)
     case serverError(Int, String?)
     case decodingError(Error)

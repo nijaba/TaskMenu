@@ -90,6 +90,7 @@
 - In All, on iPhone, iPad and Ubuntu, a task can be dropped next to an open subtask whose parent is completed.
 - At the largest text sizes, the four views on the iPhone's home screen are below each other, so their names are not cut off.
 - Switching lists right after adding or changing a task no longer leaves the new list empty or out of date until the next refresh.
+- **A copy of TaskMenu built with the wrong Google settings no longer signs you out.** Google then refuses the app, not your account: your sign-ins and unsent changes now stay, TaskMenu says to install it again, and a copy with the right settings carries on with them. Before, every account had to sign in again. A sign-in you withdraw at Google still ends at once.
 - On iPhone and iPad, a quick second tap unticks a checkbox in the notes, words typed fast in a list in the notes are no longer lost, and on iPad a task's details open beside it instead of jumping there.
 - On iPhone and iPad, letters typed right after Return in a new task are no longer lost, and the next empty row no longer stays behind the keyboard.
 - On iPhone and iPad, the ⓘ of a new task opens its details, tapping the text being typed keeps the keyboard, and every new task gets the keyboard, not only the first.

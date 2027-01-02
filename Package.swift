@@ -113,6 +113,7 @@ let sharedTests = [
     "TaskMenuTests/TaskWidgetProjectionTests.swift",
     "TaskMenuTests/TaskWidgetProviderTests.swift",
     "TaskMenuTests/TaskWidgetSnapshotStoreTests.swift",
+    "TaskMenuTests/WidgetGoogleAccessTokenProviderTests.swift",
 ]
 
 /// Apple frameworks the shared files import, on top of what Ubuntu has.

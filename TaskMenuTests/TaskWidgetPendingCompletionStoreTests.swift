@@ -73,6 +73,7 @@ final class TaskWidgetPendingCompletionStoreTests: XCTestCase {
     func testOfflineErrorsAreRecognized() {
         XCTAssertTrue(TaskWidgetPendingCompletionStore.isOfflineError(APIError.networkError(URLError(.notConnectedToInternet))))
         XCTAssertTrue(TaskWidgetPendingCompletionStore.isOfflineError(URLError(.timedOut)))
+        XCTAssertTrue(TaskWidgetPendingCompletionStore.isOfflineError(APIError.appNotRecognized))
         XCTAssertFalse(TaskWidgetPendingCompletionStore.isOfflineError(APIError.serverError(500, nil)))
         XCTAssertFalse(TaskWidgetPendingCompletionStore.isOfflineError(APIError.unauthorized))
     }

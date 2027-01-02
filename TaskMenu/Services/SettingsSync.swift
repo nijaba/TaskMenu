@@ -840,6 +840,7 @@ final class SettingsSync {
         switch error as? APIError {
         case .networkError: return .waitingForConnection
         case .unauthorized, .insufficientScope: return .accountUnavailable
+        case .appNotRecognized: return .failed("Google doesn’t recognize this copy of TaskMenu.")
         case .serverError(let code, _): return .failed("Google answered with error \(code).")
         case .decodingError, nil:
             return error is URLError ? .waitingForConnection : .failed(error.localizedDescription)

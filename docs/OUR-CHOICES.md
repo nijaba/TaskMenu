@@ -20,6 +20,7 @@ Rules for a catch-up:
 - Saved views can come from that list. The four fixed views are Today, Scheduled, All and Completed. In Completed, 200 tasks show at a time, with Show Older.
 - No date under a heading that is a single day.
 - No import or export of settings.
+- When Google refuses the app itself (`invalid_client`), sign-ins and unsent changes stay. crazytan's version signs out. Only a sign-in withdrawn at Google ends at once.
 - The Support window and the thank-you card have no App Store tips. The card shows only in a pane with room for it, and only where tips may be asked for: not in App Store builds, nor on iPhone and iPad.
 
 ## Mac

@@ -163,6 +163,18 @@ final class AppStateOfflineEditTests: OfflineEditTestCase {
         XCTAssertTrue(state.isOffline)
     }
 
+    func testAnEditAnUnrecognizedAppCannotSendIsQueued() async throws {
+        let state = makeState()
+        await state.loadTaskLists()
+        await api.failWrite(startingWith: "update t2", with: APIError.appNotRecognized)
+
+        await state.toggleTask(try XCTUnwrap(liveTask("t2", in: state)))
+
+        XCTAssertEqual(liveTask("t2", in: state)?.isCompleted, true)
+        XCTAssertEqual(state.pendingEditCount, 1)
+        XCTAssertTrue(state.isSignedIn)
+    }
+
     func testTheQueueIsSavedAndRestoredAtTheNextLaunch() async throws {
         let state = await makeOfflineState()
         await state.toggleTask(try XCTUnwrap(liveTask("t2", in: state)))

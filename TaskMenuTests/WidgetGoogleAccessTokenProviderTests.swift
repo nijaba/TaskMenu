@@ -1,4 +1,7 @@
 import XCTest
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 @testable import TaskMenu
 
 /// Tests `WidgetGoogleAccessTokenProvider` — the refresh-only, UI-free
@@ -219,28 +222,29 @@ final class WidgetGoogleAccessTokenProviderTests: XCTestCase {
         XCTAssertNil(try shared.readString(key: SharedConstants.Keychain.refreshTokenKey))
     }
 
-    func testInvalidClientClearsSharedCredentials() async throws {
-        let shared = InMemoryKeychainService(accessGroup: "shared-group")
-        try shared.save(key: SharedConstants.Keychain.refreshTokenKey, string: "refresh-token")
-        let past = Date().addingTimeInterval(-3600)
-        try shared.save(key: SharedConstants.Keychain.expirationKey, string: String(past.timeIntervalSince1970))
+    /// A widget built with a wrong client ID: the sign-in is fine, and a
+    /// properly built copy uses it again.
+    func testAWrongClientIDKeepsSharedCredentials() async throws {
+        for code in ["invalid_client", "unauthorized_client"] {
+            let shared = InMemoryKeychainService(accessGroup: "shared-group")
+            try shared.save(key: SharedConstants.Keychain.refreshTokenKey, string: "refresh-token")
+            let past = Date().addingTimeInterval(-3600)
+            try shared.save(key: SharedConstants.Keychain.expirationKey, string: String(past.timeIntervalSince1970))
 
-        MockURLProtocol.requestHandler = { request in
-            let response = HTTPURLResponse(url: request.url!, statusCode: 401, httpVersion: nil, headerFields: nil)!
-            let json = #"{"error":"invalid_client","error_description":"Unauthorized"}"#
-            return (response, json.data(using: .utf8)!)
+            MockURLProtocol.requestHandler = { request in
+                let response = HTTPURLResponse(url: request.url!, statusCode: 401, httpVersion: nil, headerFields: nil)!
+                return (response, Data(#"{"error":"\#(code)","error_description":"Unauthorized"}"#.utf8))
+            }
+
+            do {
+                _ = try await makeProvider(shared: shared).validAccessToken()
+                XCTFail("Expected APIError.appNotRecognized")
+            } catch APIError.appNotRecognized {
+                // expected
+            }
+
+            XCTAssertEqual(try shared.readString(key: SharedConstants.Keychain.refreshTokenKey), "refresh-token")
         }
-
-        let provider = makeProvider(shared: shared)
-
-        do {
-            _ = try await provider.validAccessToken()
-            XCTFail("Expected APIError.unauthorized")
-        } catch APIError.unauthorized {
-            // expected
-        }
-
-        XCTAssertNil(try shared.readString(key: SharedConstants.Keychain.refreshTokenKey))
     }
 
     // MARK: - Signing out during a refresh

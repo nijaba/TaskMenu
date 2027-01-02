@@ -374,6 +374,25 @@ final class GoogleAuthServiceTests: XCTestCase {
         XCTAssertEqual(try keychain.readString(key: Constants.Keychain.refreshTokenKey), "stored-refresh-token")
     }
 
+    func testAWrongClientIDKeepsTheSignIn() async throws {
+        for code in ["invalid_client", "unauthorized_client"] {
+            try seedExpiredTokens()
+            MockURLProtocol.requestHandler = { request in
+                let response = HTTPURLResponse(url: request.url!, statusCode: 401, httpVersion: nil, headerFields: nil)!
+                return (response, Data(#"{"error":"\#(code)","error_description":"The OAuth client was not found."}"#.utf8))
+            }
+            let auth = GoogleAuthService(keychain: keychain, session: MockURLProtocol.mockSession())
+
+            do {
+                _ = try await auth.validAccessToken()
+                XCTFail("Expected APIError.appNotRecognized")
+            } catch APIError.appNotRecognized {}
+
+            XCTAssertTrue(auth.isSignedIn)
+            XCTAssertEqual(try keychain.readString(key: Constants.Keychain.refreshTokenKey), "stored-refresh-token")
+        }
+    }
+
     func testRefreshInvalidGrantSignsOutAndClearsKeychain() async throws {
         try seedExpiredTokens()
         let session = MockURLProtocol.mockSession()
