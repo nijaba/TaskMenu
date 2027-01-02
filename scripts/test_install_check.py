@@ -507,6 +507,23 @@ class HelperTests(unittest.TestCase):
             self.assertTrue(ic.contains(path, "needle-in-two"))
             self.assertFalse(ic.contains(path, "nothing"))
 
+    def test_runs_in_the_same_second_get_a_folder_each(self):
+        with tempfile.TemporaryDirectory() as folder:
+            look, stale = ic.free_name, []
+
+            def looked_too_early(parent, name):
+                # The other run makes the folder right after this one looked.
+                path = look(parent, name)
+                if not stale:
+                    stale.append(path)
+                    path.mkdir()
+                return path
+
+            with mock.patch.object(ic, "free_name", looked_too_early):
+                made = ic.new_folder(Path(folder), "old-profiles")
+            self.assertNotEqual(made, stale[0])
+            self.assertEqual(len(list(Path(folder).iterdir())), 2)
+
     def test_the_tree_notices_program_bits_and_links(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "program"

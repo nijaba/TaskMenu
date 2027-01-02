@@ -391,7 +391,6 @@ def record(platform, path=None):
 
 def set_profiles_aside(app_id, platform):
     """Xcode reuses a profile as long as it finds it: without, it gets a new one."""
-    aside = free_name(state_folder(), f"old-profiles {now():%Y-%m-%d %H%M%S}")
     found = []
     for folder in PROFILES:
         for path in sorted(folder.glob("*.provisionprofile" if platform == "mac" else "*.mobileprovision")):
@@ -401,7 +400,7 @@ def set_profiles_aside(app_id, platform):
             if name.partition(".")[2] in (app_id, app_id + ".Widget"):
                 found.append(path)
     # Only once all could be read: a failure above leaves each in its place.
-    aside.mkdir()
+    aside = new_folder(state_folder(), f"old-profiles {platform} {now():%Y-%m-%d %H%M%S}")
     for path in found:
         path.rename(aside / path.name)
     return [(aside / path.name, path) for path in found]
@@ -523,6 +522,17 @@ def free_name(folder, name, ending=""):
     while path.exists():
         path, number = folder / f"{name} ({number}){ending}", number + 1
     return path
+
+
+def new_folder(parent, name):
+    """Makes the folder in one step: another run can want the same name just now."""
+    while True:
+        path = free_name(parent, name)
+        try:
+            path.mkdir()
+            return path
+        except FileExistsError:
+            continue
 
 
 def mac_program(app):
