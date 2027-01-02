@@ -79,6 +79,7 @@ Models hold the app's main state container and Google Tasks data shapes. Keep th
 - A search (`TaskListPane.searchText`) is never saved. In a view it starts as the view's filter, which only `saveView(_:)` (Edit View…, settings sync) changes.
 - `taskLists` has the settings lists while this device shows them. Views, counts, reminders, widgets, move targets and every choice of a list use `ordinaryLists`, which never has them. Hiding one keeps its tasks in the cache, and `listID(ofTaskID:in:)` still finds them, so an editor left open on one saves to it and not to the list now on screen.
 - `remindsAboutEveryList` (set by both apps, not by `--testing-window` or the tests) syncs reminders for every loaded list, also after the count sweep, and removes those of lists deleted elsewhere. Off, only the lists on screen are synced. With it and due-date notifications on, the sweep and its loop also run while the menu-bar count is off (`loadsEveryList`), every 15 minutes instead of 5.
+- Reminder work runs one after the other through `enqueueNotificationWork`, and nothing waits for it: the first sync lasts until the user answers the system's notification question, and a load, an edit or `addAccount()` must not. Only `refreshInBackground()` and tests wait, with `waitForNotificationWork()`.
 - `refreshInBackground()` is the iOS background refresh: waiting edits, then the count sweep over every list, then the saved copy.
 
 ## Task Ordering And Search

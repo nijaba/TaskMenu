@@ -81,6 +81,7 @@
 - The sort button is highlighted and names the current sort in its tooltip whenever a list isn't in plain My order.
 
 ### Fixed
+- Adding a Google account, loading lists and changing tasks no longer wait for your answer to the system's notification question. Until you answered it, Add Account… stayed on “Waiting for Google…” and no other account could be added.
 - Settings sync leaves your own tasks in the “TaskMenu settings” list alone, and deletes the list only when nothing of yours is in it. Changes saved on two devices at the same moment are both kept.
 - On iPhone and iPad, a half-typed subtask is no longer added when you open Control Center or the app switcher.
 - On iPhone and iPad, format buttons work on notes with Windows line endings, and on whole selected lines.

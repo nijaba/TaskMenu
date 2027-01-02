@@ -54,6 +54,7 @@ final class IOSOfflineReminderTests: XCTestCase {
         for _ in 0..<500 where !(await remindedLists().contains("work")) || state.isMenuBarCountSweepInFlight {
             try await Task.sleep(for: .milliseconds(10))
         }
+        await state.waitForNotificationWork()
         await state.waitForTaskCacheSave()
         return state
     }

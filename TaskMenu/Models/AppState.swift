@@ -1253,7 +1253,7 @@ final class AppState {
         isLoading = allPanes.contains { $0.isLoading }
         guard pane.selectedViewID == viewID else { return }
         rebuildView(in: pane)
-        await syncDueDateNotificationsIfNeeded()
+        syncDueDateNotificationsIfNeeded()
     }
 
     /// One list fetched for a view: stored in its cache and shown in any
@@ -2203,13 +2203,13 @@ final class AppState {
         }
 
         let dueDateNotificationService = dueDateNotificationService
-        await enqueueNotificationWork {
+        enqueueNotificationWork {
             for (listID, taskIDs) in taskIDsByListID where !taskIDs.isEmpty {
                 await dueDateNotificationService.removeNotifications(forTaskIDs: taskIDs, inListID: listID)
             }
             // Also lists not known here: those of an expired sign-in are hidden.
             await dueDateNotificationService.removeNotifications(forAccountID: accountID)
-        }.value
+        }
         if !revoked {
             errorMessage = "Removed, but Google revocation failed. "
                 + "Review access at myaccount.google.com/permissions."
@@ -3073,9 +3073,9 @@ final class AppState {
         scheduleTaskCacheSave()
 
         let dueDateNotificationService = dueDateNotificationService
-        await enqueueNotificationWork {
+        enqueueNotificationWork {
             await dueDateNotificationService.removeNotifications(forListID: listID)
-        }.value
+        }
 
         // One load per list; it fills every visible pane now showing it.
         for (_, pane) in listsToLoad {
@@ -3235,10 +3235,12 @@ final class AppState {
             cacheFetchedTasks(fetched, for: listID, requestStartedAt: requestStartedAt)
             storedListIDs.insert(listID)
             // One by one: iOS can end a background refresh at any list.
+            // Not awaited: the first one can wait for the answer to the
+            // notification question, and the count should not.
             if remindsAboutEveryList {
-                await enqueueNotificationWork { [weak self] in
+                enqueueNotificationWork { [weak self] in
                     await self?.performDueDateNotificationSync(forListID: listID)
-                }.value
+                }
             }
         }
         dateViews(fetched: storedListIDs)
@@ -3318,7 +3320,7 @@ final class AppState {
             savedTasksDate = currentDate()
         }
         // iOS suspends the app once this returns.
-        await notificationWorkTask?.value
+        await waitForNotificationWork()
         await waitForTaskCacheSave()
     }
 
@@ -3425,7 +3427,7 @@ final class AppState {
                 applyLoadedTasks(allTasks, for: token)
             }
             if tokens.contains(where: isCurrentTaskLoad) {
-                await syncDueDateNotificationsIfNeeded()
+                syncDueDateNotificationsIfNeeded()
             }
         } catch {
             // A 404 means the list is gone from the account — deleted from the
@@ -3496,7 +3498,7 @@ final class AppState {
                 tasks.removeAll { $0.id == task.id }
                 tasks.insert(task, at: 0)
             }
-            await syncDueDateNotificationsIfNeeded()
+            syncDueDateNotificationsIfNeeded()
             return task
         } catch {
             guard isSignedIn, !(error is SessionEndedError) else { return nil }
@@ -3600,7 +3602,7 @@ final class AppState {
                 subtask.parent = parentId
                 tasks = tasksWithCreatedTask(subtask, in: tasks)
             }
-            await syncDueDateNotificationsIfNeeded()
+            syncDueDateNotificationsIfNeeded()
             return task
         } catch {
             guard isSignedIn, !(error is SessionEndedError) else { return nil }
@@ -3692,7 +3694,7 @@ final class AppState {
             for (child, completedChild) in zip(cascadedChildren, completedChildren) {
                 queueEdit(.update(listID: listId, before: child, after: completedChild))
             }
-            await syncDueDateNotificationsIfNeeded()
+            syncDueDateNotificationsIfNeeded()
             return
         }
 
@@ -3730,7 +3732,7 @@ final class AppState {
                         attempted: false
                     )
                 }
-                await syncDueDateNotificationsIfNeeded()
+                syncDueDateNotificationsIfNeeded()
                 return
             }
             // Revert the optimistic completions on failure and skip the
@@ -3775,7 +3777,7 @@ final class AppState {
                 guard isSignedIn, !Self.endsSession(error) else { return }
             }
         }
-        await syncDueDateNotificationsIfNeeded()
+        syncDueDateNotificationsIfNeeded()
     }
 
     /// Saves an edited task. Pass `changesDeadline` when the edit sets, moves
@@ -3853,7 +3855,7 @@ final class AppState {
                 clearDeadlineRefusal(in: pane)
             }
             commitSavedTask(result, to: listId)
-            await syncDueDateNotificationsIfNeeded()
+            syncDueDateNotificationsIfNeeded()
             return .saved
         } catch {
             guard isSignedIn, !(error is SessionEndedError) else { return .failed }
@@ -3863,7 +3865,7 @@ final class AppState {
                     queueEdit(edit, failedRequest: request)
                     showQueuedUpdates(of: task.id)
                 }
-                await syncDueDateNotificationsIfNeeded()
+                syncDueDateNotificationsIfNeeded()
                 return .saved
             }
             // The API doesn't say which tasks repeat, so a deadline on one is
@@ -3913,7 +3915,7 @@ final class AppState {
             }
         }
         queueEdit(.update(listID: listId, before: opened, after: edited))
-        await syncDueDateNotificationsIfNeeded()
+        syncDueDateNotificationsIfNeeded()
     }
 
     /// Shows an edit at once and queues it against the copy Google last sent.
@@ -3926,7 +3928,7 @@ final class AppState {
             }
         }
         queueEdit(.update(listID: listId, before: before, after: task))
-        await syncDueDateNotificationsIfNeeded()
+        syncDueDateNotificationsIfNeeded()
     }
 
     /// Saves an edit from a screen that may be closing, so nothing can come
@@ -3947,7 +3949,7 @@ final class AppState {
             }
         }
         queueEdit(.update(listID: listID, before: before, after: after))
-        Task { await syncDueDateNotificationsIfNeeded() }
+        syncDueDateNotificationsIfNeeded()
     }
 
     /// Adds a task typed in a list the way `saveEdit` saves an edit. Google
@@ -4092,12 +4094,12 @@ final class AppState {
             }
             let removedTaskIDs = removedIDs
             let dueDateNotificationService = dueDateNotificationService
-            await enqueueNotificationWork {
+            enqueueNotificationWork {
                 await dueDateNotificationService.removeNotifications(
                     forTaskIDs: removedTaskIDs,
                     inListID: listId
                 )
-            }.value
+            }
         }
     }
 
@@ -4522,7 +4524,7 @@ final class AppState {
         )
         if shouldQueueEdit(to: sourceListID, changing: movedIDs) || shouldQueueEdit(to: destinationListID) {
             queueEdit(queuedMove)
-            await moveReminders(ofTaskIDs: movedIDs, from: sourceListID, to: destinationListID)
+            moveReminders(ofTaskIDs: movedIDs, from: sourceListID, to: destinationListID)
             return
         }
 
@@ -4551,7 +4553,7 @@ final class AppState {
                 taskChangeCounts[listID, default: 0] += 1
             }
             adoptStamp(ofMoved: moved, in: destinationListID)
-            await moveReminders(ofTaskIDs: movedIDs, from: sourceListID, to: destinationListID)
+            moveReminders(ofTaskIDs: movedIDs, from: sourceListID, to: destinationListID)
         } catch {
             guard isSignedIn, !(error is SessionEndedError) else { return }
             if Self.endsSession(error) {
@@ -4561,7 +4563,7 @@ final class AppState {
             if canQueue(after: error) {
                 markRequestFailedOffline()
                 queueEdit(queuedMove, failedRequest: request)
-                await moveReminders(ofTaskIDs: movedIDs, from: sourceListID, to: destinationListID)
+                moveReminders(ofTaskIDs: movedIDs, from: sourceListID, to: destinationListID)
                 return
             }
             // Roll back against the current state so edits committed during
@@ -4578,19 +4580,19 @@ final class AppState {
     }
 
     /// Takes the reminders of tasks moved to another list along.
-    private func moveReminders(ofTaskIDs taskIDs: [String], from sourceListID: String, to destinationListID: String) async {
+    private func moveReminders(ofTaskIDs taskIDs: [String], from sourceListID: String, to destinationListID: String) {
         let dueDateNotificationService = dueDateNotificationService
-        await enqueueNotificationWork {
+        enqueueNotificationWork {
             await dueDateNotificationService.removeNotifications(forTaskIDs: taskIDs, inListID: sourceListID)
-        }.value
-        await syncDueDateNotificationsIfNeeded()
+        }
+        syncDueDateNotificationsIfNeeded()
         // Re-syncs the destination's reminders, unless its cache is still
         // only the moved trees (`partiallyCachedListIDs`, checked inside):
         // syncing a partial cache would wipe that list's other reminders,
         // so the next full load of the list schedules them instead.
-        await enqueueNotificationWork { [weak self] in
+        enqueueNotificationWork { [weak self] in
             await self?.performDueDateNotificationSync(forListID: destinationListID)
-        }.value
+        }
     }
 
     /// Switches `pane` (the primary when nil) to `listId`: shows the cached
@@ -4664,24 +4666,32 @@ final class AppState {
     /// internally serial too, but chaining here makes the enqueue order (and
     /// therefore the final notification state) deterministic when a sign-out
     /// or preference flip races an in-flight sync. Operations should re-check
-    /// state when they execute, not when they are enqueued.
-    @discardableResult
+    /// state when they execute, not when they are enqueued. Nothing waits for
+    /// the work: the first sync can last until the user answers the system's
+    /// notification question, and loading, editing or adding an account must
+    /// not.
     private func enqueueNotificationWork(
         _ operation: @escaping @MainActor () async -> Void
-    ) -> Task<Void, Never> {
+    ) {
         let previousWork = notificationWorkTask
         let nextWork = Task {
             await previousWork?.value
             await operation()
         }
         notificationWorkTask = nextWork
-        return nextWork
     }
 
-    private func syncDueDateNotificationsIfNeeded() async {
-        await enqueueNotificationWork { [weak self] in
+    /// Not awaited by anything the user waits for: see `enqueueNotificationWork`.
+    private func syncDueDateNotificationsIfNeeded() {
+        enqueueNotificationWork { [weak self] in
             await self?.performDueDateNotificationSync()
-        }.value
+        }
+    }
+
+    /// For the iOS background refresh, which iOS suspends once it returns,
+    /// and for tests.
+    func waitForNotificationWork() async {
+        await notificationWorkTask?.value
     }
 
     /// Guarded syncs against current state: one for `listID` when given,
