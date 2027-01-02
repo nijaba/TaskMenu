@@ -29,6 +29,10 @@ private enum TaskDetailViewMetrics {
     /// About eight lines: notes keep this much before subtasks take more
     /// height than their usual five rows.
     static let notesPreferredFillHeight: CGFloat = 140
+    /// What opened notes keep before the subtasks get more than two rows.
+    static let openNotesHeight: CGFloat = 200
+    /// Notes this little longer than their box are not worth a button.
+    static let notesCutSlack: CGFloat = 50
 }
 
 @MainActor
@@ -144,6 +148,16 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
     private var savingEdits: Task<Bool, Never>?
     /// The notes box's wanted height; View mode fits it to the notes.
     private(set) var notesHeightConstraint: NSLayoutConstraint?
+    private var notesPreferredHeightConstraint: NSLayoutConstraint?
+    /// Over the end of notes that are cut because the subtasks take the room.
+    /// Internal so tests can press it.
+    private(set) lazy var showMoreView = TaskDetailShowMoreView { [weak self] in self?.openNotes() }
+    var notesAreCut: Bool { !showMoreView.isHidden }
+    /// Show More or a click in cut notes gave them the subtasks' room, until
+    /// the editor closes.
+    private(set) var notesAreOpen = false
+    /// Typing started in them, so they are not cut any more.
+    private var notesStayWhole = false
     private let appStateObserver = TaskMenuAppStateObserver()
 
     var taskID: String { task.id }
@@ -188,6 +202,7 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
                 notesTextView.typingAttributes = plainNotesAttributes
             }
             notesPlaceholderLabel.font = .systemFont(ofSize: 13 * textScale)
+            showMoreView.textScale = textScale
             renderSubtasks()
             renderCompletion()
         }
@@ -372,6 +387,35 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         if abs(subtaskDocumentView.frame.width - subtaskDocumentWidth) > 0.5 {
             updateSubtaskScrollMetrics()
         }
+        updateNotesCut()
+    }
+
+    /// Long notes end in Show More while the subtasks use the room, instead
+    /// of scrolling in a small box.
+    private func updateNotesCut() {
+        guard let scrollView = notesTextView.enclosingScrollView as? TaskDetailNotesScrollView else { return }
+        var isCut = false
+        let rows = CGFloat(subtaskListStack.arrangedSubviews.count)
+        if fillsAvailableSpace, !notesAreOpen, !notesStayWhole, rows > TaskDetailViewMetrics.maxVisibleSubtaskRows {
+            // Of the frame: a scroll bar that comes and goes changes the rest.
+            let wanted = notesTextHeight(inWidth: scrollView.frame.width)
+            isCut = wanted > scrollView.frame.height + TaskDetailViewMetrics.notesCutSlack
+        }
+        guard isCut != notesAreCut else { return }
+        showMoreView.isHidden = !isCut
+        scrollView.isCut = isCut
+        scrollView.hasVerticalScroller = !isCut
+        if isCut { notesTextView.scroll(.zero) }
+    }
+
+    /// Shows cut notes with the room of all but the first five subtasks.
+    func openNotes() {
+        notesStayWhole = true
+        guard notesAreCut else { return }
+        notesAreOpen = true
+        notesPreferredHeightConstraint?.constant = TaskDetailViewMetrics.openNotesHeight
+        updateSubtaskScrollMetrics()
+        updateNotesCut()
     }
 
     /// A stack's `.width` alignment only stretches its views at the stack's
@@ -433,6 +477,7 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
 
     func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
         guard textView === notesTextView else { return false }
+        notesTextView.hasClickedLink = true
         if let boxLocation = MarkdownNotesRenderer.checkboxLocation(from: link) {
             toggleChecklistItem(atBoxLocation: boxLocation)
             return true
@@ -714,6 +759,7 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
             TaskLinkText.applyLinks(to: notesTextView, appResolver: linkOpener.appResolver)
             notesPlaceholderLabel.isHidden = !notesSource.isEmpty
             if focus {
+                openNotes()
                 view.window?.makeFirstResponder(notesTextView)
                 notesTextView.setSelectedRange(NSRange(location: (notesSource as NSString).length, length: 0))
             }
@@ -738,26 +784,32 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         ))
         notesPlaceholderLabel.isHidden = !notesSource.isEmpty
         fitNotesHeightToRenderedText()
+        view.needsLayout = true
     }
 
     /// Grows the notes box to show the formatted notes without scrolling,
     /// between `notesMinHeight` and `notesMaxHeight`. Edit mode keeps the
     /// height View gave it, so switching modes doesn't make the editor jump.
     private func fitNotesHeightToRenderedText() {
-        guard let storage = notesTextView.textStorage else { return }
-        let inset = notesTextView.textContainerInset
-        let padding = notesTextView.textContainer?.lineFragmentPadding ?? 5
-        // Bezel border (1 pt each side) and the text container's insets.
-        let textWidth = TaskDetailViewMetrics.contentWidth - 2 - inset.width * 2 - padding * 2
-        let bounds = storage.boundingRect(
-            with: NSSize(width: textWidth, height: .greatestFiniteMagnitude),
-            options: [.usesLineFragmentOrigin, .usesFontLeading]
-        )
-        let wanted = ceil(bounds.height) + inset.height * 2 + 2
+        let wanted = notesTextHeight(inWidth: TaskDetailViewMetrics.contentWidth)
         notesHeightConstraint?.constant = min(
             max(wanted, TaskDetailViewMetrics.notesMinHeight),
             TaskDetailViewMetrics.notesMaxHeight
         )
+    }
+
+    /// The height of a notes box that wide with all of the notes in it.
+    private func notesTextHeight(inWidth width: CGFloat) -> CGFloat {
+        guard let storage = notesTextView.textStorage else { return 0 }
+        let inset = notesTextView.textContainerInset
+        let padding = notesTextView.textContainer?.lineFragmentPadding ?? 5
+        // Bezel border (1 pt each side) and the text container's insets.
+        let textWidth = max(width - 2 - inset.width * 2 - padding * 2, 1)
+        let bounds = storage.boundingRect(
+            with: NSSize(width: textWidth, height: .greatestFiniteMagnitude),
+            options: [.usesLineFragmentOrigin, .usesFontLeading]
+        )
+        return ceil(bounds.height) + inset.height * 2 + 2
     }
 
     /// The notes as they would be saved, whichever mode shows them.
@@ -892,6 +944,7 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
             stack.addArrangedSubview(detailContentSpacer())
         }
         stretchArrangedSubviewsIfFilling(of: stack)
+        addShowMoreView(to: container)
 
         // Fills the editor when nothing else sets its height. In the popover
         // the pane's height wins, so a wrapped title or a strip above the
@@ -1054,8 +1107,22 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         }
     }
 
+    private func addShowMoreView(to container: NSView) {
+        guard let notes = notesScrollView else { return }
+        showMoreView.textScale = textScale
+        showMoreView.isHidden = true
+        showMoreView.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(showMoreView)
+        // Inside the notes' border.
+        NSLayoutConstraint.activate([
+            showMoreView.leadingAnchor.constraint(equalTo: notes.leadingAnchor, constant: 1),
+            showMoreView.trailingAnchor.constraint(equalTo: notes.trailingAnchor, constant: -1),
+            showMoreView.bottomAnchor.constraint(equalTo: notes.bottomAnchor, constant: -1)
+        ])
+    }
+
     private func notesFieldContainer() -> NSView {
-        let scrollView = NSScrollView()
+        let scrollView = TaskDetailNotesScrollView()
         scrollView.translatesAutoresizingMaskIntoConstraints = false
         scrollView.hasVerticalScroller = true
         scrollView.autohidesScrollers = true
@@ -1065,6 +1132,11 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         defaultLinkTextAttributes = notesTextView.linkTextAttributes ?? [:]
         notesTextView.onKeyEquivalent = { [weak self] event in
             self?.handleNotesShortcut(event) ?? false
+        }
+        notesTextView.onStartTyping = { [weak self] in self?.openNotes() }
+        notesTextView.onClick = { [weak self] in
+            guard let self, notesAreCut, notesMode == .view else { return }
+            setNotesMode(.edit, focus: true)
         }
         notesTextView.string = task.notes ?? ""
         notesTextView.font = .systemFont(ofSize: 13 * textScale)
@@ -1102,6 +1174,7 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
                 greaterThanOrEqualToConstant: TaskDetailViewMetrics.notesPreferredFillHeight
             )
             preferred.priority = NSLayoutConstraint.Priority(rawValue: 490)
+            notesPreferredHeightConstraint = preferred
             let grow = scrollView.heightAnchor.constraint(equalToConstant: 10_000)
             grow.priority = NSLayoutConstraint.Priority(rawValue: 10)
             NSLayoutConstraint.activate([
@@ -1350,9 +1423,10 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         let shownHeight = subtaskScrollView.contentView.bounds.height
         let clampHeight = shownHeight > 0 ? min(shownHeight, visibleHeight) : visibleHeight
 
-        subtaskScrollHeightConstraint?.constant = fixedVisibleHeight
-        subtaskPreferredHeightConstraint?.constant = documentHeight
-        subtaskMaximumHeightConstraint?.constant = documentHeight
+        // Opened notes get the room past the first rows, which scroll.
+        subtaskScrollHeightConstraint?.constant = notesAreOpen ? minimumHeight : fixedVisibleHeight
+        subtaskPreferredHeightConstraint?.constant = notesAreOpen ? fixedVisibleHeight : documentHeight
+        subtaskMaximumHeightConstraint?.constant = notesAreOpen ? fixedVisibleHeight : documentHeight
         subtaskScrollMinHeightConstraint?.constant = minimumHeight
         subtaskScrollMaxHeightConstraint?.constant = fixedVisibleHeight
         subtaskDocumentView.frame = NSRect(
@@ -2107,12 +2181,78 @@ private final class TaskDetailNotesFormatBox: NSObject {
 @MainActor
 final class MarkdownNotesTextView: NSTextView {
     var onKeyEquivalent: ((NSEvent) -> Bool)?
+    /// The cursor is in the raw text.
+    var onStartTyping: () -> Void = {}
+    /// A click that opened no link, ticked no box and selected nothing.
+    var onClick: () -> Void = {}
+    var hasClickedLink = false
+
+    override func becomeFirstResponder() -> Bool {
+        guard super.becomeFirstResponder() else { return false }
+        if isEditable { onStartTyping() }
+        return true
+    }
+
+    /// Returns once the mouse is up.
+    override func mouseDown(with event: NSEvent) {
+        hasClickedLink = false
+        super.mouseDown(with: event)
+        if !hasClickedLink, event.clickCount == 1, selectedRange().length == 0 { onClick() }
+    }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         if window?.firstResponder === self, isEditable, onKeyEquivalent?(event) == true {
             return true
         }
         return super.performKeyEquivalent(with: event)
+    }
+}
+
+/// The notes' box. Cut notes don't scroll; Show More opens them.
+final class TaskDetailNotesScrollView: NSScrollView {
+    var isCut = false
+
+    override func scrollWheel(with event: NSEvent) {
+        if isCut { nextResponder?.scrollWheel(with: event) } else { super.scrollWheel(with: event) }
+    }
+}
+
+/// Fades out the end of cut notes, over a button that opens them.
+@MainActor
+final class TaskDetailShowMoreView: NSView {
+    let button: TaskMenuActionButton
+    var textScale: CGFloat = 1 {
+        didSet { button.font = .systemFont(ofSize: 12 * textScale) }
+    }
+
+    init(onShowMore: @escaping () -> Void) {
+        button = TaskMenuActionButton(title: "Show More", symbolName: "chevron.down", pointSize: 10, onPress: onShowMore)
+        super.init(frame: .zero)
+        button.contentTintColor = .controlAccentColor
+        button.font = .systemFont(ofSize: 12)
+        button.usesPointingHandCursor = true
+        button.setAccessibilityLabel("Show all of the notes")
+        addSubview(button)
+        NSLayoutConstraint.activate([
+            button.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
+            button.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -4),
+            button.topAnchor.constraint(equalTo: topAnchor, constant: 18)
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { nil }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let color = NSColor.textBackgroundColor
+        NSGradient(colors: [color.withAlphaComponent(0), color, color], atLocations: [0, 0.5, 1], colorSpace: .sRGB)?
+            .draw(in: bounds, angle: -90)
+    }
+
+    /// The text under the fade still gets its clicks.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let hit = super.hitTest(point)
+        return hit === self ? nil : hit
     }
 }
 

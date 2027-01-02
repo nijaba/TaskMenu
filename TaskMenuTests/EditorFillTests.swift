@@ -22,11 +22,11 @@ final class EditorFillTests: XCTestCase {
         isolated = nil
     }
 
-    private func task(_ id: String, parent: String? = nil, position: Int = 0) -> TaskItem {
+    private func task(_ id: String, notes: String? = nil, parent: String? = nil, position: Int = 0) -> TaskItem {
         TaskItem(
             id: id,
             title: "Task \(id)",
-            notes: nil,
+            notes: notes,
             status: .needsAction,
             due: nil,
             selfLink: nil,
@@ -40,10 +40,11 @@ final class EditorFillTests: XCTestCase {
     private func hostEditor(
         subtaskCount: Int,
         size: NSSize,
-        fills: Bool
+        fills: Bool,
+        notes: String? = nil
     ) async -> TaskDetailAppKitViewController {
         let state = WindowTestSupport.makeState(userDefaults: isolated.defaults)
-        let parent = task("parent")
+        let parent = task("parent", notes: notes)
         state.tasks = [parent] + (0..<subtaskCount).map { task("child-\($0)", parent: "parent", position: $0) }
         let controller = TaskDetailAppKitViewController(appState: state, task: parent, onDismiss: {})
         controller.fillsAvailableSpace = fills
@@ -109,6 +110,60 @@ final class EditorFillTests: XCTestCase {
         XCTAssertEqual(notes, 140, accuracy: 1, "notes stop at eight lines while subtasks still want room")
         XCTAssertGreaterThan(subtasks, 5 * rowHeight)
         XCTAssertLessThan(subtasks, 11 * rowHeight)
+    }
+
+    // MARK: - Long notes
+
+    private let longNotes = (1...30).map { "Line \($0)" }.joined(separator: "\n")
+
+    private func hostLongNotes(subtaskCount: Int) async -> TaskDetailAppKitViewController {
+        await hostEditor(
+            subtaskCount: subtaskCount, size: NSSize(width: 500, height: 720), fills: true, notes: longNotes
+        )
+    }
+
+    func testShowMoreGivesLongNotesTheSubtasksRoom() async throws {
+        let detail = await hostLongNotes(subtaskCount: 12)
+        let notes = try XCTUnwrap(detail.notesScrollView)
+        XCTAssertTrue(detail.notesAreCut)
+        XCTAssertEqual(notes.frame.height, 140, accuracy: 1)
+        XCTAssertFalse(notes.hasVerticalScroller)
+
+        detail.showMoreView.button.performClick(nil)
+        window?.layoutIfNeeded()
+
+        XCTAssertFalse(detail.notesAreCut)
+        XCTAssertTrue(notes.hasVerticalScroller)
+        XCTAssertEqual(detail.notesMode, .view, "still formatted")
+        XCTAssertEqual(detail.subtaskScrollView.frame.height, 6 * rowHeight, accuracy: 0.5)
+        XCTAssertGreaterThan(notes.frame.height, 200)
+        XCTAssertEqual(detail.view.frame.height, 720, accuracy: 0.5)
+    }
+
+    func testAClickInCutNotesOpensThemForTyping() async throws {
+        let detail = await hostLongNotes(subtaskCount: 12)
+        detail.notesTextView.onClick()
+        window?.layoutIfNeeded()
+        XCTAssertEqual(detail.notesMode, .edit)
+        XCTAssertFalse(detail.notesAreCut)
+        XCTAssertTrue(detail.notesAreOpen)
+        XCTAssertTrue(window?.firstResponder === detail.notesTextView)
+
+        detail.setNotesMode(.view, focus: false)
+        window?.layoutIfNeeded()
+        XCTAssertFalse(detail.notesAreCut, "open until the editor closes")
+    }
+
+    func testNotesAreOnlyCutForManySubtasks() async throws {
+        let few = await hostLongNotes(subtaskCount: 5)
+        XCTAssertFalse(few.notesAreCut)
+        window?.orderOut(nil)
+        let short = await hostEditor(
+            subtaskCount: 12, size: NSSize(width: 500, height: 720), fills: true, notes: "One line"
+        )
+        XCTAssertFalse(short.notesAreCut)
+        short.setNotesMode(.edit, focus: true)
+        XCTAssertFalse(short.notesAreOpen, "short notes take no room from the subtasks")
     }
 
     // MARK: - Hosted by the list

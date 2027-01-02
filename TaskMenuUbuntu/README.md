@@ -64,6 +64,7 @@ and no password store. It also takes `--demo`, `--signed-out`, `--offline`,
   with `TaskTitleField`, `NotesEditor` (over `NotesFormatBar` and
   `FormattedNotes`), `EditorDetails` (the dates, each a `DateButton`, and the
   list) and `EditorSubtasks`. Its circle is the iPhone's `TaskDraft.toggleDone`.
+  With more than five subtasks, `NotesEditor` cuts long notes with Show More.
   Every way out of it saves but Escape, which puts back `OpenedFields` after a
   question. Nothing typed is dropped without asking (`Questions.discard`); keep
   that for new fields too. `TextBox` is a field whose text wraps, and
