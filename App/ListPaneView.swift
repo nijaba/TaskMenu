@@ -37,7 +37,7 @@ final class ListPaneView {
         onRefresh: { [weak self] in self?.window.refresh() },
         onTwoLists: { [state] in state.sideBySideListsEnabled.toggle() },
         onSort: { [weak self] in self?.openSortMenu(from: $0) },
-        onPin: { [state] in state.isPopoverPinned.toggle() }
+        onPin: { [state] in state.togglePopoverPin() }
     )
     private let note = Label("").cssClass(.caption).cssClass(.dimLabel).margins(12)
     private let empty = StatusPage()
@@ -336,7 +336,7 @@ final class ListPaneView {
         headerButtons.pin.visible = window.isPanel && (room.hasHeaderButtons || room.isFirst)
         headerButtons.show(
             hasTwoLists: state.sideBySideListsEnabled,
-            isPinned: state.isPopoverPinned,
+            isPinned: state.popoverStaysOpen,
             isLoading: state.isLoading || pane.isLoading,
             sortTitle: view?.sort.displayName ?? pane.sortOrder.displayName,
             isReversed: view?.isSortReversed ?? pane.isSortReversed,
