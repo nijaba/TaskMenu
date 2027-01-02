@@ -52,7 +52,7 @@ The iOS app target, in SwiftUI. It has only screens and launch code: `AppState`,
 - The Mac's second list (`AppState.secondaryPane`) is not used here: `AppStateFactory` sets `hasRoomForSecondaryPane` to false, so it is not fetched either. `OpenTask` keeps the drafts of the open task and its subtasks.
 - Accounts have a name, color and icon only with two or more, as on the Mac. Those are shared by the settings sync, and so is the order, changed by dragging in Settings.
 - Notes open formatted, and a task without notes opens ready to type; View / Edit switches. Ticking a checklist box saves at once. With "Format notes as Markdown" off there is only the plain field, without format buttons. A new task's row has a plain notes field.
-- Long notes are cut to about eight lines (`NotesCut`) until Show More or a tap in them, then stay whole until the task is closed (`TaskDraft.showsAllNotes`). Links and checklist boxes work while they are cut. Notes up to a third longer are not cut.
+- Long notes are cut to about eight lines (`NotesCut`) until Show More or a tap in them, then stay whole until the task is closed (`TaskDraft.showsAllNotes`). Links and checklist boxes work while they are cut. Notes up to a quarter longer are not cut.
 - `NotesField` is a `UITextView`, because SwiftUI's fields tell the selection only from iOS 18 on. It grows with its text and does not scroll, so it scrolls the form to the cursor itself.
 - Web and mail links open from the formatted notes. App links (`slack://…`) stay text: iOS tells only which apps the Info.plist names in advance are installed.
 - Sorting, reversing or showing completed tasks in a saved view changes the view. Searching in one does not, as on the Mac. The field starts with the view's own filter.
